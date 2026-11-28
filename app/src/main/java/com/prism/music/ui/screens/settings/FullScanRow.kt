@@ -32,8 +32,9 @@ fun FullScanRow() {
     val state by scan.state.collectAsState()
     val title = tr(R.string.full_scan)
     var open by rememberSaveable(title, "full-scan") { mutableStateOf(false) }
-    // How many songs each set holds: empty until the sheet has counted them.
+    // How many songs each set holds, and how many of them a scan would still work on: empty until counted.
     var sizes by remember(title) { mutableStateOf<Map<MeasureScope, Int>>(emptyMap()) }
+    var left by remember(title) { mutableStateOf<Map<MeasureScope, Int>>(emptyMap()) }
 
     val now = state
     LinkRow(
@@ -57,11 +58,17 @@ fun FullScanRow() {
     if (open) {
         LaunchedEffect(open) {
             sizes = emptyMap()
+            left = emptyMap()
             // The sets Prism has to hand first, so the sheet fills as it opens; the Library's needs the database read.
             val sets = MeasureScope.entries.filter { it != MeasureScope.LIBRARY } + MeasureScope.LIBRARY
             for (set in sets) {
-                val n = runCatching { set.ids(c).distinct().size }.getOrNull() ?: continue
+                val n = withContext(Dispatchers.IO) { runCatching { set.ids(c).distinct().size }.getOrNull() } ?: continue
                 sizes = sizes + (set to n)
+            }
+            // What's left takes longer (each song's lyrics are looked at): said once it's known, set by set.
+            for (set in sets) {
+                val n = withContext(Dispatchers.IO) { runCatching { scan.left(set) }.getOrNull() } ?: continue
+                left = left + (set to n)
             }
         }
         // The steps each set would run with the settings as they are now.
@@ -73,9 +80,16 @@ fun FullScanRow() {
         RowsSheet(title, { open = false }, info = tr(R.string.full_scan_info)) {
             MeasureScope.entries.forEach { set ->
                 val count = sizes[set]
+                val todo = left[set]
                 LinkRow(
                     set.title,
-                    value = count?.let { songCount(it) },
+                    // "12 songs left of 300", "Nothing left to scan", or the set's size while what's left is counted.
+                    value = when {
+                        count == null -> null
+                        todo == null -> songCount(count) + " · " + tr(R.string.full_scan_counting)
+                        todo == 0 -> tr(R.string.full_scan_nothing_left, count)
+                        else -> tr(R.string.full_scan_left, songCount(todo), count)
+                    },
                     info = steps[set],
                     // A set with no songs says so (0 songs) and does nothing.
                     enabled = count != 0,

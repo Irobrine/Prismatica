@@ -5623,10 +5623,13 @@
     <string name="backup_scan_results_detail" translatable="false">Lyrics, sound analysis, loudness, music video matches and duplicate fingerprints, so the scans needn\'t run again. Results for your own music files are kept only where the same files are.</string>
     <string name="full_scan_group" translatable="false">Scans</string>
     <string name="full_scan" translatable="false">Scan everything</string>
-    <string name="full_scan_info" translatable="false">Runs every scan over the set you pick, one after another, each leaving out what\'s done already: Update music videos, Get missing lyrics, Analyse now, Measure songs now (with Normalize on), and Find duplicate songs now (downloads and the phone\'s files, with duplicates on). Network steps are skipped while offline. Runs in the background; while it runs, a tap here stops it, and the next tap carries on.</string>
+    <string name="full_scan_info" translatable="false">Runs every scan over the set you pick, one after another, each leaving out what\'s done already (songs whose lyrics were looked up in the last 3 days too): Update music videos, Get missing lyrics, Analyse now, Measure songs now (with Normalize on), and Find duplicate songs now (downloads and the phone\'s files, with duplicates on). Network steps are skipped while offline. Runs in the background; while it runs, a tap here stops it, and the next tap carries on.</string>
     <string name="full_scan_keywords" translatable="false">scan all everything full comprehensive lyrics analyse analysis measure normalize loudness music videos duplicates</string>
     <string name="full_scan_step" translatable="false">Step %1$d of %2$d: %3$s</string>
     <string name="full_scan_n_of_n" translatable="false">%1$d of %2$d</string>
+    <string name="full_scan_left" translatable="false">%1$s left of %2$d</string>
+    <string name="full_scan_nothing_left" translatable="false">Nothing left to scan of %1$d songs</string>
+    <string name="full_scan_counting" translatable="false">counting what\'s left…</string>
     <string name="full_scan_stopped_at" translatable="false">Stopped at step %1$d of %2$d, tap to carry on</string>
     <plurals name="n_videos_short">
         <item quantity="one">%1$d music video</item>

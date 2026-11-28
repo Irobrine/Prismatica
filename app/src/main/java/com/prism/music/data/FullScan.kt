@@ -77,6 +77,22 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * How many of [set]'s songs a scan would work on now: lyrics due a look (or readings to work out), an analysis to
+     * make, or (with Normalize on) a loudness figure to measure — what the picker says is left, so a finished scan reads
+     * as finished. Music videos aren't counted: their step gets each one's sound address again on every run.
+     */
+    suspend fun left(set: MeasureScope): Int {
+        val ids = set.ids(c)
+        val out = HashSet<String>()
+        c.analysis.load()
+        c.analyseSongs.pending(ids).mapTo(out) { it.second }
+        if (c.settings.current.normalize) c.measureSongs.pending(ids).mapTo(out) { it.second }
+        // The lyrics' own, of the songs not counted already (none while offline: that step is skipped then).
+        out += c.downloads.lyricsLeft(songsOf(set).filter { it.id !in out })
+        return out.size
+    }
+
     /** Starts a scan of [set] from its first step; one under way (or stopped part-way) is set aside. */
     fun start(set: MeasureScope) {
         stopStep()
@@ -177,7 +193,9 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                 } else {
                     val songs = songsOf(set)
                     if (songs.isEmpty()) return
-                    c.downloads.backfillLyrics(force = true, songs = songs, service = false)
+                    // Songs looked up in the last few days are left out, as the automatic pass leaves them: a scan run
+                    // again over the same set only asks for what's new (Get missing lyrics itself asks for them all).
+                    c.downloads.backfillLyrics(force = true, songs = songs, service = false, retryWait = true)
                 }
                 follow(c.downloads.lyricsRunning, c.downloads.lyricsPass, show)
             }
