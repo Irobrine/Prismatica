@@ -4427,6 +4427,8 @@
     <string name="season_over_backgrounds">انتهى %1$s: أُزيلت خلفيته</string>
     <string name="holiday_mode">وضع الأعياد</string>
     <string name="holiday_mode_harvest">هل تريد تشغيل وضع الأعياد لعيد الشكر؟ يكتسي Prism بألوان الخريف مع أوراق متساقطة وديوك رومية وفطائر وقرع خلف موسيقاك. يعود مظهرك في 1 ديسمبر.</string>
+    <string name="restored_data_downloads_title">التنزيلات من نسختك الاحتياطية</string>
+    <string name="restored_data_downloads_text">كانت هذه منزّلة على الهاتف الذي جاءت منه هذه النسخة الاحتياطية. هل تريد تنزيلها هنا أيضًا؟</string>
     <string name="holiday_mode_holiday">هل تريد تشغيل وضع الأعياد لعيد الميلاد؟ يكتسي Prism بالأحمر والأخضر والذهبي، مع تساقط الثلج والأشجار والزينة والهدايا خلف موسيقاك. يعود مظهرك في 1 يناير.</string>
     <string name="section_holiday_music">موسيقى الأعياد</string>
     <string name="section_thanksgiving">عيد الشكر</string>

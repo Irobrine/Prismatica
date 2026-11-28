@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s is voorbij: de achtergrond is opgeborgen</string>
     <string name="holiday_mode">Feestdagenmodus</string>
     <string name="holiday_mode_harvest">Feestdagenmodus aanzetten voor Thanksgiving? Prism krijgt herfstkleuren met vallende bladeren, kalkoenen, taarten en kalebassen achter je muziek. Je eigen look komt terug op 1 december.</string>
+    <string name="restored_data_downloads_title">Downloads uit je back-up</string>
+    <string name="restored_data_downloads_text">De telefoon waar deze back-up vandaan komt had deze gedownload. Ook hier downloaden?</string>
     <string name="holiday_mode_holiday">Feestdagenmodus aanzetten voor Kerstmis? Prism wordt rood, groen en goud, met sneeuw, bomen, kerstballen en cadeaus achter je muziek. Je eigen look komt terug op 1 januari.</string>
     <string name="section_holiday_music">Feestdagenmuziek</string>
     <string name="section_thanksgiving">Thanksgiving</string>

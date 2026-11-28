@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">Véget ért: %1$s, a háttere elrakva</string>
     <string name="holiday_mode">Ünnepi mód</string>
     <string name="holiday_mode_harvest">Bekapcsolod az ünnepi módot hálaadásra? A Prism őszi színeket kap hulló levelekkel, pulykákkal, pitékkel és tökökkel a zenéd mögött. A saját arculatod december 1-jén tér vissza.</string>
+    <string name="restored_data_downloads_title">Letöltések a biztonsági mentésből</string>
+    <string name="restored_data_downloads_text">A telefonon, amelyről ez a mentés származik, ezek le voltak töltve. Itt is letöltöd őket?</string>
     <string name="holiday_mode_holiday">Bekapcsolod az ünnepi módot karácsonyra? A Prism piros, zöld és arany lesz, hóeséssel, fenyőkkel, díszekkel és ajándékokkal a zenéd mögött. A saját arculatod január 1-jén tér vissza.</string>
     <string name="section_holiday_music">Ünnepi zene</string>
     <string name="section_thanksgiving">Hálaadás</string>

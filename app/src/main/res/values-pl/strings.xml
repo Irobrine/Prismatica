@@ -4327,6 +4327,8 @@
     <string name="season_over_backgrounds">%1$s się skończył: jego tło zostało schowane</string>
     <string name="holiday_mode">Tryb świąteczny</string>
     <string name="holiday_mode_harvest">Włączyć tryb świąteczny na Święto Dziękczynienia? Prism nabierze jesiennych kolorów ze spadającymi liśćmi, indykami, ciastami i dyniami za twoją muzyką. Twój własny look wróci 1 grudnia.</string>
+    <string name="restored_data_downloads_title">Pobrane pliki z kopii zapasowej</string>
+    <string name="restored_data_downloads_text">Telefon, z którego pochodzi ta kopia zapasowa, miał to pobrane. Pobrać to również tutaj?</string>
     <string name="holiday_mode_holiday">Włączyć tryb świąteczny na Boże Narodzenie? Prism stanie się czerwono-zielono-złoty, ze śniegiem, choinkami, bombkami i prezentami za twoją muzyką. Twój własny look wróci 1 stycznia.</string>
     <string name="section_holiday_music">Muzyka świąteczna</string>
     <string name="section_thanksgiving">Święto Dziękczynienia</string>

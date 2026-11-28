@@ -4177,6 +4177,8 @@
     <string name="season_over_backgrounds">%1$s は終わりました: 背景をしまいました</string>
     <string name="holiday_mode">ホリデーモード</string>
     <string name="holiday_mode_harvest">感謝祭のホリデーモードをオンにしますか？音楽の後ろに舞い落ちる葉、七面鳥、パイ、ひょうたんが並び、Prism が秋の色になります。12月1日にいつものルックに戻ります。</string>
+    <string name="restored_data_downloads_title">バックアップのダウンロード</string>
+    <string name="restored_data_downloads_text">このバックアップの元のスマートフォンには、これらがダウンロードされていました。ここにもダウンロードしますか？</string>
     <string name="holiday_mode_holiday">クリスマスのホリデーモードをオンにしますか？音楽の後ろに雪、ツリー、オーナメント、プレゼントが並び、Prism が赤、緑、金になります。1月1日にいつものルックに戻ります。</string>
     <string name="section_holiday_music">ホリデーミュージック</string>
     <string name="section_thanksgiving">サンクスギビング</string>

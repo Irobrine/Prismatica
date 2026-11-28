@@ -11,6 +11,7 @@ import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.db.VideoSongEntity
 import com.prism.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -58,6 +59,12 @@ private data class BackupManifest(
      * so it can't prove where it came from.
      */
     val integrity: Int = 0,
+    /**
+     * The separate data downloads this phone had ready (the kanji readings dictionaries, Sing's and the enhancement's
+     * models), by id ([DataDownloads]): never their files, which can always be downloaded again, but so a restore can
+     * offer to fetch them. In every backup, whatever its parts.
+     */
+    val dataDownloads: List<String> = emptyList(),
 )
 
 /** The trailing entry that says every other entry is whole: [entries] by name, and the manifest's own hash. */
@@ -107,6 +114,7 @@ class Backup(private val c: AppContainer) {
             downloads = if (BackupPart.LIBRARY in parts || withDownloads) c.downloads.completedSongs() else emptyList(),
             parts = parts.map { it.name },
             integrity = 1,
+            dataDownloads = runCatching { DataDownloads.readyIds(c) }.getOrDefault(emptyList()),
         )
         val settings = c.settings.forBackup(settings = BackupPart.SETTINGS in parts, accounts = BackupPart.ACCOUNTS in parts)
         val out = ctx.contentResolver.openOutputStream(uri, "wt") ?: error(tr(R.string.couldn_t_open_that_file))
@@ -417,6 +425,33 @@ class Backup(private val c: AppContainer) {
         c.downloads.downloadAll(songs)
     }
 
+    private val _dataOffer = kotlinx.coroutines.flow.MutableStateFlow<List<DataDownloads.Item>?>(null)
+
+    /**
+     * After a restore: the data downloads the backed-up phone had and this one hasn't (null when there's nothing to
+     * offer). Read by [loadDataDownloadsOffer]; it stays offered, across launches, until [answerDataDownloads].
+     */
+    val dataDownloadsOffered: kotlinx.coroutines.flow.StateFlow<List<DataDownloads.Item>?> = _dataOffer
+
+    /** Reads what a restore left to offer; one whose downloads are all here already is forgotten at once. */
+    suspend fun loadDataDownloadsOffer() = withContext(Dispatchers.IO) {
+        val f = File(ctx.filesDir, RESTORE_DATA_DOWNLOADS)
+        if (!f.isFile) return@withContext
+        val ids = runCatching { InnerTube.json.decodeFromString(STRING_LIST, f.readText()) }.getOrDefault(emptyList())
+        val missing = DataDownloads.items(ids).filterNot { DataDownloads.ready(c, it) }
+        if (missing.isEmpty()) f.delete() else _dataOffer.value = missing
+    }
+
+    /** The listener answered the offer: [download] fetches what was offered, one after another, in the background. */
+    fun answerDataDownloads(download: Boolean): kotlinx.coroutines.Job? {
+        val offered = _dataOffer.value ?: return null
+        _dataOffer.value = null
+        return c.scope.launch(Dispatchers.IO) {
+            File(ctx.filesDir, RESTORE_DATA_DOWNLOADS).delete()
+            if (download) offered.forEach { runCatching { DataDownloads.download(c, it) } }
+        }
+    }
+
     // ------------------------------------------------------------ Bring your Prism (1.8.0)
 
     private fun prefsOf(name: String) = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
@@ -460,6 +495,11 @@ class Backup(private val c: AppContainer) {
         private const val REDOWNLOAD = "restore_downloads.json"
         /** A restored backup's settings, waiting for the settings store to open after the restart. */
         private const val RESTORED_SETTINGS = "restore_settings.json"
+        /** A restored backup's data downloads (ids), waiting to be offered once Prism is up ([dataDownloadsOffered]). */
+        internal const val RESTORE_DATA_DOWNLOADS = "restore_data_downloads.json"
+        /** A backup names at most this many data downloads (there are a handful; anything more isn't one Prism wrote). */
+        private const val MAX_DATA_DOWNLOADS = 64
+        private val STRING_LIST = ListSerializer(String.serializer())
         private const val DB = "prism.db"
         /** The duplicate-fingerprint cache and pairwise decisions; they travel with the library's history. */
         private const val DEDUP_DB = "prism_dedup.db"
@@ -655,7 +695,7 @@ class Backup(private val c: AppContainer) {
             // they are audio made from the song, and the metadata beside them names the song, lyrics and model.
             listOf("enhance-vocals", "enhance-instrumentals", "enhance-external").forEach { put(it, BackupPart.DOWNLOADS) }
             // Downloaded data files (models/) can always be downloaded again; stems are made again; staging is a restore's.
-            listOf(STAGING, "models", "stems", "enhance-models", REDOWNLOAD, RESTORED_SETTINGS).forEach { put(it, null) }
+            listOf(STAGING, "models", "stems", "enhance-models", REDOWNLOAD, RESTORED_SETTINGS, RESTORE_DATA_DOWNLOADS).forEach { put(it, null) }
             // The settings store's own file holds the sign-in too: settings travel as values (settings.json), never as
             // this file, or a "Looks only" backup would carry the YouTube session. Android's backup may bring it, and
             // RestoredInstall signs a restored copy out.
@@ -824,11 +864,16 @@ class Backup(private val c: AppContainer) {
                     InnerTube.json.encodeToString(RestoredSettings.serializer(), RestoredSettings(m.parts.orEmpty(), values))
                 } else null
                 val redownload = !m.withDownloads && m.downloads.isNotEmpty()
+                // The data downloads the backed-up phone had: offered once Prism is up ([dataDownloadsOffered]).
+                val dataOffer = m.dataDownloads.distinct().take(MAX_DATA_DOWNLOADS).filter { it.length <= MAX_NAME }
+                // A pending offer from an earlier restore is this one's to replace.
+                File(files, RESTORE_DATA_DOWNLOADS).delete()
 
                 val old = oldPaths(data, files, m, whole, parts, staged)
                 val new = staged.toMutableList().apply {
                     if (settingsText != null) add(RESTORED_SETTINGS)
                     if (redownload) add(REDOWNLOAD)
+                    if (dataOffer.isNotEmpty()) add("files/$RESTORE_DATA_DOWNLOADS")
                 }
                 val journal = File(data, JOURNAL)
                 writeAtomically(journal, InnerTube.json.encodeToString(RestoreJournal.serializer(), RestoreJournal(old, new)))
@@ -837,6 +882,7 @@ class Backup(private val c: AppContainer) {
                     moveIn(data, staging, staged)
                     settingsText?.let { File(files, RESTORED_SETTINGS).writeText(it) }
                     if (redownload) manifestFile.copyTo(File(files, REDOWNLOAD), overwrite = true)
+                    if (dataOffer.isNotEmpty()) File(files, RESTORE_DATA_DOWNLOADS).writeText(InnerTube.json.encodeToString(STRING_LIST, dataOffer))
                     // Everything is in place: from here a restart keeps it rather than rolling it back.
                     File(data, APPLIED).createNewFile()
                 } catch (e: Throwable) {

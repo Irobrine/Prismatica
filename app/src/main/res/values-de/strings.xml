@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s ist vorbei: sein Hintergrund ist weggeräumt</string>
     <string name="holiday_mode">Feiertagsmodus</string>
     <string name="holiday_mode_harvest">Feiertagsmodus für Thanksgiving einschalten? Prism bekommt Herbstfarben mit fallenden Blättern, Truthähnen, Kuchen und Kürbissen hinter deiner Musik. Dein eigener Look kommt am 1. Dezember zurück.</string>
+    <string name="restored_data_downloads_title">Downloads aus deiner Sicherung</string>
+    <string name="restored_data_downloads_text">Das Telefon, von dem diese Sicherung stammt, hatte diese Downloads. Auch hier herunterladen?</string>
     <string name="holiday_mode_holiday">Feiertagsmodus für Weihnachten einschalten? Prism wird rot, grün und gold, mit Schneefall, Bäumen, Christbaumkugeln und Geschenken hinter deiner Musik. Dein eigener Look kommt am 1. Januar zurück.</string>
     <string name="section_holiday_music">Feiertagsmusik</string>
     <string name="section_thanksgiving">Thanksgiving</string>

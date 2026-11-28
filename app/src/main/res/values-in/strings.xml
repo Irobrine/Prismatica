@@ -4177,6 +4177,8 @@
     <string name="season_over_backgrounds">%1$s sudah berakhir: latarnya disimpan</string>
     <string name="holiday_mode">Mode Liburan</string>
     <string name="holiday_mode_harvest">Nyalakan Mode Liburan untuk Thanksgiving? Prism berwarna musim gugur dengan daun berguguran, kalkun, pai, dan labu di balik musikmu. Look-mu sendiri kembali pada 1 Desember.</string>
+    <string name="restored_data_downloads_title">Unduhan dari cadangan Anda</string>
+    <string name="restored_data_downloads_text">Ponsel asal cadangan ini sudah mengunduh semua ini. Unduh juga di sini?</string>
     <string name="holiday_mode_holiday">Nyalakan Mode Liburan untuk Natal? Prism berwarna merah, hijau, dan emas, dengan salju turun, pohon, hiasan, dan kado di balik musikmu. Look-mu sendiri kembali pada 1 Januari.</string>
     <string name="section_holiday_music">Musik liburan</string>
     <string name="section_thanksgiving">Thanksgiving</string>

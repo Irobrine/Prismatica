@@ -4277,6 +4277,8 @@
     <string name="season_over_backgrounds">%1$s terminó: su fondo se ha guardado</string>
     <string name="holiday_mode">Modo festivo</string>
     <string name="holiday_mode_harvest">¿Activar el modo festivo para Acción de Gracias? Prism se viste de otoño con hojas que caen, pavos, tartas y calabazas detrás de tu música. Tu propio look vuelve el 1 de diciembre.</string>
+    <string name="restored_data_downloads_title">Descargas de tu copia de seguridad</string>
+    <string name="restored_data_downloads_text">El teléfono del que viene esta copia de seguridad tenía esto descargado. ¿Descargarlo aquí también?</string>
     <string name="holiday_mode_holiday">¿Activar el modo festivo para Navidad? Prism se viste de rojo, verde y dorado, con nieve, árboles, adornos y regalos detrás de tu música. Tu propio look vuelve el 1 de enero.</string>
     <string name="section_holiday_music">Música navideña</string>
     <string name="section_thanksgiving">Acción de Gracias</string>

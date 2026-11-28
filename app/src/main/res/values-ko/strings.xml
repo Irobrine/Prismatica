@@ -4177,6 +4177,8 @@
     <string name="season_over_backgrounds">%1$s 종료: 배경을 치웠어요</string>
     <string name="holiday_mode">홀리데이 모드</string>
     <string name="holiday_mode_harvest">추수감사절 홀리데이 모드를 켤까요? 음악 뒤로 떨어지는 낙엽, 칠면조, 파이, 조롱박과 함께 Prism이 가을 색으로 물들어요. 12월 1일에 원래 룩으로 돌아와요.</string>
+    <string name="restored_data_downloads_title">백업의 다운로드</string>
+    <string name="restored_data_downloads_text">이 백업을 만든 휴대전화에는 다음 항목이 다운로드되어 있었습니다. 여기에도 다운로드할까요?</string>
     <string name="holiday_mode_holiday">크리스마스 홀리데이 모드를 켤까요? 음악 뒤로 내리는 눈, 트리, 장식, 선물과 함께 Prism이 빨강, 초록, 금색으로 바뀌어요. 1월 1일에 원래 룩으로 돌아와요.</string>
     <string name="section_holiday_music">홀리데이 뮤직</string>
     <string name="section_thanksgiving">추수감사절</string>

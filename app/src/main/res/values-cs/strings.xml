@@ -4327,6 +4327,8 @@
     <string name="season_over_backgrounds">%1$s skončil: jeho pozadí je uklizeno</string>
     <string name="holiday_mode">Sváteční režim</string>
     <string name="holiday_mode_harvest">Zapnout sváteční režim na Díkůvzdání? Prism dostane podzimní barvy s padajícím listím, krocany, koláči a tykvemi za tvou hudbou. Tvůj vlastní vzhled se vrátí 1. prosince.</string>
+    <string name="restored_data_downloads_title">Stažené soubory ze zálohy</string>
+    <string name="restored_data_downloads_text">Telefon, ze kterého tato záloha pochází, měl tohle stažené. Stáhnout to i sem?</string>
     <string name="holiday_mode_holiday">Zapnout sváteční režim na Vánoce? Prism dostane červenou, zelenou a zlatou se sněžením, stromky, ozdobami a dárky za tvou hudbou. Tvůj vlastní vzhled se vrátí 1. ledna.</string>
     <string name="section_holiday_music">Sváteční hudba</string>
     <string name="section_thanksgiving">Díkůvzdání</string>

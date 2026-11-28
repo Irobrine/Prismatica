@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s खत्म: इसका बैकग्राउंड हटा दिया गया</string>
     <string name="holiday_mode">त्योहार मोड</string>
     <string name="holiday_mode_harvest">थैंक्सगिविंग के लिए त्योहार मोड चालू करें? आपके संगीत के पीछे गिरते पत्तों, टर्की, पाई और कद्दू के साथ Prism पतझड़ के रंगों में रंग जाता है। आपका अपना लुक 1 दिसंबर को लौट आता है।</string>
+    <string name="restored_data_downloads_title">आपके बैकअप से डाउनलोड</string>
+    <string name="restored_data_downloads_text">जिस फ़ोन से यह बैकअप आया है, उस पर ये डाउनलोड थे। क्या इन्हें यहाँ भी डाउनलोड करें?</string>
     <string name="holiday_mode_holiday">क्रिसमस के लिए त्योहार मोड चालू करें? आपके संगीत के पीछे बर्फ़बारी, पेड़, सजावट और तोहफ़ों के साथ Prism लाल, हरा और सुनहरा हो जाता है। आपका अपना लुक 1 जनवरी को लौट आता है।</string>
     <string name="section_holiday_music">छुट्टियों का संगीत</string>
     <string name="section_thanksgiving">थैंक्सगिविंग</string>

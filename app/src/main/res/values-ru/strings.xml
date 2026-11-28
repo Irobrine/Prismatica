@@ -4327,6 +4327,8 @@
     <string name="season_over_backgrounds">%1$s закончился: его фон убран</string>
     <string name="holiday_mode">Праздничный режим</string>
     <string name="holiday_mode_harvest">Включить праздничный режим ко Дню благодарения? Prism окрасится в осенние цвета: падающие листья, индейки, пироги и тыквы за твоей музыкой. Твой стиль вернётся 1 декабря.</string>
+    <string name="restored_data_downloads_title">Загрузки из резервной копии</string>
+    <string name="restored_data_downloads_text">На телефоне, с которого сделана эта резервная копия, это было скачано. Скачать и здесь?</string>
     <string name="holiday_mode_holiday">Включить праздничный режим к Рождеству? Prism станет красным, зелёным и золотым: снегопад, ёлки, игрушки и подарки за твоей музыкой. Твой стиль вернётся 1 января.</string>
     <string name="section_holiday_music">Праздничная музыка</string>
     <string name="section_thanksgiving">День благодарения</string>

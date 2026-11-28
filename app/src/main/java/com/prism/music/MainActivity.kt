@@ -1345,6 +1345,13 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         if (yes) com.prism.music.data.looks.BuiltInLooks.of(season.lookId)?.let { look -> c.scope.launch { c.looks.apply(look) } }
                     }
                 }
+                // A restored backup's data downloads (kanji readings, Sing's and the enhancement's models): offered
+                // once, on the same terms as the question above and never over it.
+                LaunchedEffect(Unit) { runCatching { c.backup.loadDataDownloadsOffer() } }
+                val dataOffer by c.backup.dataDownloadsOffered.collectAsState()
+                if (clear && seasonAsk == null) dataOffer?.let { items ->
+                    com.prism.music.ui.screens.RestoredDataDownloadsDialog(items) { yes -> c.backup.answerDataDownloads(yes) }
+                }
             }
         }
     }

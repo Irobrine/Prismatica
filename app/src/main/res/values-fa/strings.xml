@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s تمام شد: پس‌زمینه‌اش کنار گذاشته شد</string>
     <string name="holiday_mode">حالت تعطیلات</string>
     <string name="holiday_mode_harvest">حالت تعطیلات برای روز شکرگزاری روشن شود؟ Prism با برگ‌های ریزان، بوقلمون، پای و کدو پشت موسیقی شما رنگ پاییز می‌گیرد. پوستهٔ خودتان در ۱ دسامبر برمی‌گردد.</string>
+    <string name="restored_data_downloads_title">دانلودهای نسخهٔ پشتیبان شما</string>
+    <string name="restored_data_downloads_text">گوشی‌ای که این نسخهٔ پشتیبان از آن آمده، این‌ها را دانلود کرده بود. اینجا هم دانلود شوند؟</string>
     <string name="holiday_mode_holiday">حالت تعطیلات برای کریسمس روشن شود؟ Prism با برف، درخت، تزئینات و هدیه پشت موسیقی شما قرمز، سبز و طلایی می‌شود. پوستهٔ خودتان در ۱ ژانویه برمی‌گردد.</string>
     <string name="section_holiday_music">موسیقی تعطیلات</string>
     <string name="section_thanksgiving">روز شکرگزاری</string>

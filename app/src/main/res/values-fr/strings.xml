@@ -4277,6 +4277,8 @@
     <string name="season_over_backgrounds">%1$s est terminé : son arrière-plan est rangé</string>
     <string name="holiday_mode">Mode fêtes</string>
     <string name="holiday_mode_harvest">Activer le mode fêtes pour Thanksgiving ? Prism prend les couleurs de l\'automne avec des feuilles qui tombent, des dindes, des tartes et des courges derrière votre musique. Votre propre Look revient le 1er décembre.</string>
+    <string name="restored_data_downloads_title">Téléchargements de votre sauvegarde</string>
+    <string name="restored_data_downloads_text">Le téléphone d\'où vient cette sauvegarde avait téléchargé ces éléments. Les télécharger ici aussi ?</string>
     <string name="holiday_mode_holiday">Activer le mode fêtes pour Noël ? Prism passe au rouge, vert et or, avec de la neige, des sapins, des boules et des cadeaux derrière votre musique. Votre propre Look revient le 1er janvier.</string>
     <string name="section_holiday_music">Musique des fêtes</string>
     <string name="section_thanksgiving">Thanksgiving</string>

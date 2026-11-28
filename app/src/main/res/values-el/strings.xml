@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">Το %1$s τελείωσε: το φόντο του αποσύρθηκε</string>
     <string name="holiday_mode">Εορταστική λειτουργία</string>
     <string name="holiday_mode_harvest">Ενεργοποίηση της εορταστικής λειτουργίας για την Ημέρα των Ευχαριστιών; Το Prism παίρνει φθινοπωρινά χρώματα με φύλλα που πέφτουν, γαλοπούλες, πίτες και κολοκύθες πίσω από τη μουσική σας. Το δικό σας στυλ επιστρέφει την 1η Δεκεμβρίου.</string>
+    <string name="restored_data_downloads_title">Λήψεις από το αντίγραφο ασφαλείας σου</string>
+    <string name="restored_data_downloads_text">Το τηλέφωνο από το οποίο προέρχεται αυτό το αντίγραφο ασφαλείας είχε κατεβάσει αυτά. Να γίνει λήψη και εδώ;</string>
     <string name="holiday_mode_holiday">Ενεργοποίηση της εορταστικής λειτουργίας για τα Χριστούγεννα; Το Prism γίνεται κόκκινο, πράσινο και χρυσό, με χιόνι, δέντρα, στολίδια και δώρα πίσω από τη μουσική σας. Το δικό σας στυλ επιστρέφει την 1η Ιανουαρίου.</string>
     <string name="section_holiday_music">Γιορτινή μουσική</string>
     <string name="section_thanksgiving">Ημέρα των Ευχαριστιών</string>

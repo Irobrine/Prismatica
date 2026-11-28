@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s bitti: arka planı kaldırıldı</string>
     <string name="holiday_mode">Bayram Modu</string>
     <string name="holiday_mode_harvest">Şükran Günü için Bayram Modu açılsın mı? Müziğinin arkasında düşen yapraklar, hindiler, turtalar ve su kabaklarıyla Prism sonbahar renklerine bürünür. Kendi Görünümün 1 Aralık\'ta geri gelir.</string>
+    <string name="restored_data_downloads_title">Yedeğindeki indirmeler</string>
+    <string name="restored_data_downloads_text">Bu yedeğin geldiği telefonda bunlar indirilmişti. Buraya da indirilsin mi?</string>
     <string name="holiday_mode_holiday">Yılbaşı için Bayram Modu açılsın mı? Müziğinin arkasında kar, ağaçlar, süsler ve hediyelerle Prism kırmızı, yeşil ve altın rengine bürünür. Kendi Görünümün 1 Ocak\'ta geri gelir.</string>
     <string name="section_holiday_music">Yılbaşı müzikleri</string>
     <string name="section_thanksgiving">Şükran Günü</string>

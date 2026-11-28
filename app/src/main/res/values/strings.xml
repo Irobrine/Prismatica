@@ -4692,6 +4692,8 @@
     <string name="season_over_backgrounds">%1$s is over: its background is put away</string>
     <string name="holiday_mode">Holiday Mode</string>
     <string name="holiday_mode_harvest">Turn on Holiday Mode for Thanksgiving? Prism takes on autumn colors with falling leaves, turkeys, pies and gourds behind your music. Your own look comes back on December 1.</string>
+    <string name="restored_data_downloads_title">Downloads from your backup</string>
+    <string name="restored_data_downloads_text">The phone this backup came from had these downloaded. Download them here too?</string>
     <string name="holiday_mode_holiday">Turn on Holiday Mode for Christmas? Prism takes on red, green and gold, with snowfall, trees, ornaments and gifts behind your music. Your own look comes back on January 1.</string>
     <string name="section_holiday_music">Holiday music</string>
     <string name="section_thanksgiving">Thanksgiving</string>

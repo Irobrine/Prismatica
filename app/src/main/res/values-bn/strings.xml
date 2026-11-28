@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s শেষ: এর ব্যাকগ্রাউন্ড সরিয়ে রাখা হলো</string>
     <string name="holiday_mode">ছুটির মোড</string>
     <string name="holiday_mode_harvest">থ্যাংকসগিভিংয়ের জন্য ছুটির মোড চালু করবেন? আপনার গানের পেছনে ঝরা পাতা, টার্কি, পাই আর লাউ-কুমড়া নিয়ে Prism শরতের রঙে সাজবে। ১ ডিসেম্বর আপনার নিজের লুক ফিরে আসবে।</string>
+    <string name="restored_data_downloads_title">আপনার ব্যাকআপ থেকে ডাউনলোড</string>
+    <string name="restored_data_downloads_text">এই ব্যাকআপ যে ফোন থেকে এসেছে তাতে এগুলি ডাউনলোড করা ছিল। এখানেও ডাউনলোড করবেন?</string>
     <string name="holiday_mode_holiday">বড়দিনের জন্য ছুটির মোড চালু করবেন? আপনার গানের পেছনে তুষারপাত, গাছ, অলংকার আর উপহার নিয়ে Prism লাল, সবুজ আর সোনালি রঙে সাজবে। ১ জানুয়ারি আপনার নিজের লুক ফিরে আসবে।</string>
     <string name="section_holiday_music">ছুটির গান</string>
     <string name="section_thanksgiving">থ্যাংকসগিভিং</string>

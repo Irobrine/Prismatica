@@ -4177,6 +4177,8 @@
     <string name="season_over_backgrounds">%1$s 已結束：它的背景已收起</string>
     <string name="holiday_mode">節日模式</string>
     <string name="holiday_mode_harvest">為感恩節開啟節日模式嗎？Prism 會換上秋天的顏色，在你的音樂背後飄落樹葉，擺上火雞、派和葫蘆。你自己的風格會在 12 月 1 日回來。</string>
+    <string name="restored_data_downloads_title">備份中的下載內容</string>
+    <string name="restored_data_downloads_text">此備份來源的手機已下載以下內容。要在這裡也下載嗎？</string>
     <string name="holiday_mode_holiday">為聖誕節開啟節日模式嗎？Prism 會換上紅、綠、金三色，在你的音樂背後下雪，擺上聖誕樹、掛飾和禮物。你自己的風格會在 1 月 1 日回來。</string>
     <string name="section_holiday_music">節日音樂</string>
     <string name="section_thanksgiving">感恩節</string>

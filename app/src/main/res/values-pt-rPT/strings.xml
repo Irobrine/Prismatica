@@ -4277,6 +4277,8 @@
     <string name="season_over_backgrounds">%1$s terminou: o fundo foi arrumado</string>
     <string name="holiday_mode">Modo Festas</string>
     <string name="holiday_mode_harvest">Ativar o Modo Festas para o Dia de Ação de Graças? O Prism ganha cores de outono com folhas a cair, perus, tartes e abóboras atrás da tua música. O teu visual volta a 1 de dezembro.</string>
+    <string name="restored_data_downloads_title">Transferências da sua cópia de segurança</string>
+    <string name="restored_data_downloads_text">O telemóvel de onde veio esta cópia de segurança tinha isto transferido. Transferir aqui também?</string>
     <string name="holiday_mode_holiday">Ativar o Modo Festas para o Natal? O Prism fica vermelho, verde e dourado, com neve, árvores, enfeites e presentes atrás da tua música. O teu visual volta a 1 de janeiro.</string>
     <string name="section_holiday_music">Música das festas</string>
     <string name="section_thanksgiving">Ação de Graças</string>

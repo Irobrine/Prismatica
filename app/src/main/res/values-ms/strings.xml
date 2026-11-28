@@ -4177,6 +4177,8 @@
     <string name="season_over_backgrounds">%1$s sudah tamat: latar belakangnya disimpan</string>
     <string name="holiday_mode">Mod Perayaan</string>
     <string name="holiday_mode_harvest">Hidupkan Mod Perayaan untuk Thanksgiving? Prism bertukar ke warna musim luruh dengan daun gugur, ayam belanda, pai dan labu di belakang muzik anda. Gaya anda sendiri kembali pada 1 Disember.</string>
+    <string name="restored_data_downloads_title">Muat turun daripada sandaran anda</string>
+    <string name="restored_data_downloads_text">Telefon asal sandaran ini telah memuat turun semua ini. Muat turun di sini juga?</string>
     <string name="holiday_mode_holiday">Hidupkan Mod Perayaan untuk Krismas? Prism bertukar merah, hijau dan emas, dengan salji, pokok, hiasan dan hadiah di belakang muzik anda. Gaya anda sendiri kembali pada 1 Januari.</string>
     <string name="section_holiday_music">Muzik musim perayaan</string>
     <string name="section_thanksgiving">Hari Kesyukuran</string>

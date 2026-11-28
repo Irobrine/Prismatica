@@ -4277,6 +4277,8 @@
     <string name="season_over_backgrounds">%1$s s-a terminat: fundalul lui a fost pus deoparte</string>
     <string name="holiday_mode">Modul de sărbători</string>
     <string name="holiday_mode_harvest">Pornești modul de sărbători pentru Ziua Recunoștinței? Prism capătă culori de toamnă, cu frunze care cad, curcani, plăcinte și dovleci în spatele muzicii tale. Look-ul tău revine pe 1 decembrie.</string>
+    <string name="restored_data_downloads_title">Descărcări din copia de rezervă</string>
+    <string name="restored_data_downloads_text">Telefonul de pe care provine această copie de rezervă avea acestea descărcate. Le descarci și aici?</string>
     <string name="holiday_mode_holiday">Pornești modul de sărbători pentru Crăciun? Prism devine roșu, verde și auriu, cu ninsoare, brazi, globuri și cadouri în spatele muzicii tale. Look-ul tău revine pe 1 ianuarie.</string>
     <string name="section_holiday_music">Muzică de sărbători</string>
     <string name="section_thanksgiving">Ziua Recunoștinței</string>

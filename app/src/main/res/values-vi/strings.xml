@@ -4177,6 +4177,8 @@
     <string name="season_over_backgrounds">%1$s đã hết: hình nền của nó đã được cất đi</string>
     <string name="holiday_mode">Chế độ lễ hội</string>
     <string name="holiday_mode_harvest">Bật chế độ lễ hội cho Lễ Tạ ơn? Prism khoác màu thu với lá rơi, gà tây, bánh pie và bầu bí phía sau âm nhạc của bạn. Phong cách riêng của bạn trở lại vào ngày 1 tháng 12.</string>
+    <string name="restored_data_downloads_title">Nội dung tải xuống từ bản sao lưu</string>
+    <string name="restored_data_downloads_text">Điện thoại tạo bản sao lưu này đã tải xuống những mục này. Tải xuống cả ở đây chứ?</string>
     <string name="holiday_mode_holiday">Bật chế độ lễ hội cho Giáng sinh? Prism chuyển sang đỏ, xanh lá và vàng, với tuyết rơi, cây thông, đồ trang trí và quà phía sau âm nhạc của bạn. Phong cách riêng của bạn trở lại vào ngày 1 tháng 1.</string>
     <string name="section_holiday_music">Nhạc mùa lễ hội</string>
     <string name="section_thanksgiving">Lễ Tạ ơn</string>

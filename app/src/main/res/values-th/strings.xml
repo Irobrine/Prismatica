@@ -4177,6 +4177,8 @@
     <string name="season_over_backgrounds">%1$s จบแล้ว: เก็บพื้นหลังแล้ว</string>
     <string name="holiday_mode">โหมดเทศกาล</string>
     <string name="holiday_mode_harvest">เปิดโหมดเทศกาลสำหรับวันขอบคุณพระเจ้าไหม Prism จะเป็นสีฤดูใบไม้ร่วง มีใบไม้ร่วง ไก่งวง พาย และน้ำเต้าอยู่หลังเพลงของคุณ ลุคเดิมของคุณจะกลับมาในวันที่ 1 ธันวาคม</string>
+    <string name="restored_data_downloads_title">การดาวน์โหลดจากข้อมูลสำรองของคุณ</string>
+    <string name="restored_data_downloads_text">โทรศัพท์ที่สร้างข้อมูลสำรองนี้ได้ดาวน์โหลดรายการเหล่านี้ไว้ ดาวน์โหลดที่นี่ด้วยไหม</string>
     <string name="holiday_mode_holiday">เปิดโหมดเทศกาลสำหรับคริสต์มาสไหม Prism จะเป็นสีแดง เขียว และทอง มีหิมะตก ต้นคริสต์มาส ของประดับ และของขวัญอยู่หลังเพลงของคุณ ลุคเดิมของคุณจะกลับมาในวันที่ 1 มกราคม</string>
     <string name="section_holiday_music">เพลงช่วงเทศกาล</string>
     <string name="section_thanksgiving">วันขอบคุณพระเจ้า</string>

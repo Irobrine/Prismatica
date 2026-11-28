@@ -4277,6 +4277,8 @@
     <string name="season_over_backgrounds">%1$s הסתיים: הרקע שלו הוסר</string>
     <string name="holiday_mode">מצב חג</string>
     <string name="holiday_mode_harvest">להפעיל מצב חג לחג ההודיה? Prism מתלבש בצבעי סתיו עם עלים נושרים, תרנגולי הודו, פשטידות ודלעות מאחורי המוזיקה שלך. המראה שלך חוזר ב־1 בדצמבר.</string>
+    <string name="restored_data_downloads_title">הורדות מהגיבוי שלך</string>
+    <string name="restored_data_downloads_text">בטלפון שממנו הגיע הגיבוי הזה אלה היו מורדים. להוריד אותם גם כאן?</string>
     <string name="holiday_mode_holiday">להפעיל מצב חג לחג המולד? Prism נצבע באדום, ירוק וזהב, עם שלג, עצים, קישוטים ומתנות מאחורי המוזיקה שלך. המראה שלך חוזר ב־1 בינואר.</string>
     <string name="section_holiday_music">מוזיקת חגים</string>
     <string name="section_thanksgiving">חג ההודיה</string>

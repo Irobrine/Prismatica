@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s ختم: اس کا پس منظر ہٹا دیا گیا</string>
     <string name="holiday_mode">تہوار موڈ</string>
     <string name="holiday_mode_harvest">تھینکس گیونگ کے لیے تہوار موڈ آن کریں؟ آپ کی موسیقی کے پیچھے گرتے پتوں، ٹرکی، پائی اور کدو کے ساتھ Prism خزاں کے رنگوں میں ڈھل جاتا ہے۔ آپ کا اپنا لُک 1 دسمبر کو واپس آ جاتا ہے۔</string>
+    <string name="restored_data_downloads_title">آپ کے بیک اپ سے ڈاؤن لوڈز</string>
+    <string name="restored_data_downloads_text">جس فون سے یہ بیک اپ آیا ہے اس پر یہ ڈاؤن لوڈ تھے۔ کیا انہیں یہاں بھی ڈاؤن لوڈ کریں؟</string>
     <string name="holiday_mode_holiday">کرسمس کے لیے تہوار موڈ آن کریں؟ آپ کی موسیقی کے پیچھے برف باری، درختوں، سجاوٹ اور تحفوں کے ساتھ Prism سرخ، سبز اور سنہرا ہو جاتا ہے۔ آپ کا اپنا لُک 1 جنوری کو واپس آ جاتا ہے۔</string>
     <string name="section_holiday_music">چھٹیوں کی موسیقی</string>
     <string name="section_thanksgiving">تھینکس گیونگ</string>

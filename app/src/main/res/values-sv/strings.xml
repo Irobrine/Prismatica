@@ -4227,6 +4227,8 @@
     <string name="season_over_backgrounds">%1$s är över: dess bakgrund är undanplockad</string>
     <string name="holiday_mode">Helgläge</string>
     <string name="holiday_mode_harvest">Slå på helgläge för Thanksgiving? Prism får höstfärger med fallande löv, kalkoner, pajer och kurbitsar bakom din musik. Din egen look kommer tillbaka den 1 december.</string>
+    <string name="restored_data_downloads_title">Nedladdningar från din säkerhetskopia</string>
+    <string name="restored_data_downloads_text">Telefonen som säkerhetskopian kommer från hade de här nedladdade. Ladda ned dem här också?</string>
     <string name="holiday_mode_holiday">Slå på helgläge för jul? Prism blir rött, grönt och guld, med snöfall, granar, julgranskulor och presenter bakom din musik. Din egen look kommer tillbaka den 1 januari.</string>
     <string name="section_holiday_music">Julmusik</string>
     <string name="section_thanksgiving">Thanksgiving</string>
