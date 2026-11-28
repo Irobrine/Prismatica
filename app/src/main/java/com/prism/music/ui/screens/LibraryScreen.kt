@@ -860,14 +860,22 @@ fun LibraryScreen(bottomPadding: Dp) {
                         val source = com.prism.music.playback.QueueSource(com.prism.music.playback.QueueKind.LIBRARY, if (songsFrom.isDefault) tr(R.string.liked_songs) else tr(R.string.songs))
                         // Where the songs come from (1.8.3, #382): liked songs, and playlists of the listener's choosing.
                         item(span = { GridItemSpan(maxLineSpan) }, key = "songsFrom") {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 com.prism.music.ui.components.PrismChip(
                                     !songsFrom.isDefault, { choosingFrom = true }, songsFromLabel(songsFrom),
-                                    Modifier.testTag("songsFrom"), icon = PrismIcons.QueueMusic,
+                                    (if (songsBase.isNotEmpty()) Modifier.weight(1f) else Modifier).testTag("songsFrom"), icon = PrismIcons.QueueMusic,
                                 )
                                 if (fromLoading) {
                                     Spacer(Modifier.width(10.dp))
                                     androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                }
+                                if (songsBase.isNotEmpty()) {
+                                    Spacer(Modifier.width(8.dp))
+                                    com.prism.music.ui.components.DedupToggle(com.prism.music.data.dedup.DedupScope.SONGS, dedup.enabled) { dedupSheet = true }
+                                    Spacer(Modifier.width(8.dp))
+                                    com.prism.music.ui.components.RoundAction(PrismIcons.Shuffle, tr(R.string.shuffle)) { if (songsQueue.isNotEmpty()) c.player.playQueue(songsQueue, 0, source, shuffle = true) }
+                                    Spacer(Modifier.width(8.dp))
+                                    com.prism.music.ui.components.RoundAction(PrismIcons.Play, tr(R.string.widget_play)) { if (songsQueue.isNotEmpty()) c.player.playQueue(songsQueue, 0, source) }
                                 }
                             }
                         }
@@ -879,12 +887,6 @@ fun LibraryScreen(bottomPadding: Dp) {
                                     Spacer(Modifier.width(8.dp))
                                     com.prism.music.ui.components.RoundAction(PrismIcons.Song, tr(R.string.go_to_the_playing_song)) { go() }
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                com.prism.music.ui.components.DedupToggle(com.prism.music.data.dedup.DedupScope.SONGS, dedup.enabled) { dedupSheet = true }
-                                Spacer(Modifier.width(8.dp))
-                                com.prism.music.ui.components.RoundAction(PrismIcons.Shuffle, tr(R.string.shuffle)) { if (songsQueue.isNotEmpty()) c.player.playQueue(songsQueue, 0, source, shuffle = true) }
-                                Spacer(Modifier.width(8.dp))
-                                com.prism.music.ui.components.RoundAction(PrismIcons.Play, tr(R.string.widget_play)) { if (songsQueue.isNotEmpty()) c.player.playQueue(songsQueue, 0, source) }
                             }
                         }
                         if (songsBase.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
