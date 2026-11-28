@@ -5875,4 +5875,8 @@
     <string name="analysis_older">Analyserad med en tidigare version</string>
     <string name="search_lyrics_mode">Låttexter</string>
     <string name="search_lyrics_mode_description">Sök även i låttexter</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

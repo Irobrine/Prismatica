@@ -299,44 +299,11 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
             ) { choosingKept = true }
             if (choosingKept) DdKeptPlaylistsSheet { choosingKept = false }
         }
-        // The library's music videos, got ready ahead of a tap: the song matched and its stream address resolved.
+        // The library's music videos: the song that replaces them in lists ("Update music videos"), or their stream got
+        // ready ahead of a tap ("Prepare music videos"). Each opens the catalogues it can run over, as "Measure songs now".
         group(tr(R.string.music_videos)) {
-            val library by c.library.likedShown.collectAsState()
-            val videos = remember(library) {
-                library.filter { it.isVideo && !it.isLive && !it.isEpisode && !it.isLocal && !it.isRss }
-            }
-            val preparing = c.player.preparingVideos
-            val prepared = c.player.videosPrepared
-            val prepareTotal = c.player.videosToPrepare
-            LinkRow(
-                tr(R.string.prepare_library_videos),
-                value = when {
-                    preparing -> "$prepared / $prepareTotal"
-                    prepared > 0 && prepareTotal > 0 && prepared >= prepareTotal -> tr(R.string.video_ready)
-                    else -> songCount(videos.size)
-                },
-                info = tr(R.string.prepare_library_videos_info),
-            ) { c.player.prepareAllVideos(videos) }
-            // Lists change only when this is pressed: a song found while scrolling or playing never takes a video's place
-            // by itself (it only gets the tap ready), so covers don't change under the finger.
-            val matching by c.videoMatchWalk.running.collectAsState()
-            val matchingAt by c.videoMatchWalk.progress.collectAsState()
-            val listed = c.videoListSongs.count()
-            LinkRow(
-                tr(R.string.update_music_videos),
-                value = when {
-                    matching -> matchingAt?.let { tr(R.string.matching_videos_n_of_n, it.first, it.second) }
-                    listed > 0 -> songCount(listed)
-                    else -> songCount(videos.size)
-                },
-                info = tr(R.string.update_music_videos_info), action = true,
-            ) {
-                if (matching) c.videoMatchWalk.stop()
-                else if (videos.isNotEmpty()) {
-                    c.videoMatchWalk.start(videos)
-                    com.prism.music.playback.VideoMatchService.start(context)
-                }
-            }
+            VideoWalkRow(VideoWalkKind.UPDATE)
+            VideoWalkRow(VideoWalkKind.PREPARE)
         }
         group(tr(R.string.dd_files_on_your_phone)) {
             DdOwnSongFiles(ownChanged)

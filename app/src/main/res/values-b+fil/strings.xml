@@ -5875,4 +5875,8 @@
     <string name="analysis_older">Sinuri gamit ang mas lumang bersyon</string>
     <string name="search_lyrics_mode">Lyrics</string>
     <string name="search_lyrics_mode_description">Hanapin din sa lyrics</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

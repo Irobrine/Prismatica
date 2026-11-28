@@ -30,6 +30,9 @@ class VideoListSongs(context: Context) {
     /** How many music videos lists show as their song now. */
     fun count(): Int = songs.size
 
+    /** The pairs as they are now (video id → its song), for the downloads' own lookups. */
+    fun pairs(): Map<String, Song> = songs.toMap()
+
     /** Lists show [song] in music video [videoId]'s place from now on, and after a restart. */
     fun put(videoId: String, song: Song) {
         val json = runCatching { InnerTube.json.encodeToString(Song.serializer(), song) }.getOrNull() ?: return

@@ -5800,4 +5800,8 @@
     <string name="analysis_older">วิเคราะห์ด้วยเวอร์ชันก่อนหน้า</string>
     <string name="search_lyrics_mode">เนื้อเพลง</string>
     <string name="search_lyrics_mode_description">ค้นหาในเนื้อเพลงด้วย</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

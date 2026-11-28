@@ -889,12 +889,34 @@ class AppContainer(val app: Application) {
     val backup by lazy { com.prism.music.data.Backup(this) }
     val player = PlayerConnection(app, this)
     /**
-     * Settings → Downloads & storage → Music videos → "Update music videos": the walk that finds each library video's
-     * song for the lists, the player's own lookup so a match is never made twice.
+     * Settings → Downloads & storage → Music videos → "Update music videos": matches each music video the listener picks
+     * from a catalogue ([com.prism.music.data.VideoScope]) and keeps the song lists show in its place.
      */
-    val videoMatchWalk = com.prism.music.data.VideoMatchWalk(scope, { video -> player.songFor(video, 20_000) }) { videoId, song ->
-        videoListSongs.put(videoId, song)
-    }
+    val videoMatchWalk = com.prism.music.data.VideoWalk(
+        scope,
+        look = { video ->
+            player.songFor(video, 20_000)?.let { song ->
+                videoListSongs.put(video.id, song)
+                // Its row's download mark follows the song that plays, and a kept playlist holding it keeps the song.
+                downloads.videoPlaysAs(video.id, song.id)
+            }
+        },
+        finished = { keptPlaylists.checkCached() },
+    )
+    /**
+     * Settings → Downloads & storage → Music videos → "Prepare music videos": gets each music video's song (or its own
+     * sound) ready, so a tap starts at once rather than waiting on the lookup and the stream address.
+     */
+    val videoPrepareWalk = com.prism.music.data.VideoWalk(
+        scope,
+        look = { video ->
+            val song = player.songFor(video, 20_000)
+            val id = song?.id ?: video.id
+            // Downloaded, a file on the phone, or a whole cached song: the player reads it from the phone, so there's no
+            // address to get and nothing of it to expire.
+            if (!availableOffline(id)) runCatching { yieldToPlaying(id); streams.resolve(id) }
+        },
+    )
     // "Songs, not videos" → Everywhere, where a music video "Update music videos" kept a song for shows as that song
     // in lists. Nothing changes there by itself: a match found while scrolling or playing only keeps the tap ready.
     init {

@@ -6025,4 +6025,8 @@
     <string name="analysis_older">Analyzováno starší verzí</string>
     <string name="search_lyrics_mode">Texty</string>
     <string name="search_lyrics_mode_description">Hledat i v textech písní</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

@@ -5800,4 +5800,8 @@
     <string name="analysis_older">由较早版本分析</string>
     <string name="search_lyrics_mode">歌词</string>
     <string name="search_lyrics_mode_description">也搜索歌词</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

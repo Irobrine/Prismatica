@@ -5950,4 +5950,8 @@
     <string name="analysis_older">Analisado com uma versão anterior</string>
     <string name="search_lyrics_mode">Letras</string>
     <string name="search_lyrics_mode_description">Pesquisar também nas letras</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

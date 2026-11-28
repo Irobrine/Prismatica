@@ -5875,4 +5875,8 @@
     <string name="analysis_older">আগের সংস্করণে বিশ্লেষিত</string>
     <string name="search_lyrics_mode">লিরিক্স</string>
     <string name="search_lyrics_mode_description">লিরিক্সেও খুঁজুন</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

@@ -666,6 +666,12 @@ class DownloadRepository(private val context: Context, private val c: AppContain
 
     fun isDownloaded(id: String) = _downloads.value[id]?.state == Download.STATE_COMPLETED
 
+    /**
+     * A music video whose lists show [songId] ("Update music videos"): its download is that song's, as for one
+     * downloaded as its song (#315), so its row's mark and the kept playlists follow the song that plays.
+     */
+    fun videoPlaysAs(videoId: String, songId: String) = standIn(videoId, songId)
+
     /** #385: this song plays from a file on the phone, by the same matcher and settings playback uses. */
     fun playsFromPhone(song: Song): Boolean {
         val kinds = com.prism.music.data.local.OwnFiles.kinds(c.settings.current)

@@ -5875,4 +5875,8 @@
     <string name="analysis_older">Mit einer früheren Version analysiert</string>
     <string name="search_lyrics_mode">Songtexte</string>
     <string name="search_lyrics_mode_description">Auch in Songtexten suchen</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

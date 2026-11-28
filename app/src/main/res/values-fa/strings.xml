@@ -5875,4 +5875,8 @@
     <string name="analysis_older">با نسخهٔ قدیمی‌تر تحلیل شده</string>
     <string name="search_lyrics_mode">متن آهنگ</string>
     <string name="search_lyrics_mode_description">جستجو در متن آهنگ‌ها هم</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

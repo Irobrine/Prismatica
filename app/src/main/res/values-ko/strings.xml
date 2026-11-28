@@ -5800,4 +5800,8 @@
     <string name="analysis_older">이전 버전으로 분석됨</string>
     <string name="search_lyrics_mode">가사</string>
     <string name="search_lyrics_mode_description">가사에서도 검색</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

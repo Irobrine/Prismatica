@@ -5950,4 +5950,8 @@
     <string name="analysis_older">נותח בגרסה קודמת</string>
     <string name="search_lyrics_mode">מילים</string>
     <string name="search_lyrics_mode_description">לחפש גם במילות השירים</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

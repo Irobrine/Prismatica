@@ -104,6 +104,32 @@ class KeptPlaylists(private val c: AppContainer) {
 
     private fun kept() = c.settings.current.behavior.keptPlaylists
 
+    /**
+     * The video → song pairs downloads go by: the ones here already (a video downloaded as its song, #315), and — with
+     * "Songs, not videos: Everywhere" — the ones "Update music videos" keeps for the lists. A kept playlist then keeps
+     * the song that plays, not the video's own sound.
+     */
+    private fun standIns(): Map<String, String> {
+        val pairs = if (c.player.songsEverywhere()) c.videoListSongs.pairs().mapValues { it.value.id } else emptyMap()
+        return if (pairs.isEmpty()) c.downloadStandIns.value else c.downloadStandIns.value + pairs
+    }
+
+    /**
+     * Checks the kept playlists the phone already has (their session or kept copy, no requests) now: after "Update music
+     * videos" kept songs for their videos, so those songs come down without waiting for the next hourly check. A kept
+     * playlist whose songs aren't on the phone is left for its next check, which reads it.
+     */
+    fun checkCached() {
+        if (!mayFetch()) return
+        c.scope.launch(Dispatchers.IO) {
+            for (id in kept()) {
+                val songs = if (id.startsWith(PrismLibrary.PREFIX)) c.prismLibrary.list(id)?.songs.orEmpty()
+                else c.playlistSongs.cached(id).orEmpty()
+                if (songs.isNotEmpty()) runCatching { fetch(id, songs) }
+            }
+        }
+    }
+
     private fun mayFetch() = PlaylistDownloads.mayFetch(c.network.isOnline(), c.network.metered.value, c.settings.current.downloadWifiOnly)
 
     /** Keeps [id] from now on, starting with what it has now (or stops, leaving its downloads as they are). */
@@ -257,8 +283,16 @@ class KeptPlaylists(private val c: AppContainer) {
             return false
         }
         val deleted = synchronized(deletedLock) { deleted(id) }
-        val todo = PlaylistDownloads.toFetch(songs, c.downloadSkips.ids.value, c.downloadStandIns.value, known, d.failures.value.keys, deleted)
-        todo.forEach(d::download)
+        val todo = PlaylistDownloads.toFetch(songs, c.downloadSkips.ids.value, standIns(), known, d.failures.value.keys, deleted)
+        todo.forEach { song ->
+            // "Update music videos" kept this video's song for the lists: the song is what the list keeps (and plays), so
+            // it comes down even when the video's own sound was downloaded before.
+            val pair = if (c.player.songsEverywhere()) c.videoListSongs.of(song.id) else null
+            if (pair != null) {
+                d.videoPlaysAs(song.id, pair.id)
+                d.download(pair, asIs = true)
+            } else d.download(song)
+        }
         if (todo.isNotEmpty()) Log.d(TAG, "kept $id: ${todo.size} new")
         return true
     }

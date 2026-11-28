@@ -105,8 +105,8 @@ class VideoMatchService : Service() {
 
         /**
          * Starts the service that keeps the walk going — the walk itself is
-         * [com.prism.music.data.VideoMatchWalk]'s, started already. Harmless with one running: the service watches the
-         * same walk.
+         * [com.prism.music.data.VideoWalk]'s, started already. Harmless with one running: the service watches the same
+         * walk.
          */
         fun start(context: Context) {
             runCatching { ContextCompat.startForegroundService(context, Intent(context, VideoMatchService::class.java)) }

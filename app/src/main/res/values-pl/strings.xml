@@ -6025,4 +6025,8 @@
     <string name="analysis_older">Przeanalizowano starszą wersją</string>
     <string name="search_lyrics_mode">Teksty</string>
     <string name="search_lyrics_mode_description">Szukaj też w tekstach piosenek</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>

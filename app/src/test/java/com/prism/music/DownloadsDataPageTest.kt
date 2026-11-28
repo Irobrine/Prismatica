@@ -14,7 +14,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.navigation.compose.ComposeNavigator
+import com.prism.music.data.db.toEntity
 import com.prism.music.data.local.LocalLossless
+import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.LocalSection
 import com.prism.music.data.prefs.Preload
@@ -31,6 +33,7 @@ import com.prism.music.ui.screens.settings.SettingsTarget
 import com.prism.music.ui.screens.settings.mobileDataToMerged
 import com.prism.music.ui.screens.settings.mobileDataToStored
 import com.prism.music.ui.screens.settings.oldGroups
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -306,6 +309,28 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
         until("the reset") { it.smartDownloads == d.smartDownloads && it.smartDownloadsCellular == d.smartDownloadsCellular && it.offlineGb == d.offlineGb }
         assertEquals("the periodic worker stays cancelled", emptyList<androidx.work.WorkInfo>(), live("smart_downloads"))
         assertEquals("no run was started", emptyList<androidx.work.WorkInfo>(), wm.getWorkInfosForUniqueWork("smart_downloads_now").get())
+    }
+
+    /**
+     * "Update music videos" and "Prepare music videos" ask which catalogue first, as "Measure songs now" does: a tap
+     * opens the sheet of the four sets, each with how many music videos it holds.
+     */
+    @Test fun theVideoWalksAskForACatalogue() {
+        val video = Song("tst_video_walk", "A music video", isVideo = true)
+        runBlocking { container.db.songs().upsertAll(listOf(video.toEntity().copy(liked = true, likedAt = 1L))) }
+        compose.waitUntil(5_000) { container.library.likedIds.value == setOf(video.id) }
+        show()
+        for (row in listOf(updateVideos, prepareVideos)) {
+            tap(row)
+            assertEquals(1, sheets())
+            // The sets Prism has to hand say their counts; the Library's reads the database, so wait for its line too.
+            compose.waitUntil(5_000) { valueOf(t(R.string.liked_songs)).isNotBlank() && valueOf(t(R.string.library)).isNotBlank() }
+            assertEquals(trp(R.plurals.n_videos_short, 1, 1), valueOf(t(R.string.liked_songs)))
+            assertEquals(trp(R.plurals.n_videos_short, 1, 1), valueOf(t(R.string.library)))
+            assertEquals(trp(R.plurals.n_videos_short, 0, 0), valueOf(t(R.string.downloaded)))
+            assertEquals(trp(R.plurals.n_videos_short, 0, 0), valueOf(t(R.string.on_this_phone)))
+            swipeSheetAway()
+        }
     }
 
     private fun downloadsLine(): String = com.prism.music.ui.screens.settings.downloadsDataValue(stored, dark = true)

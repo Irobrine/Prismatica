@@ -39,8 +39,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 data class QueueEntry(val index: Int, val song: Song, val uid: String)
@@ -870,64 +868,21 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         }
     }
 
-    /** Preparing every video in the library (Settings → Downloads & storage). */
-    var preparingVideos by androidx.compose.runtime.mutableStateOf(false)
-        private set
-    var videosPrepared by androidx.compose.runtime.mutableIntStateOf(0)
-        private set
-    var videosToPrepare by androidx.compose.runtime.mutableIntStateOf(0)
-        private set
-    private var prepareVideosJob: Job? = null
-
     /**
-     * Looks up the song of every music video in [videos] and resolves its stream address (and the video's own for one
-     * with no song), ahead of time. It doesn't download any sound: the tap then only has to open an address it knows.
-     * Two at a time, and never beside a song that's loading; the listener can leave the page and it carries on.
-     */
-    fun prepareAllVideos(videos: List<Song>) {
-        if (preparingVideos) return
-        val targets = videos.filter { it.isVideo && !it.isLive && !it.isEpisode && !it.isLocal && !it.isRss }.distinctBy { it.id }
-        if (targets.isEmpty()) return
-        prepareVideosJob = scope.launch {
-            preparingVideos = true
-            videosPrepared = 0
-            videosToPrepare = targets.size
-            val limited = Semaphore(2)
-            try {
-                kotlinx.coroutines.coroutineScope {
-                    targets.forEach { video ->
-                        launch(Dispatchers.IO) {
-                            limited.withPermit {
-                                val song = songFor(video, 20_000)
-                                val id = song?.id ?: video.id
-                                // Downloaded, a file on the phone, or a whole cached song: the player reads it from the
-                                // phone, so there's no address to get and nothing of it to expire.
-                                if (!c.availableOffline(id)) runCatching { c.yieldToPlaying(id); c.streams.resolve(id) }
-                                withContext(Dispatchers.Main) { videosPrepared++ }
-                            }
-                        }
-                    }
-                }
-            } finally {
-                preparingVideos = false
-            }
-        }
-    }
-
-    /**
-     * Gets the library's music videos ready by itself once a day ([prepareAllVideos]): the matches are kept anyway, this
-     * re-resolves their stream addresses, which YouTube only honours for about an hour. On mobile data only with
-     * Settings → Load ahead on mobile data, as that's the part that spends data. Waits for the library to be read.
+     * Gets the library's music videos ready by itself once a day ("Prepare music videos" in Settings is the same walk, by
+     * hand): the matches are kept anyway, this re-resolves their stream addresses, which YouTube only honours for about
+     * an hour. On mobile data only with Settings → Load ahead on mobile data, as that's the part that spends data. Waits
+     * for the library to be read.
      */
     private suspend fun prepareLibraryVideosByItself() {
         val videos = c.library.liked.first { it.isNotEmpty() }
             .filter { it.isVideo && !it.isLive && !it.isEpisode && !it.isLocal && !it.isRss }
-        if (videos.isEmpty() || preparingVideos) return
+        if (videos.isEmpty() || c.videoPrepareWalk.running.value) return
         val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
         if (metered && !c.settings.current.preloadCellular) return
         if (System.currentTimeMillis() - videoPreparePrefs.getLong("preparedAt", 0L) < VIDEO_PREPARE_EVERY_MS) return
         videoPreparePrefs.edit().putLong("preparedAt", System.currentTimeMillis()).apply()
-        withContext(Dispatchers.Main) { prepareAllVideos(videos) }
+        c.videoPrepareWalk.start(videos)
     }
 
     /**

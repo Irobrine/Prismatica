@@ -6175,4 +6175,8 @@
     <string name="analysis_older">حُلِّل بإصدار أقدم</string>
     <string name="search_lyrics_mode">الكلمات</string>
     <string name="search_lyrics_mode_description">البحث في كلمات الأغاني أيضًا</string>
+    <plurals name="n_videos_short">
+        <item quantity="one">%1$d music video</item>
+        <item quantity="other">%1$d music videos</item>
+    </plurals>
 </resources>
