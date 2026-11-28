@@ -413,6 +413,20 @@ class TvDesignTest {
         ) { TvPairScreen("Sign in with your phone", "482913", "prism://pair?tv=Living%20room%20TV&code=482913", "Living room TV", "Waiting for your phone…", noop) }
 
         shoot(
+            "data-downloads", "After a restore: the backup's downloads",
+            "A restored backup names the data downloads the device it came from had (the kanji readings dictionaries, Sing's models); the TV asks, as the phone does, whether to download them here too. Back is Not now.",
+            listOf(Step("tv_data_downloads/download", "opens here", "downloads them in the background"), Step("tv_data_downloads/not_now", "→", "asked no more")),
+        ) {
+            com.prism.music.ui.tv.TvDataDownloadsScreen(
+                listOf(
+                    com.prism.music.data.DataDownloads.Item.Model(com.prism.music.data.ModelStore.Model.JAPANESE),
+                    com.prism.music.data.DataDownloads.Item.Model(com.prism.music.data.ModelStore.Model.SING_MODEL),
+                ),
+                noop, noop,
+            )
+        }
+
+        shoot(
             "colors", "Settings → Colors",
             "The highlights' light: Spectrum (as Prism comes) or White light (monochrome). The phone's own Color setting, so both agree.",
             listOf(Step("tv_light/spectrum", "opens here", ""), Step("tv_light/white", "→", "white ring and lines")),

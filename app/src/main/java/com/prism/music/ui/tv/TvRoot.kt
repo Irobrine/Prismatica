@@ -67,6 +67,8 @@ sealed interface TvRoute {
     data object HomeEditor : TvRoute { override val key = "home_editor" }
     /** A mood or genre's page (Home's Moods & genres tiles). */
     data class Mood(val item: com.prism.music.data.model.MoodItem) : TvRoute { override val key = "mood:${item.id}:${item.params}" }
+    /** After a restore: whether to download the data downloads the backed-up device had. */
+    data object DataDownloads : TvRoute { override val key = "data_downloads" }
 }
 
 /** Moving between Prism TV's pages: [go] opens one over the others, [back] closes the top one. */
@@ -129,6 +131,13 @@ fun TvRoot(link: kotlinx.coroutines.flow.MutableStateFlow<android.net.Uri?> = re
         }
         val holder = rememberSaveableStateHolder()
         val top = stack.lastOrNull()
+        // A restored backup's data downloads, asked as the phone asks them: once no other page is up (never over the
+        // welcome, a pairing or the player), and again at each start until answered.
+        androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { c.backup.loadDataDownloadsOffer() } }
+        val dataOffer by c.backup.dataDownloadsOffered.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(dataOffer != null, top == null) {
+            if (dataOffer != null && nav.top == null) nav.go(TvRoute.DataDownloads)
+        }
         val pick: (TvSection) -> Unit = { section = it; memory.opening("section:${it.name}") }
         // The song only (not its progress, which moves twice a second): the shell redraws when it changes, not as it plays.
         val playingNow by c.player.currentSong.collectAsState()
@@ -170,6 +179,7 @@ fun TvRoot(link: kotlinx.coroutines.flow.MutableStateFlow<android.net.Uri?> = re
                         TvRoute.Welcome -> TvWelcomePage(nav)
                         TvRoute.HomeEditor -> TvHomeEditorPage(nav)
                         is TvRoute.Mood -> TvMoodPage(top.item, nav)
+                        TvRoute.DataDownloads -> TvDataDownloadsPage(nav)
                     }
                 }
             }
