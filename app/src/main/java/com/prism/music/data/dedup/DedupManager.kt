@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -39,27 +41,47 @@ class DedupManager(
     val pins: StateFlow<Set<String>> get() = _pins
     private val _pins = MutableStateFlow<Set<String>>(emptySet())
 
+    /**
+     * Held while the stored statements are read, changed and written back. The scan's workers flag changed files at the
+     * same time, and a person can edit a group meanwhile: without it, one write would put back a set read before
+     * another's change, and that change would be lost.
+     */
+    private val relationsLock = Mutex()
+
     val scanner = DedupScanner(
         scope,
         store,
         ::files,
         ::fingerprint,
         onAutomatic = { fresh ->
-            val set = store.relationSet()
-            set.replaceAuto(fresh)
-            store.saveRelations(set)
+            relationsLock.withLock {
+                val set = store.relationSet()
+                set.replaceAuto(fresh)
+                store.saveRelations(set)
+            }
             refresh()
         },
         onFileChanged = { ref ->
             // Manual decisions are kept, but flagged: a person should re-listen to a pair whose file changed.
-            val set = store.relationSet()
-            set.markChanged(ref.songId, System.currentTimeMillis())
-            store.saveRelations(set)
+            relationsLock.withLock {
+                val set = store.relationSet()
+                set.markChanged(ref.songId, System.currentTimeMillis())
+                store.saveRelations(set)
+            }
         },
+        workers = DedupScanner.fingerprintWorkers(),
     )
 
     init {
-        scope.launch(Dispatchers.IO) { refresh() }
+        val startedAt = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            // Copies of downloads left by a scan the app was closed in the middle of: each is only needed while its
+            // fingerprint is made. One a scan pressed since is copying now is newer, and stays.
+            runCatching {
+                scratch.listFiles()?.forEach { if (it.name.startsWith("download_") && it.lastModified() < startedAt) it.delete() }
+            }
+            refresh()
+        }
         // If the version that was playing becomes hidden (a scan grouped it, a page turned hiding on, or a pin moved),
         // play the group's representative in its place, keeping the queue and the position in the song.
         scope.launch {
@@ -121,13 +143,29 @@ class DedupManager(
         out
     }
 
+    /**
+     * Fingerprints one file, at the normal thread priority: the listener started the scan and is waiting on it.
+     *
+     * A download is read from a copy of its cached bytes in [scratch]. The folder is made first (copying into a folder
+     * that isn't there failed, so no download could be fingerprinted), each copy has a name of its own (several files
+     * are fingerprinted at once, and two ids can share a hash code), and the copy is deleted as soon as its
+     * fingerprint is made or has failed, so copies of whole songs don't pile up.
+     */
     private suspend fun fingerprint(ref: DedupScanner.FileRef): AudioFingerprint = withContext(Dispatchers.IO) {
-        val input: Uri = if (ref.uri.startsWith("prismdownload:")) {
-            val id = ref.uri.removePrefix("prismdownload:")
-            val cached = File(scratch, "download_${id.hashCode()}.audio")
-            container.audioOnPhone(id, id, cached) ?: error("the downloaded audio is not on the phone")
-        } else Uri.parse(ref.uri)
-        DedupFingerprinter.of(container.app, input, ref.durationMs) { scanner.running.value.not() }
+        DedupScanner.atNormalPriority {
+            var copy: File? = null
+            try {
+                val input: Uri = if (ref.uri.startsWith("prismdownload:")) {
+                    val id = ref.uri.removePrefix("prismdownload:")
+                    if (!scratch.isDirectory && !scratch.mkdirs() && !scratch.isDirectory) error("no room to read the download")
+                    val file = File.createTempFile("download_", ".audio", scratch).also { copy = it }
+                    container.audioOnPhone(id, id, file) ?: error("the downloaded audio is not on the phone")
+                } else Uri.parse(ref.uri)
+                DedupFingerprinter.of(container.app, input, ref.durationMs) { scanner.running.value.not() }
+            } finally {
+                copy?.delete()
+            }
+        }
     }
 
     /** Whether a scope is currently deduplicated: its override, or the global default when it inherits. */
@@ -187,9 +225,11 @@ class DedupManager(
     // ---- Manual edits: every one persists as an individual pairwise statement or pin. ----
 
     private suspend fun edit(block: (RelationSet) -> Unit) = withContext(Dispatchers.IO) {
-        val set = store.relationSet()
-        block(set)
-        store.saveRelations(set)
+        relationsLock.withLock {
+            val set = store.relationSet()
+            block(set)
+            store.saveRelations(set)
+        }
         refresh()
     }
 

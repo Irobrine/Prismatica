@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 /**
@@ -52,6 +54,8 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         }
     }
 
+    private companion object { const val TAG = "PrismFullScan" }
+
     /** Where a scan is: the step (1-based, of [count]) and that step's own count, when it has one yet. */
     data class State(val set: MeasureScope, val step: Step, val index: Int, val count: Int, val progress: Pair<Int, Int>?)
 
@@ -82,14 +86,26 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
      * make, or (with Normalize on) a loudness figure to measure — what the picker says is left, so a finished scan reads
      * as finished. Music videos aren't counted: their step gets each one's sound address again on every run.
      */
-    suspend fun left(set: MeasureScope): Int {
+    suspend fun left(set: MeasureScope, lyricsDue: MutableMap<String, Boolean> = java.util.concurrent.ConcurrentHashMap()): Int {
         val ids = set.ids(c)
         val out = HashSet<String>()
         c.analysis.load()
         c.analyseSongs.pending(ids).mapTo(out) { it.second }
         if (c.settings.current.normalize) c.measureSongs.pending(ids).mapTo(out) { it.second }
-        // The lyrics' own, of the songs not counted already (none while offline: that step is skipped then).
-        out += c.downloads.lyricsLeft(songsOf(set).filter { it.id !in out })
+        // The lyrics' own, of the songs not counted already (none while offline: that step is skipped then). Each song
+        // is looked at once for all the sets ([lyricsDue], shared by the picker: Liked songs are in the Library too),
+        // a few at once, as each look is a couple of database reads.
+        val songs = songsOf(set)
+        val unknown = songs.filter { it.id !in out && it.id !in lyricsDue }
+        kotlinx.coroutines.coroutineScope {
+            unknown.chunked(((unknown.size + 3) / 4).coerceAtLeast(1)).map { chunk ->
+                async(Dispatchers.IO) {
+                    val due = c.downloads.lyricsLeft(chunk).toHashSet()
+                    chunk.forEach { lyricsDue[it.id] = it.id in due }
+                }
+            }.awaitAll()
+        }
+        songs.forEach { if (lyricsDue[it.id] == true) out += it.id }
         return out.size
     }
 
@@ -152,8 +168,17 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                     _state.value = State(set, step, at + 1, steps.size, null)
                     val resuming = carryOn
                     carryOn = false
-                    runCatching { runStep(step, set, resuming) { p -> if (mine == run) _state.value = State(set, step, at + 1, steps.size, p) } }
-                        .exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    // How long each step took and over how much: logged, so a scan's speed can be read off a phone.
+                    val began = android.os.SystemClock.elapsedRealtime()
+                    var last: Pair<Int, Int>? = null
+                    runCatching {
+                        runStep(step, set, resuming) { p ->
+                            if (p != null) last = p
+                            if (mine == run) _state.value = State(set, step, at + 1, steps.size, p)
+                        }
+                    }.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    val took = android.os.SystemClock.elapsedRealtime() - began
+                    android.util.Log.i(TAG, "${step.name} over ${set.name}: ${took} ms, ${last?.let { "${it.first} of ${it.second}" } ?: "nothing to do"}")
                     // Stopped during it: the place is kept, for [resume] to take this step up again.
                     if (mine != run) return@launch
                     at++
@@ -181,7 +206,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                 } else {
                     val videos = VideoScope.valueOf(set.name).videos(c)
                     if (videos.isEmpty()) return
-                    c.videoWalk.start(videos)
+                    c.videoWalk.start(videos, VideoWalk.LISTENER_WIDTH)
                 }
                 follow(c.videoWalk.running, c.videoWalk.progress, show)
             }

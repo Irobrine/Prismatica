@@ -630,6 +630,48 @@ object WordFormat {
     private const val MAX_LYRICS_CHARS = 4 * 1024 * 1024
 }
 
+/**
+ * Several sources asked with a head start each, their answers still taken strictly in order: what asking them one
+ * after another would have chosen, sooner.
+ */
+object InOrder {
+    /**
+     * [ask]s for items 0 until [count]: each has [headStartMs] to answer before the next is asked as well (at once if it's
+     * done sooner). [take] is given item i's answer only after every earlier one was taken and gave null, in the caller's
+     * coroutine, one at a time; its first non-null result is returned, and whatever is still out is dropped (cancelled,
+     * never awaited, so an ask that fails or is still blocked on the network doesn't hold the caller up or fail it). An
+     * ask that fails is thrown from here only when its turn comes, as asking in turn would have thrown it. Null when every
+     * [take] gave null.
+     *
+     * [ask] must not keep anything: an answer that's never taken has to leave no trace. Keeping one is [take]'s job.
+     */
+    suspend fun <A, R : Any> first(
+        count: Int,
+        headStartMs: Long,
+        ask: suspend (Int) -> A,
+        take: suspend (Int, A) -> R?,
+        context: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+    ): R? {
+        if (count <= 0) return null
+        // Not the caller's children: a source blocked on the network is left behind, not waited for.
+        val job = kotlinx.coroutines.SupervisorJob()
+        val asks = kotlinx.coroutines.CoroutineScope(context + job)
+        try {
+            val answers = List(count) { i -> asks.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { ask(i) } }
+            asks.launch {
+                for (a in answers) {
+                    a.start()
+                    kotlinx.coroutines.withTimeoutOrNull(headStartMs) { a.join() }
+                }
+            }
+            for (i in 0 until count) take(i, answers[i].await())?.let { return it }
+            return null
+        } finally {
+            job.cancel()
+        }
+    }
+}
+
 /** Fetches lyrics from several providers, with per-source caching. */
 class LyricsRepository(
     private val http: OkHttpClient,
@@ -983,7 +1025,11 @@ class LyricsRepository(
 
     /** [source]'s lyrics for [song] (saved copy first), with any starred-out words filled in ([uncensor]). */
     suspend fun fetch(song: Song, source: LyricsSource, force: Boolean = false, overlay: Boolean = true): Lyrics? =
-        fetchRaw(song, source, force)?.let { uncensor(song, it) }?.let { linedUp(song, it) }?.let { if (overlay) enhanced(song, it) else it }
+        fetchRaw(song, source, force)?.let { finished(song, it, overlay) }
+
+    /** A source's own lyrics as [fetch] gives them: starred-out words filled in, word timings lined up, the overlay on. */
+    private suspend fun finished(song: Song, raw: Lyrics, overlay: Boolean = true): Lyrics =
+        linedUp(song, uncensor(song, raw)).let { if (overlay) enhanced(song, it) else it }
 
     /**
      * The lyrics an enhancement starts from: the source's own text and line timings without any generated words, so the
@@ -1080,8 +1126,26 @@ class LyricsRepository(
     }
 
     private suspend fun fetchRaw(song: Song, source: LyricsSource, force: Boolean = false): Lyrics? = withContext(Dispatchers.IO) {
+        val answer = lookUp(song, source, force)
+        keep(answer)
+        answer.lyrics
+    }
+
+    /** What [lookUp] found: the [lyrics] to use, and the [row] to save for them (null when nothing new is to be saved). */
+    private class Answer(val lyrics: Lyrics?, val row: LyricsEntity? = null)
+
+    /** Saves what [lookUp] got from the source itself: its lyrics, or that it had none. */
+    private suspend fun keep(answer: Answer) {
+        answer.row?.let { withContext(Dispatchers.IO) { dao.put(it) } }
+    }
+
+    /**
+     * [fetchRaw] without saving anything: the saved copy when it serves, else the source asked, its answer only [keep]
+     * saves. A look-up nobody takes ([download]'s race) leaves the database as it was.
+     */
+    private suspend fun lookUp(song: Song, source: LyricsSource, force: Boolean = false): Answer = withContext(Dispatchers.IO) {
         // Never saved in the database: the file is the copy, and it may change.
-        if (source == LyricsSource.EMBEDDED) return@withContext inFile(song)
+        if (source == LyricsSource.EMBEDDED) return@withContext Answer(inFile(song))
         if (!force) dao.get(song.id, source.name)?.let { cached ->
             // A real answer is kept; a "not found" is retried after a day.
             // NetEase and KuGou answers from before they went word-by-word are fetched again once.
@@ -1093,8 +1157,8 @@ class LyricsRepository(
                 (source == LyricsSource.KUGOU && Editions.otherEdition(Lrc.metaTag(cached.content, "ti"), song.title)) ||
                 // YouTube Music's plain text, saved before its synced lyrics were asked for: asked again once.
                 (source == LyricsSource.YTMUSIC && cached.fetchedAt < YT_SYNCED_SINCE && !Lrc.isLrc(cached.content))
-            if (cached.content.isNotEmpty() && !upgrade && !recheck) return@withContext build(source, cached.content)
-            if (cached.content.isEmpty() && System.currentTimeMillis() - cached.fetchedAt < 86_400_000L) return@withContext null
+            if (cached.content.isNotEmpty() && !upgrade && !recheck) return@withContext Answer(build(source, cached.content))
+            if (cached.content.isEmpty() && System.currentTimeMillis() - cached.fetchedAt < 86_400_000L) return@withContext Answer(null)
         }
         // If asking again fails (no network), what was saved still serves.
         val saved = if (force) null else dao.get(song.id, source.name)?.content?.takeIf { it.isNotEmpty() }
@@ -1119,11 +1183,10 @@ class LyricsRepository(
             throw e
         } catch (e: Exception) {
             // Network trouble isn't an answer either; don't cache it.
-            return@withContext saved?.let { build(source, it) }
+            return@withContext Answer(saved?.let { build(source, it) })
         }
         val lyrics = build(source, text)
-        dao.put(LyricsEntity(song.id, source.name, lyrics?.synced == true, if (lyrics == null) "" else text ?: "", System.currentTimeMillis()))
-        lyrics
+        Answer(lyrics, LyricsEntity(song.id, source.name, lyrics?.synced == true, if (lyrics == null) "" else text ?: "", System.currentTimeMillis()))
     }
 
     private companion object {
@@ -1137,7 +1200,7 @@ class LyricsRepository(
         const val LENGTH_CHECK_SINCE = 1_791_936_000_000L
         /** YouTube Music's synced lyrics came in (1.6.4); plain text from it saved before this is asked for again. */
         const val YT_SYNCED_SINCE = 1_792_627_200_000L // 2026-10-22
-        /** How long [auto] waits on a source before asking the next one as well. */
+        /** How long [auto] (and [download], over its word-by-word sources) waits on a source before asking the next one as well. */
         const val HEAD_START_MS = 1_200L
         /** How long word lyrics wait on line-timed ones to compare with (#301), and when "none to compare with" is asked again. */
         const val REFERENCE_WAIT_MS = 2_500L
@@ -1262,13 +1325,27 @@ class LyricsRepository(
         val order = settings().lyricsSources
         var best: Lyrics? = null
         var censored: Lyrics? = null
-        for (src in order.filter { it in WORD_SOURCES } + order.filter { it !in WORD_SOURCES }) {
-            // Line-synced is already in hand: the rest of the sources only ever have that or less.
-            if (src !in WORD_SOURCES && level(best) >= 2) break
-            val l = fetch(song, src) ?: continue
-            if (unwanted(l)) { if (level(l) > level(censored)) censored = l; continue }
-            if (l.wordSynced) return l
+        // Whether [l] is the karaoke to keep; otherwise it's noted as the best (or censored) fallback so far.
+        fun karaoke(l: Lyrics): Boolean {
+            if (unwanted(l)) { if (level(l) > level(censored)) censored = l; return false }
+            if (l.wordSynced) return true
             if (level(l) > level(best)) best = l
+            return false
+        }
+        // The word-by-word sources used to be asked strictly one after another, so a song none of them has waited for
+        // each in turn. Now each has [HEAD_START_MS] before the next is asked as well, as [auto] does, and the answers
+        // are still taken in the listener's order: one is saved (and filled in, lined up) only when its turn comes, so
+        // the database ends up as asking in turn left it, and a later source's answer that's never reached isn't kept.
+        val words = order.filter { it in WORD_SOURCES }
+        InOrder.first(words.size, HEAD_START_MS, ask = { i -> lookUp(song, words[i]) }, take = { _, answer ->
+            keep(answer)
+            answer.lyrics?.let { finished(song, it) }?.takeIf { karaoke(it) }
+        })?.let { return it }
+        for (src in order.filter { it !in WORD_SOURCES }) {
+            // Line-synced is already in hand: the rest of the sources only ever have that or less.
+            if (level(best) >= 2) break
+            val l = fetch(song, src) ?: continue
+            if (karaoke(l)) return l
         }
         return best ?: censored
     }

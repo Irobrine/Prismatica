@@ -4,10 +4,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The manual "Find duplicate songs" walk, following the same shape as [com.prism.music.data.MeasureSongs]: nothing runs
@@ -28,6 +33,13 @@ class DedupScanner(
     private val onAutomatic: suspend (List<Relation>) -> Unit,
     /** A file that already had a fingerprint changed on disk: manual decisions involving it need a warning. */
     private val onFileChanged: suspend (FileRef) -> Unit = {},
+    /**
+     * How many files are fingerprinted at once; the app passes [fingerprintWorkers]. [fingerprintOf], [onFileChanged]
+     * and the store are then called from that many coroutines together.
+     */
+    private val workers: Int = 1,
+    /** The heap's room to grow, asked before each file starts beside others ([heapHeadroom]; a stand-in in tests). */
+    private val headroom: () -> Long = { heapHeadroom() },
 ) {
     data class FileRef(
         val key: String,
@@ -45,7 +57,8 @@ class DedupScanner(
     val indexOutdated = MutableStateFlow(false)
 
     private var job: Job? = null
-    private var walk = 0
+    /** Read by every worker of a walk, on their own threads, to see whether a newer press has taken over. */
+    @Volatile private var walk = 0
     /** The set the current (or stopped) walk was over; kept so a second press continues it, not a new set. */
     @Volatile private var walkSet: List<FileRef> = emptyList()
     /** The phone's files when [walkSet] was taken: one added or removed since means the next press starts afresh. */
@@ -143,19 +156,35 @@ class DedupScanner(
                 val total = walkSet.size
                 if (continuing) done = total - todo.size
                 progress.value = done to total
-                for (ref in todo) {
-                    if (mine != walk || !isActive) throw CancellationException()
-                    if (ref.key in changed) onFileChanged(ref)
-                    runCatching { fingerprintOf(ref) }
-                        .onSuccess { fp -> store.putFingerprint(ref.key, fp, ref.sizeBytes, ref.modifiedMs, System.currentTimeMillis()) }
-                        .onFailure { e ->
-                            if (e is CancellationException) throw e
-                            // Keep the file visible and unindexed; the next scan tries it again.
-                            store.putFingerprint(ref.key, AudioFingerprint(AudioFingerprint.VERSION, ref.durationMs, 16_000, LongArray(0)),
-                                ref.sizeBytes, ref.modifiedMs, System.currentTimeMillis(), error = e.message ?: "could not decode")
+                val walkJob = coroutineContext.job
+                // Files are handed out in order, up to [workers] at once. Each is counted when its own fingerprint is
+                // stored, so the count only moves forward, and a stop leaves every unfinished file for the next press
+                // to find again through [remaining].
+                val finishedOne = Channel<Unit>(Channel.UNLIMITED)
+                coroutineScope {
+                    var inFlight = 0
+                    for (ref in todo) {
+                        if (mine != walk || !isActive) throw CancellationException()
+                        // A free worker, and room in memory for one more file; one file always runs, however tight it is.
+                        while (inFlight >= workers || (inFlight > 0 && !roomForAnother(inFlight))) {
+                            finishedOne.receive()
+                            inFlight--
                         }
-                    done++
-                    if (mine == walk) progress.value = done to total
+                        if (mine != walk || !isActive) throw CancellationException()
+                        inFlight++
+                        launch {
+                            try {
+                                walkOne(ref, mine, total)
+                            } catch (e: CancellationException) {
+                                // A stop seen by the fingerprinter ends the whole walk, as it did when files went one at
+                                // a time; on its own it would only end this worker and the others would carry on.
+                                walkJob.cancel(e)
+                                throw e
+                            } finally {
+                                finishedOne.trySend(Unit)
+                            }
+                        }
+                    }
                 }
                 if (mine == walk) {
                     recompute()
@@ -177,6 +206,31 @@ class DedupScanner(
         }.also { job = it }
     }
 
+    /** Fingerprints one file of the walk, stores the result, and counts it. */
+    private suspend fun walkOne(ref: FileRef, mine: Int, total: Int) {
+        if (mine != walk) throw CancellationException()
+        if (ref.key in changed) onFileChanged(ref)
+        runCatching { fingerprintOf(ref) }
+            .onSuccess { fp -> store.putFingerprint(ref.key, fp, ref.sizeBytes, ref.modifiedMs, System.currentTimeMillis()) }
+            .onFailure { e ->
+                if (e is CancellationException) throw e
+                // Keep the file visible and unindexed; the next scan tries it again.
+                store.putFingerprint(ref.key, AudioFingerprint(AudioFingerprint.VERSION, ref.durationMs, 16_000, LongArray(0)),
+                    ref.sizeBytes, ref.modifiedMs, System.currentTimeMillis(), error = e.message ?: "could not decode")
+            }
+        // The count and what is shown move together, so two workers finishing at once can't show it going back.
+        synchronized(counting) {
+            done++
+            if (mine == walk) progress.value = done to total
+        }
+    }
+
+    private val counting = Any()
+
+    /** Whether the heap has room for one more file beside the [running] ones. Asked only before a file starts. */
+    private fun roomForAnother(running: Int): Boolean =
+        headroom() > HEAP_RESERVE_BYTES + HEAP_PER_WORKER_BYTES * (running + 1)
+
     /** Skips a walk part-way. Its count and total stay on screen, and a later press resumes the same set. */
     fun stop() { job?.cancel() }
 
@@ -187,9 +241,13 @@ class DedupScanner(
         val refs = files().associateBy { it.key }
         // A file that was deleted (or removed from the scope) leaves no fingerprint behind.
         metas.filter { it.key !in refs }.forEach { store.forget(it.key) }
-        val usable = ArrayList<Pair<String, AudioFingerprint>>()
+        // Each fingerprint is kept as its index ([Matcher.Index]), made as it is read: the same size as its landmarks,
+        // and the fingerprint itself is let go. A song with two files is compared once, by the first that has landmarks.
+        val distinct = ArrayList<Pair<String, Matcher.Index>>()
+        val seen = HashSet<String>()
         for (meta in metas) {
             val songId = refs[meta.key]?.songId ?: continue
+            if (songId in seen) continue
             // One row whose blob won't decode (a write cut short, a damaged database) is skipped, as it always was:
             // a single bad row must not take the whole walk — and the app — down with it.
             val fp = try {
@@ -199,18 +257,95 @@ class DedupScanner(
             } catch (_: Exception) {
                 null
             } ?: continue
-            if (fp.size > 0) usable += songId to fp
-        }
-        val distinct = usable.distinctBy { it.first }
-        val fresh = ArrayList<Relation>()
-        for (i in distinct.indices) for (j in i + 1 until distinct.size) {
-            val (aId, a) = distinct[i]
-            val (bId, b) = distinct[j]
-            val m = Matcher.compare(a, b)
-            if (m.level != Matcher.Level.NONE) {
-                fresh += Relation(aId, bId, RelationSource.AUTO, m.votes.toDouble(), at = System.currentTimeMillis())
+            if (fp.size > 0) {
+                distinct += songId to Matcher.index(fp)
+                seen += songId
             }
         }
-        onAutomatic(fresh)
+        onAutomatic(relate(distinct))
+    }
+
+    companion object {
+        /**
+         * How many files a walk fingerprints at once: every core but one, at least two and at most six. Decoding and
+         * fingerprinting a file is CPU work for one thread; the listener started the scan and is waiting on it.
+         */
+        fun fingerprintWorkers(): Int = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 6)
+
+        /** The heap a walk leaves free for the rest of the app before it starts one more file. */
+        const val HEAP_RESERVE_BYTES = 64L * 1024 * 1024
+
+        /** About what one file's decode and fingerprint hold at once (its stretches of PCM, resampled, and peaks). */
+        const val HEAP_PER_WORKER_BYTES = 12L * 1024 * 1024
+
+        /** How much more the heap can still grow to: its limit less what is in use now. */
+        fun heapHeadroom(): Long = Runtime.getRuntime().let { it.maxMemory() - (it.totalMemory() - it.freeMemory()) }
+
+        /**
+         * Every pair of [indexed] fingerprints, compared once (i before j, in [indexed]'s order), and the pairs that are at
+         * least borderline as automatic statements, in that order. The rows are shared out among every core but one;
+         * each thread keeps one [Matcher.Scratch], and the rows' statements are put back together in order afterwards,
+         * so the result is the same as comparing the pairs one after another.
+         */
+        internal suspend fun relate(
+            indexed: List<Pair<String, Matcher.Index>>,
+            threads: Int = (Runtime.getRuntime().availableProcessors() - 2).coerceAtLeast(1),
+        ): List<Relation> {
+            val n = indexed.size
+            if (n < 2) return emptyList()
+            val rows = arrayOfNulls<List<Relation>>(n)
+            val next = AtomicInteger(0)
+            // Threads of its own (IO's pool grows for them), not Default's: Default is the app's own for its flows and
+            // lists, and a long comparison on all but one of its threads left the rest of Prism waiting behind it.
+            val pool = Dispatchers.IO.limitedParallelism(threads.coerceAtLeast(1))
+            coroutineScope {
+                repeat(threads.coerceIn(1, n)) {
+                    launch(pool) {
+                        atNormalPriority {
+                            val scratch = Matcher.Scratch()
+                            // Rows are taken one at a time: an early row has far more pairs than a late one, so fixed
+                            // slices would leave one thread with most of the work.
+                            while (true) {
+                                val i = next.getAndIncrement()
+                                if (i >= n - 1) break
+                                ensureActive()
+                                val (aId, a) = indexed[i]
+                                val found = ArrayList<Relation>(0)
+                                for (j in i + 1 until n) {
+                                    val (bId, b) = indexed[j]
+                                    val votes = Matcher.relatedVotes(a, b, scratch)
+                                    if (votes > 0) {
+                                        found += Relation(aId, bId, RelationSource.AUTO, votes.toDouble(), at = System.currentTimeMillis())
+                                    }
+                                }
+                                rows[i] = found
+                            }
+                        }
+                    }
+                }
+            }
+            val fresh = ArrayList<Relation>()
+            for (row in rows) if (row != null) fresh += row
+            return fresh
+        }
+
+        /**
+         * Runs [block] on this thread at the normal priority, then puts the thread's priority back. A pool thread may have
+         * been left lowered by background work elsewhere in the app, and this is work the listener is waiting on.
+         * [block] must not suspend, or it could finish on another thread.
+         */
+        internal inline fun <T> atNormalPriority(block: () -> T): T {
+            val before = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
+            if (before != null && before != android.os.Process.THREAD_PRIORITY_DEFAULT) {
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT) }
+            }
+            try {
+                return block()
+            } finally {
+                if (before != null && before != android.os.Process.THREAD_PRIORITY_DEFAULT) {
+                    runCatching { android.os.Process.setThreadPriority(before) }
+                }
+            }
+        }
     }
 }

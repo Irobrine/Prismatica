@@ -458,7 +458,8 @@ class AppContainer(val app: Application) {
         // Phones with few cores (or little memory, or Performance mode on): scans make way while the listener scrolls (#343).
         val slow = com.prism.music.playback.MixTempo.isSlowPhone(Runtime.getRuntime().availableProcessors(), com.prism.music.data.DevicePower.mayBeSlow(app), false)
         com.prism.music.playback.MixTempo.slowPhone = { slow || settings.current.performanceMode }
-        com.prism.music.playback.MixTempo(app, streamHttp, streams, ::audioOnPhone, { yieldToPlaying(null) }, { player.isPlaying.value }, waves, traits, analysis)
+        com.prism.music.playback.MixTempo(app, streamHttp, streams, ::audioOnPhone, { yieldToPlaying(null) }, { player.isPlaying.value }, waves, traits, analysis,
+            buffering = { player.buffering.value })
     }
     /**
      * The sound analysis (docs/audio-analysis.md): descriptors, machine tags, the sleep score and the audio similarity
@@ -737,13 +738,16 @@ class AppContainer(val app: Application) {
             { form, song, network ->
                 mixTempo.measure(
                     form, network = network, edges = false, key = false, wave = false, peak = true, sourceSongId = song,
-                    deferToPlaying = true,
+                    deferToPlaying = true, eager = true,
                 )
             },
-            { form, _ -> mixTempo.loudnessCurrent(form) },
+            // Measured with the current scan; or scanned with nothing to measure (silence, a fade), which another scan
+            // would only say again: every walk decoded those songs anew, though "Analyse now" counts them as done.
+            { form, _ -> mixTempo.loudnessCurrent(form) || (mixTempo.loudness(form) == null && mixTempo.normalizationReady(form)) },
             { id -> loudnessIndex.formId(id, null) },
             // Two at once on a phone that can spare them: one song's decoding overlaps the other's analysis (1.9).
-            { if (mixTempo.mayScanTwice()) 2 else 1 },
+            // As many at once as the phone has the cores and memory for (1.4.2: up to 4 with the large heap).
+            { mixTempo.walkWidth() },
             unmetered = { app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
             // A song that couldn't be measured (a stream that can't play) can be kept from being scanned again, and let back.
             skipped = { id -> mixTempo.skipped(id) },
@@ -767,7 +771,7 @@ class AppContainer(val app: Application) {
                 // at the right level.
                 mixTempo.measure(
                     form, network = network, edges = false, key = false, wave = false, peak = true, sourceSongId = song,
-                    deferToPlaying = true, analyse = true,
+                    deferToPlaying = true, analyse = true, eager = true,
                 )
             },
             // Done: the sound analysis has something current for it — for the recording heard *and* for the song itself,
@@ -779,7 +783,8 @@ class AppContainer(val app: Application) {
                 }.getOrDefault(false)
             },
             { id -> loudnessIndex.formId(id, null) },
-            { if (mixTempo.mayScanTwice()) 2 else 1 },
+            // As many at once as the phone has the cores and memory for (1.4.2: up to 4 with the large heap).
+            { mixTempo.walkWidth() },
             unmetered = { app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
             skipped = { id -> mixTempo.skipped(id) },
             skip = { ids -> mixTempo.skip(ids) },
@@ -1353,8 +1358,12 @@ class AppContainer(val app: Application) {
      * Blocking; call it off the main thread.
      */
     fun yieldToPlaying(id: String?) {
-        // Called as a song changes: the player's "loading" reaches this side a moment after the change itself.
-        Thread.sleep(250)
+        // Called as a song changes: the player's "loading" reaches this side a moment after the change itself. With
+        // nothing playing or loading, and no song just changed, there's nothing to wait for: a walk getting a whole set
+        // ready ("Update music videos") paid this quarter second on every video, often more than the resolve itself.
+        val quiet = !player.isPlaying.value && !player.buffering.value &&
+            android.os.SystemClock.elapsedRealtime() - songStartedAt > 1_000
+        if (!quiet) Thread.sleep(250)
         val until = android.os.SystemClock.elapsedRealtime() + YIELD_MS
         while (player.buffering.value && (id == null || player.currentSong.value?.id != id) && android.os.SystemClock.elapsedRealtime() < until) {
             Thread.sleep(150)

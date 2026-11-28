@@ -78,6 +78,92 @@ object Matcher {
         return Match(best, ratio, bestOffset, level(best, ratio))
     }
 
+    /**
+     * A fingerprint's landmarks sorted by hash, made once so a scan can compare it with every other fingerprint without
+     * building a lookup of it again for every pair ([compare] does, which is fine for one pair and was most of a scan's
+     * time for thousands). It is one long per landmark, the same as the fingerprint's own landmarks, so the scan keeps
+     * the index in place of the fingerprint rather than beside it.
+     *
+     * Each key is the landmark's word with its top bit flipped, so sorting the keys as signed numbers orders the words
+     * by their hash as an unsigned number (any blob read back sorts the same way); the low 32 bits, the time, are left
+     * as they were.
+     */
+    class Index internal constructor(internal val keys: LongArray) {
+        val size: Int get() = keys.size
+    }
+
+    fun index(fingerprint: AudioFingerprint): Index {
+        val words = fingerprint.landmarks
+        val keys = LongArray(words.size) { words[it] xor Long.MIN_VALUE }
+        keys.sort()
+        return Index(keys)
+    }
+
+    /** Working space for [votes] and [relatedVotes], reused from pair to pair by one thread. Not for sharing between threads. */
+    class Scratch {
+        internal var offsets = IntArray(4_096)
+    }
+
+    /**
+     * The votes of the best alignment of [a] and [b]: exactly [compare]'s [Match.votes], counted from two prebuilt
+     * indexes. Both are walked together in hash order; every pair of landmarks that share a hash is one vote for its
+     * time difference, as in [compare], and the most common difference is the best alignment.
+     */
+    fun votes(a: Index, b: Index, scratch: Scratch): Int = count(a, b, scratch, prune = false)
+
+    /**
+     * The scan's question about one pair: [votes] when the pair is at least [Level.BORDERLINE], or 0 when it is unrelated.
+     * A pair whose landmarks share too few hashes to reach the borderline floor, however they line up, is answered
+     * without counting its alignments.
+     */
+    fun relatedVotes(a: Index, b: Index, scratch: Scratch): Int {
+        val votes = count(a, b, scratch, prune = true)
+        if (votes == 0) return 0
+        return if (level(votes, votes.toDouble() / max(1, minOf(a.size, b.size))) == Level.NONE) 0 else votes
+    }
+
+    private fun count(a: Index, b: Index, scratch: Scratch, prune: Boolean): Int {
+        val x = a.keys
+        val y = b.keys
+        if (x.isEmpty() || y.isEmpty()) return 0
+        var offsets = scratch.offsets
+        var n = 0
+        var i = 0
+        var j = 0
+        while (i < x.size && j < y.size) {
+            val hx = (x[i] shr 32).toInt()
+            val hy = (y[j] shr 32).toInt()
+            if (hx < hy) { i++; continue }
+            if (hx > hy) { j++; continue }
+            var iEnd = i + 1
+            while (iEnd < x.size && (x[iEnd] shr 32).toInt() == hx) iEnd++
+            var jEnd = j + 1
+            while (jEnd < y.size && (y[jEnd] shr 32).toInt() == hx) jEnd++
+            val need = n.toLong() + (iEnd - i).toLong() * (jEnd - j)
+            if (need > offsets.size) {
+                require(need <= Int.MAX_VALUE - 8) { "too many shared landmarks to count" }
+                offsets = offsets.copyOf(maxOf(need.toInt(), minOf(Int.MAX_VALUE - 8L, offsets.size * 2L).toInt()))
+                scratch.offsets = offsets
+            }
+            for (p in i until iEnd) {
+                val mine = x[p].toInt()
+                for (q in j until jEnd) offsets[n++] = y[q].toInt() - mine
+            }
+            i = iEnd
+            j = jEnd
+        }
+        // No alignment can have more votes than there are shared landmarks: too few of them and the pair is unrelated.
+        if (prune && (n < BORDERLINE_MIN_VOTES || n.toDouble() / max(1, minOf(x.size, y.size)) < BORDERLINE_MIN_RATIO)) return 0
+        if (n == 0) return 0
+        java.util.Arrays.sort(offsets, 0, n)
+        var best = 1
+        var run = 1
+        for (k in 1 until n) {
+            if (offsets[k] == offsets[k - 1]) { run++; if (run > best) best = run } else run = 1
+        }
+        return best
+    }
+
     fun level(votes: Int, ratio: Double): Level = when {
         votes >= HIGH_MIN_VOTES && ratio >= HIGH_MIN_RATIO -> Level.HIGH
         votes >= BORDERLINE_MIN_VOTES && ratio >= BORDERLINE_MIN_RATIO -> Level.BORDERLINE

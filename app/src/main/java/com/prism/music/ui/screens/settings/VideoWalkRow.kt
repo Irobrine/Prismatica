@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.prism.music.R
 import com.prism.music.data.VideoScope
+import com.prism.music.data.VideoWalk
 import com.prism.music.data.model.Song
 import com.prism.music.playback.VideoMatchService
 import com.prism.music.tr
@@ -45,7 +46,8 @@ fun VideoWalkRow() {
 
     fun choose(videos: List<Song>) {
         open = false
-        walk.start(videos)
+        // The listener asked for it and is waiting on it: a few videos at a time.
+        walk.start(videos, VideoWalk.LISTENER_WIDTH)
         VideoMatchService.start(context)
     }
 

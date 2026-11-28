@@ -110,6 +110,35 @@ private fun isVideoPart(id: String) = id.startsWith(VIDEO_PICTURE) || id.startsW
 private fun partSongId(id: String) = id.substringAfter(':')
 
 /**
+ * How many songs the listener's own lyrics pass ("Get missing lyrics", "Scan everything") works on at once. A song's
+ * time is nearly all waiting on lyric services (several asked per song, some taking seconds to say they haven't got it),
+ * so a few at once go through a big set several times as fast; more would ask the same services too much at once and get
+ * turned away. The pass at launch stays at one: it runs unasked, in the background.
+ */
+private const val LISTENER_LYRICS_WIDTH = 3
+
+/** A lyrics pass's songs, worked through by a few workers at once ([DownloadRepository.backfillLyrics]). */
+internal object PassWorkers {
+    /**
+     * [work]s through [items] with up to [width] at once, each worker taking the next item in order when it's free. [go]
+     * is asked before each item is started: once it says no, nothing more is started, and the items under way finish
+     * (they're not cancelled: their lyrics are saved first). Returns when every worker has stopped.
+     */
+    suspend fun <T> run(items: List<T>, width: Int, go: () -> Boolean, work: suspend (T) -> Unit) = kotlinx.coroutines.coroutineScope {
+        val next = java.util.concurrent.atomic.AtomicInteger()
+        repeat(width.coerceIn(1, items.size.coerceAtLeast(1))) {
+            launch {
+                while (go()) {
+                    val i = next.getAndIncrement()
+                    if (i >= items.size) break
+                    work(items[i])
+                }
+            }
+        }
+    }
+}
+
+/**
  * Whether a music video downloads as its song (#186). #390 (1.8.3): only when it would also play as its song ("Songs, not
  * videos: Everywhere"); with "Radios" a video picked from search plays with its own sound, so it downloads that way too,
  * not as the album track.
@@ -218,7 +247,12 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private fun Download.part(): VideoPart? = runCatching { InnerTube.json.decodeFromString(VideoPart.serializer(), String(request.data)) }.getOrNull()
 
     private val lyricTries = context.getSharedPreferences("download_lyrics", Context.MODE_PRIVATE)
-    private val lyricGate = kotlinx.coroutines.sync.Semaphore(2)
+    /**
+     * How many songs' lyrics are asked for at once, between a lyrics pass and the downloads finishing: room for the
+     * listener's pass's [LISTENER_LYRICS_WIDTH] songs and one download's besides, so a download landing mid-pass doesn't
+     * slow the pass down to two, nor wait for it to end.
+     */
+    private val lyricGate = kotlinx.coroutines.sync.Semaphore(LISTENER_LYRICS_WIDTH + 1)
     private val _lyricsWorking = MutableStateFlow(0)
     /** How many downloaded songs are having their lyrics fetched right now. */
     val lyricsWorking: StateFlow<Int> = _lyricsWorking
@@ -228,8 +262,11 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private var lyricsJob: kotlinx.coroutines.Job? = null
     /** The current pass's stop: set by a Stop, or by a newer pass taking over once the song it's on is saved. */
     private var lyricsStop: java.util.concurrent.atomic.AtomicBoolean? = null
-    /** The listener's pass's songs not got to yet, and how many it set out with: a stopped one carries on from them. */
-    @Volatile private var lyricsLeft: List<Song> = emptyList()
+    /**
+     * The listener's pass's songs not done yet (by id, in the pass's order), and how many it set out with: a stopped one
+     * carries on from them. Guarded by [lyricTries]: several songs finish at once ([LISTENER_LYRICS_WIDTH]).
+     */
+    private val lyricsLeft = LinkedHashMap<String, Song>()
     @Volatile private var lyricsTotal = 0
     /** Whether the listener's pass under way (or stopped part-way) asks again for songs looked up in the last few days. */
     @Volatile private var lyricsSkipWait = true
@@ -863,10 +900,13 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         lyricsDue(song, force)?.let { have -> fetchLyrics(song, have) }
     }
 
-    /** The level of lyrics [song] has saved when it's due a look for better ones, or null when it isn't. */
-    private suspend fun lyricsDue(song: Song, force: Boolean): Int? {
+    /**
+     * The level of lyrics [song] has saved when it's due a look for better ones, or null when it isn't. The level is shown
+     * at once ([lyricLevels]), or noted in [levels] when given, for a pass going through many songs to show them all once.
+     */
+    private suspend fun lyricsDue(song: Song, force: Boolean, levels: MutableMap<String, Int>? = null): Int? {
         val have = runCatching { c.lyrics.savedLevel(song) }.getOrDefault(0)
-        _lyricLevels.update { it + (song.id to have) }
+        if (levels != null) levels[song.id] = have else _lyricLevels.update { it + (song.id to have) }
         if (have >= 3 || !online()) return null
         val last = lyricTries.getLong(song.id, 0L)
         if (!force && System.currentTimeMillis() - last < 3 * 86_400_000L) return null
@@ -980,8 +1020,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * [song] as a step of a lyrics pass: with the saved lyrics' level when its lyrics are due a look, with null when only
      * its romanized lines are still to be worked out, or null when there's nothing to do.
      */
-    private suspend fun passItem(song: Song, force: Boolean): Pair<Song, Int?>? {
-        lyricsDue(song, force)?.let { return song to it }
+    private suspend fun passItem(song: Song, force: Boolean, levels: MutableMap<String, Int>): Pair<Song, Int?>? {
+        lyricsDue(song, force, levels)?.let { return song to it }
         return if (readingsMissing(song)) song to null else null
     }
 
@@ -1010,46 +1050,56 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         force: Boolean, resume: Boolean, stop: java.util.concurrent.atomic.AtomicBoolean, songs: List<Song>? = null,
         skipWait: Boolean = force,
     ) {
-        val todo: List<Pair<Song, Int?>>
-        val total: Int
-        if (resume) {
-            // The songs the stopped pass hadn't got to, less any that have found karaoke (and their readings) since.
-            todo = lyricsLeft.mapNotNull { s -> passItem(s, skipWait) }
-            total = lyricsTotal
-        } else {
-            // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
-            val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
-            if (metered && c.settings.current.downloadWifiOnly && !force) {
-                completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
-                return
+        // Every song's saved level, shown once the songs are gone through: shown a song at a time, a big set copied the
+        // whole map (and redrew the Downloads screen) once per song.
+        val levels = HashMap<String, Int>()
+        val (todo, total) = try {
+            if (resume) {
+                // The songs the stopped pass hadn't got to, less any that have found karaoke (and their readings) since.
+                synchronized(lyricTries) { lyricsLeft.values.toList() }.mapNotNull { s -> passItem(s, skipWait, levels) } to lyricsTotal
+            } else {
+                // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
+                val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+                if (metered && c.settings.current.downloadWifiOnly && !force) {
+                    completedSongs().forEach { s -> levels[s.id] = runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0) }
+                    return
+                }
+                // At launch the phone's music files may not be read yet: waited for a while (never for good: without the
+                // permission no scan ever finishes).
+                if (songs == null && !c.localMusic.scanned.value) {
+                    kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.scanned.first { it } }
+                }
+                if (stop.get()) return
+                (songs?.distinctBy { it.id } ?: passSongs()).mapNotNull { s -> passItem(s, skipWait, levels) }.let { it to it.size }
             }
-            // At launch the phone's music files may not be read yet: waited for a while (never for good: without the
-            // permission no scan ever finishes).
-            if (songs == null && !c.localMusic.scanned.value) {
-                kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.scanned.first { it } }
-            }
-            if (stop.get()) return
-            todo = (songs?.distinctBy { it.id } ?: passSongs()).mapNotNull { s -> passItem(s, skipWait) }
-            total = todo.size
+        } finally {
+            if (levels.isNotEmpty()) _lyricLevels.update { it + levels }
         }
         if (stop.get()) return
         if (todo.isEmpty()) {
-            synchronized(lyricTries) { if (lyricsStop === stop) _lyricsPass.value = null }
-            if (force) lyricsLeft = emptyList()
+            synchronized(lyricTries) {
+                if (lyricsStop === stop) _lyricsPass.value = null
+                if (force) lyricsLeft.clear()
+            }
             return
         }
-        if (force) { lyricsTotal = total; lyricsLeft = todo.map { it.first } }
         var done = total - todo.size
-        synchronized(lyricTries) { if (lyricsStop === stop) _lyricsPass.value = done to total }
-        for ((song, have) in todo) {
-            if (stop.get() || !online()) break
-            // Not cancellable from outside: a Stop lands after this song's lyrics, and their readings, are saved.
+        synchronized(lyricTries) {
+            if (force) { lyricsTotal = total; lyricsLeft.clear(); todo.forEach { (s, _) -> lyricsLeft[s.id] = s } }
+            if (lyricsStop === stop) _lyricsPass.value = done to total
+        }
+        // A few songs at a time for the listener's own pass; the one at launch takes them one by one, in the background.
+        PassWorkers.run(todo, if (force) LISTENER_LYRICS_WIDTH else 1, go = { !stop.get() && online() }) { (song, have) ->
+            // Not cancellable from outside: a Stop lands after the songs under way have their lyrics, and their readings,
+            // saved; only then is each counted.
             if (have != null) fetchLyrics(song, have)
             prepareReadings(song)
-            done++
-            if (force) lyricsLeft = lyricsLeft.drop(1)
-            // A pass another has taken over from doesn't write over the newer one's count.
-            synchronized(lyricTries) { if (lyricsStop === stop) _lyricsPass.value = done to total }
+            synchronized(lyricTries) {
+                done++
+                if (force) lyricsLeft.remove(song.id)
+                // A pass another has taken over from doesn't write over the newer one's count.
+                if (lyricsStop === stop) _lyricsPass.value = done to total
+            }
         }
         synchronized(lyricTries) {
             if (lyricsStop !== stop) return
@@ -1057,7 +1107,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 // Every song got to: nothing to carry on.
                 _lyricsPass.value = null
                 _lyricsPaused.value = false
-                if (force) lyricsLeft = emptyList()
+                if (force) lyricsLeft.clear()
             } else if (force) {
                 // The listener's pass stopped part-way (Stop, or the network going): its count stays, to carry on from.
                 _lyricsPaused.value = true

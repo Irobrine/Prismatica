@@ -63,30 +63,33 @@ object QuickScan {
                 var out = FloatArray(((lengthMs / 1000.0 + 1) * rate / factor).toInt().coerceAtLeast(1024))
                 var count = 0
                 mono.restart()
-                var inputDone = false
                 var idle = 0
-                while (true) {
-                    if (!inputDone) {
-                        val i = dec.dequeueInputBuffer(5_000)
-                        if (i >= 0) {
-                            val size = runCatching { ex.readSampleData(dec.getInputBuffer(i)!!, 0) }.getOrDefault(-1)
-                            if (size < 0 || ex.sampleTime > to + 250_000) {
-                                dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputDone = true
-                            } else {
-                                dec.queueInputBuffer(i, 0, size, ex.sampleTime, 0)
-                                ex.advance()
-                            }
+                // Kept fed, as the whole-song scan is ([CodecLoop]): the same outputs in the same order, fewer waits.
+                CodecLoop.run(
+                    dequeueInput = { timeoutUs -> dec.dequeueInputBuffer(timeoutUs) },
+                    feed = { i ->
+                        val size = runCatching { ex.readSampleData(dec.getInputBuffer(i)!!, 0) }.getOrDefault(-1)
+                        if (size < 0 || ex.sampleTime > to + 250_000) {
+                            dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            true
+                        } else {
+                            dec.queueInputBuffer(i, 0, size, ex.sampleTime, 0)
+                            ex.advance()
+                            false
                         }
-                    }
-                    MixTempo.ease()
-                    val o = dec.dequeueOutputBuffer(info, 5_000)
+                    },
+                    dequeueOutput = { timeoutUs -> dec.dequeueOutputBuffer(info, timeoutUs) },
+                    // After the end went in, a second of waits that bring nothing ends the stretch (as it always did).
+                    idle = { ++idle > 200 },
+                    ease = { MixTempo.ease() },
+                ) { o ->
                     if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val f = dec.outputFormat
                         rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         isFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT
                         if (pieces.isEmpty() && count == 0) factor = max(1, rate / 11025)
+                        false
                     } else if (o >= 0) {
                         if (info.presentationTimeUs in from until to && info.size > 0) {
                             val buf = dec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
@@ -99,10 +102,8 @@ object QuickScan {
                             }
                         }
                         dec.releaseOutputBuffer(o, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                    } else if (inputDone && o == MediaCodec.INFO_TRY_AGAIN_LATER && ++idle > 200) {
-                        break
-                    }
+                        info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    } else false
                 }
                 if (count > 0) pieces += out.copyOf(count)
             }

@@ -65,9 +65,11 @@ fun FullScanRow() {
                 val n = withContext(Dispatchers.IO) { runCatching { set.ids(c).distinct().size }.getOrNull() } ?: continue
                 sizes = sizes + (set to n)
             }
-            // What's left takes longer (each song's lyrics are looked at): said once it's known, set by set.
+            // What's left takes longer (each song's lyrics are looked at): said once it's known, set by set, each song's
+            // lyrics looked at once for all four (the sets overlap).
+            val lyricsDue = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
             for (set in sets) {
-                val n = withContext(Dispatchers.IO) { runCatching { scan.left(set) }.getOrNull() } ?: continue
+                val n = withContext(Dispatchers.IO) { runCatching { scan.left(set, lyricsDue) }.getOrNull() } ?: continue
                 left = left + (set to n)
             }
         }
