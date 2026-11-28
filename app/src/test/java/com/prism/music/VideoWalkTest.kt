@@ -16,9 +16,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The video walks ("Update music videos", "Prepare music videos"): every music video of the picked set looked at once,
- * its own count (videos looked at of videos to look at) for the row and the notification, a stop that keeps the count,
- * and a tap after it carrying on rather than starting the set over.
+ * The video walk ("Update music videos"): every music video of the picked set looked at once, its own count (videos
+ * looked at of videos to look at) for the row and the notification, a stop that keeps the count, and a tap after it
+ * carrying on rather than starting the set over.
  */
 class VideoWalkTest {
     private fun video(id: String) = Song(id, "Video $id", isVideo = true)

@@ -42,9 +42,9 @@ class VideoMatchService : Service() {
         wake = getSystemService(android.os.PowerManager::class.java)
             ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "prism:video-match")
             ?.apply { setReferenceCounted(false); runCatching { acquire() } }
-        startForeground(ID, notification(c.videoMatchWalk.progress.value))
+        startForeground(ID, notification(c.videoWalk.progress.value))
         watcher = scope.launch {
-            combine(c.videoMatchWalk.running, c.videoMatchWalk.progress) { running, progress -> running to progress }
+            combine(c.videoWalk.running, c.videoWalk.progress) { running, progress -> running to progress }
                 .collect { (running, progress) ->
                     // Finished, stopped from the row or from here: there's nothing left to keep Prism up for.
                     if (!running) {
@@ -57,7 +57,7 @@ class VideoMatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) applicationContext.container.videoMatchWalk.stop()
+        if (intent?.action == ACTION_STOP) applicationContext.container.videoWalk.stop()
         return START_NOT_STICKY
     }
 

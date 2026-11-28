@@ -5611,15 +5611,12 @@
     <string name="persistent_getting_library_songs">Getting Library songs…</string>
     <string name="prepare_video" translatable="false">Prepare this video</string>
     <string name="video_ready" translatable="false">Ready to play</string>
-    <string name="prepare_library_videos" translatable="false">Prepare music videos</string>
-    <string name="prepare_library_videos_info" translatable="false">Looks up the song of each music video in the set you pick and saves its stream address, so taps start at once. Downloaded videos are skipped. It also does this by itself once a day, on mobile data only when Load ahead on mobile data is on. No sound is downloaded.</string>
-    <string name="prepare_videos_keywords" translatable="false">music videos song match stream address ready prepare ahead</string>
     <string name="update_music_videos" translatable="false">Update music videos</string>
-    <string name="update_music_videos_info" translatable="false">Finds the song of each music video in the set you pick and shows it in its place in playlists and the library with Music videos set to Songs everywhere, the way a picked version shows its own. Lists change only when you run this, never while you scroll or play. Runs in the background, one video at a time; while it runs, a tap here stops it. No sound is downloaded.</string>
-    <string name="update_music_videos_keywords" translatable="false">music videos song match lists covers replace update now</string>
+    <string name="update_music_videos_info" translatable="false">Finds the song of each music video in the set you pick, shows it in its place in playlists and the library with Music videos set to Songs everywhere, and saves its stream address so taps start at once; songs already on the phone aren\'t fetched again. Lists also update by themselves as songs are found while you scroll or play. Runs in the background, one video at a time; while it runs, a tap here stops it. No sound is downloaded.</string>
+    <string name="update_music_videos_keywords" translatable="false">music videos song match lists covers replace update prepare ready ahead now</string>
     <string name="matching_videos_n_of_n" translatable="false">Matching %1$d of %2$d</string>
-    <string name="preparing_videos_n_of_n" translatable="false">Getting %1$d of %2$d ready</string>
     <string name="videos_stopped_at" translatable="false">Stopped at %1$d of %2$d, tap to carry on</string>
+    <string name="counting_videos" translatable="false">Counting music videos…</string>
     <plurals name="n_videos_short">
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>

@@ -890,35 +890,27 @@ class AppContainer(val app: Application) {
     val player = PlayerConnection(app, this)
     /**
      * Settings → Downloads & storage → Music videos → "Update music videos": matches each music video the listener picks
-     * from a catalogue ([com.prism.music.data.VideoScope]) and keeps the song lists show in its place.
+     * from a catalogue ([com.prism.music.data.VideoScope]), keeps the song lists show in its place, and gets its sound
+     * ready so a tap starts at once. Matches found while scrolling or playing are kept by the player as it finds them,
+     * so a place never visited by hand updates too; this walk does the whole set in one go, with its progress.
      */
-    val videoMatchWalk = com.prism.music.data.VideoWalk(
-        scope,
-        look = { video ->
-            player.songFor(video, 20_000)?.let { song ->
-                videoListSongs.put(video.id, song)
-                // Its row's download mark follows the song that plays, and a kept playlist holding it keeps the song.
-                downloads.videoPlaysAs(video.id, song.id)
-            }
-        },
-        finished = { keptPlaylists.checkCached() },
-    )
-    /**
-     * Settings → Downloads & storage → Music videos → "Prepare music videos": gets each music video's song (or its own
-     * sound) ready, so a tap starts at once rather than waiting on the lookup and the stream address.
-     */
-    val videoPrepareWalk = com.prism.music.data.VideoWalk(
+    val videoWalk = com.prism.music.data.VideoWalk(
         scope,
         look = { video ->
             val song = player.songFor(video, 20_000)
+            if (song != null) {
+                videoListSongs.put(video.id, song)
+                if (player.songsEverywhere()) downloads.videoPlaysAs(video.id, song.id)
+            }
             val id = song?.id ?: video.id
             // Downloaded, a file on the phone, or a whole cached song: the player reads it from the phone, so there's no
-            // address to get and nothing of it to expire.
+            // address to get and nothing of it to expire — a downloaded video is still matched, just not fetched again.
             if (!availableOffline(id)) runCatching { yieldToPlaying(id); streams.resolve(id) }
         },
+        finished = { keptPlaylists.checkCached() },
     )
-    // "Songs, not videos" → Everywhere, where a music video "Update music videos" kept a song for shows as that song
-    // in lists. Nothing changes there by itself: a match found while scrolling or playing only keeps the tap ready.
+    // "Songs, not videos" → Everywhere, where a music video the player found a song for shows as that song in lists —
+    // as the match lands (scrolling, playing, a playlist's pairing) or through "Update music videos".
     init {
         scope.launch {
             settings.flow.map { it.radioSongsOnly && it.songsEverywhere }.distinctUntilChanged()

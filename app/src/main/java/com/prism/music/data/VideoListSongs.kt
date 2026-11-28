@@ -6,12 +6,11 @@ import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.model.Song
 
 /**
- * The music videos lists show as their song: video id → the song it's of, kept on this phone by "Update music videos"
- * (Settings → Downloads & storage → Music videos).
+ * The music videos lists show as their song: video id → the song it's of, kept on this phone.
  *
- * Only that walk writes here. A song found while a row rests on screen or while a video plays gets the tap ready but
- * never changes a list by itself, so covers don't change under a scrolling finger; pressing "Update music videos" is
- * what puts them in the songs' place. Read in a composable, a pair that lands shows at once.
+ * Pairs land as the player finds them — while a video's row rests on screen, when it plays, when a playlist is paired,
+ * or through "Update music videos" for a whole catalogue — so a place never updated by hand still gets its songs. The
+ * pairs are kept, so they survive a restart. Read in a composable, a pair that lands shows at once.
  */
 class VideoListSongs(context: Context) {
     private val prefs = context.getSharedPreferences("video_list_songs", Context.MODE_PRIVATE)
@@ -35,6 +34,7 @@ class VideoListSongs(context: Context) {
 
     /** Lists show [song] in music video [videoId]'s place from now on, and after a restart. */
     fun put(videoId: String, song: Song) {
+        if (songs[videoId]?.id == song.id) return
         val json = runCatching { InnerTube.json.encodeToString(Song.serializer(), song) }.getOrNull() ?: return
         synchronized(lock) {
             prefs.edit().putString(videoId, json).apply()

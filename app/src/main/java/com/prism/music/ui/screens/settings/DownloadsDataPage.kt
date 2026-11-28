@@ -299,11 +299,10 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
             ) { choosingKept = true }
             if (choosingKept) DdKeptPlaylistsSheet { choosingKept = false }
         }
-        // The library's music videos: the song that replaces them in lists ("Update music videos"), or their stream got
-        // ready ahead of a tap ("Prepare music videos"). Each opens the catalogues it can run over, as "Measure songs now".
+        // The library's music videos: the song that replaces them in lists, its sound got ready ahead of a tap — the
+        // whole set at once, over the catalogue picked from the sheet. Lists also update by themselves as songs are found.
         group(tr(R.string.music_videos)) {
-            VideoWalkRow(VideoWalkKind.UPDATE)
-            VideoWalkRow(VideoWalkKind.PREPARE)
+            VideoWalkRow()
         }
         group(tr(R.string.dd_files_on_your_phone)) {
             DdOwnSongFiles(ownChanged)
@@ -524,7 +523,6 @@ val downloadsDataIndex: List<SettingEntry> by lazy {
             SettingEntry(page, downloads, tr(R.string.download_videos_when_you_play_them), tr(R.string.download_on_stream_keywords)),
             SettingEntry(page, downloads, tr(R.string.download_songs_ahead), tr(R.string.download_ahead_keywords)),
             SettingEntry(page, downloads, tr(R.string.keep_playlists_downloaded), tr(R.string.keep_playlists_keywords)),
-            SettingEntry(page, videos, tr(R.string.prepare_library_videos), tr(R.string.prepare_videos_keywords)),
             SettingEntry(page, videos, tr(R.string.update_music_videos), tr(R.string.update_music_videos_keywords)),
             // #314 (1.8.1).
             SettingEntry(page, files, tr(R.string.use_your_own_song_files), tr(R.string.own_files_keywords)),

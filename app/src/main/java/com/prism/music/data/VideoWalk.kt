@@ -9,15 +9,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * A walk over the music videos of a catalogue, one at a time: what "Update music videos" and "Prepare music videos"
- * run (Settings → Downloads & storage → Music videos), the same shape as [com.prism.music.data.MeasureSongs]: nothing
- * runs by itself, a press starts a walk over the set that was picked, a tap while it runs stops it with its count kept,
- * and the next tap carries on from there.
+ * A walk over the music videos of a catalogue, one at a time: what "Update music videos" runs (Settings → Downloads &
+ * storage → Music videos), the same shape as [com.prism.music.data.MeasureSongs]: it runs only when asked, a press
+ * starts a walk over the set that was picked, a tap while it runs stops it with its count kept, and the next tap carries
+ * on from there.
  *
  * [progress] is the walk's own count — videos looked at of videos to look at — so the row and the notification say the
- * work actually being done. [look] does one video's work: find its song and keep it for the lists, or get the sound
- * ready. A video that fails (no network, a video YouTube won't serve) is counted and the walk carries on; the next press
- * asks again.
+ * work actually being done. [look] does one video's work: find its song (kept for the lists, which also happens as songs
+ * are found while scrolling or playing) and get its sound ready. A video that fails (no network, a video YouTube won't
+ * serve) is counted and the walk carries on; the next press asks again.
  */
 class VideoWalk(
     private val scope: CoroutineScope,

@@ -61,7 +61,6 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
     private fun t(id: Int, vararg args: Any?) = if (args.isEmpty()) tr(id) else tr(id, *args)
 
     private val manage = t(R.string.manage_downloads)
-    private val prepareVideos = t(R.string.prepare_library_videos)
     private val updateVideos = t(R.string.update_music_videos)
     private val wifiOnly = t(R.string.download_on_wi_fi_only)
     private val likes = t(R.string.download_liked_songs_automatically)
@@ -129,12 +128,12 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
         assertBudgets("defaults")
         // The ledger's layout with a fresh install's settings (Load ahead joined Mobile data: its group was named as its row).
         assertEquals(listOf(gDownloads, gVideos, gFiles, gSmart, gCovers, gData), groupTitles())
-        assertEquals(listOf(7, 2, 3, 3, 3, 3), groupSizes())
+        assertEquals(listOf(7, 1, 3, 3, 3, 3), groupSizes())
         assertEquals("nothing differs from how Prism comes", 0, changedRows())
         // No group is named as the page, and none as one of its own rows (§2.7: "Smart Downloads" and "Load ahead" were both).
         assertTrue(groupTitles().none { it == SettingsPageId.DOWNLOADS_DATA.title })
         // ("Animated covers" is also a chip of "Use mobile data for": a chip, not a row.)
-        val rowTitles = listOf(manage, prepareVideos, updateVideos, wifiOnly, likes, keep, ownFiles, folders, sections, smart, space, clearSmart, saveCovers, savedCovers, recentCovers, loadAhead, dataSaver, useFor)
+        val rowTitles = listOf(manage, updateVideos, wifiOnly, likes, keep, ownFiles, folders, sections, smart, space, clearSmart, saveCovers, savedCovers, recentCovers, loadAhead, dataSaver, useFor)
         for (title in rowTitles) assertTrue("the row \"$title\" is drawn", hasRow(title))
         for (g in groupTitles()) assertFalse("a group and a row are both \"$g\"", g in rowTitles)
         // Four or more groups: the jump chips are there.
@@ -142,7 +141,6 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
         // Each row is the type the ledger gives it, and says its state.
         assertEquals(SettingsTags.ROW_LINK, typeOf(manage))
         assertEquals(t(R.string.no_downloads_yet), valueOf(manage))
-        assertEquals(SettingsTags.ROW_LINK, typeOf(prepareVideos))
         assertEquals(SettingsTags.ROW_LINK, typeOf(updateVideos))
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(wifiOnly))
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(likes))
@@ -260,7 +258,7 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
 
         // Every row with a setting now differs from how Prism comes, says so, and the page still fits.
         assertBudgets("everything changed")
-        assertEquals(listOf(7, 2, 4, 3, 3, 3), groupSizes())
+        assertEquals(listOf(7, 1, 4, 3, 3, 3), groupSizes())
         assertEquals(11, changedRows())
         // The root's line is live.
         val line = downloadsLine()
@@ -279,7 +277,7 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
         }
         assertEquals(setOf("PLkept"), stored.behavior.keptPlaylists)
         assertEquals(0, changedRows())
-        assertEquals(listOf(7, 2, 3, 3, 3, 3), groupSizes())
+        assertEquals(listOf(7, 1, 3, 3, 3, 3), groupSizes())
     }
 
     /**
@@ -312,25 +310,22 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
     }
 
     /**
-     * "Update music videos" and "Prepare music videos" ask which catalogue first, as "Measure songs now" does: a tap
-     * opens the sheet of the four sets, each with how many music videos it holds.
+     * "Update music videos" asks which catalogue first, as "Measure songs now" does: a tap opens the sheet of the four
+     * sets, each with how many music videos it holds.
      */
-    @Test fun theVideoWalksAskForACatalogue() {
+    @Test fun theVideoWalkAsksForACatalogue() {
         val video = Song("tst_video_walk", "A music video", isVideo = true)
         runBlocking { container.db.songs().upsertAll(listOf(video.toEntity().copy(liked = true, likedAt = 1L))) }
         compose.waitUntil(5_000) { container.library.likedIds.value == setOf(video.id) }
         show()
-        for (row in listOf(updateVideos, prepareVideos)) {
-            tap(row)
-            assertEquals(1, sheets())
-            // The sets Prism has to hand say their counts; the Library's reads the database, so wait for its line too.
-            compose.waitUntil(5_000) { valueOf(t(R.string.liked_songs)).isNotBlank() && valueOf(t(R.string.library)).isNotBlank() }
-            assertEquals(trp(R.plurals.n_videos_short, 1, 1), valueOf(t(R.string.liked_songs)))
-            assertEquals(trp(R.plurals.n_videos_short, 1, 1), valueOf(t(R.string.library)))
-            assertEquals(trp(R.plurals.n_videos_short, 0, 0), valueOf(t(R.string.downloaded)))
-            assertEquals(trp(R.plurals.n_videos_short, 0, 0), valueOf(t(R.string.on_this_phone)))
-            swipeSheetAway()
-        }
+        tap(updateVideos)
+        // The row counts the catalogues first (so the sheet opens with its sets ready), then the sheet shows.
+        compose.waitUntil(5_000) { sheets() == 1 }
+        compose.waitUntil(5_000) { valueOf(t(R.string.liked_songs)).isNotBlank() && valueOf(t(R.string.library)).isNotBlank() }
+        assertEquals(trp(R.plurals.n_videos_short, 1, 1), valueOf(t(R.string.liked_songs)))
+        assertEquals(trp(R.plurals.n_videos_short, 1, 1), valueOf(t(R.string.library)))
+        assertEquals(trp(R.plurals.n_videos_short, 0, 0), valueOf(t(R.string.downloaded)))
+        assertEquals(trp(R.plurals.n_videos_short, 0, 0), valueOf(t(R.string.on_this_phone)))
     }
 
     private fun downloadsLine(): String = com.prism.music.ui.screens.settings.downloadsDataValue(stored, dark = true)
@@ -438,7 +433,7 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
         val mine = SettingsIndex.entries.filter { it.page == SettingsPageId.DOWNLOADS_DATA && it.group.isNotBlank() }
         val lost = mine.filter { it.group !in drawn }
         assertTrue("search lines in groups the page doesn't have: ${lost.map { it.group + " › " + it.title }}", lost.isEmpty())
-        for (title in listOf(manage, prepareVideos, updateVideos, wifiOnly, likes, keep, ownFiles, scanAgain, folders, sections, smart, space, clearSmart, saveCovers, savedCovers, recentCovers, loadAhead, dataSaver, useFor)) {
+        for (title in listOf(manage, updateVideos, wifiOnly, likes, keep, ownFiles, scanAgain, folders, sections, smart, space, clearSmart, saveCovers, savedCovers, recentCovers, loadAhead, dataSaver, useFor)) {
             assertEquals(title, 1, mine.count { it.title == title })
         }
         // Rows under a switch say what to turn on first.

@@ -855,6 +855,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             noSongFor.remove(videoId)
             videoSongs[videoId] = song
             c.queue.counterparts[song.id] = videoId
+            noteVideoSongForLists(videoId, song)
         }
         runCatching {
             c.db.videoSongs().put(
@@ -869,7 +870,17 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     }
 
     /**
-     * Gets the library's music videos ready by itself once a day ("Prepare music videos" in Settings is the same walk, by
+     * A found pair is what lists show from now on — found while scrolling, playing, preparing or pairing a playlist
+     * alike, so nothing has to be done by hand for it — and, with "Songs, not videos: Everywhere", what its download
+     * follows.
+     */
+    private fun noteVideoSongForLists(videoId: String, song: Song) {
+        c.videoListSongs.put(videoId, song)
+        if (songsEverywhere()) c.downloads.videoPlaysAs(videoId, song.id)
+    }
+
+    /**
+     * Gets the library's music videos ready by itself once a day (Settings' "Update music videos" is the same walk, by
      * hand): the matches are kept anyway, this re-resolves their stream addresses, which YouTube only honours for about
      * an hour. On mobile data only with Settings → Load ahead on mobile data, as that's the part that spends data. Waits
      * for the library to be read.
@@ -877,12 +888,12 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     private suspend fun prepareLibraryVideosByItself() {
         val videos = c.library.liked.first { it.isNotEmpty() }
             .filter { it.isVideo && !it.isLive && !it.isEpisode && !it.isLocal && !it.isRss }
-        if (videos.isEmpty() || c.videoPrepareWalk.running.value) return
+        if (videos.isEmpty() || c.videoWalk.running.value) return
         val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
         if (metered && !c.settings.current.preloadCellular) return
         if (System.currentTimeMillis() - videoPreparePrefs.getLong("preparedAt", 0L) < VIDEO_PREPARE_EVERY_MS) return
         videoPreparePrefs.edit().putLong("preparedAt", System.currentTimeMillis()).apply()
-        c.videoPrepareWalk.start(videos)
+        c.videoWalk.start(videos)
     }
 
     /**
@@ -944,6 +955,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 if (saved != null) {
                     videoSongs[video.id] = saved
                     c.queue.counterparts[saved.id] = video.id
+                    // Kept from before this session: its lists show it as the song too.
+                    noteVideoSongForLists(video.id, saved)
                     return saved
                 }
                 // A row that holds no song (or one that won't read): the video plays as itself, as it did before.

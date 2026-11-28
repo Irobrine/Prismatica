@@ -15,8 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 val Song.shown: Song get() = SongVersions.shownOf(this)
 
 /**
- * A song as a list shows it: [shown], and with "Songs, not videos" → Everywhere a music video as the song "Update music
- * videos" kept for it ([SongVersions.listShown]), so a playlist or a library's list shows the song where it would play it.
+ * A song as a list shows it: [shown], and with "Songs, not videos" → Everywhere a music video as the song the player
+ * found for it ([SongVersions.listShown]), so a playlist or a library's list shows the song where it would play it.
  */
 val Song.listShown: Song get() = SongVersions.listShownOf(this)
 
@@ -51,7 +51,7 @@ class SongVersions(private val prefs: SharedPreferences) {
 
     /**
      * "Songs, not videos" → Everywhere: whether a music video's song takes its place in lists. The pairs themselves are
-     * [VideoListSongs]', written by "Update music videos" only.
+     * [VideoListSongs]', found as the player matches videos and by "Update music videos".
      */
     private val videosAsSongs = androidx.compose.runtime.mutableStateOf(false)
 
@@ -113,7 +113,7 @@ class SongVersions(private val prefs: SharedPreferences) {
     }
 
     /**
-     * [shown], then, with "Songs, not videos" → Everywhere, a music video as the song "Update music videos" kept for it
+     * [shown], then, with "Songs, not videos" → Everywhere, a music video as the song the player found for it
      * ([VideoListSongs]): its title, artists, album, cover and length, as a picked version shows its own. The row keeps
      * its id (likes, downloads and the playlist's own entry stay the video's) and shows as a song, not a video. A version
      * the listener picked wins: they already chose what this song shows as. The listener's own edits go on top, as
