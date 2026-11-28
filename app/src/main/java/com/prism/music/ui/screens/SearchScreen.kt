@@ -755,7 +755,9 @@ private fun SuggestionRow(
 @Composable
 fun ResultRow(item: BrowseItem, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     if (item is SongItem) {
-        SongRow(item.song, trailingInfo = if (item.song.isLive) tr(R.string.live_3) else if (item.song.isEpisode) tr(R.string.episode) else if (item.song.isVideo) tr(R.string.video) else null, onClick = onClick)
+        // A music video shown as its song is a song's row, not a video's.
+        val shown = com.prism.music.data.SongVersions.listShownOf(item.song)
+        SongRow(item.song, trailingInfo = if (item.song.isLive) tr(R.string.live_3) else if (item.song.isEpisode) tr(R.string.episode) else if (shown.isVideo) tr(R.string.video) else null, onClick = onClick)
         return
     }
     val ui = com.prism.music.ui.theme.LocalUi.current

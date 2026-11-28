@@ -99,7 +99,7 @@ import com.prism.music.download.forRow
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import coil3.compose.AsyncImage
 import com.prism.music.data.ShareLinks
-import com.prism.music.data.shown
+import com.prism.music.data.listShown
 import com.prism.music.data.innertube.YouTubeMusic
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.CollectionKind
@@ -453,11 +453,11 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
         }
         when (sort) {
             SortMode.DEFAULT -> filtered
-            SortMode.TITLE -> filtered.sortedByKey { it.shown.title.lowercase() }
-            SortMode.ARTIST -> filtered.sortedByKey { it.shown.artistText.lowercase() }
-            SortMode.GENRE -> filtered.sortedByKey({ genres[it.id] ?: "￿" }, { it.shown.artistText.lowercase() })
-            SortMode.DURATION -> filtered.sortedBy { it.durationSec }
-            SortMode.ALBUM -> filtered.sortedByKey { it.shown.album?.title?.lowercase() ?: "" }
+            SortMode.TITLE -> filtered.sortedByKey { it.listShown.title.lowercase() }
+            SortMode.ARTIST -> filtered.sortedByKey { it.listShown.artistText.lowercase() }
+            SortMode.GENRE -> filtered.sortedByKey({ genres[it.id] ?: "￿" }, { it.listShown.artistText.lowercase() })
+            SortMode.DURATION -> filtered.sortedBy { it.listShown.durationSec }
+            SortMode.ALBUM -> filtered.sortedByKey { it.listShown.album?.title?.lowercase() ?: "" }
             SortMode.OLDEST -> filtered.asReversed()
         }
     }
@@ -508,7 +508,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     val standIns by c.downloadStandIns.collectAsState()
     val downloadedCount = page.songs.count { downloads.forRow(it.id, standIns)?.state == Download.STATE_COMPLETED }
     val downloadingCount = page.songs.count { downloads.forRow(it.id, standIns)?.let { d -> d.state != Download.STATE_COMPLETED && d.state != Download.STATE_FAILED } == true }
-    val totalSec = visible.sumOf { it.durationSec }
+    val totalSec = visible.sumOf { it.listShown.durationSec }
     val popular = remember(live.page) { if (type == CollectionType.ALBUM) live.page.popularIds else emptySet() }
     // Playlists (and Liked songs) can have a picture of the listener's choosing.
     val coverKey = when (type) { CollectionType.PLAYLIST, CollectionType.PRISM -> page.id; CollectionType.LIKED -> "liked"; CollectionType.DOWNLOADS -> "downloads"; else -> null }

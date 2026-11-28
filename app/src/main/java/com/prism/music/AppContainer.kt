@@ -886,6 +886,14 @@ class AppContainer(val app: Application) {
     val updates by lazy { com.prism.music.data.UpdateChecker(app, http, scope) }
     val backup by lazy { com.prism.music.data.Backup(this) }
     val player = PlayerConnection(app, this)
+    // "Songs, not videos" → Everywhere, where a music video whose song the player found shows as that song in
+    // lists (the player notes each match as it finds it).
+    init {
+        scope.launch {
+            settings.flow.map { it.radioSongsOnly && it.songsEverywhere }.distinctUntilChanged()
+                .collect { versions.setVideosAsSongs(it) }
+        }
+    }
     @Volatile private var songStartedAt = 0L
     init { scope.launch { player.currentSong.collect { songStartedAt = android.os.SystemClock.elapsedRealtime() } } }
     // The analysis index in memory from the start (a few hundred ms for a whole library, off the main thread): playback

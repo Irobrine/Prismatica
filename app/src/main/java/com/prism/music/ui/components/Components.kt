@@ -307,8 +307,9 @@ fun SongRowLayout(
     val ui = com.prism.music.ui.theme.LocalUi.current
     val art = ui.songArt
     val lyricLine = LocalLyricMatches.current[song.id]
-    // #328: shown as the version picked to play in its place, if any.
-    @Suppress("NAME_SHADOWING") val song = com.prism.music.data.SongVersions.shownOf(song)
+    // #328: shown as the version picked to play in its place, if any; a music video as its song, with "Songs,
+    // not videos" → Everywhere.
+    @Suppress("NAME_SHADOWING") val song = com.prism.music.data.SongVersions.listShownOf(song)
     val pageMark = if (com.prism.music.ui.theme.LocalAppSettings.current.view.playingInPageColor) LocalPageColor.current else null
     Row(
         modifier
@@ -814,8 +815,9 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
     var cover by remember { mutableStateOf(false) }
     if (cover) { CoverPickSheet(CoverFor.OfSong(song, c.covers.songKey(song.id))) { cover = false; onDismiss() }; return }
 
-    // #328: as the version picked to play in its place, if any (the actions still act on the song itself).
-    val shown = com.prism.music.data.SongVersions.shownOf(song)
+    // #328: as the version picked to play in its place, if any (the actions still act on the song itself); a
+    // music video as its song, with "Songs, not videos" → Everywhere.
+    val shown = com.prism.music.data.SongVersions.listShownOf(song)
     // In someone's Listen Together session, songs go into their queue.
     val quick = listOf(
         if (guest != null) ActionItem(PrismIcons.Groups, tr(R.string.play_next)) { c.together.suggest(song, next = true); toast(tr(R.string.sent_to, guest.hostName)) }
@@ -884,7 +886,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
         },
     )
 
-    val songArt = c.covers.art(song)
+    val songArt = c.covers.art(shown)
     ActionSheet(songArt, onDismiss) { close ->
         ActionHeader(
             songArt, shown.title,

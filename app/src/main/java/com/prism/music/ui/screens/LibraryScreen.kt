@@ -67,7 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.prism.music.data.LibraryRepository
 import com.prism.music.data.SyncState
 import com.prism.music.data.librarySongs
-import com.prism.music.data.shown
+import com.prism.music.data.listShown
 import com.prism.music.data.model.ArtistItem
 import com.prism.music.data.model.SongItem
 import com.prism.music.ui.LocalNavigator
@@ -476,9 +476,9 @@ fun LibraryScreen(bottomPadding: Dp) {
             val sortedSongs = remember(songsBase, songSort, shownRev) {
                 when (songSort) {
                     SongSort.RECENT -> songsBase
-                    SongSort.TITLE -> songsBase.sortedByKey { it.shown.title.lowercase() }
-                    SongSort.ARTIST -> songsBase.sortedByKey({ it.shown.primaryArtist.lowercase() }, { it.shown.album?.title?.lowercase() ?: "" })
-                    SongSort.ALBUM -> songsBase.sortedByKey({ it.shown.album?.title?.lowercase() ?: "\uFFFF" }, { it.shown.title.lowercase() })
+                    SongSort.TITLE -> songsBase.sortedByKey { it.listShown.title.lowercase() }
+                    SongSort.ARTIST -> songsBase.sortedByKey({ it.listShown.primaryArtist.lowercase() }, { it.listShown.album?.title?.lowercase() ?: "" })
+                    SongSort.ALBUM -> songsBase.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
                 }
             }
             // Each song's names as search reads them, normalized once for the list: filtering as the listener types used to
@@ -705,7 +705,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                     when (tab) {
                         LibTab.PLAYLISTS -> scrollMarks(foundPlaylists, { "p" + it.id }) { p -> p.title.takeIf { playlistSort == PlaylistSort.TITLE } }
                         LibTab.SONGS -> scrollMarks(shownSongs, { "s" + it.id }) { s ->
-                            when (songSort) { SongSort.RECENT -> null; SongSort.TITLE -> s.title; SongSort.ARTIST -> s.primaryArtist; SongSort.ALBUM -> s.album?.title }
+                            when (songSort) { SongSort.RECENT -> null; SongSort.TITLE -> s.listShown.title; SongSort.ARTIST -> s.listShown.primaryArtist; SongSort.ALBUM -> s.listShown.album?.title }
                         }
                         LibTab.ALBUMS -> scrollMarks(shownAlbums, { "a" + it.id }) { a ->
                             when (albumSort) { AlbumSort.TITLE -> a.title; AlbumSort.ARTIST -> artistOf(a); else -> null }
