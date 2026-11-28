@@ -601,6 +601,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s lossless from your phone\'s music files</string>
     <string name="lyrics_for_karaoke">Lyrics for %1$s · %2$s karaoke</string>
     <string name="getting_more"> · getting more…</string>
+    <string name="getting_lyrics_n_of_m"> · getting lyrics %1$d of %2$d…</string>
     <string name="downloading_4">Downloading %1$s…</string>
     <string name="failed">Failed</string>
     <string name="waiting_for_wi_fi">Waiting for Wi-Fi</string>

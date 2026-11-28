@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s lossless uit de muziekbestanden op je telefoon</string>
     <string name="lyrics_for_karaoke">Songteksten voor %1$s · %2$s karaoke</string>
     <string name="getting_more"> · meer ophalen…</string>
+    <string name="getting_lyrics_n_of_m"> · songteksten ophalen %1$d van %2$d…</string>
     <string name="downloading_4">%1$s downloaden…</string>
     <string name="failed">Mislukt</string>
     <string name="waiting_for_wi_fi">Wachten op wifi</string>

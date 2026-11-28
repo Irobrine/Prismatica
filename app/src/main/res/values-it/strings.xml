@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s lossless dai file musicali del telefono</string>
     <string name="lyrics_for_karaoke">Testi per %1$s · %2$s karaoke</string>
     <string name="getting_more"> · ne recupero altri…</string>
+    <string name="getting_lyrics_n_of_m"> · recupero testi %1$d di %2$d…</string>
     <string name="downloading_4">Download di %1$s…</string>
     <string name="failed">Non riuscito</string>
     <string name="waiting_for_wi_fi">In attesa del Wi-Fi</string>

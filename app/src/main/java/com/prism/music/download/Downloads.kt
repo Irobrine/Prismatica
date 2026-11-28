@@ -34,6 +34,7 @@ import com.prism.music.data.prefs.AudioQuality
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -221,6 +222,10 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private val _lyricsWorking = MutableStateFlow(0)
     /** How many downloaded songs are having their lyrics fetched right now. */
     val lyricsWorking: StateFlow<Int> = _lyricsWorking
+    private val _lyricsPass = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** The lyrics pass over downloads under way: songs done and songs it's getting lyrics for. Null when none runs. */
+    val lyricsPass: StateFlow<Pair<Int, Int>?> = _lyricsPass
+    private var lyricsJob: kotlinx.coroutines.Job? = null
     private val _lyricLevels = MutableStateFlow<Map<String, Int>>(emptyMap())
     /** Saved lyrics per downloaded song, as [com.prism.music.data.lyrics.LyricsRepository.level]. */
     val lyricLevels: StateFlow<Map<String, Int>> = _lyricLevels
@@ -836,11 +841,20 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * looked at again every few days (sources keep adding them); [force] skips that wait.
      */
     private suspend fun ensureLyrics(song: Song, force: Boolean = false) {
+        lyricsDue(song, force)?.let { have -> fetchLyrics(song, have) }
+    }
+
+    /** The level of lyrics [song] has saved when it's due a look for better ones, or null when it isn't. */
+    private suspend fun lyricsDue(song: Song, force: Boolean): Int? {
         val have = runCatching { c.lyrics.savedLevel(song) }.getOrDefault(0)
         _lyricLevels.update { it + (song.id to have) }
-        if (have >= 3 || !online()) return
+        if (have >= 3 || !online()) return null
         val last = lyricTries.getLong(song.id, 0L)
-        if (!force && System.currentTimeMillis() - last < 3 * 86_400_000L) return
+        if (!force && System.currentTimeMillis() - last < 3 * 86_400_000L) return null
+        return have
+    }
+
+    private suspend fun fetchLyrics(song: Song, have: Int) {
         lyricGate.acquire()
         _lyricsWorking.update { it + 1 }
         try {
@@ -854,15 +868,29 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     }
 
     /** Fills in lyrics for every downloaded song that's missing them (or only has them line by line). */
-    fun backfillLyrics(force: Boolean = false) {
-        c.scope.launch(Dispatchers.IO) {
+    fun backfillLyrics(force: Boolean = false): Unit = synchronized(lyricTries) {
+        // One pass at a time: a new one (Get missing lyrics) takes over from the one under way.
+        val previous = lyricsJob
+        lyricsJob = c.scope.launch(Dispatchers.IO) {
+            previous?.cancelAndJoin()
             // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
             val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
             if (metered && c.settings.current.downloadWifiOnly && !force) {
                 completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
                 return@launch
             }
-            for (song in completedSongs()) ensureLyrics(song, force)
+            val due = completedSongs().mapNotNull { s -> lyricsDue(s, force)?.let { s to it } }
+            if (due.isEmpty()) return@launch
+            _lyricsPass.value = 0 to due.size
+            try {
+                due.forEachIndexed { i, (song, have) ->
+                    if (!online()) return@launch
+                    fetchLyrics(song, have)
+                    _lyricsPass.value = i + 1 to due.size
+                }
+            } finally {
+                _lyricsPass.value = null
+            }
         }
     }
 

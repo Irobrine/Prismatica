@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s lossless dari file musik di ponselmu</string>
     <string name="lyrics_for_karaoke">Lirik untuk %1$s · %2$s karaoke</string>
     <string name="getting_more"> · mengambil lainnya…</string>
+    <string name="getting_lyrics_n_of_m"> · mengambil lirik %1$d dari %2$d…</string>
     <string name="downloading_4">Mendownload %1$s…</string>
     <string name="failed">Gagal</string>
     <string name="waiting_for_wi_fi">Menunggu Wi-Fi</string>

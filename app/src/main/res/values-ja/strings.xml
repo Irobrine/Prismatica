@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">スマホの音楽ファイルからロスレス %1$s</string>
     <string name="lyrics_for_karaoke">%1$s の歌詞 · カラオケ %2$s</string>
     <string name="getting_more"> · さらに取得中…</string>
+    <string name="getting_lyrics_n_of_m"> · 歌詞を取得中 %1$d/%2$d…</string>
     <string name="downloading_4">%1$s をダウンロード中…</string>
     <string name="failed">失敗</string>
     <string name="waiting_for_wi_fi">Wi-Fi を待機中</string>

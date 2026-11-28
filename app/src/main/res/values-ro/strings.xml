@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s fără pierderi, din fișierele de muzică de pe telefon</string>
     <string name="lyrics_for_karaoke">Versuri pentru %1$s · %2$s karaoke</string>
     <string name="getting_more"> · se aduc mai multe…</string>
+    <string name="getting_lyrics_n_of_m"> · se aduc versurile %1$d din %2$d…</string>
     <string name="downloading_4">Se descarcă %1$s…</string>
     <string name="failed">Eșuat</string>
     <string name="waiting_for_wi_fi">Se așteaptă Wi-Fi</string>

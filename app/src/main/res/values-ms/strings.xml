@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s tanpa kehilangan daripada fail muzik telefon anda</string>
     <string name="lyrics_for_karaoke">Lirik untuk %1$s · %2$s karaoke</string>
     <string name="getting_more"> · mendapatkan lagi…</string>
+    <string name="getting_lyrics_n_of_m"> · mendapatkan lirik %1$d daripada %2$d…</string>
     <string name="downloading_4">Memuat turun %1$s…</string>
     <string name="failed">Gagal</string>
     <string name="waiting_for_wi_fi">Menunggu Wi-Fi</string>

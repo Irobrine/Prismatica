@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s lossless mula sa mga music file sa phone mo</string>
     <string name="lyrics_for_karaoke">Lyrics para sa %1$s · %2$s karaoke</string>
     <string name="getting_more"> · kumukuha pa…</string>
+    <string name="getting_lyrics_n_of_m"> · kumukuha ng lyrics %1$d sa %2$d…</string>
     <string name="downloading_4">Dina-download ang %1$s…</string>
     <string name="failed">Nabigo</string>
     <string name="waiting_for_wi_fi">Naghihintay ng Wi-Fi</string>

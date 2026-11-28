@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s förlustfria från telefonens musikfiler</string>
     <string name="lyrics_for_karaoke">Låttexter för %1$s · %2$s karaoke</string>
     <string name="getting_more"> · hämtar fler…</string>
+    <string name="getting_lyrics_n_of_m"> · hämtar låttexter %1$d av %2$d…</string>
     <string name="downloading_4">Laddar ned %1$s…</string>
     <string name="failed">Misslyckades</string>
     <string name="waiting_for_wi_fi">Väntar på Wi-Fi</string>

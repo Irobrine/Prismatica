@@ -2019,6 +2019,7 @@ private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit) 
     val all by c.downloadState.collectAsState()
     val levels by c.downloads.lyricLevels.collectAsState()
     val working by c.downloads.lyricsWorking.collectAsState()
+    val lyricsPass by c.downloads.lyricsPass.collectAsState()
     val videos by c.videoState.collectAsState()
     val active = remember(all) { all.filter { it.value.state != Download.STATE_COMPLETED && it.value.state != Download.STATE_FAILED } }
     val bytes = remember(all) { all.values.filter { it.state == Download.STATE_COMPLETED }.sumOf { it.bytes } }
@@ -2051,9 +2052,19 @@ private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit) 
         if (ids.any { it in levels }) {
             val withLyrics = ids.count { (levels[it] ?: 0) > 0 }
             val karaoke = ids.count { (levels[it] ?: 0) >= 3 }
+            // A pass over the downloads (Get missing lyrics, or the one at launch) counts its way through them.
+            val pass = lyricsPass
             Text(
-                tr(R.string.lyrics_for_karaoke, withLyrics, karaoke) + if (working > 0) tr(R.string.getting_more) else "",
+                tr(R.string.lyrics_for_karaoke, withLyrics, karaoke) + when {
+                    pass != null -> tr(R.string.getting_lyrics_n_of_m, pass.first, pass.second)
+                    working > 0 -> tr(R.string.getting_more)
+                    else -> ""
+                },
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
+            if (pass != null) androidx.compose.material3.LinearProgressIndicator(
+                progress = { if (pass.second > 0) pass.first.toFloat() / pass.second else 0f },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(3.dp),
             )
         }
         var showQueue by remember { mutableStateOf(false) }

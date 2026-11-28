@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s bezztrátově z hudebních souborů v telefonu</string>
     <string name="lyrics_for_karaoke">Texty pro %1$s · karaoke %2$s</string>
     <string name="getting_more"> · získávání dalších…</string>
+    <string name="getting_lyrics_n_of_m"> · získávání textů %1$d z %2$d…</string>
     <string name="downloading_4">Stahování: %1$s…</string>
     <string name="failed">Nezdařilo se</string>
     <string name="waiting_for_wi_fi">Čeká na Wi-Fi</string>

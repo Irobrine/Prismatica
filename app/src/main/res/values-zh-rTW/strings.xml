@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s 首無損音質，來自手機上的音樂檔案</string>
     <string name="lyrics_for_karaoke">%1$s 首有歌詞 · %2$s 首卡拉 OK</string>
     <string name="getting_more"> · 正在取得更多…</string>
+    <string name="getting_lyrics_n_of_m"> · 正在取得歌詞 %1$d/%2$d…</string>
     <string name="downloading_4">正在下載 %1$s…</string>
     <string name="failed">失敗</string>
     <string name="waiting_for_wi_fi">等待 Wi-Fi 連線</string>

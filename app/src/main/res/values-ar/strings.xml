@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s بجودة بلا فقدان من ملفات الموسيقى على هاتفك</string>
     <string name="lyrics_for_karaoke">كلمات لـ %1$s · %2$s كاريوكي</string>
     <string name="getting_more"> · جارٍ جلب المزيد…</string>
+    <string name="getting_lyrics_n_of_m"> · جارٍ جلب الكلمات %1$d من %2$d…</string>
     <string name="downloading_4">جارٍ تنزيل %1$s…</string>
     <string name="failed">فشل</string>
     <string name="waiting_for_wi_fi">في انتظار Wi-Fi</string>

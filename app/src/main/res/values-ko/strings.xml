@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">휴대전화의 음악 파일에서 가져온 무손실 %1$s</string>
     <string name="lyrics_for_karaoke">가사 %1$s · 노래방 %2$s</string>
     <string name="getting_more"> · 더 가져오는 중…</string>
+    <string name="getting_lyrics_n_of_m"> · 가사 가져오는 중 %1$d/%2$d…</string>
     <string name="downloading_4">%1$s 다운로드 중…</string>
     <string name="failed">실패</string>
     <string name="waiting_for_wi_fi">Wi-Fi 대기 중</string>

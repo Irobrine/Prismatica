@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s لاس لیس، آپ کے فون کی میوزک فائلوں سے</string>
     <string name="lyrics_for_karaoke">%1$s کے بول · %2$s کراؤکی</string>
     <string name="getting_more"> · مزید لائے جا رہے ہیں…</string>
+    <string name="getting_lyrics_n_of_m"> · بول لائے جا رہے ہیں: %2$d میں سے %1$d…</string>
     <string name="downloading_4">%1$s ڈاؤن لوڈ ہو رہا ہے…</string>
     <string name="failed">ناکام</string>
     <string name="waiting_for_wi_fi">Wi-Fi کا انتظار ہے</string>

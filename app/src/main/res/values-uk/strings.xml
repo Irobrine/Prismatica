@@ -557,6 +557,7 @@
     <string name="lossless_from_your_phone_s_music">%1$s без втрат із музичних файлів телефона</string>
     <string name="lyrics_for_karaoke">Тексти для %1$s · караоке: %2$s</string>
     <string name="getting_more"> · отримання ще…</string>
+    <string name="getting_lyrics_n_of_m"> · отримання текстів: %1$d з %2$d…</string>
     <string name="downloading_4">Завантаження %1$s…</string>
     <string name="failed">Помилка</string>
     <string name="waiting_for_wi_fi">Очікування Wi-Fi</string>
