@@ -91,6 +91,23 @@ class AnalysisStore(
         bump()
     }
 
+    /**
+     * Lets go of [ids]' analyses held in memory, once their rows are gone from the database (a restore's results for
+     * files that turned out not to be this phone's: [com.prism.music.data.ScanFilesCheck]). They're analysed again.
+     */
+    suspend fun forgetLoaded(ids: Collection<String>) = loadLock.withLock {
+        if (!loaded || ids.isEmpty()) return@withLock
+        for (id in ids) {
+            versions.remove(id)
+            entries.remove(id)
+            scores.remove(id)
+            scoreCache.remove(id)
+        }
+        refreshStats()
+        _count.value = entries.size
+        bump()
+    }
+
     private fun ensureLoading() {
         if (!loaded) scope.launch(Dispatchers.IO) { load() }
     }

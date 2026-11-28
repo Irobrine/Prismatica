@@ -851,6 +851,9 @@ class AppContainer(val app: Application) {
                 if (copied > 0) android.util.Log.i("PrismTraits", "copied $copied songs' measurements into song_traits")
             }
         }
+        // 1.4.2: a restored backup's scan results of the phone's own files are kept only where the files are the same
+        // ones (a file check otherwise; it waits for the files to be readable).
+        scope.launch(Dispatchers.IO) { runCatching { com.prism.music.data.ScanFilesCheck.run(this@AppContainer) } }
         // 1.8.3: a restored backup's tags, read in once (a file check otherwise).
         scope.launch(Dispatchers.IO) {
             if (java.io.File(app.filesDir, "library/" + com.prism.music.data.TagStore.PENDING).isFile) tags.readPending()

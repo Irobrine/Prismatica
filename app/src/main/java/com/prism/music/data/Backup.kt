@@ -34,6 +34,8 @@ enum class BackupPart(val label: String, val detail: String) {
     SETTINGS(tr(R.string.settings_looks), tr(R.string.everything_you_ve_set_your_looks)),
     LIBRARY(tr(R.string.library), tr(R.string.prism_playlists_folders_and_pins_starred)),
     HISTORY(tr(R.string.listening_history_replay), tr(R.string.what_you_ve_played_likes_replay)),
+    /** What the scans found ([BackupScans]): its own part since 1.4.2, in History before (read so in those backups). */
+    SCANS(tr(R.string.backup_scan_results), tr(R.string.backup_scan_results_detail)),
     ACCOUNTS(tr(R.string.accounts), tr(R.string.your_youtube_music_sign_in_and)),
     DOWNLOADS(tr(R.string.downloaded_songs), tr(R.string.the_audio_itself_otherwise_they_re)),
 }
@@ -65,6 +67,11 @@ private data class BackupManifest(
      * offer to fetch them. In every backup, whatever its parts.
      */
     val dataDownloads: List<String> = emptyList(),
+    /**
+     * [BackupScans.VERSION] when Scan results is a part of its own ([BackupPart.SCANS]); 0 in backups made before,
+     * whose scan results went with History (and a few preferences with Settings and Downloads): those are read that way.
+     */
+    val scans: Int = 0,
 )
 
 /** The trailing entry that says every other entry is whole: [entries] by name, and the manifest's own hash. */
@@ -115,6 +122,7 @@ class Backup(private val c: AppContainer) {
             parts = parts.map { it.name },
             integrity = 1,
             dataDownloads = runCatching { DataDownloads.readyIds(c) }.getOrDefault(emptyList()),
+            scans = BackupScans.VERSION,
         )
         val settings = c.settings.forBackup(settings = BackupPart.SETTINGS in parts, accounts = BackupPart.ACCOUNTS in parts)
         val out = ctx.contentResolver.openOutputStream(uri, "wt") ?: error(tr(R.string.couldn_t_open_that_file))
@@ -165,6 +173,27 @@ class Backup(private val c: AppContainer) {
                 zip.closeEntry()
                 sums[name] = hex(digest.digest())
             }
+            // History or Scan results, not both: each database goes as a copy holding only that part's rows.
+            if (onlyOneOf(parts)) {
+                val scratch = File(ctx.cacheDir, "backup_db").apply { deleteRecursively(); mkdirs() }
+                try {
+                    for (db in listOf(DB, DEDUP_DB)) {
+                        val copy = BackupScans.copyOf(File(data, "databases"), db, scratch) ?: continue
+                        BackupScans.strip(copy, BackupScans.tablesOf(db), keepScans = BackupPart.SCANS in parts)
+                        val name = "databases/$db"
+                        sums[name] = putStreamedEntry(zip, name) { dst -> copy.inputStream().use { it.copyTo(dst, 64 * 1024) } }
+                    }
+                } finally {
+                    scratch.deleteRecursively()
+                }
+            }
+            // Which of the phone's own music files the scan results are of, so a restore keeps them only where the
+            // same files are ([ScanFilesCheck]): their ids are this phone's media index's, another phone's differ.
+            if (BackupPart.SCANS in parts) {
+                val bytes = InnerTube.json.encodeToString(ScanFiles.serializer(), ScanFilesCheck.current(ctx)).toByteArray()
+                putEntry(zip, SCAN_FILES_ENTRY, bytes)
+                sums[SCAN_FILES_ENTRY] = sha256(bytes)
+            }
             val integrity = BackupIntegrity(entries = sums, manifest = sha256(manifestBytes))
             putEntry(zip, INTEGRITY, InnerTube.json.encodeToString(BackupIntegrity.serializer(), integrity).toByteArray())
         }
@@ -198,13 +227,20 @@ class Backup(private val c: AppContainer) {
     internal suspend fun writeVideoSongs(out: OutputStream) =
         writeVideoSongsJson(out) { offset, limit -> c.db.videoSongs().page(limit, offset) }
 
-    /** About how big a backup of [parts] would be, in bytes. */
-    suspend fun estimate(parts: Set<BackupPart>): Long = withContext(Dispatchers.IO) { filesToBackUp(parts).sumOf { it.length() } }
+    /** About how big a backup of [parts] would be, in bytes (a database copy of one part counted whole). */
+    suspend fun estimate(parts: Set<BackupPart>): Long = withContext(Dispatchers.IO) {
+        val copies = if (onlyOneOf(parts)) {
+            File(data, "databases").listFiles().orEmpty().filter { it.name.startsWith(DB) || it.name.startsWith(DEDUP_DB) }.sumOf { it.length() }
+        } else 0L
+        filesToBackUp(parts).sumOf { it.length() } + copies
+    }
 
     private fun filesToBackUp(parts: Set<BackupPart>): List<File> {
         val keep = mutableListOf<File>()
+        // The databases go as they are only with History and Scan results both; one of them goes as a copy (see export).
+        val wholeDbs = BackupPart.HISTORY in parts && BackupPart.SCANS in parts
         File(data, "databases").listFiles()?.forEach { f ->
-            if ((BackupPart.HISTORY in parts && (f.name.startsWith(DB) || f.name.startsWith(DEDUP_DB))) || (BackupPart.DOWNLOADS in parts && f.name.startsWith(EXO_DB))) keep += f
+            if ((wholeDbs && (f.name.startsWith(DB) || f.name.startsWith(DEDUP_DB))) || (BackupPart.DOWNLOADS in parts && f.name.startsWith(EXO_DB))) keep += f
         }
         File(data, "shared_prefs").listFiles()?.forEach { f ->
             if (!f.name.endsWith(".xml")) return@forEach
@@ -217,6 +253,8 @@ class Backup(private val c: AppContainer) {
             .filter { "files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath != TAGS_ENTRY }
             // The restored video matches (read into the database at the next start): written above, not as they are here.
             .filter { "files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath != VIDEO_SONGS_ENTRY }
+            // A restore's list of files not checked yet: the backup gets this phone's own list (written in export).
+            .filter { "files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath != SCAN_FILES_ENTRY }
             .forEach { keep += it }
         return keep
     }
@@ -356,18 +394,11 @@ class Backup(private val c: AppContainer) {
             // Only what this backup says it holds: a file of another part (or one that never travels) isn't taken.
             val whole = m.parts == null
             val parts = m.partSet()
+            // A backup from before Scan results was a part of its own is read with the parts it was written with.
+            val split = m.scans >= BackupScans.VERSION
             hashes.keys.toList().forEach { name ->
-                val part = entryPart(name)
-                val keep = when {
-                    name == SETTINGS_ENTRY -> whole || BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts
-                    name == TAGS_ENTRY -> whole || BackupPart.LIBRARY in parts
-                    // The store's own file also holds the sign-in: only a whole backup from before 1.7.8 brings it.
-                    name.startsWith("datastore/") -> whole
-                    // Some builds of that era kept it under files/: still only a whole (old) backup.
-                    name == "files/datastore" || name.startsWith("files/datastore/") -> whole
-                    else -> part != null && part in parts
-                }
-                if (!keep) {
+                // The settings store's own file (which also holds the sign-in) only from a whole backup before 1.7.8.
+                if (!entryAllowed(name, whole, parts, split)) {
                     File(staging, name).delete()
                     hashes.remove(name)
                 }
@@ -564,6 +595,11 @@ class Backup(private val c: AppContainer) {
          * ([readPendingVideoSongs]): so a restore that brings the library without the history keeps the matches.
          */
         internal const val VIDEO_SONGS_ENTRY = "files/library/video_songs.json"
+        /**
+         * The phone's own music files a Scan results backup knew (1.4.2, [ScanFiles]): restored to this name, where
+         * [ScanFilesCheck] reads it once the files can be looked at, and drops the results of any that aren't the same.
+         */
+        internal const val SCAN_FILES_ENTRY = "files/" + ScanFilesCheck.FILE
         /** All a bundle may unpack to (its own size is held to [com.prism.music.connect.BringTransfer.MAX_BYTES]). */
         private const val BRING_UNPACKED_MAX = 128L * 1024 * 1024
 
@@ -645,7 +681,7 @@ class Backup(private val c: AppContainer) {
             ).forEach { put(it, BackupPart.LIBRARY) }
             listOf(
                 "dislikes", "exclusions", "for_you", "for_you_feedback", com.prism.music.data.foryou.Discover.PREFS, "release_radar", "search", "episode_progress", "episode_played", "best_part_mine",
-                "mix_tempo", "song_loudness", "song_loudness_version", "song_peak", "song_key", "dj_quick", "loudness", "lyric_offsets", "lyrics_choice", "lyrics_search_as",
+                "dj_quick", "loudness", "lyric_offsets", "lyrics_choice", "lyrics_search_as",
                 "romanize_songs", "video_sync", "local_album_tags", "local_lengths", "local_no_art", "lyrics_word_shift",
                 // 1.8.1: Bring your history's choices (what Replay counts, what shapes the mixes).
                 "imports",
@@ -653,13 +689,16 @@ class Backup(private val c: AppContainer) {
                 com.prism.music.data.imports.YouTubeLive.PREFS,
             ).forEach { put(it, BackupPart.HISTORY) }
             listOf(
-                "canvas_saved", "download_lyrics", "download_failures", "download_auto_retry", "download_formats", "smart_downloads", "download_standins",
+                "canvas_saved", "download_failures", "download_auto_retry", "download_formats", "smart_downloads", "download_standins",
                 "lossless_links", "lossless_misses", "lossless_hidden", "lossless_alac",
                 // 1.8.2: songs skipped in lists' downloads (#221), when kept playlists were last read (#298).
                 "download_skips", "kept_playlists",
                 // 1.9: which instrumental each song's Sing plays (the original backing, made here, or the listener's).
                 "sing_instrumental",
             ).forEach { put(it, BackupPart.DOWNLOADS) }
+            // 1.4.2: what the scans found, a part of its own (before, these went with History, Settings and Downloads:
+            // [BackupScans.PREFS_LEGACY] reads older backups that way).
+            BackupScans.PREFS_LEGACY.keys.forEach { put(it, BackupPart.SCANS) }
             // The Last.fm session key is sealed to this phone (a key only it has): a restored phone reconnects instead.
             put("lastfm", null)
             // 1.8.1: the Spotify connection's Client ID and switches go with the accounts (a Client ID is public in
@@ -691,6 +730,8 @@ class Backup(private val c: AppContainer) {
             // What the Spotify connection read (which Prism playlists show which Spotify ones, the likes' sync state).
             put(com.prism.music.data.spotify.Spotify.DIR, BackupPart.ACCOUNTS)
             listOf("downloads", "canvas_saved").forEach { put(it, BackupPart.DOWNLOADS) }
+            // Which of the phone's own files the scan results are of ([ScanFilesCheck]): a restore's, until checked.
+            put(SCAN_FILES_ENTRY.removePrefix("files/"), BackupPart.SCANS)
             // Generated vocals and instrumentals (and an external instrumental's decoded copy) travel with Downloads:
             // they are audio made from the song, and the metadata beside them names the song, lyrics and model.
             listOf("enhance-vocals", "enhance-instrumentals", "enhance-external").forEach { put(it, BackupPart.DOWNLOADS) }
@@ -710,8 +751,18 @@ class Backup(private val c: AppContainer) {
             put("songs_from", null)
         }
 
-        internal fun prefsPart(name: String): BackupPart? = if (name in PREFS_PARTS) PREFS_PARTS[name] else BackupPart.SETTINGS
+        /**
+         * The part saved preferences [name] belong to; [split] false reads a backup made before Scan results was a part
+         * of its own, where the scans' preferences went with History, Settings or Downloads ([BackupScans.PREFS_LEGACY]).
+         */
+        internal fun prefsPart(name: String, split: Boolean = true): BackupPart? {
+            if (!split) BackupScans.PREFS_LEGACY[name]?.let { return it }
+            return if (name in PREFS_PARTS) PREFS_PARTS[name] else BackupPart.SETTINGS
+        }
         internal fun filePart(top: String): BackupPart? = if (top in FILE_PARTS) FILE_PARTS[top] else BackupPart.SETTINGS
+
+        /** History or Scan results, but not both: the databases then go (and come back) as one part's rows. */
+        private fun onlyOneOf(parts: Set<BackupPart>) = (BackupPart.HISTORY in parts) != (BackupPart.SCANS in parts)
 
         /** How large a particular entry may be: settings and tags are read whole, so they have a tighter cap. */
         private fun entryLimit(name: String): Long = when (name) {
@@ -722,7 +773,7 @@ class Backup(private val c: AppContainer) {
         }
 
         /** The part an entry belongs to, or null for one that never travels or isn't Prism's at all. */
-        private fun entryPart(name: String): BackupPart? = when {
+        private fun entryPart(name: String, split: Boolean = true): BackupPart? = when {
             name == SETTINGS_ENTRY -> BackupPart.SETTINGS
             name == TAGS_ENTRY -> BackupPart.LIBRARY
             name == VIDEO_SONGS_ENTRY -> BackupPart.LIBRARY
@@ -737,7 +788,7 @@ class Backup(private val c: AppContainer) {
             }
             name.startsWith("shared_prefs/") -> {
                 val f = name.removePrefix("shared_prefs/")
-                if (f.contains('/') || !f.endsWith(".xml")) null else prefsPart(f.removeSuffix(".xml"))
+                if (f.contains('/') || !f.endsWith(".xml")) null else prefsPart(f.removeSuffix(".xml"), split)
             }
             name.startsWith("datastore/") -> BackupPart.SETTINGS
             name.startsWith("files/") -> {
@@ -763,14 +814,23 @@ class Backup(private val c: AppContainer) {
         }
 
         /** Whether [name] is a file this backup's [parts] may bring (and not one that never travels). */
-        private fun entryAllowed(name: String, whole: Boolean, parts: Set<BackupPart>): Boolean {
+        private fun entryAllowed(name: String, whole: Boolean, parts: Set<BackupPart>, split: Boolean): Boolean {
             if (name == SETTINGS_ENTRY) return whole || BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts
             if (name == TAGS_ENTRY) return whole || BackupPart.LIBRARY in parts
             if (name == VIDEO_SONGS_ENTRY) return whole || BackupPart.LIBRARY in parts
             // A store's own file (an old backup) also holds the sign-in: only a whole old backup may bring it.
             if (name.startsWith("datastore/") || name == "files/datastore" || name.startsWith("files/datastore/")) return whole
-            val part = entryPart(name) ?: return false
+            // The databases hold both History and Scan results: a backup of either brings them (one part's rows).
+            if (split && isPartDb(name)) return BackupPart.HISTORY in parts || BackupPart.SCANS in parts
+            val part = entryPart(name, split) ?: return false
             return part in parts
+        }
+
+        /** prism.db or prism_dedup.db (or their log files), as an entry's name: the two that History and Scan results share. */
+        private fun isPartDb(name: String): Boolean {
+            if (!name.startsWith("databases/")) return false
+            val f = name.removePrefix("databases/")
+            return !f.contains('/') && (f.startsWith(DB) || f.startsWith(DEDUP_DB))
         }
 
         /** An entry whose name is one a restore might take (its part is checked once the manifest is read). */
@@ -848,8 +908,15 @@ class Backup(private val c: AppContainer) {
                     File(staging, "files/datastore").deleteRecursively()
                     File(staging, "datastore").deleteRecursively()
                 }
+                // A backup from before Scan results was a part of its own is read with the parts it was written with.
+                val split = m.scans >= BackupScans.VERSION
                 // Every staged file is checked again against the backup's hashes before a single thing is replaced.
-                val staged = stagedFiles(staging, m, whole, parts) ?: error(tr(R.string.that_file_isn_t_a_prism_2))
+                val staged = (stagedFiles(staging, m, whole, parts, split) ?: error(tr(R.string.that_file_isn_t_a_prism_2))).toMutableList()
+                // History or Scan results alone: each database is the backup's part with this phone's other part, put
+                // together here (in the staging) so the moves below replace it as one file, journal and all.
+                if (split && onlyOneOf(parts)) {
+                    for (db in listOf(DB, DEDUP_DB)) mergeDb(data, staging, db, historyFromBackup = BackupPart.HISTORY in parts, staged)
+                }
                 // Tags are the library's, kept in the database: a restore of the history alone keeps this phone's.
                 if (BackupPart.HISTORY in parts && BackupPart.LIBRARY !in parts) TagStore.readFrom(File(data, "databases/$DB"))?.let { mine ->
                     File(files, "library").mkdirs()
@@ -869,7 +936,7 @@ class Backup(private val c: AppContainer) {
                 // A pending offer from an earlier restore is this one's to replace.
                 File(files, RESTORE_DATA_DOWNLOADS).delete()
 
-                val old = oldPaths(data, files, m, whole, parts, staged)
+                val old = oldPaths(data, files, m, whole, parts, staged, split)
                 val new = staged.toMutableList().apply {
                     if (settingsText != null) add(RESTORED_SETTINGS)
                     if (redownload) add(REDOWNLOAD)
@@ -901,7 +968,7 @@ class Backup(private val c: AppContainer) {
         }
 
         /** Every whole file in [staging], as paths under the app's data folder; null if one isn't the backup's own, or a small one's hash doesn't match. */
-        private fun stagedFiles(staging: File, m: BackupManifest, whole: Boolean, parts: Set<BackupPart>): List<String>? {
+        private fun stagedFiles(staging: File, m: BackupManifest, whole: Boolean, parts: Set<BackupPart>, split: Boolean): List<String>? {
             val integrity = if (m.integrity == 1) {
                 runCatching { InnerTube.json.decodeFromString(BackupIntegrity.serializer(), File(staging, INTEGRITY).readText()) }.getOrNull()
                     ?: return null
@@ -915,7 +982,7 @@ class Backup(private val c: AppContainer) {
                 // A backup made before this version's part map may carry files it now keeps off a phone (the settings
                 // store, crash and diagnostic logs, migration marks): those are skipped, not a reason to refuse the
                 // whole restore (1.1.1: a 1.8.5-archaic backup holds files/datastore). Anything else is refused.
-                if (!entryAllowed(rel, whole, parts)) {
+                if (!entryAllowed(rel, whole, parts, split)) {
                     if (entryNeverTravels(rel)) return@forEach
                     return null
                 }
@@ -939,13 +1006,22 @@ class Backup(private val c: AppContainer) {
         }
 
         /** What the backup replaces: this phone's own copies, kept in [OLD] until everything is in. */
-        private fun oldPaths(data: File, files: File, m: BackupManifest, whole: Boolean, parts: Set<BackupPart>, staged: List<String>): List<String> {
+        private fun oldPaths(
+            data: File, files: File, m: BackupManifest, whole: Boolean, parts: Set<BackupPart>, staged: List<String>, split: Boolean,
+        ): List<String> {
             val old = mutableListOf<String>()
+            // Since Scan results went apart, only a database the backup brings replaces this phone's (before, History did).
+            val mainDb = if (split) staged.any { it.startsWith("databases/$DB") } else BackupPart.HISTORY in parts
+            // The duplicates' database is replaced only when the backup brings one, and then with its log files too: a
+            // log of this phone's left beside another database's file isn't that file's.
+            val dedupDb = staged.any { it.startsWith("databases/$DEDUP_DB") }
             File(data, "databases").listFiles()?.forEach {
-                if ((BackupPart.HISTORY in parts && it.name.startsWith(DB)) || (BackupPart.DOWNLOADS in parts && it.name.startsWith(EXO_DB))) old += "databases/${it.name}"
+                if ((mainDb && it.name.startsWith(DB)) || (dedupDb && it.name.startsWith(DEDUP_DB)) ||
+                    (BackupPart.DOWNLOADS in parts && it.name.startsWith(EXO_DB))
+                ) old += "databases/${it.name}"
             }
             File(data, "shared_prefs").listFiles()?.forEach {
-                val part = prefsPart(it.name.removeSuffix(".xml"))
+                val part = prefsPart(it.name.removeSuffix(".xml"), split)
                 // A prefs file this version never restores stays this phone's (1.1.1: 1.8.5's lastfm and crashlog).
                 if (part != null && (whole || part in parts)) old += "shared_prefs/${it.name}"
             }
@@ -962,6 +1038,39 @@ class Backup(private val c: AppContainer) {
                 else if (part in parts) old += "files/${f.name}"
             }
             return old
+        }
+
+        /**
+         * Database [db] for a restore of History or Scan results alone ([historyFromBackup] says which): the backup's copy
+         * holds only that part's rows, so the other part's are this phone's, put together in the staging before anything
+         * is moved. History: the backup's database with this phone's scan results in it. Scan results: this phone's
+         * database with the backup's scan results in place of its own. [staged] then names the one file that replaces it.
+         * A phone without the database simply takes the backup's (there's nothing of its own to keep).
+         */
+        private fun mergeDb(data: File, staging: File, db: String, historyFromBackup: Boolean, staged: MutableList<String>) {
+            val backup = File(staging, "databases/$db")
+            if (!backup.isFile) return
+            // The backup's copy as one file (a log beside it, from an older writer, is folded in).
+            BackupScans.settle(backup)
+            val scratch = File(staging, ".merge")
+            try {
+                val phone = BackupScans.copyOf(File(data, "databases"), db, scratch)
+                if (phone != null) {
+                    val tables = BackupScans.tablesOf(db)
+                    if (historyFromBackup) {
+                        BackupScans.copyRows(into = backup, from = phone, tables = tables)
+                    } else {
+                        BackupScans.copyRows(into = phone, from = backup, tables = tables)
+                        backup.delete()
+                        if (!phone.renameTo(backup)) { phone.copyTo(backup, overwrite = true); phone.delete() }
+                    }
+                }
+            } finally {
+                scratch.deleteRecursively()
+            }
+            // One file now: no log of the backup's goes in beside it.
+            staged.removeAll { it.startsWith("databases/$db") && it != "databases/$db" }
+            if ("databases/$db" !in staged) staged += "databases/$db"
         }
 
         private fun moveOldAside(data: File, old: List<String>) {

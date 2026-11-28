@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 class TvBackupTest {
     @Test
     fun onlyABackupWithTheSignInIsSealed() {
-        assertEquals(setOf(BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY), TvBackup.PLAIN)
+        assertEquals(setOf(BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.SCANS), TvBackup.PLAIN)
         assertEquals(TvBackup.PLAIN + BackupPart.DOWNLOADS, TvBackup.WITH_DOWNLOADS)
         assertEquals(TvBackup.PLAIN + BackupPart.ACCOUNTS, TvBackup.WITH_SIGN_IN)
         assertEquals(BackupPart.entries.toSet(), TvBackup.EVERYTHING)

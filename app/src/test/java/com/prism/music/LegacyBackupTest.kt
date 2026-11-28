@@ -57,6 +57,9 @@ class LegacyBackupTest {
         write("shared_prefs/library_order.xml", "old songs-from")
         write("shared_prefs/lastfm.xml", "this phone's Last.fm session")
         write("shared_prefs/crashlog.xml", "this phone's last crash")
+        // Scan results (a part of its own since 1.4.2): older backups carried these with History and Settings.
+        write("shared_prefs/song_loudness.xml", "this phone's loudness")
+        write("shared_prefs/video_list_songs.xml", "this phone's video songs")
         write("files/library/prism.json", "old library")
         write("files/datastore/prism_settings.preferences_pb", "this phone's store and sign-in")
         write("files/diagnostics/audio.log", "this phone's diagnostics")
@@ -107,9 +110,13 @@ class LegacyBackupTest {
                 put("databases/prism.db", db.readBytes())
                 // 1.8.5's playback queue, as that branch wrote it.
                 put("files/queue.json", """{"songs":[],"index":0,"positionMs":0,"title":"","shuffle":false,"repeat":0}""")
+                // The loudness figures went with History then.
+                writePrefs(zip, "song_loudness", "the backup's loudness")
             }
             if (BackupPart.SETTINGS.name in parts) {
                 writePrefs(zip, "icon_style", "new settings")
+                // ...and the videos' songs in lists with Settings (no part named them).
+                writePrefs(zip, "video_list_songs", "the backup's video songs")
                 // The settings store's own file went with Settings from 1.7.8 to 1.8.6: it also holds the sign-in.
                 put("files/datastore/prism_settings.preferences_pb", "the backup maker's store and sign-in")
                 put("files/diagnostics/audio.log", "the backup maker's diagnostics")
@@ -194,6 +201,9 @@ class LegacyBackupTest {
         assertTrue("new settings", read("shared_prefs/icon_style.xml")!!.contains("new settings"))
         assertTrue("new songs-from", read("shared_prefs/library_order.xml")!!.contains("new songs-from"))
         assertTrue(read("files/restore_settings.json")!!.contains("DARK"))
+        // Its scan results came back with the parts they went with then (Scan results wasn't a part yet).
+        assertTrue("the backup's loudness", read("shared_prefs/song_loudness.xml")!!.contains("the backup's loudness"))
+        assertTrue("the backup's video songs", read("shared_prefs/video_list_songs.xml")!!.contains("the backup's video songs"))
         // A restore of everything still doesn't bring the backup maker's sign-in as the store file.
         assertEquals("this phone's store and sign-in", read("files/datastore/prism_settings.preferences_pb"))
         assertEquals("this phone's diagnostics", read("files/diagnostics/audio.log"))
@@ -225,6 +235,8 @@ class LegacyBackupTest {
         assertTrue(read("files/library/prism.json")!!.contains("prism-road"))
         assertTrue("old settings", read("shared_prefs/icon_style.xml")!!.contains("old settings"))
         assertTrue("the library's own preferences", read("shared_prefs/library_order.xml")!!.contains("new songs-from"))
+        assertEquals("this phone's loudness", read("shared_prefs/song_loudness.xml"))
+        assertEquals("this phone's video songs", read("shared_prefs/video_list_songs.xml"))
         val db = Room.databaseBuilder(app, PrismDatabase::class.java, "prism.db")
             .addMigrations(*PrismDatabase.MIGRATIONS).allowMainThreadQueries().build()
         assertEquals("This Phone's Song", db.songs().get("phone-song")!!.title)
@@ -241,6 +253,23 @@ class LegacyBackupTest {
         assertEquals("this phone's store and sign-in", read("files/datastore/prism_settings.preferences_pb"))
         assertEquals("old library", read("files/library/prism.json"))
         assertTrue(read("files/restore_settings.json")!!.contains("DARK"))
+        // Settings then carried the videos' songs in lists; the loudness figures (History's then) stay this phone's.
+        assertTrue("the backup's video songs", read("shared_prefs/video_list_songs.xml")!!.contains("the backup's video songs"))
+        assertEquals("this phone's loudness", read("shared_prefs/song_loudness.xml"))
+    }
+
+    /** History alone from an older backup still brings the scan results it held then (in its database and preferences). */
+    @Test fun a185HistoryOnlyBackupStillBringsItsScanResults() = runBlocking {
+        phone()
+        val file = legacyBackup(listOf("HISTORY"))
+        container().let { c -> c.backup.stage(Uri.fromFile(file)); close(c) }
+        Backup.applyPending(app)
+        assertTrue("the backup's loudness", read("shared_prefs/song_loudness.xml")!!.contains("the backup's loudness"))
+        assertEquals("this phone's video songs (Settings' then)", "this phone's video songs", read("shared_prefs/video_list_songs.xml"))
+        val db = Room.databaseBuilder(app, PrismDatabase::class.java, "prism.db")
+            .addMigrations(*PrismDatabase.MIGRATIONS).allowMainThreadQueries().build()
+        assertEquals("the database is the backup's, whole", "Legacy Song", db.songs().get("legacy-song")!!.title)
+        db.close()
     }
 
     /**
