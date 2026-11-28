@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">متن برای %1$s · %2$s کارائوکه</string>
     <string name="getting_more"> · در حال گرفتن بیشتر…</string>
     <string name="getting_lyrics_n_of_m"> · در حال گرفتن متن %1$d از %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · گرفتن متن در %1$d از %2$d متوقف شد</string>
+    <string name="stop_getting_lyrics">توقف گرفتن متن‌ها</string>
     <string name="downloading_4">در حال دانلود %1$s…</string>
     <string name="failed">ناموفق</string>
     <string name="waiting_for_wi_fi">در انتظار Wi-Fi</string>

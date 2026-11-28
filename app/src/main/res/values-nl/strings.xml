@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">Songteksten voor %1$s · %2$s karaoke</string>
     <string name="getting_more"> · meer ophalen…</string>
     <string name="getting_lyrics_n_of_m"> · songteksten ophalen %1$d van %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · songteksten gestopt bij %1$d van %2$d</string>
+    <string name="stop_getting_lyrics">Stoppen met songteksten ophalen</string>
     <string name="downloading_4">%1$s downloaden…</string>
     <string name="failed">Mislukt</string>
     <string name="waiting_for_wi_fi">Wachten op wifi</string>

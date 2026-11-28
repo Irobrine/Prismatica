@@ -2020,6 +2020,7 @@ private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit) 
     val levels by c.downloads.lyricLevels.collectAsState()
     val working by c.downloads.lyricsWorking.collectAsState()
     val lyricsPass by c.downloads.lyricsPass.collectAsState()
+    val lyricsPaused by c.downloads.lyricsPaused.collectAsState()
     val videos by c.videoState.collectAsState()
     val active = remember(all) { all.filter { it.value.state != Download.STATE_COMPLETED && it.value.state != Download.STATE_FAILED } }
     val bytes = remember(all) { all.values.filter { it.state == Download.STATE_COMPLETED }.sumOf { it.bytes } }
@@ -2056,6 +2057,7 @@ private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit) 
             val pass = lyricsPass
             Text(
                 tr(R.string.lyrics_for_karaoke, withLyrics, karaoke) + when {
+                    pass != null && lyricsPaused -> tr(R.string.lyrics_stopped_n_of_m, pass.first, pass.second)
                     pass != null -> tr(R.string.getting_lyrics_n_of_m, pass.first, pass.second)
                     working > 0 -> tr(R.string.getting_more)
                     else -> ""
@@ -2255,6 +2257,7 @@ private fun downloadsSheetItems(ask: (String, () -> Unit) -> Unit): List<SheetIt
     }
     val smart = all.filter { it.value.state == Download.STATE_COMPLETED && it.key in smartIds }.keys
     val videos by c.videoState.collectAsState()
+    val lyricsRunning by c.downloads.lyricsRunning.collectAsState()
     // With Premium quality on: downloads below it (from before it was on, or before 1.7.7.1 made it work) can come down
     // again in 256 kbps (#149).
     val settings = com.prism.music.ui.theme.LocalAppSettings.current
@@ -2267,7 +2270,9 @@ private fun downloadsSheetItems(ask: (String, () -> Unit) -> Unit): List<SheetIt
     return buildList {
         // What's on the phone without having been downloaded (#159).
         add(SheetItem(PrismIcons.DownloadDone, tr(R.string.saved_while_playing)) { nav.go(Routes.SAVED) })
-        add(SheetItem(PrismIcons.Lyrics, tr(R.string.get_missing_lyrics)) { c.downloads.backfillLyrics(force = true) })
+        // While it runs, the same entry stops it; a stopped one carries on from where it got to (as Measure songs now).
+        if (lyricsRunning) add(SheetItem(PrismIcons.Lyrics, tr(R.string.stop_getting_lyrics)) { c.downloads.stopLyrics() })
+        else add(SheetItem(PrismIcons.Lyrics, tr(R.string.get_missing_lyrics)) { c.downloads.backfillLyrics(force = true) })
         if (below.isNotEmpty()) add(SheetItem(PrismIcons.Download, tr(R.string.download_again_in_premium_quality, below.size)) {
             ask(
                 tr(R.string.download_again_in_premium_quality_256_all, com.prism.music.data.model.songCount(below.size))

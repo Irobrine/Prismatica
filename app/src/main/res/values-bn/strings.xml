@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">%1$sটির লিরিক্স · %2$sটি কারাওকে</string>
     <string name="getting_more"> · আরও আনা হচ্ছে…</string>
     <string name="getting_lyrics_n_of_m"> · লিরিক্স আনা হচ্ছে %2$dটির মধ্যে %1$dটি…</string>
+    <string name="lyrics_stopped_n_of_m"> · লিরিক্স থেমেছে %2$dটির মধ্যে %1$dটিতে</string>
+    <string name="stop_getting_lyrics">লিরিক্স আনা বন্ধ করুন</string>
     <string name="downloading_4">%1$s ডাউনলোড হচ্ছে…</string>
     <string name="failed">ব্যর্থ</string>
     <string name="waiting_for_wi_fi">Wi-Fi-এর অপেক্ষায়</string>

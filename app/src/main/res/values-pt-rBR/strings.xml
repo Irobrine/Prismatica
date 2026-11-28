@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">Letras para %1$s · %2$s em karaokê</string>
     <string name="getting_more"> · buscando mais…</string>
     <string name="getting_lyrics_n_of_m"> · buscando letras %1$d de %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · letras paradas em %1$d de %2$d</string>
+    <string name="stop_getting_lyrics">Parar de buscar letras</string>
     <string name="downloading_4">Baixando %1$s…</string>
     <string name="failed">Falhou</string>
     <string name="waiting_for_wi_fi">Aguardando Wi-Fi</string>

@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">מילים ל-%1$s · %2$s קריוקי</string>
     <string name="getting_more"> · מביא עוד…</string>
     <string name="getting_lyrics_n_of_m"> · מביא מילים %1$d מתוך %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · הבאת המילים נעצרה ב-%1$d מתוך %2$d</string>
+    <string name="stop_getting_lyrics">הפסקת הבאת מילים</string>
     <string name="downloading_4">מוריד את %1$s…</string>
     <string name="failed">נכשל</string>
     <string name="waiting_for_wi_fi">ממתין ל-Wi-Fi</string>

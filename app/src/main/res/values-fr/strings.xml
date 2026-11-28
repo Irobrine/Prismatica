@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">Paroles pour %1$s · %2$s en karaoké</string>
     <string name="getting_more"> · récupération de la suite…</string>
     <string name="getting_lyrics_n_of_m"> · récupération des paroles %1$d sur %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · paroles arrêtées à %1$d sur %2$d</string>
+    <string name="stop_getting_lyrics">Arrêter de récupérer les paroles</string>
     <string name="downloading_4">Téléchargement de %1$s…</string>
     <string name="failed">Échec</string>
     <string name="waiting_for_wi_fi">En attente du Wi-Fi</string>

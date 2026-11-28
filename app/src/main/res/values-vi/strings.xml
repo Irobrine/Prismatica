@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">Lời bài hát cho %1$s · %2$s karaoke</string>
     <string name="getting_more"> · đang lấy thêm…</string>
     <string name="getting_lyrics_n_of_m"> · đang lấy lời bài hát %1$d/%2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · đã dừng lấy lời ở %1$d/%2$d</string>
+    <string name="stop_getting_lyrics">Dừng lấy lời bài hát</string>
     <string name="downloading_4">Đang tải xuống %1$s…</string>
     <string name="failed">Thất bại</string>
     <string name="waiting_for_wi_fi">Đang chờ Wi-Fi</string>

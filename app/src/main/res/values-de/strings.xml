@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">Songtexte für %1$s · %2$s Karaoke</string>
     <string name="getting_more"> · weitere werden geholt…</string>
     <string name="getting_lyrics_n_of_m"> · Songtexte werden geholt: %1$d von %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · Songtexte angehalten bei %1$d von %2$d</string>
+    <string name="stop_getting_lyrics">Songtexte nicht mehr holen</string>
     <string name="downloading_4">%1$s wird heruntergeladen…</string>
     <string name="failed">Fehlgeschlagen</string>
     <string name="waiting_for_wi_fi">Wartet auf WLAN</string>

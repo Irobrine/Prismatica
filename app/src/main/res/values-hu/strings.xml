@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">Dalszöveg: %1$s · karaoke: %2$s</string>
     <string name="getting_more"> · továbbiak lekérése…</string>
     <string name="getting_lyrics_n_of_m"> · dalszövegek lekérése: %1$d / %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · dalszövegek leállítva: %1$d / %2$d</string>
+    <string name="stop_getting_lyrics">Dalszövegek lekérésének leállítása</string>
     <string name="downloading_4">%1$s letöltése…</string>
     <string name="failed">Sikertelen</string>
     <string name="waiting_for_wi_fi">Várakozás Wi-Fi-re</string>

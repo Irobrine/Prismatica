@@ -34,7 +34,6 @@ import com.prism.music.data.prefs.AudioQuality
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -226,9 +225,17 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     /** The lyrics pass over downloads under way: songs done and songs it's getting lyrics for. Null when none runs. */
     val lyricsPass: StateFlow<Pair<Int, Int>?> = _lyricsPass
     private var lyricsJob: kotlinx.coroutines.Job? = null
+    /** The current pass's stop: set by a Stop, or by a newer pass taking over once the song it's on is saved. */
+    private var lyricsStop: java.util.concurrent.atomic.AtomicBoolean? = null
+    /** The listener's pass's songs not got to yet, and how many it set out with: a stopped one carries on from them. */
+    @Volatile private var lyricsLeft: List<Song> = emptyList()
+    @Volatile private var lyricsTotal = 0
     private val _lyricsRunning = MutableStateFlow(false)
     /** A Get missing lyrics pass is under way (or about to start): [LyricsService] keeps it going and shows it. */
     val lyricsRunning: StateFlow<Boolean> = _lyricsRunning
+    private val _lyricsPaused = MutableStateFlow(false)
+    /** A Get missing lyrics pass was stopped part-way: [lyricsPass] keeps its count, and the next one carries on. */
+    val lyricsPaused: StateFlow<Boolean> = _lyricsPaused
     private val _lyricLevels = MutableStateFlow<Map<String, Int>>(emptyMap())
     /** Saved lyrics per downloaded song, as [com.prism.music.data.lyrics.LyricsRepository.level]. */
     val lyricLevels: StateFlow<Map<String, Int>> = _lyricLevels
@@ -876,17 +883,30 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         }
     }
 
-    /** Fills in lyrics for every downloaded song that's missing them (or only has them line by line). */
+    /**
+     * Fills in lyrics for every downloaded song that's missing them (or only has them line by line).
+     *
+     * [force] is the listener's own "Get missing lyrics": it shows in a notification ([LyricsService]), and a Stop keeps
+     * its count ([stopLyrics]), so the next one carries on from where it stopped instead of starting over, as "Measure
+     * songs now" does. One pass at a time: a new one takes over once the song the last one is on has been saved.
+     */
     fun backfillLyrics(force: Boolean = false): Unit = synchronized(lyricTries) {
-        // One pass at a time: a new one (Get missing lyrics) takes over from the one under way.
+        // The automatic pass leaves the listener's alone, running or stopped part-way.
+        if (!force && (_lyricsRunning.value || _lyricsPaused.value)) return
         val previous = lyricsJob
-        // The listener's own pass gets a notification with its progress and a Stop, like "Measure songs now".
+        lyricsStop?.set(true)
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        lyricsStop = stop
+        // A stopped pass of the listener's is carried on, not started over.
+        val resume = force && _lyricsPaused.value && lyricsLeft.isNotEmpty()
+        _lyricsPaused.value = false
         if (force) _lyricsRunning.value = true
         lyricsJob = c.scope.launch(Dispatchers.IO) {
-            previous?.cancelAndJoin()
+            // Not cancelled: the song it's on is saved first, then it stops (its stop flag is set above).
+            previous?.join()
             val self = coroutineContext[kotlinx.coroutines.Job]
             try {
-                lyricsPassBody(force)
+                if (!stop.get()) lyricsPassBody(force, resume, stop)
             } finally {
                 // A pass that another took over from leaves the notification to that one.
                 synchronized(lyricTries) { if (lyricsJob === self) _lyricsRunning.value = false }
@@ -895,29 +915,67 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         if (force) LyricsService.start(context)
     }
 
-    /** Stops the lyrics pass under way (the notification's Stop); songs it already got keep their lyrics. */
-    fun stopLyrics() {
-        lyricsJob?.cancel()
+    /**
+     * Stops the listener's lyrics pass where it is (the Downloads menu's "Stop getting lyrics", the notification's Stop):
+     * the song it's on is still saved, every song it got keeps its lyrics, and its count stays for the next "Get missing
+     * lyrics" to carry on from.
+     */
+    fun stopLyrics(): Unit = synchronized(lyricTries) {
+        if (!_lyricsRunning.value) return
+        lyricsStop?.set(true)
+        _lyricsRunning.value = false
+        _lyricsPaused.value = _lyricsPass.value != null
     }
 
-    private suspend fun lyricsPassBody(force: Boolean) {
-        // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
-        val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
-        if (metered && c.settings.current.downloadWifiOnly && !force) {
-            completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
+    private suspend fun lyricsPassBody(force: Boolean, resume: Boolean, stop: java.util.concurrent.atomic.AtomicBoolean) {
+        val todo: List<Pair<Song, Int>>
+        val total: Int
+        if (resume) {
+            // The songs the stopped pass hadn't got to, less any that have found karaoke since.
+            todo = lyricsLeft.mapNotNull { s -> lyricsDue(s, true)?.let { s to it } }
+            total = lyricsTotal
+        } else {
+            // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
+            val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+            if (metered && c.settings.current.downloadWifiOnly && !force) {
+                completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
+                return
+            }
+            todo = completedSongs().mapNotNull { s -> lyricsDue(s, force)?.let { s to it } }
+            total = todo.size
+        }
+        if (stop.get()) return
+        if (todo.isEmpty()) {
+            synchronized(lyricTries) { if (lyricsStop === stop) _lyricsPass.value = null }
+            if (force) lyricsLeft = emptyList()
             return
         }
-        val due = completedSongs().mapNotNull { s -> lyricsDue(s, force)?.let { s to it } }
-        if (due.isEmpty()) return
-        _lyricsPass.value = 0 to due.size
-        try {
-            for ((i, pair) in due.withIndex()) {
-                if (!online()) return
-                fetchLyrics(pair.first, pair.second)
-                _lyricsPass.value = i + 1 to due.size
+        if (force) { lyricsTotal = total; lyricsLeft = todo.map { it.first } }
+        var done = total - todo.size
+        synchronized(lyricTries) { if (lyricsStop === stop) _lyricsPass.value = done to total }
+        for ((song, have) in todo) {
+            if (stop.get() || !online()) break
+            // Not cancellable from outside: a Stop lands after this song's lyrics are saved.
+            fetchLyrics(song, have)
+            done++
+            if (force) lyricsLeft = lyricsLeft.drop(1)
+            // A pass another has taken over from doesn't write over the newer one's count.
+            synchronized(lyricTries) { if (lyricsStop === stop) _lyricsPass.value = done to total }
+        }
+        synchronized(lyricTries) {
+            if (lyricsStop !== stop) return
+            if (done >= total) {
+                // Every song got to: nothing to carry on.
+                _lyricsPass.value = null
+                _lyricsPaused.value = false
+                if (force) lyricsLeft = emptyList()
+            } else if (force) {
+                // The listener's pass stopped part-way (Stop, or the network going): its count stays, to carry on from.
+                _lyricsPaused.value = true
+            } else {
+                // An automatic pass cut short leaves no count behind.
+                _lyricsPass.value = null
             }
-        } finally {
-            _lyricsPass.value = null
         }
     }
 

@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">เนื้อเพลงสำหรับ %1$s · คาราโอเกะ %2$s</string>
     <string name="getting_more"> · กำลังโหลดเพิ่ม…</string>
     <string name="getting_lyrics_n_of_m"> · กำลังโหลดเนื้อเพลง %1$d จาก %2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · หยุดโหลดเนื้อเพลงที่ %1$d จาก %2$d</string>
+    <string name="stop_getting_lyrics">หยุดโหลดเนื้อเพลง</string>
     <string name="downloading_4">กำลังดาวน์โหลด %1$s…</string>
     <string name="failed">ล้มเหลว</string>
     <string name="waiting_for_wi_fi">กำลังรอ Wi-Fi</string>

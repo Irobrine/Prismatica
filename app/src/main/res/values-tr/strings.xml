@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">%1$s için şarkı sözü · %2$s karaoke</string>
     <string name="getting_more"> · daha fazlası alınıyor…</string>
     <string name="getting_lyrics_n_of_m"> · şarkı sözleri alınıyor: %1$d/%2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · şarkı sözleri %1$d/%2$d noktasında durdu</string>
+    <string name="stop_getting_lyrics">Şarkı sözlerini almayı durdur</string>
     <string name="downloading_4">%1$s indiriliyor…</string>
     <string name="failed">Başarısız</string>
     <string name="waiting_for_wi_fi">Wi-Fi bekleniyor</string>

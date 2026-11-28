@@ -558,6 +558,8 @@
     <string name="lyrics_for_karaoke">가사 %1$s · 노래방 %2$s</string>
     <string name="getting_more"> · 더 가져오는 중…</string>
     <string name="getting_lyrics_n_of_m"> · 가사 가져오는 중 %1$d/%2$d…</string>
+    <string name="lyrics_stopped_n_of_m"> · 가사 %1$d/%2$d에서 중지됨</string>
+    <string name="stop_getting_lyrics">가사 가져오기 중지</string>
     <string name="downloading_4">%1$s 다운로드 중…</string>
     <string name="failed">실패</string>
     <string name="waiting_for_wi_fi">Wi-Fi 대기 중</string>
