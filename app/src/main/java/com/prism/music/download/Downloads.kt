@@ -226,6 +226,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     /** The lyrics pass over downloads under way: songs done and songs it's getting lyrics for. Null when none runs. */
     val lyricsPass: StateFlow<Pair<Int, Int>?> = _lyricsPass
     private var lyricsJob: kotlinx.coroutines.Job? = null
+    private val _lyricsRunning = MutableStateFlow(false)
+    /** A Get missing lyrics pass is under way (or about to start): [LyricsService] keeps it going and shows it. */
+    val lyricsRunning: StateFlow<Boolean> = _lyricsRunning
     private val _lyricLevels = MutableStateFlow<Map<String, Int>>(emptyMap())
     /** Saved lyrics per downloaded song, as [com.prism.music.data.lyrics.LyricsRepository.level]. */
     val lyricLevels: StateFlow<Map<String, Int>> = _lyricLevels
@@ -871,26 +874,44 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     fun backfillLyrics(force: Boolean = false): Unit = synchronized(lyricTries) {
         // One pass at a time: a new one (Get missing lyrics) takes over from the one under way.
         val previous = lyricsJob
+        // The listener's own pass gets a notification with its progress and a Stop, like "Measure songs now".
+        if (force) _lyricsRunning.value = true
         lyricsJob = c.scope.launch(Dispatchers.IO) {
             previous?.cancelAndJoin()
-            // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
-            val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
-            if (metered && c.settings.current.downloadWifiOnly && !force) {
-                completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
-                return@launch
-            }
-            val due = completedSongs().mapNotNull { s -> lyricsDue(s, force)?.let { s to it } }
-            if (due.isEmpty()) return@launch
-            _lyricsPass.value = 0 to due.size
+            val self = coroutineContext[kotlinx.coroutines.Job]
             try {
-                due.forEachIndexed { i, (song, have) ->
-                    if (!online()) return@launch
-                    fetchLyrics(song, have)
-                    _lyricsPass.value = i + 1 to due.size
-                }
+                lyricsPassBody(force)
             } finally {
-                _lyricsPass.value = null
+                // A pass that another took over from leaves the notification to that one.
+                synchronized(lyricTries) { if (lyricsJob === self) _lyricsRunning.value = false }
             }
+        }
+        if (force) LyricsService.start(context)
+    }
+
+    /** Stops the lyrics pass under way (the notification's Stop); songs it already got keep their lyrics. */
+    fun stopLyrics() {
+        lyricsJob?.cancel()
+    }
+
+    private suspend fun lyricsPassBody(force: Boolean) {
+        // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
+        val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+        if (metered && c.settings.current.downloadWifiOnly && !force) {
+            completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
+            return
+        }
+        val due = completedSongs().mapNotNull { s -> lyricsDue(s, force)?.let { s to it } }
+        if (due.isEmpty()) return
+        _lyricsPass.value = 0 to due.size
+        try {
+            for ((i, pair) in due.withIndex()) {
+                if (!online()) return
+                fetchLyrics(pair.first, pair.second)
+                _lyricsPass.value = i + 1 to due.size
+            }
+        } finally {
+            _lyricsPass.value = null
         }
     }
 

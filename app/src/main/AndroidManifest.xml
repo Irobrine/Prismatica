@@ -560,6 +560,12 @@
             </intent-filter>
         </service>
 
+        <!-- Downloads' "Get missing lyrics" with Prism out of sight: its progress and a Stop, like measuring. -->
+        <service
+            android:name=".download.LyricsService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Settings' "Measure songs now" with Prism out of sight (1.1.3): keeps the walk going at a core's worth. -->
         <service
             android:name=".playback.MeasureService"
