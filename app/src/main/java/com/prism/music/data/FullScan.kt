@@ -1,0 +1,218 @@
+package com.prism.music.data
+
+import com.prism.music.AppContainer
+import com.prism.music.R
+import com.prism.music.data.model.Song
+import com.prism.music.tr
+import com.prism.music.ui.screens.settings.MeasureScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.launch
+
+/**
+ * Settings' "Scan everything": every scan Prism has, one after another, over one catalogue the listener picks (the four
+ * sets "Measure songs now" lists, [MeasureScope]). Each step is the scan's own walk, started the way its own row starts
+ * it, and the next begins once it has ended; what a step finds already done it leaves out, as its own row would.
+ *
+ * The order ([Step]) is the one where each scan's results feed the next:
+ *  1. [Step.VIDEOS] "Update music videos": a music video's song decides which recording plays for it, and so what the
+ *     later steps fetch lyrics for and measure.
+ *  2. [Step.LYRICS] "Get missing lyrics" (with romanized lines): network only and light, done while the network steps
+ *     are together and before the long decoding ones.
+ *  3. [Step.ANALYSE] "Analyse now": one decode per song gives its sound analysis *and* its normalization figure.
+ *  4. [Step.MEASURE] "Measure songs now" (Normalize on): only what the analysis didn't leave measured, so no song is
+ *     decoded twice — measuring first would decode every song once for loudness and again for the analysis.
+ *  5. [Step.DUPLICATES] "Find duplicate songs now" (Downloaded and On this phone, with duplicates on): fingerprints the
+ *     files; it changes nothing the other scans use, so it waits for them.
+ *
+ * Lyrics enhancement's word-by-word sync is left out: it is a batch of its own (Settings → Lyrics & Sing).
+ *
+ * The network steps are left out with no connection: there is nothing they could do. The walks keep their own counts,
+ * so their rows show each step as it runs. [FullScanService][com.prism.music.playback.FullScanService] keeps the whole
+ * chain going with Prism out of sight; a stop stops the step under way and keeps the place, and the next tap carries on
+ * from that step.
+ */
+class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
+    enum class Step {
+        VIDEOS, LYRICS, ANALYSE, MEASURE, DUPLICATES;
+
+        /** The step's name: its own row's. */
+        val title: String get() = when (this) {
+            VIDEOS -> tr(R.string.update_music_videos)
+            LYRICS -> tr(R.string.get_missing_lyrics)
+            ANALYSE -> tr(R.string.analysis_now)
+            MEASURE -> tr(R.string.measure_songs_now)
+            DUPLICATES -> tr(R.string.dedup_scan_now)
+        }
+    }
+
+    /** Where a scan is: the step (1-based, of [count]) and that step's own count, when it has one yet. */
+    data class State(val set: MeasureScope, val step: Step, val index: Int, val count: Int, val progress: Pair<Int, Int>?)
+
+    private val _state = MutableStateFlow<State?>(null)
+    /** The scan under way, or the one a stop left part-way ([running] says which). Null when none is. */
+    val state: StateFlow<State?> = _state
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running
+
+    private var job: Job? = null
+    @Volatile private var run = 0
+    /** The steps of the scan a stop left part-way, and the one it stopped on: [resume] carries on from it. */
+    @Volatile private var steps: List<Step> = emptyList()
+    @Volatile private var at = 0
+    @Volatile private var set: MeasureScope? = null
+
+    /** The steps a scan of [set] runs now: those that apply to it, in their order. */
+    fun stepsFor(set: MeasureScope): List<Step> = Step.entries.filter { step ->
+        when (step) {
+            Step.MEASURE -> c.settings.current.normalize
+            Step.DUPLICATES -> (set == MeasureScope.DOWNLOADED || set == MeasureScope.PHONE) && c.settings.current.behavior.dedup.enabled
+            else -> true
+        }
+    }
+
+    /** Starts a scan of [set] from its first step; one under way (or stopped part-way) is set aside. */
+    fun start(set: MeasureScope) {
+        stopStep()
+        job?.cancel()
+        this.set = set
+        steps = emptyList()
+        at = 0
+        go(fresh = true)
+    }
+
+    /** Carries on a scan a stop left part-way, from the step it stopped on. */
+    fun resume() {
+        if (_running.value) return
+        if (set == null || at >= steps.size) {
+            _state.value = null
+            return
+        }
+        go(fresh = false)
+    }
+
+    /** Stops the scan: the step under way stops (its own count is kept), and the next [resume] carries on from it. */
+    fun stop() {
+        if (!_running.value) return
+        run++
+        job?.cancel()
+        stopStep()
+        _running.value = false
+    }
+
+    private fun stopStep() {
+        if (!_running.value) return
+        when (steps.getOrNull(at)) {
+            Step.VIDEOS -> c.videoWalk.stop()
+            Step.LYRICS -> c.downloads.stopLyrics()
+            Step.ANALYSE -> c.analyseSongs.stop()
+            Step.MEASURE -> c.measureSongs.stop()
+            Step.DUPLICATES -> c.dedup.scanner.stop()
+            null -> Unit
+        }
+    }
+
+    private fun go(fresh: Boolean) {
+        val set = set ?: return
+        val mine = ++run
+        // Set before launching, so the foreground service started by the same tap sees the scan as running at once.
+        _running.value = true
+        if (!fresh) _state.value = State(set, steps[at], at + 1, steps.size, null)
+        job = scope.launch(Dispatchers.IO) {
+            try {
+                // Which steps apply is worked out as the scan starts (the settings as they are then).
+                if (fresh) steps = stepsFor(set)
+                // The step a stop left part-way carries on its own walk, rather than starting it over.
+                var carryOn = !fresh
+                while (at < steps.size) {
+                    if (mine != run) return@launch
+                    val step = steps[at]
+                    _state.value = State(set, step, at + 1, steps.size, null)
+                    val resuming = carryOn
+                    carryOn = false
+                    runCatching { runStep(step, set, resuming) { p -> if (mine == run) _state.value = State(set, step, at + 1, steps.size, p) } }
+                        .exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    // Stopped during it: the place is kept, for [resume] to take this step up again.
+                    if (mine != run) return@launch
+                    at++
+                }
+                // Every step done: the row rests, and the next tap asks for a catalogue again.
+                if (mine == run) {
+                    _state.value = null
+                    this@FullScan.set = null
+                    steps = emptyList()
+                    at = 0
+                }
+            } finally {
+                if (mine == run) _running.value = false
+            }
+        }
+    }
+
+    /** Runs [step] over [set] and returns once it has ended, telling [show] its count as it goes. */
+    private suspend fun runStep(step: Step, set: MeasureScope, resuming: Boolean, show: (Pair<Int, Int>?) -> Unit) {
+        when (step) {
+            Step.VIDEOS -> {
+                if (!c.network.isOnline()) return
+                if (resuming && c.videoWalk.progress.value != null) {
+                    c.videoWalk.resume()
+                } else {
+                    val videos = VideoScope.valueOf(set.name).videos(c)
+                    if (videos.isEmpty()) return
+                    c.videoWalk.start(videos)
+                }
+                follow(c.videoWalk.running, c.videoWalk.progress, show)
+            }
+            Step.LYRICS -> {
+                if (!c.network.isOnline()) return
+                if (resuming && c.downloads.lyricsPaused.value) {
+                    // The stopped pass carries on with the songs it hadn't got to.
+                    c.downloads.backfillLyrics(force = true, service = false)
+                } else {
+                    val songs = songsOf(set)
+                    if (songs.isEmpty()) return
+                    c.downloads.backfillLyrics(force = true, songs = songs, service = false)
+                }
+                follow(c.downloads.lyricsRunning, c.downloads.lyricsPass, show)
+            }
+            Step.ANALYSE -> {
+                // The analysis counts what's analysed from what it keeps in memory: read first, as its own row does.
+                c.analysis.load()
+                walk(c.analyseSongs, set, show)
+            }
+            Step.MEASURE -> walk(c.measureSongs, set, show)
+            Step.DUPLICATES -> {
+                c.dedup.scanner.start()
+                follow(c.dedup.scanner.running, c.dedup.scanner.progress, show)
+            }
+        }
+    }
+
+    /** "Analyse now" or "Measure songs now" over [set]: only what's left, on the network its own row would use. */
+    private suspend fun walk(work: MeasureSongs, set: MeasureScope, show: (Pair<Int, Int>?) -> Unit) {
+        val pairs = work.pending(set.ids(c))
+        if (pairs.isEmpty()) return
+        work.start(pairs, work.network(c.settings.current.mixTempoOnCellular))
+        follow(work.running, work.progress, show)
+    }
+
+    /** Waits for a walk to end ([running] false), passing its count on as it moves. */
+    private suspend fun follow(running: Flow<Boolean>, progress: Flow<Pair<Int, Int>?>, show: (Pair<Int, Int>?) -> Unit) {
+        combine(running, progress) { r, p -> r to p }.takeWhile { it.first }.collect { show(it.second) }
+    }
+
+    /** [set]'s songs themselves (the lyrics pass needs more than ids). */
+    private suspend fun songsOf(set: MeasureScope): List<Song> = when (set) {
+        // Room's IN list takes a few hundred at a time, as elsewhere in Prism.
+        MeasureScope.LIBRARY -> c.smart.knownIds().chunked(500).flatMap { c.db.songs().getAll(it) }.map { it.toSong() }
+        MeasureScope.DOWNLOADED -> c.downloads.completedSongs()
+        MeasureScope.PHONE -> c.localMusic.tracks.value.map { it.song }
+        MeasureScope.LIKED -> c.db.songs().liked().map { it.toSong() }
+    }.distinctBy { it.id }
+}

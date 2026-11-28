@@ -1,0 +1,117 @@
+package com.prism.music.playback
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.IBinder
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.prism.music.AppContainer
+import com.prism.music.R
+import com.prism.music.container
+import com.prism.music.data.FullScan
+import com.prism.music.data.Notifications
+import com.prism.music.tr
+import com.prism.music.ui.screens.settings.SettingsPageId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * Keeps Settings' "Scan everything" ([FullScan]) going with Prism out of sight, the way [MeasureService] keeps a
+ * measuring walk going: one foreground service and one wake lock for the whole chain, so a step that starts with the
+ * screen off isn't a service Android refuses to start from the background. Its notification says the step and that
+ * step's count, with a Stop; when the scan ends, finished or stopped, the service goes with it.
+ */
+class FullScanService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var watcher: Job? = null
+    private var wake: android.os.PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val c: AppContainer = applicationContext.container
+        createChannel()
+        wake = getSystemService(android.os.PowerManager::class.java)
+            ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "prism:fullscan")
+            ?.apply { setReferenceCounted(false); runCatching { acquire() } }
+        startForeground(ID, notification(c.fullScan.state.value))
+        watcher = scope.launch {
+            combine(c.fullScan.running, c.fullScan.state) { running, state -> running to state }
+                .collect { (running, state) ->
+                    if (!running) {
+                        stopSelf()
+                        return@collect
+                    }
+                    NotificationManagerCompat.from(this@FullScanService).notify(ID, notification(state))
+                }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) applicationContext.container.fullScan.stop()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        watcher?.cancel()
+        scope.cancel()
+        wake?.let { runCatching { if (it.isHeld) it.release() } }
+        wake = null
+        super.onDestroy()
+    }
+
+    private fun notification(state: FullScan.State?): Notification = NotificationCompat.Builder(this, CHANNEL)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle(tr(R.string.full_scan))
+        .setContentText(state?.let { fullScanText(it) })
+        .setProgress(state?.progress?.second ?: 0, state?.progress?.first ?: 0, state?.progress == null)
+        .setOngoing(true)
+        .setSilent(true)
+        .setOnlyAlertOnce(true)
+        .setShowWhen(false)
+        // A tap lands on the row that started it.
+        .setContentIntent(Notifications.openIntent(this, Notifications.settingsLink(SettingsPageId.DOWNLOADS_DATA.key, tr(R.string.full_scan_group)), 6))
+        .addAction(
+            0, tr(R.string.stop),
+            PendingIntent.getService(
+                this, 1, Intent(this, FullScanService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            ),
+        )
+        .build()
+
+    private fun createChannel() {
+        NotificationManagerCompat.from(this).createNotificationChannel(
+            NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
+                .setName(tr(R.string.full_scan)).build(),
+        )
+    }
+
+    companion object {
+        const val ACTION_STOP = "com.prism.music.fullscan.STOP"
+        private const val CHANNEL = "full_scan"
+        private const val ID = 1006
+
+        /** Starts the service that keeps a scan going; the scan itself is [FullScan]'s, started already. */
+        fun start(context: Context) {
+            runCatching { ContextCompat.startForegroundService(context, Intent(context, FullScanService::class.java)) }
+        }
+
+        /** "Step 2 of 5: Analyse now · 12 of 300": the step, and its count once it has one. */
+        fun fullScanText(state: FullScan.State): String {
+            val step = tr(R.string.full_scan_step, state.index, state.count, state.step.title)
+            return state.progress?.let { step + " · " + tr(R.string.full_scan_n_of_n, it.first, it.second) } ?: step
+        }
+    }
+}

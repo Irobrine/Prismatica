@@ -301,8 +301,11 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
         }
         // The library's music videos: the song that replaces them in lists, its sound got ready ahead of a tap — the
         // whole set at once, over the catalogue picked from the sheet. Lists also update by themselves as songs are found.
-        group(tr(R.string.music_videos)) {
+        // The page's scans (it holds six groups at most, so they share one): the music videos' own, then every scan Prism
+        // has in turn over the catalogue picked from the sheet ([com.prism.music.data.FullScan]).
+        group(tr(R.string.full_scan_group)) {
             VideoWalkRow()
+            FullScanRow()
         }
         group(tr(R.string.dd_files_on_your_phone)) {
             DdOwnSongFiles(ownChanged)
@@ -496,13 +499,15 @@ val downloadsDataOldGroups: Map<String, String> by lazy {
         tr(R.string.local_files) to tr(R.string.dd_files_on_your_phone),
         tr(R.string.smart_downloads) to tr(R.string.dd_downloaded_for_you),
         tr(R.string.load_ahead) to tr(R.string.mobile_data),
+        // "Update music videos" and "Scan everything" are both scans: their group is called that.
+        tr(R.string.music_videos) to tr(R.string.full_scan_group),
     )
 }
 
 /** The page's lines in Settings' search (each names the group it is drawn in). */
 val downloadsDataIndex: List<SettingEntry> by lazy {
     val downloads = tr(R.string.downloads)
-    val videos = tr(R.string.music_videos)
+    val videos = tr(R.string.full_scan_group)
     val files = tr(R.string.dd_files_on_your_phone)
     val smart = tr(R.string.dd_downloaded_for_you)
     val covers = tr(R.string.animated_covers)
@@ -524,6 +529,7 @@ val downloadsDataIndex: List<SettingEntry> by lazy {
             SettingEntry(page, downloads, tr(R.string.download_songs_ahead), tr(R.string.download_ahead_keywords)),
             SettingEntry(page, downloads, tr(R.string.keep_playlists_downloaded), tr(R.string.keep_playlists_keywords)),
             SettingEntry(page, videos, tr(R.string.update_music_videos), tr(R.string.update_music_videos_keywords)),
+            SettingEntry(page, videos, tr(R.string.full_scan), tr(R.string.full_scan_keywords)),
             // #314 (1.8.1).
             SettingEntry(page, files, tr(R.string.use_your_own_song_files), tr(R.string.own_files_keywords)),
             SettingEntry(page, files, tr(R.string.scan_your_song_files_again), tr(R.string.own_files_keywords), needs = ownFiles),

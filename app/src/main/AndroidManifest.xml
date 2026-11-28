@@ -590,6 +590,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Settings' "Scan everything": one service for the whole chain of scans, each step kept going in turn. -->
+        <service
+            android:name=".playback.FullScanService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Lyrics enhancement's queue, likewise: a batch of songs can run for an hour once the screen is off. -->
         <service
             android:name=".data.enhance.EnhanceService"

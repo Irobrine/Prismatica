@@ -926,8 +926,11 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * [force] is the listener's own "Get missing lyrics": it shows in a notification ([LyricsService]), and a Stop keeps
      * its count ([stopLyrics]), so the next one carries on from where it stopped instead of starting over, as "Measure
      * songs now" does. One pass at a time: a new one takes over once the song the last one is on has been saved.
+     *
+     * [songs]: the set to go through instead of the downloads and the phone's files (Settings' "Scan everything" over a
+     * catalogue it picked). [service]: false when the caller keeps the pass going under its own foreground service.
      */
-    fun backfillLyrics(force: Boolean = false): Unit = synchronized(lyricTries) {
+    fun backfillLyrics(force: Boolean = false, songs: List<Song>? = null, service: Boolean = true): Unit = synchronized(lyricTries) {
         // The automatic pass leaves the listener's alone, running or stopped part-way.
         if (!force && (_lyricsRunning.value || _lyricsPaused.value)) return
         val previous = lyricsJob
@@ -935,7 +938,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         lyricsStop = stop
         // A stopped pass of the listener's is carried on, not started over.
-        val resume = force && _lyricsPaused.value && lyricsLeft.isNotEmpty()
+        val resume = force && songs == null && _lyricsPaused.value && lyricsLeft.isNotEmpty()
         _lyricsPaused.value = false
         if (force) _lyricsRunning.value = true
         lyricsJob = c.scope.launch(Dispatchers.IO) {
@@ -943,13 +946,13 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             previous?.join()
             val self = coroutineContext[kotlinx.coroutines.Job]
             try {
-                if (!stop.get()) lyricsPassBody(force, resume, stop)
+                if (!stop.get()) lyricsPassBody(force, resume, stop, songs)
             } finally {
                 // A pass that another took over from leaves the notification to that one.
                 synchronized(lyricTries) { if (lyricsJob === self) _lyricsRunning.value = false }
             }
         }
-        if (force) LyricsService.start(context)
+        if (force && service) LyricsService.start(context)
     }
 
     /**
@@ -980,7 +983,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         return downloads + c.localMusic.tracks.value.map { it.song }.filter { seen.add(it.id) }
     }
 
-    private suspend fun lyricsPassBody(force: Boolean, resume: Boolean, stop: java.util.concurrent.atomic.AtomicBoolean) {
+    private suspend fun lyricsPassBody(
+        force: Boolean, resume: Boolean, stop: java.util.concurrent.atomic.AtomicBoolean, songs: List<Song>? = null,
+    ) {
         val todo: List<Pair<Song, Int?>>
         val total: Int
         if (resume) {
@@ -996,11 +1001,11 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             }
             // At launch the phone's music files may not be read yet: waited for a while (never for good: without the
             // permission no scan ever finishes).
-            if (!c.localMusic.scanned.value) {
+            if (songs == null && !c.localMusic.scanned.value) {
                 kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.scanned.first { it } }
             }
             if (stop.get()) return
-            todo = passSongs().mapNotNull { s -> passItem(s, force) }
+            todo = (songs?.distinctBy { it.id } ?: passSongs()).mapNotNull { s -> passItem(s, force) }
             total = todo.size
         }
         if (stop.get()) return
