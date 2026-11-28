@@ -115,6 +115,7 @@ fun PodcastsScreen(bottomPadding: Dp) {
     val onSong: (SongItem) -> Unit = { playEpisode(c, it.song, tr(R.string.podcasts)) }
     // Search right here: shows and episodes only, as you type (a moment after the last key).
     var query by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     val found by androidx.compose.runtime.produceState<PodcastSearch?>(null, query) {
         val q = query.trim()
         if (q.length < 2) { value = null; return@produceState }
@@ -127,9 +128,13 @@ fun PodcastsScreen(bottomPadding: Dp) {
         }
     }
 
+    com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = "" }
     SubPage(tr(R.string.podcasts), bottomPadding) {
         item(key = "search") {
-            com.prism.music.ui.components.SearchField(query, tr(R.string.search_shows_and_episodes), { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            com.prism.music.ui.components.SearchField(
+                query, tr(R.string.search_shows_and_episodes), { query = it },
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp), onFocusedChange = { searchFocused = it },
+            )
         }
         found?.let { f ->
             when {

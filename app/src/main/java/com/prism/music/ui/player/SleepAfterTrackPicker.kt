@@ -33,6 +33,7 @@ import com.prism.music.tr
 import com.prism.music.ui.components.Artwork
 import com.prism.music.ui.components.PrismSheet
 import com.prism.music.ui.components.PrismTextButton
+import com.prism.music.ui.components.SearchBackHandler
 import com.prism.music.ui.components.SearchField
 import com.prism.music.ui.components.SheetAction
 import com.prism.music.ui.theme.LocalContainer
@@ -48,6 +49,7 @@ fun SleepAfterTrackPicker(chosenId: String?, onDismiss: () -> Unit, onPick: (Son
     val downloads by c.downloads.downloads.collectAsState()
     val files by c.localMusic.tracks.collectAsState()
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     val downloadedSongs = remember(downloads) { c.downloads.completedSongs() }
     val fileSongs = remember(files) { files.map { it.song } }
     val all = remember(downloadedSongs, fileSongs) { (downloadedSongs + fileSongs).distinctBy { it.id } }
@@ -61,6 +63,7 @@ fun SleepAfterTrackPicker(chosenId: String?, onDismiss: () -> Unit, onPick: (Son
     }
     val cap = LocalConfiguration.current.screenHeightDp.dp * 0.78f
     PrismSheet(onDismiss, dragHandle = null) { close ->
+        SearchBackHandler(query, searchFocused) { query = "" }
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -68,7 +71,10 @@ fun SleepAfterTrackPicker(chosenId: String?, onDismiss: () -> Unit, onPick: (Son
             Text(tr(R.string.choose_a_track), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             PrismTextButton(onClick = { close {} }) { Text(tr(R.string.cancel)) }
         }
-        SearchField(query, tr(R.string.search), { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        SearchField(
+            query, tr(R.string.search), { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            onFocusedChange = { searchFocused = it },
+        )
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = cap)) {
             item("off") {
                 SheetAction(PrismIcons.Close, tr(R.string.off)) { onPick(null); close {} }

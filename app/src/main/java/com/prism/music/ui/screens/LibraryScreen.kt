@@ -310,12 +310,7 @@ fun LibraryScreen(bottomPadding: Dp) {
 
     // ---- Sorting (each tab remembers its own, kept between visits)
     var songSort by remember { mutableStateOf(SongSort.entries.firstOrNull { it.name == c.library.sortOf("library:songs") } ?: SongSort.RECENT) }
-    var songQuery by rememberSaveable { mutableStateOf("") }
     val songLyrics = com.prism.music.ui.components.rememberLyricsMode()
-    // What's typed in each tab's search (#357), as the Songs tab has had since #184.
-    var playlistQuery by rememberSaveable { mutableStateOf("") }
-    var albumQuery by rememberSaveable { mutableStateOf("") }
-    var artistQuery by rememberSaveable { mutableStateOf("") }
     var albumSort by remember { mutableStateOf(AlbumSort.of(c.library.sortOf("library:albums"))) }
     val albumsSeen by c.library.albumsSeen.times.collectAsState()
     var artistSort by remember { mutableStateOf(ArtistSort.entries.firstOrNull { it.name == c.library.sortOf("library:artists") } ?: ArtistSort.LIBRARY) }
@@ -399,8 +394,6 @@ fun LibraryScreen(bottomPadding: Dp) {
     // Playlists in a folder (1.7.6) show in it, not in the list; pinned ones lead.
     val inFolders = remember(folders) { folders.flatMap { f -> f.playlists.map { it.removePrefix("VL") } }.toSet() }
     var rearranging by rememberSaveable { mutableStateOf(false) }
-    // A search goes through every playlist, the ones in folders too, and the folders by name.
-    val searchingPlaylists = playlistQuery.isNotBlank() && !rearranging
     // The shown playlist order: the page remembers it; the actions sheet below reads it lazily on a tap.
     fun sortedPlaylistsNow() = pinnedFirst(when (playlistSort) {
         PlaylistSort.CUSTOM -> LibraryRepository.inOrder(myPlaylists, playlistOrder)
@@ -413,23 +406,6 @@ fun LibraryScreen(bottomPadding: Dp) {
         c.library.setPlaylistSort(PlaylistSort.CUSTOM.name)
     }
     val localTracks by c.localMusic.tracks.collectAsState()
-
-    // Spell the names the tabs can search, in the background: Latin letters for titles, artists, albums, playlists and
-    // folders in other scripts (#363). Each title is spelled once, and only the ones needing it are queued; nothing is
-    // spelled until a search asks (the phone's own tags already answer at once, see [libraryHaystack]).
-    val searchingTabs = songQuery.isNotBlank() || playlistQuery.isNotBlank() || albumQuery.isNotBlank() || artistQuery.isNotBlank()
-    LaunchedEffect(songsBase, albums, artists, myPlaylists, spotifyFollowed, folders, searchingTabs) {
-        if (!searchingTabs) return@LaunchedEffect
-        val single = tr(R.string.single)
-        c.titleSpellings.want(buildList {
-            songsBase.forEach { addAll(listOfNotNull(it.title, it.artistText, it.album?.title)) }
-            albums.forEach { add(it.title); addAll(albumNames(it.subtitle, single)) }
-            artists.forEach { add(it.title) }
-            myPlaylists.forEach { add(it.title) }
-            spotifyFollowed.forEach { add(it.name) }
-            folders.forEach { add(it.name) }
-        })
-    }
 
     LaunchedEffect(pager.currentPage == LibTab.ARTISTS.ordinal, artists.size) {
         if (pager.currentPage == LibTab.ARTISTS.ordinal) c.library.loadArtistThumbs(artists.filter { it.thumbnail == null }.take(60).map { it.id })
@@ -484,6 +460,18 @@ fun LibraryScreen(bottomPadding: Dp) {
 
         HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 0) { page ->
             val tab = LibTab.entries[page]
+            // Each page owns its search and focus, so a prefetched/inactive page can never clear another tab's query.
+            var songQuery by rememberSaveable { mutableStateOf("") }
+            var playlistQuery by rememberSaveable { mutableStateOf("") }
+            var albumQuery by rememberSaveable { mutableStateOf("") }
+            var artistQuery by rememberSaveable { mutableStateOf("") }
+            var historyQuery by rememberSaveable { mutableStateOf("") }
+            var songFocused by remember { mutableStateOf(false) }
+            var playlistFocused by remember { mutableStateOf(false) }
+            var albumFocused by remember { mutableStateOf(false) }
+            var artistFocused by remember { mutableStateOf(false) }
+            var historyFocused by remember { mutableStateOf(false) }
+            val searchingPlaylists = playlistQuery.isNotBlank() && !rearranging
             // Tab-specific derived lists live in the page: entering the Library composes only the page in view.
             val sortedSongs = remember(songsBase, songSort, shownRev) {
                 when (songSort) {
@@ -589,8 +577,35 @@ fun LibraryScreen(bottomPadding: Dp) {
             // History (#118): this phone's plays, or the account's (YouTube Music's own history: the app and the web too).
             var fromAccount by rememberSaveable { mutableStateOf(false) }
             var historyLimit by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(300) }
-            // #469: a search through the whole of it (not only the plays shown so far), a moment after the typing pauses.
-            var historyQuery by rememberSaveable { mutableStateOf("") }
+            val searchQuery = when (tab) {
+                LibTab.PLAYLISTS -> playlistQuery
+                LibTab.SONGS -> songQuery
+                LibTab.ALBUMS -> albumQuery
+                LibTab.ARTISTS -> artistQuery
+                LibTab.HISTORY -> historyQuery
+                else -> ""
+            }
+            val searchFocused = when (tab) {
+                LibTab.PLAYLISTS -> playlistFocused
+                LibTab.SONGS -> songFocused
+                LibTab.ALBUMS -> albumFocused
+                LibTab.ARTISTS -> artistFocused
+                LibTab.HISTORY -> historyFocused
+                else -> false
+            }
+            // Spell only the active page's search (#363): inactive pages neither ask for work nor take Back.
+            LaunchedEffect(pager.currentPage == page, tab, searchQuery.isNotBlank(), songsBase, albums, artists, myPlaylists, spotifyFollowed, folders) {
+                if (pager.currentPage != page || searchQuery.isBlank()) return@LaunchedEffect
+                val single = tr(R.string.single)
+                c.titleSpellings.want(buildList {
+                    songsBase.forEach { addAll(listOfNotNull(it.title, it.artistText, it.album?.title)) }
+                    albums.forEach { add(it.title); addAll(albumNames(it.subtitle, single)) }
+                    artists.forEach { add(it.title) }
+                    myPlaylists.forEach { add(it.title) }
+                    spotifyFollowed.forEach { add(it.name) }
+                    folders.forEach { add(it.name) }
+                })
+            }
             // Lyrics mode: the plays of songs whose saved lyrics have what's typed, beside those found by name.
             val historyLyrics = com.prism.music.ui.components.rememberLyricsMode()
             var historyLyricLines: Map<String, String> = emptyMap()
@@ -668,11 +683,15 @@ fun LibraryScreen(bottomPadding: Dp) {
             val playingRowId = com.prism.music.ui.components.LocatePlaying.rowId(shownSongs, playingAt, playingId)
             /** The search at the top of a tab; once typed in, it stays whatever's left of the list. */
             fun androidx.compose.foundation.lazy.grid.LazyGridScope.findField(
-                query: String, hint: String, count: Int, lyrics: com.prism.music.ui.components.LyricsMode? = null, onChange: (String) -> Unit,
+                query: String, hint: String, count: Int, lyrics: com.prism.music.ui.components.LyricsMode? = null,
+                onChange: (String) -> Unit, onFocusedChange: (Boolean) -> Unit,
             ) {
                 if (query.isEmpty() && count < LIBRARY_SEARCH_FROM) return
                 item(key = "find", span = { GridItemSpan(maxLineSpan) }) {
-                    com.prism.music.ui.components.SearchField(query, hint, onChange, Modifier.padding(horizontal = if (asList) 16.dp else 4.dp, vertical = 4.dp), lyrics = lyrics)
+                    com.prism.music.ui.components.SearchField(
+                        query, hint, onChange, Modifier.padding(horizontal = if (asList) 16.dp else 4.dp, vertical = 4.dp),
+                        lyrics = lyrics, onFocusedChange = onFocusedChange,
+                    )
                 }
             }
             fun androidx.compose.foundation.lazy.grid.LazyGridScope.nothingFound(tabName: String, query: String) {
@@ -694,6 +713,26 @@ fun LibraryScreen(bottomPadding: Dp) {
                         LibTab.ARTISTS -> scrollMarks(shownArtists, { "r" + it.id }) { a -> a.title.removePrefix("The ").removePrefix("the ").takeIf { artistSort == ArtistSort.NAME } }
                         else -> emptyMap()
                     }
+                }
+            }
+            val searchActive = when (tab) {
+                LibTab.PLAYLISTS -> !rearranging
+                LibTab.SONGS -> songsBase.isNotEmpty()
+                LibTab.ALBUMS, LibTab.ARTISTS, LibTab.HISTORY -> true
+                else -> false
+            }
+            // One owner handler per page, before SelectableSongs. Only the current page can clear, and a field hidden by
+            // rearrange/no-songs mode cannot take Back; scrolling the active field offscreen does not disable it.
+            com.prism.music.ui.components.SearchBackHandler(
+                searchQuery, searchFocused, enabled = pager.currentPage == page && searchActive,
+            ) {
+                when (tab) {
+                    LibTab.PLAYLISTS -> playlistQuery = ""
+                    LibTab.SONGS -> songQuery = ""
+                    LibTab.ALBUMS -> albumQuery = ""
+                    LibTab.ARTISTS -> artistQuery = ""
+                    LibTab.HISTORY -> historyQuery = ""
+                    else -> {}
                 }
             }
             Box(Modifier.fillMaxSize()) {
@@ -838,7 +877,10 @@ fun LibraryScreen(bottomPadding: Dp) {
                             RearrangePlaylists(sortedPlaylists, ::saveOrder)
                         } else playlistRows()
                       }
-                      if (!rearranging) findField(playlistQuery, tr(R.string.search_playlists), myPlaylists.size + spotifyFollowed.size + folders.size) { playlistQuery = it }
+                      if (!rearranging) findField(
+                          playlistQuery, tr(R.string.search_playlists), myPlaylists.size + spotifyFollowed.size + folders.size,
+                          onChange = { playlistQuery = it }, onFocusedChange = { playlistFocused = it },
+                      )
                       if (searchingPlaylists) {
                           // Only what matches: the tiles, the sort and the buttons are back when the search is cleared.
                           playlistRows()
@@ -881,7 +923,11 @@ fun LibraryScreen(bottomPadding: Dp) {
                         }
                         if (songsBase.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                com.prism.music.ui.components.SearchField(songQuery, if (songsFrom.isDefault) tr(R.string.search_liked_songs) else tr(R.string.search_these_songs), { q -> songQuery = q }, Modifier.weight(1f), lyrics = songLyrics)
+                                com.prism.music.ui.components.SearchField(
+                                    songQuery, if (songsFrom.isDefault) tr(R.string.search_liked_songs) else tr(R.string.search_these_songs),
+                                    { q -> songQuery = q }, Modifier.weight(1f), lyrics = songLyrics,
+                                    onFocusedChange = { songFocused = it },
+                                )
                                 // D54: the tab has no ⋯ menu, so it's a button here, only while the playing song is one of the songs shown.
                                 locate.go?.let { go ->
                                     Spacer(Modifier.width(8.dp))
@@ -908,7 +954,10 @@ fun LibraryScreen(bottomPadding: Dp) {
                         if (songsBase.isNotEmpty() && shownSongs.isEmpty() && songQuery.isNotBlank() && !hayBuilding) nothingFound(tr(R.string.songs), songQuery)
                     }
                     LibTab.ALBUMS -> {
-                        findField(albumQuery, tr(R.string.search_albums), albums.size) { albumQuery = it }
+                        findField(
+                            albumQuery, tr(R.string.search_albums), albums.size,
+                            onChange = { albumQuery = it }, onFocusedChange = { albumFocused = it },
+                        )
                         if (albums.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                             SortBar(trp(R.plurals.n_albums, if (albumQuery.isBlank()) albums.size else shownAlbums.size), AlbumSort.entries, albumSort, { it.label }) { albumSort = it; c.library.setSort("library:albums", it.name) }
                         }
@@ -924,7 +973,10 @@ fun LibraryScreen(bottomPadding: Dp) {
                         if (albums.isNotEmpty() && shownAlbums.isEmpty() && albumQuery.isNotBlank()) nothingFound(tr(R.string.albums), albumQuery)
                     }
                     LibTab.ARTISTS -> {
-                        findField(artistQuery, tr(R.string.search_artists), artists.size) { artistQuery = it }
+                        findField(
+                            artistQuery, tr(R.string.search_artists), artists.size,
+                            onChange = { artistQuery = it }, onFocusedChange = { artistFocused = it },
+                        )
                         if (artists.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                             SortBar(trp(R.plurals.n_artists, if (artistQuery.isBlank()) artists.size else shownArtists.size), ArtistSort.entries, artistSort, { it.label }) { artistSort = it; c.library.setSort("library:artists", it.name) }
                         }
@@ -940,7 +992,10 @@ fun LibraryScreen(bottomPadding: Dp) {
                         }
                         // #469: the same search for both; the account's is only what's been read of it (no more requests).
                         val historyCount = if (fromAccountShown) accountHistory?.getOrNull().orEmpty().sumOf { it.second.size } else phoneHistory?.first ?: 0
-                        findField(historyQuery, tr(R.string.search_history), historyCount, historyLyrics) { historyQuery = it }
+                        findField(
+                            historyQuery, tr(R.string.search_history), historyCount, historyLyrics,
+                            onChange = { historyQuery = it }, onFocusedChange = { historyFocused = it },
+                        )
                         if (fromAccountShown) {
                             val result = accountHistory
                             val sections = accountSections

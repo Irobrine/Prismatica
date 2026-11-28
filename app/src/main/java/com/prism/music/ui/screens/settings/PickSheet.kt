@@ -316,6 +316,7 @@ internal fun <T> PickList(
     val scheme = MaterialTheme.colorScheme
     val pick = ticking(onPick)
     var query by rememberSaveable(title, "sheet-query") { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     val shown = remember(options, query) {
         val q = query.trim()
         if (q.isEmpty()) options else options.filter { label(it).contains(q, ignoreCase = true) || detail(it)?.contains(q, ignoreCase = true) == true }
@@ -331,9 +332,14 @@ internal fun <T> PickList(
     }
     // With a search field the sheet keeps its height while the list narrows; without one it's as tall as its rows.
     val height = if (searchable) Modifier.height(halfScreen()) else Modifier.heightIn(max = halfScreen())
+    if (searchable) com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = "" }
     Column(Modifier.fillMaxWidth().then(height).testTag(SettingsTags.SHEET)) {
         SheetHeader(title, info)
-        if (searchable) SearchField(query, tr(R.string.search), { query = it }, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).testTag(SettingsTags.SHEET_SEARCH))
+        if (searchable) SearchField(
+            query, tr(R.string.search), { query = it },
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).testTag(SettingsTags.SHEET_SEARCH),
+            onFocusedChange = { searchFocused = it },
+        )
         if (shown.isEmpty()) Text(
             tr(R.string.nothing_found), Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
             style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,

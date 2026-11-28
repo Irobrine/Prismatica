@@ -55,6 +55,7 @@ import com.prism.music.data.friendlyMessage
 import com.prism.music.playback.EqProfile
 import com.prism.music.playback.responseDb
 import com.prism.music.ui.components.PrismSheet
+import com.prism.music.ui.components.SearchBackHandler
 import com.prism.music.ui.components.SearchField
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.PrismIcons
@@ -155,6 +156,7 @@ internal fun modelOf(deviceName: String): String {
 private fun HeadphonePicker(initial: String, onDismiss: () -> Unit, onPick: (HeadphoneEq.Entry) -> Unit) {
     val c = LocalContainer.current
     var query by remember { mutableStateOf(initial) }
+    var searchFocused by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<HeadphoneEq.Entry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -169,9 +171,10 @@ private fun HeadphonePicker(initial: String, onDismiss: () -> Unit, onPick: (Hea
         loading = false
     }
     PrismSheet(onDismiss) { _ ->
+        SearchBackHandler(query, searchFocused) { query = "" }
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text(tr(R.string.your_headphones), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 10.dp))
-            SearchField(query, tr(R.string.search_headphones_e_g_sony_wh), { query = it })
+            SearchField(query, tr(R.string.search_headphones_e_g_sony_wh), { query = it }, onFocusedChange = { searchFocused = it })
             Spacer(Modifier.height(8.dp))
             when {
                 loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { com.prism.music.ui.components.PrismSpinner(Modifier.size(30.dp)) }

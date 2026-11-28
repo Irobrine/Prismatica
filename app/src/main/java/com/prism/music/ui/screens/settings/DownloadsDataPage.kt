@@ -465,10 +465,15 @@ private fun DdKeptPlaylistsSheet(onDismiss: () -> Unit) {
             .distinctBy { PlaylistDownloads.keepKey(it.id) }
     }
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     val shown = remember(mine, query) { if (query.isBlank()) mine else mine.filter { it.title.contains(query.trim(), ignoreCase = true) } }
     PrismSheet(onDismiss = onDismiss) {
+        if (mine.size > 8) com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = "" }
         Text(tr(R.string.keep_playlists_downloaded), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 20.dp))
-        if (mine.size > 8) SearchField(query, tr(R.string.find_a_playlist), { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+        if (mine.size > 8) SearchField(
+            query, tr(R.string.find_a_playlist), { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            onFocusedChange = { searchFocused = it },
+        )
         if (mine.isEmpty()) Text(tr(R.string.no_playlists_yet), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(20.dp))
         LazyColumn(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 24.dp)) {
             items(shown.size, key = { shown[it].id }) { i ->

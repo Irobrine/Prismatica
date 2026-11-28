@@ -319,6 +319,11 @@ fun LocalMusicScreen(bottomPadding: Dp) {
     }
     // Search in Local files (#225): every word typed has to turn up in the title, the artists or the album, as on playlists.
     var query by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    // The detail BackHandler above keeps priority: search exists only in the root song list.
+    com.prism.music.ui.components.SearchBackHandler(
+        query, searchFocused, enabled = allowed && tracks.isNotEmpty() && openArtist == null && openAlbum == null && !openRecent,
+    ) { query = "" }
     // Lyrics mode: the files whose saved lyrics have what's typed, after those found by name.
     val lyrics = com.prism.music.ui.components.rememberLyricsMode()
     val trackIds = remember(tracks) { tracks.mapTo(HashSet()) { it.song.id } }
@@ -451,6 +456,7 @@ fun LocalMusicScreen(bottomPadding: Dp) {
                 com.prism.music.ui.components.SearchField(
                     query, tr(R.string.search_in_local_files), { query = it },
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), lyrics = lyrics,
+                    onFocusedChange = { searchFocused = it },
                 )
                 if (query.isNotBlank()) {
                     if (found.isEmpty()) EmptyState(PrismIcons.Search, tr(R.string.no_matches), tr(R.string.nothing_in_matches, tr(R.string.local_files), query.trim()) + ".")

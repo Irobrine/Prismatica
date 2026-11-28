@@ -593,18 +593,40 @@ fun MarqueeText(text: String, modifier: Modifier = Modifier, style: androidx.com
     Text(text, modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500), style = style, color = color, maxLines = 1)
 }
 
+/**
+ * Back clears an unfocused, nonempty search just as its X does. Register this once at the search's owner, before any
+ * later selection/detail handlers; the field itself must not register one, because a lazy field may be disposed or a
+ * pager may keep an inactive page composed. [enabled] means the search mode is active, not whether the field is visible:
+ * an active search still clears when its field has scrolled offscreen. Clearing never refocuses the field.
+ */
+@Composable
+fun SearchBackHandler(query: String, focused: Boolean, enabled: Boolean = true, onClear: () -> Unit) {
+    val latestOnClear by androidx.compose.runtime.rememberUpdatedState(onClear)
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.activity.compose.BackHandler(enabled = enabled && query.isNotEmpty() && !focused) {
+        latestOnClear()
+        focusManager.clearFocus()
+    }
+}
+
 /** A search pill for filtering a list in place ("Search in playlist"), as you type. [container] defaults to the theme's. */
 @Composable
 fun SearchField(
     query: String, hint: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, container: Color = Color.Unspecified,
     /** A search of songs: its lyrics mode, toggled in the field while it's typed in. */
     lyrics: LyricsMode? = null,
+    /** Reports focus to the owner, including false when a lazy field leaves the composition. */
+    onFocusedChange: ((Boolean) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val material = com.prism.music.ui.theme.LocalUi.current.material
     var focused by remember { mutableStateOf(false) }
     val latestQuery by androidx.compose.runtime.rememberUpdatedState(query)
+    val latestOnFocusedChange by androidx.compose.runtime.rememberUpdatedState(onFocusedChange)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { latestOnFocusedChange?.invoke(false) }
+    }
     // A glass pill (or the page's [container] fill); Material You: Material 3's filled search bar.
     Row(
         modifier.fillMaxWidth().height(if (material) 52.dp else 48.dp).clip(CircleShape)
@@ -623,11 +645,11 @@ fun SearchField(
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focus.clearFocus() }),
-                modifier = Modifier.fillMaxWidth().releaseFocusWhenHidden()
-                    .then(if (lyrics == null) Modifier else Modifier.onFocusChanged { f ->
-                        if (focused && !f.isFocused) lyrics.left(latestQuery)
-                        focused = f.isFocused
-                    }),
+                modifier = Modifier.fillMaxWidth().releaseFocusWhenHidden().onFocusChanged { f ->
+                    if (focused && !f.isFocused) lyrics?.left(latestQuery)
+                    focused = f.isFocused
+                    latestOnFocusedChange?.invoke(f.isFocused)
+                },
             )
         }
         if (lyrics != null && focused) LyricsModeToggle(lyrics, query, Modifier.padding(start = 6.dp, end = if (query.isEmpty()) 8.dp else 0.dp))
@@ -936,6 +958,7 @@ fun PlaylistPicker(songs: List<Song>, what: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var creating by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     // What Done will do: add the songs to these playlists, or take them out of these (ones that have them all).
     var adding by remember { mutableStateOf<Set<String>>(emptySet()) }
     var removing by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -1172,6 +1195,7 @@ fun PlaylistPicker(songs: List<Song>, what: String, onDismiss: () -> Unit) {
             }
         },
     ) { close ->
+        SearchBackHandler(query, searchFocused, enabled = mine.size > 8) { query = "" }
         Column(Modifier.padding(bottom = 20.dp).testTag("playlistPicker")) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PrismTextButton(onClick = { close {} }) { Text(tr(R.string.cancel)) }
@@ -1207,7 +1231,10 @@ fun PlaylistPicker(songs: List<Song>, what: String, onDismiss: () -> Unit) {
                 }
                 item("new") { SheetAction(PrismIcons.Add, tr(R.string.new_playlist)) { creating = true } }
                 if (mine.size > 8) item("find") {
-                    SearchField(query, tr(R.string.find_a_playlist), { query = it }, Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                    SearchField(
+                        query, tr(R.string.find_a_playlist), { query = it },
+                        Modifier.padding(horizontal = 20.dp, vertical = 6.dp), onFocusedChange = { searchFocused = it },
+                    )
                 }
                 items(below, key = { it.id }) { p ->
                     val count = has(p)

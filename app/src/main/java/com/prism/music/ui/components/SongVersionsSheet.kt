@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -91,6 +92,7 @@ fun SongVersionsSheet(song: Song, onDismiss: () -> Unit) {
     // The search for versions of the title: what the box says, and the manual search it last ran (null: the title's own).
     val defaultQuery = "${song.title} ${song.primaryArtist}".trim()
     var query by remember(song.id) { mutableStateOf(defaultQuery) }
+    var searchFocused by remember { mutableStateOf(false) }
     var asked by remember(song.id) { mutableStateOf<String?>(null) }
     var searchId by remember(song.id) { mutableIntStateOf(0) }
     // Top results at first; Songs or Videos filter the same search, as Search's chips do.
@@ -139,6 +141,7 @@ fun SongVersionsSheet(song: Song, onDismiss: () -> Unit) {
         return
     }
     ExpandableSheet(onDismiss, "versionSheetHandle") { cap, _ ->
+        SearchBackHandler(query, searchFocused) { query = ""; asked = null }
         Column(
             Modifier.fillMaxWidth().then(cap).verticalScroll(rememberScrollState()).padding(bottom = 24.dp).navigationBarsPadding().testTag("versionSheet"),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -170,7 +173,8 @@ fun SongVersionsSheet(song: Song, onDismiss: () -> Unit) {
             }
             PrismTextField(
                 query, { query = it },
-                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp).testTag("version:search"),
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp).testTag("version:search")
+                    .onFocusChanged { searchFocused = it.isFocused },
                 label = { Text(tr(R.string.search_with_another_title)) },
                 leadingIcon = { Icon(PrismIcons.Search, null) },
                 trailingIcon = {
@@ -340,6 +344,7 @@ private fun fileLabel(f: Song): String = listOf(tr(R.string.your_file), versionL
 @Composable
 internal fun PhoneFilePicker(files: List<Song>, prefill: String, onPick: (Song?) -> Unit) {
     var query by androidx.compose.runtime.saveable.rememberSaveable(prefill) { mutableStateOf(prefill) }
+    var searchFocused by remember { mutableStateOf(false) }
     val shown = remember(files, query) {
         if (query.isBlank()) files.take(300)
         else {
@@ -348,9 +353,14 @@ internal fun PhoneFilePicker(files: List<Song>, prefill: String, onPick: (Song?)
         }
     }
     ExpandableSheet({ onPick(null) }, "filePickerHandle") { cap, _ ->
+        SearchBackHandler(query, searchFocused) { query = "" }
         Column(Modifier.fillMaxWidth().then(cap).padding(bottom = 16.dp).navigationBarsPadding().testTag("filePicker")) {
             Text(tr(R.string.choose_a_file_on_this_phone), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 22.dp))
-            SearchField(query, tr(R.string.search), { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("file:search"))
+            SearchField(
+                query, tr(R.string.search), { query = it },
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("file:search"),
+                onFocusedChange = { searchFocused = it },
+            )
             androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false)) {
                 items(shown.size, key = { shown[it].id }) { i ->
                     val f = shown[i]

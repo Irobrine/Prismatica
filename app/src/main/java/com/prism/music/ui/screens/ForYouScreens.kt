@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -461,6 +462,7 @@ fun PickArtistsScreen(onboarding: Boolean, bottomPadding: Dp, onDone: () -> Unit
     }
     val picked = remember { mutableStateListOf<MoodItem>() }
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf<String?>(null) }
     val forGenres = remember { HashMap<String, List<Pickable>>() }
     val artists by produceState<List<Pickable>?>(null, picked.toList(), searched, genres) {
@@ -494,6 +496,8 @@ fun PickArtistsScreen(onboarding: Boolean, bottomPadding: Dp, onDone: () -> Unit
         onDone()
     }
 
+    com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = ""; searched = null }
+
     // Clear of the mini player and tab bar (none during onboarding, then just the gesture bar).
     Column(Modifier.fillMaxSize().statusBarsPadding().then(if (bottomPadding > 0.dp) Modifier.padding(bottom = bottomPadding) else Modifier.navigationBarsPadding())) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -509,7 +513,8 @@ fun PickArtistsScreen(onboarding: Boolean, bottomPadding: Dp, onDone: () -> Unit
             )
             Spacer(Modifier.height(12.dp))
             com.prism.music.ui.components.PrismTextField(
-                query, { query = it; if (it.isBlank()) searched = null }, Modifier.fillMaxWidth(), singleLine = true,
+                query, { query = it; if (it.isBlank()) searched = null },
+                Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused }, singleLine = true,
                 placeholder = { Text(tr(R.string.search_for_an_artist)) }, leadingIcon = { Icon(PrismIcons.Search, null) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { searched = query.trim() }),
             )

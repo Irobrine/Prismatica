@@ -62,6 +62,7 @@ import com.prism.music.ui.components.ItemCard
 import com.prism.music.ui.components.LoadingState
 import com.prism.music.ui.components.PagerChips
 import com.prism.music.ui.components.RoundAction
+import com.prism.music.ui.components.SearchBackHandler
 import com.prism.music.ui.components.SearchField
 import com.prism.music.ui.components.SongRow
 import com.prism.music.ui.components.SortBar
@@ -143,6 +144,7 @@ fun UploadsScreen(bottomPadding: Dp) {
     LaunchedEffect(settings.isLoggedIn, settings.dataSyncId) { c.uploads.load() }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     var songSort by remember { mutableStateOf(UploadSongSort.entries.firstOrNull { it.name == c.library.sortOf("uploads:songs") } ?: UploadSongSort.LIBRARY) }
     var albumSort by remember { mutableStateOf(UploadAlbumSort.entries.firstOrNull { it.name == c.library.sortOf("uploads:albums") } ?: UploadAlbumSort.LIBRARY) }
     var artistSort by remember { mutableStateOf(UploadArtistSort.entries.firstOrNull { it.name == c.library.sortOf("uploads:artists") } ?: UploadArtistSort.LIBRARY) }
@@ -286,7 +288,12 @@ fun UploadsScreen(bottomPadding: Dp) {
             empty && state is Uploads.State.Failed -> ErrorState(tr(R.string.uploads_couldn_t_load) + ": " + (state as Uploads.State.Failed).message) { scope.launch { c.uploads.load(force = true) } }
             empty -> EmptyState(PrismIcons.Upload, tr(R.string.uploads_none_title), tr(R.string.uploads_none_body))
             else -> {
-                SearchField(query, tr(R.string.uploads_search), { query = it }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), lyrics = lyrics)
+                SearchBackHandler(query, searchFocused) { query = "" }
+                SearchField(
+                    query, tr(R.string.uploads_search), { query = it },
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), lyrics = lyrics,
+                    onFocusedChange = { searchFocused = it },
+                )
                 val pager = rememberPagerState { UploadTab.entries.size }
                 PagerChips(listOf(tr(R.string.songs), tr(R.string.albums), tr(R.string.artists)), pager)
                 // Sideways swipes on a song queue it (SwipeToQueue), so the lists change from the chips, as in Local files.

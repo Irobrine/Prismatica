@@ -170,6 +170,11 @@ fun SearchScreen(bottomPadding: Dp) {
         saveQuery(q)
     }
 
+    fun resetSearch(refocus: Boolean = false) {
+        query = ""; live = ""; top = null; list = null
+        if (refocus) focusRequester.requestFocus()
+    }
+
     // Settings → Home & Library → Search → "Open the keyboard" (#71, 1.8.6): ready to type as Search opens (as before),
     // or waiting for the Search tab to be tapped again while it shows. Search opened from anywhere else (the persistent
     // media controls, a shortcut, a link) brings it up at once in either case.
@@ -314,6 +319,8 @@ fun SearchScreen(bottomPadding: Dp) {
     }
 
     val ui = com.prism.music.ui.theme.LocalUi.current
+    // Before every SelectableSongs below: clearing an unfocused search comes first, selection keeps its deeper Back.
+    com.prism.music.ui.components.SearchBackHandler(query, focused) { resetSearch() }
     Column(Modifier.fillMaxSize()) {
         // The title steps aside while you type, leaving the results more room.
         androidx.compose.animation.AnimatedVisibility(!focused && query.isBlank()) {
@@ -350,7 +357,7 @@ fun SearchScreen(bottomPadding: Dp) {
                     )
                 }
                 if (focused) com.prism.music.ui.components.LyricsModeToggle(lyricsMode, query, Modifier.padding(start = 6.dp))
-                if (query.isNotEmpty()) IconButton(onClick = { query = ""; live = ""; top = null; list = null; focusRequester.requestFocus() }) {
+                if (query.isNotEmpty()) IconButton(onClick = { resetSearch(refocus = true) }) {
                     Icon(PrismIcons.Close, tr(R.string.clear))
                 } else IconButton(onClick = { nav.go(com.prism.music.ui.Routes.RECOGNIZE) }) {
                     // What's playing around you (song recognition).

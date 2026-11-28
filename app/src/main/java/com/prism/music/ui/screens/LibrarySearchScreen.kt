@@ -58,6 +58,7 @@ fun LibrarySearchScreen(initial: String, bottomPadding: androidx.compose.ui.unit
     val c = LocalContainer.current
     val nav = LocalNavigator.current
     var query by rememberSaveable { mutableStateOf(initial) }
+    var searchFocused by remember { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf<LibKind?>(null) }
     var liked by rememberSaveable { mutableStateOf(false) }
     var downloaded by rememberSaveable { mutableStateOf(false) }
@@ -113,10 +114,16 @@ fun LibrarySearchScreen(initial: String, bottomPadding: androidx.compose.ui.unit
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (initial.isBlank()) runCatching { focus.requestFocus() } }
+    // Before SelectableSongs below, so selection keeps priority over clearing the search.
+    com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = "" }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { nav.back() }) { Icon(PrismIcons.ArrowBack,tr(R.string.back)) }
-            com.prism.music.ui.components.SearchField(query, tr(R.string.search_your_library), { query = it }, Modifier.weight(1f).focusRequester(focus).testTag("librarySearchField"), lyrics = lyrics)
+            com.prism.music.ui.components.SearchField(
+                query, tr(R.string.search_your_library), { query = it },
+                Modifier.weight(1f).focusRequester(focus).testTag("librarySearchField"), lyrics = lyrics,
+                onFocusedChange = { searchFocused = it },
+            )
         }
         // One kind, or all of them.
         androidx.compose.foundation.lazy.LazyRow(

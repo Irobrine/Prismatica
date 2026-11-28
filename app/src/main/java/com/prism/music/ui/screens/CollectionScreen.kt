@@ -377,6 +377,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     }
     var sortMenu by remember { mutableStateOf(false) }
     var query by rememberSaveable(page.id) { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     // Sorting is there for any list of songs; genres (chips, each song's genre, Group by genre) only while the listener
     // wants them (1.7.9, Reddit: "some people want that same order of the playlist").
     val sortable = type != CollectionType.ALBUM && songs.size > 1
@@ -824,6 +825,8 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     val likedRefresh = type == CollectionType.LIKED && settings.isLoggedIn
     val likesSyncing = c.library.syncState.collectAsState().value == com.prism.music.data.SyncState.SYNCING
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    // Before SelectableSongs: an active search clears first; selection and rearrangement keep their own Back behavior.
+    com.prism.music.ui.components.SearchBackHandler(query, searchFocused, enabled = showSearch && !rearranging) { query = "" }
 
     ArtworkAccent(palette) {
         Box(Modifier.fillMaxSize().onSizeChanged { with(density) { pageHeight = it.height.toDp(); pageWidth = it.width.toDp() } }) {
@@ -900,7 +903,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (showSearch) com.prism.music.ui.components.SearchField(
                             query, if (type == CollectionType.ALBUM) tr(R.string.search_in_album) else tr(R.string.search_in, title), { query = it }, Modifier.weight(1f),
-                            container = frosted, lyrics = lyrics,
+                            container = frosted, lyrics = lyrics, onFocusedChange = { searchFocused = it },
                         ) else Spacer(Modifier.weight(1f))
                         if (sortable) Box {
                             IconButton(onClick = { sortMenu = true }) {
@@ -1641,6 +1644,7 @@ private fun AddSongsSheet(playlistId: String, playlistTitle: String, onDismiss: 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Song>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searchedQuery by remember { mutableStateOf("") }
@@ -1692,11 +1696,13 @@ private fun AddSongsSheet(playlistId: String, playlistTitle: String, onDismiss: 
         }
     }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = "" }
         Column(Modifier.fillMaxHeight(0.85f).padding(bottom = 28.dp)) {
             Text(tr(R.string.add_songs), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
             Spacer(Modifier.height(8.dp))
             com.prism.music.ui.components.SearchField(
                 query, tr(R.string.search_songs_hint), { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                onFocusedChange = { searchFocused = it },
             )
             if (searching) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {

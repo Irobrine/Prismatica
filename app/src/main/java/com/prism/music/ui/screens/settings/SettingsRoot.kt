@@ -54,6 +54,7 @@ import com.prism.music.tr
 import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Routes
 import com.prism.music.ui.components.RoundAction
+import com.prism.music.ui.components.SearchBackHandler
 import com.prism.music.ui.components.SearchField
 import com.prism.music.ui.screens.AccountCard
 import com.prism.music.ui.screens.NavRow
@@ -139,6 +140,7 @@ internal fun SettingsRootContent(
     // Search (#73): matching settings in place of the groups. A result on the root itself (the account, Performance
     // mode) is found here; one on a page opens that page at its group.
     var query by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     var foundHere by remember { mutableStateOf<String?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val results = remember(query) { if (query.isBlank()) emptyList() else SettingsIndex.search(query) }
@@ -148,11 +150,13 @@ internal fun SettingsRootContent(
     val performanceKey = tr(R.string.performance)
     val groupCount = SettingsMap.groups.size
 
+    SearchBackHandler(query, searchFocused) { query = ""; foundHere = null }
     SettingsPageScaffold(tr(R.string.settings), bottomPadding, showBack = showBack, onBack = onBack, find = foundHere) {
         item("find") {
             SearchField(
                 query, tr(R.string.search_settings), { query = it; foundHere = null },
                 Modifier.testTag(SettingsRootTags.SEARCH).then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier),
+                onFocusedChange = { searchFocused = it },
             )
         }
         if (query.isNotBlank()) {
@@ -284,9 +288,12 @@ internal fun SettingsSearchOverlay(bottomPadding: Dp, onClose: () -> Unit) {
     val settings = LocalAppSettings.current
     val keyboard = LocalSoftwareKeyboardController.current
     var query by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     val results = remember(query) { if (query.isBlank()) emptyList() else SettingsIndex.search(query) }
     val focus = remember { FocusRequester() }
-    BackHandler(onBack = onClose)
+    BackHandler(enabled = !searchFocused && query.isEmpty(), onBack = onClose)
+    // After the fallback: with an unfocused query, the first Back clears it and only the next Back closes the overlay.
+    SearchBackHandler(query, searchFocused) { query = "" }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) { SettingsIndex.prepare() }
         runCatching { focus.requestFocus() }
@@ -300,7 +307,11 @@ internal fun SettingsSearchOverlay(bottomPadding: Dp, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundAction(PrismIcons.ArrowBack, tr(R.string.root_close_search), glass = true, onClick = onClose)
             Spacer(Modifier.width(8.dp))
-            SearchField(query, tr(R.string.search_settings), { query = it }, Modifier.weight(1f).testTag(SettingsRootTags.SEARCH).focusRequester(focus))
+            SearchField(
+                query, tr(R.string.search_settings), { query = it },
+                Modifier.weight(1f).testTag(SettingsRootTags.SEARCH).focusRequester(focus),
+                onFocusedChange = { searchFocused = it },
+            )
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = bottomPadding + 28.dp)) {
             if (query.isNotBlank()) SettingsSearchResults(query, results, settings) { e ->
