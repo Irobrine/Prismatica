@@ -344,28 +344,39 @@ internal fun PlayerCredits(song: Song, onMore: () -> Unit, onCollapse: () -> Uni
         Column(Modifier.weight(1f)) {
             // #328: the title, artists and album of the version picked to play in its place, if any.
             @Suppress("NAME_SHADOWING") val song = com.prism.music.data.SongVersions.shownOf(song)
+            // A file's album and artist are the phone's: they open in Local files.
+            val local = song.isLocal && c.localMusic.track(song.id) != null
             if (settings.shows(PlayerPart.TITLE)) PlayerMarquee(
                 song.title, MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp), Color.White, true,
-                Modifier.combinedClickable(enabled = song.album?.id != null || menuHeld != null, onLongClick = menuHeld) {
-                    song.album?.id?.let { onCollapse(); nav.go(Routes.album(it)) }
+                Modifier.combinedClickable(
+                    enabled = song.album?.id != null || (local && song.album?.title?.isNotBlank() == true) || menuHeld != null,
+                    onLongClick = menuHeld,
+                ) {
+                    if (local) com.prism.music.ui.screens.localAlbumRoute(c, song)?.let { onCollapse(); nav.go(it) }
+                    else song.album?.id?.let { onCollapse(); nav.go(Routes.album(it)) }
                 },
             )
-            val linked = com.prism.music.ui.components.openableArtists(song)
+            val linked = if (local) song.artists.take(1).filter { it.name.isNotBlank() }
+            else com.prism.music.ui.components.openableArtists(song)
+            val openArtist: (com.prism.music.data.model.ArtistRef) -> Unit = { a ->
+                onCollapse()
+                if (local) com.prism.music.ui.screens.localArtistRoute(c, song)?.let { nav.go(it) } else nav.go(Routes.artist(a))
+            }
             var pickArtist by remember(song.id) { mutableStateOf(false) }
             if (settings.shows(PlayerPart.ARTIST)) Box {
                 PlayerMarquee(
                     // #289: each name its own link, if asked for.
-                    artistLinkText(song.artistText, linked, settings.view.artistLinks) { a -> onCollapse(); nav.go(Routes.artist(a)) },
+                    artistLinkText(song.artistText, linked, settings.view.artistLinks) { a -> openArtist(a) },
                     MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = 17.sp, lineHeight = 22.sp),
                     Color.White.copy(alpha = 0.6f), true,
                     Modifier.combinedClickable(enabled = linked.isNotEmpty() || menuHeld != null, onLongClick = menuHeld) {
-                        if (linked.size > 1) pickArtist = true else linked.firstOrNull()?.let { onCollapse(); nav.go(Routes.artist(it)) }
+                        if (linked.size > 1) pickArtist = true else linked.firstOrNull()?.let { openArtist(it) }
                     },
                     delayMs = 5500,
                 )
                 DropdownMenu(pickArtist, { pickArtist = false }) {
                     linked.forEach { a ->
-                        DropdownMenuItem({ Text(a.name) }, { pickArtist = false; onCollapse(); nav.go(Routes.artist(a)) }, leadingIcon = { Icon(PrismIcons.Person, null) })
+                        DropdownMenuItem({ Text(a.name) }, { pickArtist = false; openArtist(a) }, leadingIcon = { Icon(PrismIcons.Person, null) })
                     }
                 }
             }

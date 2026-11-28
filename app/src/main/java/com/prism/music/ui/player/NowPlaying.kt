@@ -1489,33 +1489,44 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                             val menuHeld: (() -> Unit)? = if (settings.shows(PlayerPart.MENU)) null else ({ showActions = true })
                             // #328: the title, artists and album of the version picked to play in its place, if any.
                             @Suppress("NAME_SHADOWING") val song = com.prism.music.data.SongVersions.shownOf(song)
+                            // A file's album and artist are the phone's: they open in Local files.
+                            val local = song.isLocal && c.localMusic.track(song.id) != null
                             if (inHeader(PlayerPart.TITLE)) PlayerMarquee(
                                 // The title leads, the artist under it a size smaller (#41). Spectrum: large and light.
                                 song.title, titleStyle, Color.White, scrolls,
                                 Modifier.testTag("playerTitle").playerTitleAnchor()
-                                    .combinedClickable(enabled = song.album?.id != null || menuHeld != null, onLongClick = menuHeld) {
-                                    song.album?.id?.let { onCollapse(); nav.go(Routes.album(it)) }
-                                },
+                                    .combinedClickable(
+                                        enabled = song.album?.id != null || (local && song.album?.title?.isNotBlank() == true) || menuHeld != null,
+                                        onLongClick = menuHeld,
+                                    ) {
+                                        if (local) com.prism.music.ui.screens.localAlbumRoute(c, song)?.let { onCollapse(); nav.go(it) }
+                                        else song.album?.id?.let { onCollapse(); nav.go(Routes.album(it)) }
+                                    },
                             )
                             // With more than one artist, the name asks which one to open (#42).
                             // Artists YouTube names without a link open by name (#78).
-                            val linked = com.prism.music.ui.components.openableArtists(song)
+                            val linked = if (local) song.artists.take(1).filter { it.name.isNotBlank() }
+                            else com.prism.music.ui.components.openableArtists(song)
+                            val openArtist: (com.prism.music.data.model.ArtistRef) -> Unit = { a ->
+                                onCollapse()
+                                if (local) com.prism.music.ui.screens.localArtistRoute(c, song)?.let { nav.go(it) } else nav.go(Routes.artist(a))
+                            }
                             var pickArtist by remember(song.id) { mutableStateOf(false) }
                             if (inHeader(PlayerPart.ARTIST)) Box {
                                 // #289 (1.8.1): each name its own link, if asked for; a tap between them still asks.
-                                val artistLine = artistLinkText(song.artistText, linked, settings.view.artistLinks) { a -> onCollapse(); nav.go(Routes.artist(a)) }
+                                val artistLine = artistLinkText(song.artistText, linked, settings.view.artistLinks) { a -> openArtist(a) }
                                 PlayerMarquee(
                                     artistLine, artistStyle, Color.White.copy(alpha = 0.6f), scrolls,
                                     Modifier.testTag("playerArtist").playerArtistAnchor()
                                         .combinedClickable(enabled = linked.isNotEmpty() || menuHeld != null, onLongClick = menuHeld) {
-                                        if (linked.size > 1) pickArtist = true else linked.firstOrNull()?.let { onCollapse(); nav.go(Routes.artist(it)) }
+                                        if (linked.size > 1) pickArtist = true else linked.firstOrNull()?.let { openArtist(it) }
                                     },
                                     delayMs = 5500,
                                 )
                                 androidx.compose.material3.DropdownMenu(pickArtist, { pickArtist = false }) {
                                     linked.forEach { a ->
                                         androidx.compose.material3.DropdownMenuItem(
-                                            { Text(a.name) }, { pickArtist = false; onCollapse(); nav.go(Routes.artist(a)) },
+                                            { Text(a.name) }, { pickArtist = false; openArtist(a) },
                                             leadingIcon = { androidx.compose.material3.Icon(PrismIcons.Person, null) },
                                         )
                                     }

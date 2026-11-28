@@ -1043,6 +1043,17 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                             ScreenBackdrop(BackdropScreen.LIBRARY) { com.prism.music.ui.screens.FolderScreen(it.arguments?.getString("id")!!, pageBottom.value) }
                         }
                         composable(Routes.LOCAL) { ScreenBackdrop(BackdropScreen.LIBRARY) { com.prism.music.ui.screens.LocalMusicScreen(pageBottom.value) } }
+                        // A file's album or artist, opened from a song's menu: its page in Local files.
+                        composable("local-album/{key}", listOf(navArgument("key") { type = NavType.StringType })) {
+                            ScreenBackdrop(BackdropScreen.LIBRARY) {
+                                com.prism.music.ui.screens.LocalMusicScreen(pageBottom.value, initialAlbum = it.arguments?.getString("key"))
+                            }
+                        }
+                        composable("local-artist/{key}", listOf(navArgument("key") { type = NavType.StringType })) {
+                            ScreenBackdrop(BackdropScreen.LIBRARY) {
+                                com.prism.music.ui.screens.LocalMusicScreen(pageBottom.value, initialArtist = it.arguments?.getString("key"))
+                            }
+                        }
                         composable(Routes.LOGIN) {
                             LoginScreen(
                                 onDone = goRoot,

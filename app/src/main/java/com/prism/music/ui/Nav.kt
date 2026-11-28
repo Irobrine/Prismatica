@@ -80,6 +80,8 @@ object Routes {
     fun settings(section: String, find: String? = null) =
         "settings/${Uri.encode(section)}" + (find?.let { "?find=${Uri.encode(it)}" } ?: "")
     fun album(id: String) = "album/${Uri.encode(id)}"
+    /** An album of the phone's own music files, by [LocalAlbum.id] (Local files' page for it). */
+    fun localAlbum(key: String) = "local-album/${Uri.encode(key)}"
     fun playlist(id: String) = "playlist/${Uri.encode(id)}"
     /** A folder of playlists in Library (1.7.6). */
     fun folder(id: String) = "folder/${Uri.encode(id)}"
@@ -88,6 +90,8 @@ object Routes {
     /** Searching your library (1.8.3), with [query] typed in. */
     fun librarySearch(query: String = "") = "library-search?q=${Uri.encode(query)}"
     fun artist(id: String) = "artist/${Uri.encode(id)}"
+    /** One of the phone's own artists, by their Local files key ([com.prism.music.ui.screens.artistKey]). */
+    fun localArtist(key: String) = "local-artist/${Uri.encode(key)}"
     /** An artist's connections: the artists around them, as a map and a list. */
     fun artistConnections(id: String) = "artist-connections/${Uri.encode(id)}"
     /** An artist's page; one a song names without a link (#78) is looked up by name when it opens. */

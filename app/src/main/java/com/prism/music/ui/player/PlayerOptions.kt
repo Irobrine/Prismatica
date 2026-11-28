@@ -210,8 +210,8 @@ fun PlayerOptionsSheet(
     // As it shows: a picked version's artists and album, with the listener's own edits (#328).
     val shown = song.shown
 
-    // Every action this song has, by what it is ("Go to" one row per artist). A file on the phone has no radio, download,
-    // music video or speed (a Prism playlist is fine).
+    // Every action this song has, by what it is ("Go to" one row per artist). A file on the phone has no download,
+    // music video or speed (a Prism playlist is fine); its radio is Prism's own, from the listener's music.
     val items = linkedMapOf<MenuAction, List<ActionItem>>()
     fun put(a: MenuAction, item: ActionItem?) { if (item != null) items[a] = listOf(item) }
     // This song
@@ -219,10 +219,21 @@ fun PlayerOptionsSheet(
     put(MenuAction.TAGS, ActionItem(PrismIcons.Tag, tr(R.string.add_a_tag), value = com.prism.music.ui.components.tagsValue(songTags), active = songTags.isNotEmpty(), keepOpen = true) { tagging = true })
     // A YouTube song shows its edits on this phone just as a file does (the file and YouTube Music stay as they are).
     put(MenuAction.EDIT_METADATA, ActionItem(PrismIcons.Edit, tr(R.string.edit_metadata), active = c.metadata.of(song.id) != null, keepOpen = true) { editingMetadata = true })
-    if (!local) put(MenuAction.RADIO, ActionItem(PrismIcons.Radio, tr(R.string.start_radio)) { c.player.playRadio(song) })
+    put(MenuAction.RADIO, ActionItem(PrismIcons.Radio, tr(R.string.start_radio)) { c.player.playRadio(song) })
     if (!local) put(MenuAction.DOWNLOAD, downloadItem)
-    put(MenuAction.ALBUM, song.shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album)) { onCollapse(); nav.go(Routes.album(id)) } })
-    com.prism.music.ui.components.goToArtists(song) { route -> onCollapse(); nav.go(route) }.takeIf { it.isNotEmpty() }?.let { items[MenuAction.ARTIST] = it }
+    // A file's album and artist are the phone's: their pages are in Local files.
+    val localTrack = if (local && shown.isLocal) c.localMusic.track(shown.id) else null
+    if (localTrack != null) {
+        if (shown.album?.title?.isNotBlank() == true) put(
+            MenuAction.ALBUM, ActionItem(PrismIcons.Album, tr(R.string.go_to_album)) { onCollapse(); com.prism.music.ui.screens.localAlbumRoute(c, shown)?.let { nav.go(it) } },
+        )
+        shown.primaryArtist.takeIf { it.isNotBlank() }?.let { name ->
+            items[MenuAction.ARTIST] = listOf(ActionItem(PrismIcons.Person, tr(R.string.go_to, name)) { onCollapse(); com.prism.music.ui.screens.localArtistRoute(c, shown)?.let { nav.go(it) } })
+        }
+    } else {
+        put(MenuAction.ALBUM, song.shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album)) { onCollapse(); nav.go(Routes.album(id)) } })
+        com.prism.music.ui.components.goToArtists(song) { route -> onCollapse(); nav.go(route) }.takeIf { it.isNotEmpty() }?.let { items[MenuAction.ARTIST] = it }
+    }
     // 1.8.6: a shuffled handful of the artist's or the album's songs, right after this one. Holding either asks how many.
     val moreFromCount = settings.view.parts.moreFromCount
     if (!song.isEpisode && shown.artists.isNotEmpty()) put(

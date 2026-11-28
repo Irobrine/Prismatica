@@ -787,7 +787,8 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
     // 1.8.5: the snooze state of this song, for the menu's row.
     val snoozed by c.snoozes.tracks.collectAsState()
     val isSnoozed = (snoozed[song.id]?.until ?: 0L) > System.currentTimeMillis()
-    // A file on the phone isn't on YouTube: no radio, download, sharing, YouTube playlists, or sending it to a session.
+    // A file on the phone isn't on YouTube: no download, sharing, YouTube playlists, or sending it to a session (its
+    // radio is Prism's own, from the listener's music).
     val local = song.isLocal
     // An episode from a feed isn't on YouTube either: no download, sharing, likes or playlists for it.
     val rss = song.isRss
@@ -818,14 +819,18 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
     // #328: as the version picked to play in its place, if any (the actions still act on the song itself); a
     // music video as its song, with "Songs, not videos" → Everywhere.
     val shown = com.prism.music.data.SongVersions.listShownOf(song)
+    // A file's album and artist (with the listener's own edits) are the phone's: their pages are in Local files.
+    val localShown = if (local) com.prism.music.data.SongVersions.shownOf(song).takeIf { it.isLocal } else null
+    val localTrack = localShown?.let { c.localMusic.track(it.id) }
     // In someone's Listen Together session, songs go into their queue.
     val quick = listOf(
         if (guest != null) ActionItem(PrismIcons.Groups, tr(R.string.play_next)) { c.together.suggest(song, next = true); toast(tr(R.string.sent_to, guest.hostName)) }
         else ActionItem(PrismIcons.PlaylistPlay, tr(R.string.play_next)) { c.player.playNext(song) },
         if (guest != null) ActionItem(PrismIcons.PersonAdd, tr(R.string.add_to_queue)) { c.together.suggest(song, next = false); toast(tr(R.string.sent_to, guest.hostName)) }
         else ActionItem(PrismIcons.QueueMusic, tr(R.string.add_to_queue)) { c.player.addToQueue(song) },
-        // A radio of a podcast episode is music radio: not offered for episodes.
-        if (song.isEpisode || local) null else ActionItem(PrismIcons.Radio, tr(R.string.radio_2)) { c.player.playRadio(song) },
+        // A radio of a podcast episode is music radio: not offered for episodes. A file's radio is Prism's own, made from
+        // the listener's music on this phone.
+        if (song.isEpisode) null else ActionItem(PrismIcons.Radio, tr(R.string.radio_2)) { c.player.playRadio(song) },
         // #471: named for what a tap does once it's downloaded (it read "Downloaded", and nobody found how to remove one).
         if (local || rss) null else ActionItem(
             if (downloaded) PrismIcons.DownloadDone else PrismIcons.Download, if (downloaded) tr(R.string.remove_download) else tr(R.string.download),
@@ -846,9 +851,19 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
         else ActionItem(PrismIcons.QueueMusic, tr(R.string.playlists_with_this_song), keepOpen = true) { relatedPlaylists = true },
         // 1.8.3: artist, album and genre, shown on this phone.
         ActionItem(PrismIcons.Edit, tr(R.string.edit_metadata), active = c.metadata.of(song.id) != null, keepOpen = true) { editingMetadata = true },
-        // A picked version's album and artists (#328): it plays as that recording.
-        shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album), value = shown.album?.title?.takeIf { it.length <= 22 }) { nav.go(Routes.album(id)) } },
-    ) + goToArtists(shown) { route -> nav.go(route) } + listOfNotNull(
+        // A picked version's album and artists (#328): it plays as that recording. A file's album is its page in Local files.
+        if (localShown != null) {
+            localShown.album?.title?.takeIf { it.isNotBlank() && localTrack != null }?.let { title ->
+                ActionItem(PrismIcons.Album, tr(R.string.go_to_album), value = title.takeIf { it.length <= 22 }) {
+                    com.prism.music.ui.screens.localAlbumRoute(c, localShown)?.let { nav.go(it) }
+                }
+            }
+        } else shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album), value = shown.album.title.takeIf { it.length <= 22 }) { nav.go(Routes.album(id)) } },
+    ) + (if (localShown != null && localTrack != null) {
+        localShown.primaryArtist.takeIf { it.isNotBlank() }?.let { name ->
+            listOf(ActionItem(PrismIcons.Person, tr(R.string.go_to, name)) { com.prism.music.ui.screens.localArtistRoute(c, localShown)?.let { nav.go(it) } })
+        }.orEmpty()
+    } else goToArtists(shown) { route -> nav.go(route) }) + listOfNotNull(
         // Who performed, wrote and produced it (Reddit 1.7).
         if (song.isEpisode || local || song.isLive) null else ActionItem(PrismIcons.Info, tr(R.string.song_credits), keepOpen = true) { credits = true },
         // Its plays and dates (#211). The listener's own uploads aren't public: YouTube has nothing to say about them.
@@ -876,8 +891,9 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
         if (song.isEpisode) null else ActionItem(
             PrismIcons.Timer, if (isSnoozed) tr(R.string.unsnooze) else tr(R.string.snooze), active = isSnoozed, keepOpen = true,
         ) { c.snoozes.toggle(song) },
-        // Plays as usual, but its plays don't shape recommendations (a song played for someone else).
-        if (song.isEpisode || local) null else {
+        // Plays as usual, but its plays don't shape recommendations (a song played for someone else). A file's plays
+        // shape them as much as any other song's, so it's here too.
+        if (song.isEpisode) null else {
             val out = c.exclusions.isSongExcluded(song.id)
             ActionItem(PrismIcons.Block, if (out) tr(R.string.back_in_my_taste) else tr(R.string.leave_out_of_my_taste)) {
                 c.exclusions.setSong(com.prism.music.data.foryou.Excluded(song.id, "${song.title} · ${song.artistText}", song.thumbnail), !out)

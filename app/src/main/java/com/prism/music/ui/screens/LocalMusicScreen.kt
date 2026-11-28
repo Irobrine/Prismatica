@@ -198,7 +198,22 @@ private class LocalArtist(val key: String, val name: String, val tracks: List<Lo
     val art: String? get() = albums.firstNotNullOfOrNull { it.art }
 }
 
-private fun artistKey(name: String) = name.trim().lowercase().ifBlank { "\uFFFF" }
+internal fun artistKey(name: String) = name.trim().lowercase().ifBlank { "\uFFFF" }
+
+/** The Local files album page for [song] (a file the phone lists), or null when it has none. */
+internal fun localAlbumRoute(c: com.prism.music.AppContainer, song: Song): String? {
+    if (!song.isLocal || c.localMusic.track(song.id) == null) return null
+    return albumsOf(c.localMusic.tracks.value).firstOrNull { a -> a.tracks.any { it.song.id == song.id } }?.id
+        ?.let { com.prism.music.ui.Routes.localAlbum(it) }
+}
+
+/** The Local files artist page for [song]'s first artist, or null when it names none. */
+internal fun localArtistRoute(c: com.prism.music.AppContainer, song: Song): String? {
+    if (!song.isLocal || c.localMusic.track(song.id) == null) return null
+    val name = SongMetadata.shownOf(song).primaryArtist
+    return name.takeIf { it.isNotBlank() }?.let { com.prism.music.ui.Routes.localArtist(artistKey(it)) }
+}
+
 private fun inTrackOrder(tracks: List<LocalMusic.Track>): List<LocalMusic.Track> {
     val shown = shownSongs(tracks)
     return tracks.sortedWith(
@@ -239,10 +254,11 @@ internal fun albumsOf(tracks: List<LocalMusic.Track>): List<LocalAlbum> {
 
 /**
  * Library → Local files: the phone's own music files ([LocalMusic]), playing from the files, by song, artist or album.
- * An artist or album opens in place, and Back closes it. Asks for access to the files first.
+ * An artist or album opens in place, and Back closes it; one named by [initialAlbum] or [initialArtist] (a song's menu)
+ * is the page itself, and Back leaves it. Asks for access to the files first.
  */
 @Composable
-fun LocalMusicScreen(bottomPadding: Dp) {
+fun LocalMusicScreen(bottomPadding: Dp, initialAlbum: String? = null, initialArtist: String? = null) {
     val c = LocalContainer.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
@@ -276,21 +292,28 @@ fun LocalMusicScreen(bottomPadding: Dp) {
     val saveOrders: (LocalOrders) -> Unit = { c.settings.setLocalSort(it.encode()) }
     val sections = settings.localSections
     val pager = rememberPagerState { sections.size }
-    var openArtist by rememberSaveable { mutableStateOf<String?>(null) }
-    var openAlbum by rememberSaveable { mutableStateOf<String?>(null) }
+    // Opened by a song's "Go to album" or "Go to artist" (a route): the page it names, and Back leaves it.
+    val fromRoute = initialAlbum != null || initialArtist != null
+    var openArtist by rememberSaveable { mutableStateOf(initialArtist) }
+    var openAlbum by rememberSaveable { mutableStateOf(initialAlbum) }
     var openRecent by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var choosingFolders by remember { mutableStateOf(false) }
     // The album whose cover is being changed, after a long press on it.
     var coverAlbum by remember { mutableStateOf<LocalAlbum?>(null) }
-    BackHandler(openArtist != null || openAlbum != null || openRecent) {
-        // An album opened from an artist goes back to the artist.
+    // An album opened from an artist goes back to the artist. Opened from a song's menu, Back leaves the page
+    // altogether, as it does from any other song's album or artist.
+    fun back() {
+        val atRouteStart = fromRoute && openAlbum == initialAlbum && openArtist == initialArtist && !openRecent
         when {
+            atRouteStart -> nav.back()
             openAlbum != null -> openAlbum = null
             openArtist != null -> openArtist = null
-            else -> openRecent = false
+            openRecent -> openRecent = false
+            else -> nav.back()
         }
     }
+    BackHandler(openArtist != null || openAlbum != null || openRecent || fromRoute) { back() }
     val liked by c.library.likedIds.collectAsState()
     val recentIds by c.library.recentLocalIds.collectAsState()
     val dls by c.downloadState.collectAsState()
@@ -375,7 +398,7 @@ fun LocalMusicScreen(bottomPadding: Dp) {
     Column(Modifier.fillMaxSize()) {
         // As a tab of its own (Settings → Layout & navigation) the top level has nothing to go back to.
         val isTab = com.prism.music.data.prefs.NavTab.LOCAL in settings.navTabs
-        val inside = openAlbum != null || openArtist != null || openRecent
+        val inside = openAlbum != null || openArtist != null || openRecent || fromRoute
         val title = album?.title ?: artist?.name ?: (if (openRecent) tr(R.string.recently_played) else tr(R.string.local_files))
         // With no Back, the title takes its place at the very top, beside the buttons (#156, as in 1.6.9); with Back,
         // the buttons are on a bar at the top and the title under them, as on Prism's other pages.
@@ -388,14 +411,7 @@ fun LocalMusicScreen(bottomPadding: Dp) {
                 Text(title, style = pageTitleStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
             }
             if (!isTab || inside) {
-                RoundAction(PrismIcons.ArrowBack, tr(R.string.back)) {
-                    when {
-                        openAlbum != null -> openAlbum = null
-                        openArtist != null -> openArtist = null
-                        openRecent -> openRecent = false
-                        else -> nav.back()
-                    }
-                }
+                RoundAction(PrismIcons.ArrowBack, tr(R.string.back)) { back() }
             }
             if (!titleOnTop) Spacer(Modifier.weight(1f))
             // Recently played, Shuffle and Play at the top (#29), for whatever the page is showing.

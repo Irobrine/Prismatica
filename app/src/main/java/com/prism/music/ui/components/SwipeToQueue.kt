@@ -120,7 +120,9 @@ fun SongSwipe(
             SongSwipeAction.RADIO -> c.player.playRadio(song)
             SongSwipeAction.ADD_TAG -> tagging = true
             SongSwipeAction.BEST_PART -> c.player.playFromBestPart(song)
-            SongSwipeAction.GO_TO_ARTIST -> openableArtists(song).firstOrNull()?.let { nav.go(Routes.artist(it)) }
+            SongSwipeAction.GO_TO_ARTIST -> if (song.isLocal) {
+                com.prism.music.ui.screens.localArtistRoute(c, song)?.let { nav.go(it) }
+            } else openableArtists(song).firstOrNull()?.let { nav.go(Routes.artist(it)) }
             SongSwipeAction.NOT_FOR_ME -> if (disliked) c.library.setDisliked(song, false) else {
                 c.library.setDisliked(song, true)
                 toast(tr(R.string.got_it_prism_will_steer_clear))
@@ -130,9 +132,10 @@ fun SongSwipe(
     }
 
     if (tagging) TagPicker(listOf(song), song.title) { tagging = false }
+    val localArtist = song.isLocal && c.localMusic.track(song.id) != null
     SwipeFrame(
-        right = songSwipeVisual(settings.behavior.songSwipeRight, song, liked, downloaded, disliked, guest != null),
-        left = songSwipeVisual(settings.behavior.songSwipeLeft, song, liked, downloaded, disliked, guest != null),
+        right = songSwipeVisual(settings.behavior.songSwipeRight, song, liked, downloaded, disliked, guest != null, localArtist),
+        left = songSwipeVisual(settings.behavior.songSwipeLeft, song, liked, downloaded, disliked, guest != null, localArtist),
         modifier = modifier,
         onAction = { side -> run(if (side == SwipeSide.RIGHT) settings.behavior.songSwipeRight else settings.behavior.songSwipeLeft) },
     ) { content() }
@@ -196,16 +199,19 @@ private fun songSwipeVisual(
     downloaded: Boolean,
     disliked: Boolean,
     guest: Boolean,
+    localArtist: Boolean,
 ): SwipeVisual? {
     val available = when (action) {
         SongSwipeAction.NONE -> false
         SongSwipeAction.PLAY_NEXT, SongSwipeAction.ADD_TO_QUEUE -> true
         SongSwipeAction.LIKE -> !song.isRss
-        SongSwipeAction.DOWNLOAD, SongSwipeAction.RADIO, SongSwipeAction.NOT_FOR_ME ->
+        SongSwipeAction.DOWNLOAD, SongSwipeAction.NOT_FOR_ME ->
             !song.isLocal && !song.isRss && !song.isEpisode
+        // A file's radio is Prism's own, from the listener's music.
+        SongSwipeAction.RADIO -> !song.isRss && !song.isEpisode
         SongSwipeAction.ADD_TAG -> TagStore.taggable(song)
         SongSwipeAction.BEST_PART -> !song.isEpisode && !song.isLive && !guest
-        SongSwipeAction.GO_TO_ARTIST -> openableArtists(song).isNotEmpty()
+        SongSwipeAction.GO_TO_ARTIST -> openableArtists(song).isNotEmpty() || localArtist
     }
     if (!available) return null
     return when (action) {
@@ -220,7 +226,7 @@ private fun songSwipeVisual(
         SongSwipeAction.ADD_TAG -> SwipeVisual(PrismIcons.Tag, tr(R.string.add_a_tag), SwipeTag)
         SongSwipeAction.BEST_PART -> SwipeVisual(PrismIcons.FlameFilled, tr(R.string.play_from_the_best_part), SwipeBestPart)
         SongSwipeAction.GO_TO_ARTIST -> {
-            val artist = openableArtists(song).firstOrNull()?.name
+            val artist = if (localArtist) song.primaryArtist.takeIf { it.isNotBlank() } else openableArtists(song).firstOrNull()?.name
             SwipeVisual(PrismIcons.Person, if (artist != null) tr(R.string.go_to, artist) else tr(R.string.go_to_artist), SwipeArtist)
         }
         // The filled thumb to say not for me, the hollow one to take it back.
