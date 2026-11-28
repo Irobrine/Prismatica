@@ -67,12 +67,24 @@ class SavedLyricsSearch(
 
         internal fun lines(): List<String> = text.split('\n')
 
+        /**
+         * The player's spelled lines that couldn't be lined up with these (it showed another source's lyrics), as it
+         * wrote them: rows of [roman] after the song's own, found by and shown as themselves.
+         */
+        @Volatile internal var extra: List<String> = emptyList()
+
+        /** [spellings]: one per line (null: none), then any spelled lines that don't line up with them. */
         internal fun spelled(spellings: List<String?>) {
-            if (spellings.size != lineCount || spellings.all { it == null }) return
+            if (spellings.size < lineCount || spellings.all { it == null }) return
             val r = spellings.joinToString("\n") { s -> s?.let { romanKey(LibrarySearch.norm(it)) }.orEmpty() }
+            extra = spellings.drop(lineCount).map { it.orEmpty() }
             romanJoined = r.replace(" ", "")
             roman = r
         }
+
+        /** The line to show for row [row] of [roman]: the song's own line, or a spelled line of the player's. */
+        internal fun shown(row: Int, lines: List<String>): String =
+            if (row < lineCount) lines.getOrElse(row) { "" } else extra.getOrElse(row - lineCount) { "" }
     }
 
     private val _version = MutableStateFlow(0)
@@ -163,8 +175,12 @@ class SavedLyricsSearch(
                     (runCatching { engine(d.songId, lines) }.getOrNull() ?: List(lines.size) { null }).also { s ->
                         // Kept only when every line could be spelled: kanji without the dictionary (or before the player
                         // has shown the song romanized) are tried again another time.
-                        val whole = lines.indices.all { i -> Script.foreignIn(lines[i]).isEmpty() || s.getOrNull(i)?.let { Script.foreignIn(it).isEmpty() } == true }
-                        if (whole) runCatching { store(k, s.joinToString("\n") { it.orEmpty().replace('\n', ' ') }) }
+                        val unspelled = lines.indices.count { i -> Script.foreignIn(lines[i]).isNotEmpty() && s.getOrNull(i)?.let { Script.foreignIn(it).isEmpty() } != true }
+                        val extra = (s.size - lines.size).coerceAtLeast(0)
+                        if (unspelled == 0 || extra > 0) runCatching { store(k, s.joinToString("\n") { it.orEmpty().replace('\n', ' ') }) }
+                        else runCatching {
+                            android.util.Log.i("PrismLyricsSearch", "${d.songId}: $unspelled of ${lines.size} lines not fully spelled (no dictionary for their kanji, not romanized in the player)")
+                        }
                     }
                 }
                 d.spelled(spellings)
@@ -250,11 +266,10 @@ class SavedLyricsSearch(
             // The words together, as typed: in a line as written, or in its Latin spelling. Searched in the whole text at
             // once (the typed words have no line break in them, so a find is always within one line).
             fun phrase(s: String?, part: String): Int = if (s == null) -1 else s.indexOf(part).let { if (it < 0) -1 else lineAt(s, it) }
-            val together = phrase(d.norm, q.text).takeIf { it >= 0 }
-                ?: phrase(d.joined, q.joined).takeIf { it >= 0 }
-                ?: phrase(roman, q.romanText).takeIf { it >= 0 }
-                ?: phrase(romanJoined, q.romanJoined).takeIf { it >= 0 }
-            if (together != null) return Match(d.songId, d.lines().getOrElse(together) { "" }, 0)
+            val written = phrase(d.norm, q.text).takeIf { it >= 0 } ?: phrase(d.joined, q.joined).takeIf { it >= 0 }
+            if (written != null) return Match(d.songId, d.lines().getOrElse(written) { "" }, 0)
+            val spelledRow = phrase(roman, q.romanText).takeIf { it >= 0 } ?: phrase(romanJoined, q.romanJoined).takeIf { it >= 0 }
+            if (spelledRow != null) return Match(d.songId, d.shown(spelledRow, d.lines()), 0)
             if (q.words.size < 2) return null
             // A word is in a stretch as written, or (by its key) in its Latin spelling.
             fun has(k: Int, written: String, spelled: String?) = q.words[k] in written || (spelled != null && q.romanWords[k] in spelled)
@@ -273,6 +288,10 @@ class SavedLyricsSearch(
                     val twoSpelled = rom?.let { spelled(i) + " " + spelled(i + 1) }
                     if (allIn(two, twoSpelled)) return Match(d.songId, "${lines.getOrElse(i) { "" }} / ${lines.getOrElse(i + 1) { "" }}", 1)
                 }
+            }
+            // A line of the player's spelling that couldn't be lined up with the song's.
+            if (rom != null) for (row in norm.size until rom.size) {
+                if (allIn("", rom[row])) return Match(d.songId, d.shown(row, lines), 1)
             }
             // Spread over the song: the line with the most of them shows.
             val i = norm.indices.maxByOrNull { i -> q.words.indices.count { has(it, norm[i], spelled(i)) } } ?: return null

@@ -95,7 +95,8 @@ class Romanizer(
         val japaneseSong = lines.any { Script.KANA in Script.foreignIn(it) }
         // What the player showed for the song (Google's spelling, when the phone couldn't read a line itself), so what's
         // typed from the romanized lyrics on screen is found.
-        val shown = runCatching { shownSpellings(songId, lines) }.getOrNull()
+        val saved = runCatching { shownSpellings(songId, lines) }.getOrNull()
+        val shown = saved?.first
         lines.mapIndexed { i, text ->
             val scripts = Script.foreignIn(text)
             if (scripts.isEmpty()) return@mapIndexed null
@@ -109,24 +110,29 @@ class Romanizer(
                 japaneseSong -> Kana.romanize(text).takeIf { it != text }
                 else -> com.prism.music.data.local.SearchTags.forText(text).firstOrNull()
             }
-        }
+        } + saved?.second.orEmpty()
     }
 
     /**
-     * The song's lyrics as the player last romanized them, lined up with [lines] (the lines in another script, in
-     * order, are the lines it spelled), or null when they don't line up (other lyrics, scripts the listener reads).
+     * The song's lyrics as the player last romanized them: lined up with [lines] (the lines in another script, in
+     * order, are the lines it spelled) when they line up; when they don't (the player showed another source's lyrics,
+     * with more or fewer lines), its spelled lines as they are, the second part, to be found by and shown themselves.
      */
-    private suspend fun shownSpellings(songId: String, lines: List<String>): List<String?>? {
+    private suspend fun shownSpellings(songId: String, lines: List<String>): Pair<List<String?>?, List<String>>? {
         val saved = dao.inRange("$songId|", "$songId}", 4).filter { it.key.startsWith("$songId|") }
         val foreign = lines.indices.filter { Script.foreignIn(lines[it]).isNotEmpty() }
-        for (e in saved) {
-            val spelled = runCatching { json.decodeFromString<List<Stored?>>(e.content) }.getOrNull()?.filterNotNull()?.map { it.t } ?: continue
+        val decoded = saved.mapNotNull { e ->
+            runCatching { json.decodeFromString<List<Stored?>>(e.content) }.getOrNull()?.filterNotNull()?.map { it.t }
+        }
+        for (spelled in decoded) {
             if (spelled.size != foreign.size) continue
             val out = arrayOfNulls<String>(lines.size)
             foreign.forEachIndexed { k, i -> out[i] = spelled[k].takeIf { it.isNotBlank() && it != lines[i] } }
-            return out.toList()
+            return out.toList() to emptyList()
         }
-        return null
+        val unaligned = decoded.firstOrNull()?.map { it.replace('\n', ' ').trim() }
+            ?.filter { it.isNotBlank() && Script.foreignIn(it).isEmpty() }?.distinct().orEmpty()
+        return if (unaligned.isEmpty()) null else null to unaligned
     }
 
     /** The dictionary that reads Japanese now: Sudachi whenever it's on the phone, else IPADIC. */

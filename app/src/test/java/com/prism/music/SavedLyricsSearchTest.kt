@@ -105,6 +105,19 @@ class SavedLyricsSearchTest {
     }
 
     @Test
+    fun thePlayersSpellingFindsTheSongWhenItDoesntLineUp() {
+        // The phone couldn't read 会 (no dictionary); the player showed other lyrics of the song, romanized by Google.
+        val d = doc("m", "会いたいな　会えないな", "夜が明ける")
+        d.spelled(listOf("会itaina 会enaina", "夜ga明keru", "Aitai na aenai na", "Yoru ga akeru"))
+        val m = SavedLyricsSearch.matchAll(listOf(d), "aitaina")
+        assertEquals(0, m.single().rank)
+        assertEquals("Aitai na aenai na", m.single().line)
+        assertEquals("Yoru ga akeru", SavedLyricsSearch.matchAll(listOf(d), "akeru yoru").single().line)
+        // Written as in the song, it's still the song's own line.
+        assertEquals("会いたいな　会えないな", SavedLyricsSearch.matchAll(listOf(d), "会いたいな").single().line)
+    }
+
+    @Test
     fun oneLetterFindsNothing() {
         assertTrue(SavedLyricsSearch.matchAll(docs, "a").isEmpty())
         assertTrue(SavedLyricsSearch.matchAll(docs, "  ").isEmpty())

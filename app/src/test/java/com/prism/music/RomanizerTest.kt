@@ -49,8 +49,9 @@ class RomanizerTest {
         assertEquals(listOf(null, "kimi no na wa", null), romanizer.spellLyricsForSearch("song1", listOf("Intro", "君の名は", "Outro")))
         // Not shown yet, and no dictionary here: the kana are spelled, the kanji wait (never read as Chinese).
         assertEquals(listOf("君no名ha"), romanizer.spellLyricsForSearch("song2", listOf("君の名は")))
-        // Lines that don't line up with what was shown (other lyrics since) are read on the phone instead.
-        assertEquals(listOf("君no名ha", "君no名ha"), romanizer.spellLyricsForSearch("song1", listOf("君の名は", "君の名は")))
+        // Lines that don't line up with what was shown (the player showed another source's lyrics) are read on the phone,
+        // and the player's spelled lines follow them, to be found by themselves.
+        assertEquals(listOf("君no名ha", "君no名ha", "kimi no na wa"), romanizer.spellLyricsForSearch("song1", listOf("君の名は", "君の名は")))
     }
 
     @Test
