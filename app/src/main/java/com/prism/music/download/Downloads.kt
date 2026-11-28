@@ -36,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
@@ -965,20 +966,16 @@ class DownloadRepository(private val context: Context, private val c: AppContain
 
     /**
      * [song] as a step of a lyrics pass: with the saved lyrics' level when its lyrics are due a look, with null when only
-     * its romanized lines are still to be worked out (the listener's own pass only), or null when there's nothing to do.
+     * its romanized lines are still to be worked out, or null when there's nothing to do.
      */
     private suspend fun passItem(song: Song, force: Boolean): Pair<Song, Int?>? {
         lyricsDue(song, force)?.let { return song to it }
-        return if (force && readingsMissing(song)) song to null else null
+        return if (readingsMissing(song)) song to null else null
     }
 
-    /**
-     * The songs a lyrics pass goes through: the downloads, and for the listener's own "Get missing lyrics" the music files
-     * on the phone too, so theirs show offline the same way. The automatic pass keeps to the downloads.
-     */
-    private fun passSongs(force: Boolean): List<Song> {
+    /** The songs a lyrics pass goes through: the downloads and the music files on the phone, so both show offline. */
+    private fun passSongs(): List<Song> {
         val downloads = completedSongs()
-        if (!force) return downloads
         val seen = downloads.mapTo(HashSet()) { it.id }
         return downloads + c.localMusic.tracks.value.map { it.song }.filter { seen.add(it.id) }
     }
@@ -997,7 +994,13 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
                 return
             }
-            todo = passSongs(force).mapNotNull { s -> passItem(s, force) }
+            // At launch the phone's music files may not be read yet: waited for a while (never for good: without the
+            // permission no scan ever finishes).
+            if (!c.localMusic.scanned.value) {
+                kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.scanned.first { it } }
+            }
+            if (stop.get()) return
+            todo = passSongs().mapNotNull { s -> passItem(s, force) }
             total = todo.size
         }
         if (stop.get()) return
@@ -1013,7 +1016,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             if (stop.get() || !online()) break
             // Not cancellable from outside: a Stop lands after this song's lyrics, and their readings, are saved.
             if (have != null) fetchLyrics(song, have)
-            if (force) prepareReadings(song)
+            prepareReadings(song)
             done++
             if (force) lyricsLeft = lyricsLeft.drop(1)
             // A pass another has taken over from doesn't write over the newer one's count.
