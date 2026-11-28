@@ -631,27 +631,43 @@ private fun ReorderQuickTiles(tiles: List<MenuAction>, local: Boolean, onTiles: 
     // A tile from elsewhere (a pin, a tab switch, a reset) replaces the order; a drag being carried keeps its own.
     LaunchedEffect(tiles) { if (dragKey == null) shown = tiles }
     fun slot() = if (shown.isEmpty()) 0f else (rowWidth - 2 * pad) / shown.size
-    fun start(a: MenuAction) { dragKey = a; dragOffset = 0f }
-    fun move(a: MenuAction, dx: Float) {
-        dragOffset += dx
+    // Where the finger went down and which place the carried tile started from, in the row's own coordinates: they stay
+    // put while the tile moves (a tile's own coordinates moved with it, and its drag stalled after one place).
+    var startX by remember { mutableFloatStateOf(0f) }
+    var startIndex by remember { mutableIntStateOf(0) }
+    fun start(x: Float) {
+        val width = slot()
+        if (width <= 0f || shown.isEmpty()) return
+        startIndex = ((x - pad) / width).toInt().coerceIn(0, shown.lastIndex)
+        startX = x
+        dragKey = shown[startIndex]; dragOffset = 0f
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+    fun move(x: Float) {
+        val a = dragKey ?: return
         val width = slot()
         if (width <= 0f) return
+        val travel = x - startX
         val at = shown.indexOf(a)
         if (at < 0) return
-        if (dragOffset > width * 0.55f && at < shown.lastIndex) {
-            shown = shown.toMutableList().apply { add(at + 1, removeAt(at)) }
-            dragOffset -= width
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        } else if (dragOffset < -width * 0.55f && at > 0) {
-            shown = shown.toMutableList().apply { add(at - 1, removeAt(at)) }
-            dragOffset += width
+        // The place the tile's middle is over now.
+        val to = (startIndex + kotlin.math.round(travel / width).toInt()).coerceIn(0, shown.lastIndex)
+        if (to != at) {
+            shown = shown.toMutableList().apply { add(to, removeAt(at)) }
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
+        // Under the finger, from wherever its place now is.
+        dragOffset = travel - (to - startIndex) * width
     }
+    // A tile's drag outlives the composition it started in (its listener isn't restarted as the order changes): what it
+    // compares and saves against is read as it is now.
+    val tilesNow by androidx.compose.runtime.rememberUpdatedState(tiles)
+    val onTilesNow by androidx.compose.runtime.rememberUpdatedState(onTiles)
+    val localNow by androidx.compose.runtime.rememberUpdatedState(local)
     fun end(keep: Boolean) {
         val next = shown
         dragKey = null; dragOffset = 0f
-        if (keep) { if (next != tiles) onTiles(next, local) } else shown = tiles
+        if (keep) { if (next != tilesNow) onTilesNow(next, localNow) } else shown = tilesNow
     }
     fun moveBy(a: MenuAction, by: Int) {
         val at = shown.indexOf(a)
@@ -662,10 +678,20 @@ private fun ReorderQuickTiles(tiles: List<MenuAction>, local: Boolean, onTiles: 
         onTiles(next, local)
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp).onSizeChanged { rowWidth = it.width },
+        Modifier.fillMaxWidth().onSizeChanged { rowWidth = it.width }
+            // The hold and drag is the row's (see startX); a tap still goes to the tile under it.
+            .pointerInput(Unit) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { start(it.x) },
+                    onDrag = { change, _ -> change.consume(); move(change.position.x) },
+                    onDragEnd = { end(true) },
+                    onDragCancel = { end(false) },
+                )
+            }
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        shown.forEachIndexed { i, a ->
+        shown.forEachIndexed { i, a -> androidx.compose.runtime.key(a) {
             val held = dragKey == a
             val step = if (shown.size <= 4) 2 else 1
             val moves = buildList {
@@ -678,17 +704,9 @@ private fun ReorderQuickTiles(tiles: List<MenuAction>, local: Boolean, onTiles: 
                     .testTag("menuTile:${a.name}")
                     .zIndex(if (held) 1f else 0f)
                     .graphicsLayer { translationX = if (held) dragOffset else 0f }
-                    .semantics { customActions = moves }
-                    .pointerInput(shown, a) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { start(a) },
-                            onDrag = { change, amount -> change.consume(); move(a, amount.x) },
-                            onDragEnd = { end(true) },
-                            onDragCancel = { end(false) },
-                        )
-                    },
+                    .semantics { customActions = moves },
             ) { if (dragKey == null) onTiles(shown - a, local) }
-        }
+        } }
     }
 }
 

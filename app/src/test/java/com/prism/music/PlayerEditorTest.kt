@@ -283,7 +283,7 @@ class PlayerEditorTest {
     /** A hold and drag on a quick tile moves it, and doesn't take it off. */
     @Test fun aQuickTileIsDraggedToTheNextPlace() {
         var tiles: List<MenuAction>? = null
-        val parts = PlayerParts(menuTiles = listOf(MenuAction.RADIO, MenuAction.SLEEP))
+        val parts = PlayerParts(menuTiles = listOf(MenuAction.RADIO, MenuAction.SLEEP, MenuAction.ADD_TO_PLAYLIST))
         compose.setContent {
             PrismTheme(AppSettings(), artworkColor = null) {
                 MenuEditorContent(
@@ -293,15 +293,18 @@ class PlayerEditorTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithTag("menuTile:RADIO").performTouchInput {
-            down(center)
-            advanceEventTime(700)
-            moveBy(Offset(420f, 0f))
-            advanceEventTime(100)
-            up()
-        }
+        // The finger goes on after the first swap has been drawn (where the tiles used to snap back), across two places.
+        val tile = compose.onNodeWithTag("menuTile:RADIO")
+        tile.performTouchInput { down(center); advanceEventTime(700); moveBy(Offset(10f, 0f)) }
         compose.waitForIdle()
-        assertEquals(listOf(MenuAction.SLEEP, MenuAction.RADIO), tiles)
+        repeat(12) {
+            tile.performTouchInput { advanceEventTime(16); moveBy(Offset(60f, 0f)) }
+            compose.waitForIdle()
+        }
+        assertEquals("nothing is saved while it's carried", null, tiles)
+        tile.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(MenuAction.SLEEP, MenuAction.ADD_TO_PLAYLIST, MenuAction.RADIO), tiles)
     }
 
     /** The editor offers a tab for files on the phone, with their own actions, and one for YouTube songs. */
