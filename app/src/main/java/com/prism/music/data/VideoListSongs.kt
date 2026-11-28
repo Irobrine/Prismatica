@@ -18,6 +18,13 @@ class VideoListSongs(context: Context) {
     /** Compose state: the rows on screen change the moment an update lands. */
     private val songs = mutableStateMapOf<String, Song>().apply { putAll(read()) }
 
+    /**
+     * Counts every change to the pairs (a video paired, paired again with another song, all cleared), as Compose state:
+     * what reads them as a whole (lyrics mode) looks again when one changes, which [count] alone wouldn't show.
+     */
+    private val _changes = androidx.compose.runtime.mutableIntStateOf(0)
+    val changes: Int get() = _changes.intValue
+
     /** Keeps a lookup's pair from landing beside another; a walk is one at a time, a removal never. */
     private val lock = Any()
 
@@ -39,6 +46,7 @@ class VideoListSongs(context: Context) {
         synchronized(lock) {
             prefs.edit().putString(videoId, json).apply()
             songs[videoId] = song
+            _changes.intValue++
         }
     }
 
@@ -46,6 +54,7 @@ class VideoListSongs(context: Context) {
     fun clear() = synchronized(lock) {
         prefs.edit().clear().apply()
         songs.clear()
+        _changes.intValue++
     }
 
     private fun read(): Map<String, Song> = prefs.all.mapNotNull { (id, value) ->

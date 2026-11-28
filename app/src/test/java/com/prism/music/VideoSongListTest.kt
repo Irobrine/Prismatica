@@ -98,6 +98,25 @@ class VideoSongListTest {
         assertEquals(song.title, v.listShown(video).title)
     }
 
+    @Test fun lyricsModeReadsTheSamePairsTheListsShow() {
+        val v = fresh()
+        list.put(video.id, song)
+        assertEquals("shown as a video: no pair", emptyMap<String, String>(), v.listPairs())
+        v.setVideosAsSongs(true)
+        assertEquals(mapOf(video.id to song.id), v.listPairs())
+        val take = Song("take", "Feel Good Inc. (live take)")
+        v.set(video.id, SongVersions.Pick(take.id, "Live take", take))
+        assertEquals("a picked version shows instead", emptyMap<String, String>(), v.listPairs())
+        v.set(video.id, null)
+        assertEquals(mapOf(video.id to song.id), v.listPairs())
+        // Paired again with another song: as many pairs, but a change lyrics mode sees.
+        val before = list.changes
+        list.put(video.id, song.copy(id = "other"))
+        assertEquals(1, list.count())
+        assertTrue(list.changes > before)
+        assertEquals(mapOf(video.id to "other"), v.listPairs())
+    }
+
     @Test fun anUpdateIsKeptForTheNextStart() {
         fresh()
         list.put(video.id, song)

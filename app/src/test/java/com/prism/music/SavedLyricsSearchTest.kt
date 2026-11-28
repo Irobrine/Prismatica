@@ -118,6 +118,38 @@ class SavedLyricsSearchTest {
     }
 
     @Test
+    fun aMusicVideoShownAsItsSongIsFoundByThatSongsLyrics() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // The video played as its song: the lyrics are under the song's id ("s"). Another video ("w") played as itself.
+        val table = listOf(
+            LyricsRow(1, "s", "LRCLIB", "Shine on you crazy diamond", 1),
+            LyricsRow(2, "w", "LRCLIB", "Wish you were here", 2),
+            LyricsRow(3, "x", "LRCLIB", "Shine a light", 3),
+        )
+        var pairs = mapOf("v" to "s", "w" to "t")
+        val search = SavedLyricsSearch(scope, page = { after, limit -> table.filter { it.row > after }.take(limit) }, lines = { it.lines() }, pairs = { pairs })
+
+        // A list with only the video's row: found by its song's lyrics, under the row's own id, with the line.
+        val v = search.find("crazy diamond", among = setOf("v", "x"))
+        assertEquals(listOf("v"), v.map { it.songId })
+        assertEquals("Shine on you crazy diamond", v.single().line)
+        // The other way: the song's row, by the lyrics saved while its video played as itself.
+        assertEquals(listOf("t"), search.find("wish you", among = setOf("t")).map { it.songId })
+        // Both rows in one list: each is found, once, as the list shows them now.
+        assertEquals(listOf("s", "v"), search.find("crazy", among = setOf("v", "s", "x")).map { it.songId }.sorted())
+        // Its own lyrics still find it, and a song nothing pairs is as it was.
+        assertEquals(listOf("x"), search.find("shine a light", among = setOf("v", "x")).map { it.songId })
+        assertEquals(listOf("v", "x"), search.find("shine", among = setOf("v", "x")).map { it.songId }.sorted())
+        // Shown as a video (Songs everywhere off, a version picked): only its own lyrics, as before.
+        pairs = emptyMap()
+        assertTrue(search.find("crazy diamond", among = setOf("v", "x")).isEmpty())
+        // Search's own lyric hits (no list): every saved song, by its own id.
+        pairs = mapOf("v" to "s")
+        assertEquals(listOf("s"), search.find("crazy diamond").map { it.songId })
+        scope.cancel()
+    }
+
+    @Test
     fun oneLetterFindsNothing() {
         assertTrue(SavedLyricsSearch.matchAll(docs, "a").isEmpty())
         assertTrue(SavedLyricsSearch.matchAll(docs, "  ").isEmpty())

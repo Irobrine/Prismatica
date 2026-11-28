@@ -41,12 +41,21 @@ class SavedLyricsSearch(
     private val store: suspend (String, String) -> Unit = { _, _ -> },
     /** A song's lines in Latin letters, null for a line that needs none or can't be spelled here. */
     private val spell: (suspend (songId: String, lines: List<String>) -> List<String?>)? = null,
+    /**
+     * The music videos lists show as their song now, video id → song id ([com.prism.music.data.SongVersions.listPairs]):
+     * such a row is found by the lyrics of the song it shows as well as its own, and the song's row by the video's.
+     */
+    private val pairs: () -> Map<String, String> = { emptyMap() },
 ) {
-    constructor(scope: CoroutineScope, dao: LyricsSearchDao, romanized: RomanizedDao, lines: (String) -> List<String>, romanizer: Romanizer) : this(
+    constructor(
+        scope: CoroutineScope, dao: LyricsSearchDao, romanized: RomanizedDao, lines: (String) -> List<String>, romanizer: Romanizer,
+        pairs: () -> Map<String, String>,
+    ) : this(
         scope, dao::savedAfter, lines, { romanizer.readingKey },
         { k -> romanized.get(k)?.content }, { k, v -> romanized.put(RomanizedEntity(k, v, System.currentTimeMillis())) },
-        romanizer::spellLyricsForSearch,
+        romanizer::spellLyricsForSearch, pairs,
     )
+
 
     /** What lyrics mode found in one song: the line to show under it, and how well ([rank] 0 is best). */
     data class Match(val songId: String, val line: String, val rank: Int)
@@ -152,9 +161,59 @@ class SavedLyricsSearch(
         val all = load()
         return withContext(Dispatchers.Default) {
             val ids = among?.let { it as? Set<String> ?: it.toHashSet() }
-            val pool = if (ids == null) all else all.filter { it.songId in ids }
+            if (ids == null) {
+                spellInBackground(all)
+                return@withContext matchAll(all, q, limit)
+            }
+            val same = Equivalents.of(ids, runCatching { pairs() }.getOrDefault(emptyMap()))
+            val pool = all.filter { it.songId in ids || it.songId in same.lookedUp }
             spellInBackground(pool)
-            matchAll(pool, q, limit)
+            same.credit(ids, matchAll(pool, q, Int.MAX_VALUE)).take(limit)
+        }
+    }
+
+    /**
+     * The rows a search asks about and the lyrics each is read by: its own, and, for a music video shown as its song,
+     * the song's (and for the song, the video's). [video] is video id → song id among the pairs; [videos] song id → its
+     * video ids.
+     */
+    internal class Equivalents(private val video: Map<String, String>, private val videos: Map<String, List<String>>, val lookedUp: Set<String>) {
+        /**
+         * Each asked-about row's best match, from its own lyrics first, then those of what it shows as (or is shown by),
+         * credited to the row: the list finds the row it has, with the line, and each row once.
+         */
+        fun credit(rows: Set<String>, matches: List<Match>, ): List<Match> {
+            if (video.isEmpty()) return matches.filter { it.songId in rows }
+            val byId = matches.associateBy { it.songId }
+            val out = ArrayList<Match>()
+            for (row in rows) {
+                val own = byId[row]
+                val other = (listOfNotNull(video[row]) + videos[row].orEmpty()).mapNotNull { byId[it] }.minByOrNull { it.rank }
+                val best = when {
+                    own == null -> other
+                    other == null || own.rank <= other.rank -> own
+                    else -> other
+                } ?: continue
+                out += if (best.songId == row) best else best.copy(songId = row)
+            }
+            // Best first, as the matches were (in their own order among equals).
+            val order = matches.withIndex().associate { it.value.songId to it.index }
+            fun at(m: Match) = order[m.songId] ?: (listOfNotNull(video[m.songId]) + videos[m.songId].orEmpty()).mapNotNull { order[it] }.minOrNull() ?: Int.MAX_VALUE
+            return out.sortedWith(compareBy<Match> { it.rank }.thenBy(::at))
+        }
+
+        companion object {
+            fun of(rows: Set<String>, pairs: Map<String, String>): Equivalents {
+                if (pairs.isEmpty()) return Equivalents(emptyMap(), emptyMap(), emptySet())
+                val videos = HashMap<String, MutableList<String>>()
+                pairs.forEach { (v, s) -> videos.getOrPut(s) { ArrayList(1) } += v }
+                val looked = HashSet<String>()
+                for (row in rows) {
+                    pairs[row]?.let(looked::add)
+                    videos[row]?.let(looked::addAll)
+                }
+                return Equivalents(pairs, videos, looked)
+            }
         }
     }
 

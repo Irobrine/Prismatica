@@ -136,6 +136,19 @@ class SongVersions(private val prefs: SharedPreferences) {
     }
 
     /**
+     * The music videos lists show as their song right now, video id → that song's id: what [listShown] does to a row,
+     * as pairs ("Songs, not videos" → Everywhere on, a song found for the video, no version picked in its place).
+     * Lyrics mode reads a row by the song it shows, so a video row shown as its song is found by that song's lyrics.
+     */
+    fun listPairs(): Map<String, String> {
+        if (!videosAsSongs.value) return emptyMap()
+        val picks = _picks.value
+        return VideoListSongs.shared?.pairs().orEmpty()
+            .filter { (videoId, song) -> videoId !in picks && song.id != videoId }
+            .mapValues { it.value.id }
+    }
+
+    /**
      * The title and artist a picked version's lyrics are looked up by: the version's own (a cover, a live take or a file
      * on the phone has its lyrics under its name), or null when the song plays as itself or the pick has no details.
      */

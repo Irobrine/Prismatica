@@ -81,7 +81,11 @@ fun rememberLyricMatches(query: String, mode: LyricsMode, among: Collection<Stri
     val c = LocalContainer.current
     val active = mode.active(query)
     val version by c.savedLyricsSearch.version.collectAsState()
-    val matches by produceState(emptyList<SavedLyricsSearch.Match>(), query, active, among, version) {
+    // A music video row is read by the song it shows as: looked for again when that changes ("Songs, not videos" →
+    // Everywhere turned on or off, a version picked, a video's song found). Only read while the mode is on: a list
+    // whose videos are being paired (Update music videos) isn't redrawn for each pair when nobody's searching lyrics.
+    val shownAs = if (active) (c.versions.revision.toLong() shl 32) or c.videoListSongs.changes.toLong() else 0L
+    val matches by produceState(emptyList<SavedLyricsSearch.Match>(), query, active, among, version, shownAs) {
         if (!active) { value = emptyList(); return@produceState }
         kotlinx.coroutines.delay(120) // typing on: one search per pause
         value = runCatching { c.savedLyricsSearch.find(query, among) }
