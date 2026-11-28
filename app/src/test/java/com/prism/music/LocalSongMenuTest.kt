@@ -5,7 +5,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.test.performClick
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -91,6 +93,32 @@ class LocalSongMenuTest {
         // Downloading a file or asking YouTube about it still isn't offered.
         compose.onNodeWithText("Download", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Song credits", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /** A song row's menu follows Edit this menu's Local files tab: its pins are tiles, its hidden actions go under More. */
+    @Test fun aFilesRowMenuFollowsTheLocalFilesTab() {
+        container.settings.setMenuTiles(listOf(com.prism.music.data.prefs.MenuAction.ARTIST), local = true)
+        container.settings.setMenuShown(com.prism.music.data.prefs.MenuAction.EDIT_METADATA, false, local = true)
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(5_000) {
+                container.settings.flow.first { p ->
+                    p.view.parts.localMenuTiles == listOf(com.prism.music.data.prefs.MenuAction.ARTIST) &&
+                        com.prism.music.data.prefs.MenuAction.EDIT_METADATA in p.view.parts.localMenuHidden
+                }
+            }
+        }
+        showMenu()
+        // Play next and Add to queue lead; then the pinned artist, once (a tile, not a row too).
+        compose.onNodeWithText(tr(R.string.play_next), useUnmergedTree = true).assertExists()
+        assertEquals(1, compose.onAllNodesWithText("Go to The Band", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Radio isn't pinned on this tab any more: a row now, still there.
+        compose.onNodeWithText("Radio", useUnmergedTree = true).assertExists()
+        // Hidden: under More until it's opened.
+        compose.onNodeWithText(tr(R.string.edit_metadata), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(tr(R.string.more), useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(tr(R.string.edit_metadata), useUnmergedTree = true).assertExists()
+        container.settings.resetMenu()
     }
 
     /** The menu's routes, as the app registers them, carry a local album's or artist's key to its page. */

@@ -399,6 +399,9 @@ fun PlayerOptionsSheet(
     }
 }
 
+/** [item] as a quick tile for [a], in the song row's menu too ([ActionItem.tile]). */
+internal fun asTile(item: ActionItem, a: MenuAction): ActionItem = item.tile(a)
+
 /** A tile's own short word where the row's would be long (the menu's first four, as they always read). */
 private fun ActionItem.tile(a: MenuAction): ActionItem {
     val short = when (a) {
