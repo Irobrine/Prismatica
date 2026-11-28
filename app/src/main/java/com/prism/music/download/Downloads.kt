@@ -870,6 +870,42 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         return have
     }
 
+    /**
+     * What the player would romanize [song]'s lyrics with: the scripts left as they are (the phone's own language, unless
+     * every song or this one is romanized), or null when romanizing is off for it ([com.prism.music.ui.player.romanizeMode]).
+     */
+    private fun romanSkip(song: Song): Set<com.prism.music.data.lyrics.roman.Script>? {
+        val s = c.settings.current
+        val override = c.romanizer.overrides.value[song.id]
+        if (override == false || (override == null && s.romanize == com.prism.music.data.prefs.RomanizeMode.OFF)) return null
+        return if (s.romanizeAll || override == true) emptySet()
+        else com.prism.music.data.lyrics.roman.Script.native(java.util.Locale.getDefault().language)
+    }
+
+    /** [lyrics]' lines as the player draws them: a source's parenthesized readings taken out, to become furigana. */
+    private fun shownLines(lyrics: com.prism.music.data.lyrics.Lyrics?): List<com.prism.music.data.lyrics.LyricLine> =
+        lyrics?.lines.orEmpty().map { com.prism.music.data.lyrics.SourceFurigana.of(it.text)?.cleanLine(it) ?: it }
+
+    /** Whether [song]'s saved lyrics would be romanized in the player, and their romanization isn't kept yet. */
+    private suspend fun readingsMissing(song: Song): Boolean {
+        val skip = romanSkip(song) ?: return false
+        val lines = shownLines(runCatching { c.lyrics.savedOnly(song) }.getOrNull()).ifEmpty { return false }
+        return runCatching { c.romanizer.unsaved(song.id, lines, skip, song.title) }.getOrDefault(false)
+    }
+
+    /**
+     * Works out [song]'s romanized lines the way opening its lyrics does, with the network while there is one, so they're
+     * kept and show offline (Google's pinyin, and the kanji the dictionary doesn't know, need it). Furigana is read from the
+     * kanji dictionary on the phone each time it's shown, so it needs nothing kept.
+     */
+    private suspend fun prepareReadings(song: Song) {
+        val skip = romanSkip(song) ?: return
+        // The lyrics the player would show: the same lookup, so the romanization is kept under the lines it asks for.
+        val lines = shownLines(runCatching { c.lyrics.auto(song) }.getOrNull()).ifEmpty { return }
+        runCatching { c.romanizer.unsaved(song.id, lines, skip, song.title) }.getOrDefault(false).takeIf { it } ?: return
+        runCatching { c.romanizer.romanize(song.id, lines, skip, network = online(), title = song.title) }
+    }
+
     private suspend fun fetchLyrics(song: Song, have: Int) {
         lyricGate.acquire()
         _lyricsWorking.update { it + 1 }
@@ -927,12 +963,32 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         _lyricsPaused.value = _lyricsPass.value != null
     }
 
+    /**
+     * [song] as a step of a lyrics pass: with the saved lyrics' level when its lyrics are due a look, with null when only
+     * its romanized lines are still to be worked out (the listener's own pass only), or null when there's nothing to do.
+     */
+    private suspend fun passItem(song: Song, force: Boolean): Pair<Song, Int?>? {
+        lyricsDue(song, force)?.let { return song to it }
+        return if (force && readingsMissing(song)) song to null else null
+    }
+
+    /**
+     * The songs a lyrics pass goes through: the downloads, and for the listener's own "Get missing lyrics" the music files
+     * on the phone too, so theirs show offline the same way. The automatic pass keeps to the downloads.
+     */
+    private fun passSongs(force: Boolean): List<Song> {
+        val downloads = completedSongs()
+        if (!force) return downloads
+        val seen = downloads.mapTo(HashSet()) { it.id }
+        return downloads + c.localMusic.tracks.value.map { it.song }.filter { seen.add(it.id) }
+    }
+
     private suspend fun lyricsPassBody(force: Boolean, resume: Boolean, stop: java.util.concurrent.atomic.AtomicBoolean) {
-        val todo: List<Pair<Song, Int>>
+        val todo: List<Pair<Song, Int?>>
         val total: Int
         if (resume) {
-            // The songs the stopped pass hadn't got to, less any that have found karaoke since.
-            todo = lyricsLeft.mapNotNull { s -> lyricsDue(s, true)?.let { s to it } }
+            // The songs the stopped pass hadn't got to, less any that have found karaoke (and their readings) since.
+            todo = lyricsLeft.mapNotNull { s -> passItem(s, true) }
             total = lyricsTotal
         } else {
             // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
@@ -941,7 +997,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 completedSongs().forEach { s -> _lyricLevels.update { it + (s.id to runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)) } }
                 return
             }
-            todo = completedSongs().mapNotNull { s -> lyricsDue(s, force)?.let { s to it } }
+            todo = passSongs(force).mapNotNull { s -> passItem(s, force) }
             total = todo.size
         }
         if (stop.get()) return
@@ -955,8 +1011,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         synchronized(lyricTries) { if (lyricsStop === stop) _lyricsPass.value = done to total }
         for ((song, have) in todo) {
             if (stop.get() || !online()) break
-            // Not cancellable from outside: a Stop lands after this song's lyrics are saved.
-            fetchLyrics(song, have)
+            // Not cancellable from outside: a Stop lands after this song's lyrics, and their readings, are saved.
+            if (have != null) fetchLyrics(song, have)
+            if (force) prepareReadings(song)
             done++
             if (force) lyricsLeft = lyricsLeft.drop(1)
             // A pass another has taken over from doesn't write over the newer one's count.

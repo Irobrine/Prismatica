@@ -258,10 +258,9 @@ class Romanizer(
      */
     suspend fun romanize(songId: String, lines: List<LyricLine>, skip: Set<Script>, network: Boolean = true, title: String = ""): List<LyricLine?> =
         withContext(Dispatchers.Default) {
-            val japaneseSong = Script.KANA in Script.foreignIn(title) || lines.any { Script.KANA in Script.foreignIn(it.text) }
+            val japaneseSong = japaneseSong(lines, title)
             val jaReady = japaneseReady
-            val key = "$songId|$VERSION|$readingKey|${if (furiganaParts()) "parts" else "whole"}|${if (japaneseSong) "j" else ""}|${skip.sorted().joinToString(",")}|" +
-                lines.joinToString("\n") { it.text + "|" + it.backgroundLine?.text.orEmpty() }.hashCode()
+            val key = savedKey(songId, lines, skip, japaneseSong)
             synchronized(memory) { memory[key] }?.let { keepShown(songId, lines, it); return@withContext it }
             runCatching { dao.get(key) }.getOrNull()?.let { saved ->
                 runCatching { json.decodeFromString<List<Stored?>>(saved.content) }.getOrNull()?.takeIf { it.size == lines.size }?.let { stored ->
@@ -325,6 +324,24 @@ class Romanizer(
             }
             result
         }
+
+    private fun japaneseSong(lines: List<LyricLine>, title: String) =
+        Script.KANA in Script.foreignIn(title) || lines.any { Script.KANA in Script.foreignIn(it.text) }
+
+    /** Where [romanize] keeps a song's romanized lines: by the engines, the settings that change them, and the lines. */
+    private fun savedKey(songId: String, lines: List<LyricLine>, skip: Set<Script>, japaneseSong: Boolean): String =
+        "$songId|$VERSION|$readingKey|${if (furiganaParts()) "parts" else "whole"}|${if (japaneseSong) "j" else ""}|${skip.sorted().joinToString(",")}|" +
+            lines.joinToString("\n") { it.text + "|" + it.backgroundLine?.text.orEmpty() }.hashCode()
+
+    /**
+     * Whether [romanize] has yet to keep [lines] romanized (Downloads' "Get missing lyrics" works them out ahead, so they
+     * show offline): false when no line needs it, or when every line's spelling is kept already.
+     */
+    suspend fun unsaved(songId: String, lines: List<LyricLine>, skip: Set<Script>, title: String): Boolean {
+        if (lines.none { !it.isGap && (Script.foreignIn(it.text) - skip).isNotEmpty() }) return false
+        val key = savedKey(songId, lines, skip, japaneseSong(lines, title))
+        return withContext(Dispatchers.IO) { runCatching { dao.get(key) }.getOrNull() } == null
+    }
 
     /** A line's romanization pieces and its furigana, worked out by the same reader and split setting. */
     private data class LineReading(val pieces: List<String>, val spans: List<RubySpan>)
