@@ -15,8 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 val Song.shown: Song get() = SongVersions.shownOf(this)
 
 /**
- * A song as a list shows it: [shown], and with "Songs, not videos" → Everywhere a music video as the song the
- * player found for it ([SongVersions.listShown]), so a playlist or a library's list shows the song where it would play it.
+ * A song as a list shows it: [shown], and with "Songs, not videos" → Everywhere a music video as the song "Update music
+ * videos" kept for it ([SongVersions.listShown]), so a playlist or a library's list shows the song where it would play it.
  */
 val Song.listShown: Song get() = SongVersions.listShownOf(this)
 
@@ -50,12 +50,9 @@ class SongVersions(private val prefs: SharedPreferences) {
     val revision: Int get() = _revision.intValue
 
     /**
-     * The song each music video is of, as the player has found them (video id → the song). "Songs, not videos" →
-     * Everywhere shows a video as that song in lists, as a picked version does (#328).
+     * "Songs, not videos" → Everywhere: whether a music video's song takes its place in lists. The pairs themselves are
+     * [VideoListSongs]', written by "Update music videos" only.
      */
-    private val videoSongs = androidx.compose.runtime.mutableStateOf<Map<String, Song>>(emptyMap())
-
-    /** "Songs, not videos" → Everywhere: whether a music video's known song takes its place in lists. */
     private val videosAsSongs = androidx.compose.runtime.mutableStateOf(false)
 
     init { shared = this }
@@ -107,7 +104,7 @@ class SongVersions(private val prefs: SharedPreferences) {
     /** The picked version's cover for song [songId], if it has one (#328). */
     fun coverOf(songId: String): String? = shownPicks.value.takeIf { it.isNotEmpty() }?.get(songId)?.song?.thumbnail
 
-    /** "Songs, not videos" → Everywhere, where a music video whose song is known shows as that song in lists. */
+    /** "Songs, not videos" → Everywhere, where a music video whose song an update found shows as that song in lists. */
     fun setVideosAsSongs(on: Boolean) {
         if (videosAsSongs.value == on) return
         videosAsSongs.value = on
@@ -115,43 +112,26 @@ class SongVersions(private val prefs: SharedPreferences) {
         _revision.intValue++
     }
 
-    /** Keeps a playlist's pairing and a tap's lookup, landing on different threads, from losing one another's match. */
-    private val videoSongsLock = Any()
-
     /**
-     * [song] is the song of music video [videoId] (the player's match): lists show the video as that song from now
-     * on, Compose state, so a row on screen changes as soon as its video's song is found.
-     */
-    fun noteVideoSong(videoId: String, song: Song) = synchronized(videoSongsLock) {
-        val now = videoSongs.value
-        if (now[videoId]?.id == song.id) return@synchronized
-        videoSongs.value = now + (videoId to song)
-    }
-
-    /** The song of music video [videoId], shown in its place only with "Songs, not videos" → Everywhere. */
-    fun videoSongOf(videoId: String): Song? = if (videosAsSongs.value) videoSongs.value[videoId] else null
-
-    /**
-     * [shown], then, with "Songs, not videos" → Everywhere, a music video as the song the player found for it: its
-     * title, artists, album, cover and length, as a picked version shows its own. The row keeps its id (likes, downloads
-     * and the playlist's own entry stay the video's) and shows as a song, not a video. A version the listener picked
-     * wins: they already chose what this song shows as. The listener's own edits go on top, as everywhere
-     * ([com.prism.music.data.SongMetadata.shownOf]).
+     * [shown], then, with "Songs, not videos" → Everywhere, a music video as the song "Update music videos" kept for it
+     * ([VideoListSongs]): its title, artists, album, cover and length, as a picked version shows its own. The row keeps
+     * its id (likes, downloads and the playlist's own entry stay the video's) and shows as a song, not a video. A version
+     * the listener picked wins: they already chose what this song shows as. The listener's own edits go on top, as
+     * everywhere ([com.prism.music.data.SongMetadata.shownOf]).
      */
     fun listShown(song: Song): Song {
         val now = shown(song)
-        val listed = if (shownPicks.value.containsKey(song.id) || !now.isVideo || now.isLive || now.isEpisode || now.isLocal) now
-        else videoSongOf(now.id)?.let { found ->
-            now.copy(
-                title = found.title.ifBlank { now.title },
-                artists = found.artists.ifEmpty { now.artists },
-                album = found.album,
-                durationSec = found.durationSec.takeIf { it > 0 } ?: now.durationSec,
-                thumbnail = found.thumbnail ?: now.thumbnail,
-                explicit = found.explicit,
-                isVideo = false,
-            )
-        } ?: now
+        val found = if (shownPicks.value.containsKey(song.id) || !now.isVideo || now.isLive || now.isEpisode || now.isLocal) null
+        else if (videosAsSongs.value) VideoListSongs.shared?.of(now.id) else null
+        val listed = if (found == null) now else now.copy(
+            title = found.title.ifBlank { now.title },
+            artists = found.artists.ifEmpty { now.artists },
+            album = found.album,
+            durationSec = found.durationSec.takeIf { it > 0 } ?: now.durationSec,
+            thumbnail = found.thumbnail ?: now.thumbnail,
+            explicit = found.explicit,
+            isVideo = false,
+        )
         return SongMetadata.shownOf(listed)
     }
 

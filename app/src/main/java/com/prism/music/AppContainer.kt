@@ -404,6 +404,8 @@ class AppContainer(val app: Application) {
     val db = PrismDatabase.build(app)
     /** Versions of songs the listener picked to hear instead (1.7.9, "Play a different version"). */
     val versions = com.prism.music.data.SongVersions(app.getSharedPreferences("song_versions", android.content.Context.MODE_PRIVATE))
+    /** The music videos lists show as their song ("Update music videos"), kept here so covers don't change while scrolling. */
+    val videoListSongs = com.prism.music.data.VideoListSongs(app)
     /** Configurable duplicate-song hiding: cached fingerprints, pairwise decisions and the manual scan. Lazy so nothing is read before it is needed. */
     val dedup by lazy { com.prism.music.data.dedup.DedupManager(this, settings, scope) }
     /** 1.8.5: the tracks snoozed out of automatic queues, and until when. */
@@ -886,8 +888,15 @@ class AppContainer(val app: Application) {
     val updates by lazy { com.prism.music.data.UpdateChecker(app, http, scope) }
     val backup by lazy { com.prism.music.data.Backup(this) }
     val player = PlayerConnection(app, this)
-    // "Songs, not videos" → Everywhere, where a music video whose song the player found shows as that song in
-    // lists (the player notes each match as it finds it).
+    /**
+     * Settings → Downloads & storage → Music videos → "Update music videos": the walk that finds each library video's
+     * song for the lists, the player's own lookup so a match is never made twice.
+     */
+    val videoMatchWalk = com.prism.music.data.VideoMatchWalk(scope, { video -> player.songFor(video, 20_000) }) { videoId, song ->
+        videoListSongs.put(videoId, song)
+    }
+    // "Songs, not videos" → Everywhere, where a music video "Update music videos" kept a song for shows as that song
+    // in lists. Nothing changes there by itself: a match found while scrolling or playing only keeps the tap ready.
     init {
         scope.launch {
             settings.flow.map { it.radioSongsOnly && it.songsEverywhere }.distinctUntilChanged()

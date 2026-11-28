@@ -317,6 +317,26 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
                 },
                 info = tr(R.string.prepare_library_videos_info),
             ) { c.player.prepareAllVideos(videos) }
+            // Lists change only when this is pressed: a song found while scrolling or playing never takes a video's place
+            // by itself (it only gets the tap ready), so covers don't change under the finger.
+            val matching by c.videoMatchWalk.running.collectAsState()
+            val matchingAt by c.videoMatchWalk.progress.collectAsState()
+            val listed = c.videoListSongs.count()
+            LinkRow(
+                tr(R.string.update_music_videos),
+                value = when {
+                    matching -> matchingAt?.let { tr(R.string.matching_videos_n_of_n, it.first, it.second) }
+                    listed > 0 -> songCount(listed)
+                    else -> songCount(videos.size)
+                },
+                info = tr(R.string.update_music_videos_info), action = true,
+            ) {
+                if (matching) c.videoMatchWalk.stop()
+                else if (videos.isNotEmpty()) {
+                    c.videoMatchWalk.start(videos)
+                    com.prism.music.playback.VideoMatchService.start(context)
+                }
+            }
         }
         group(tr(R.string.dd_files_on_your_phone)) {
             DdOwnSongFiles(ownChanged)
@@ -538,6 +558,7 @@ val downloadsDataIndex: List<SettingEntry> by lazy {
             SettingEntry(page, downloads, tr(R.string.download_songs_ahead), tr(R.string.download_ahead_keywords)),
             SettingEntry(page, downloads, tr(R.string.keep_playlists_downloaded), tr(R.string.keep_playlists_keywords)),
             SettingEntry(page, videos, tr(R.string.prepare_library_videos), tr(R.string.prepare_videos_keywords)),
+            SettingEntry(page, videos, tr(R.string.update_music_videos), tr(R.string.update_music_videos_keywords)),
             // #314 (1.8.1).
             SettingEntry(page, files, tr(R.string.use_your_own_song_files), tr(R.string.own_files_keywords)),
             SettingEntry(page, files, tr(R.string.scan_your_song_files_again), tr(R.string.own_files_keywords), needs = ownFiles),

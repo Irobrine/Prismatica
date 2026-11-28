@@ -3,6 +3,7 @@ package com.prism.music
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.prism.music.data.SongVersions
+import com.prism.music.data.VideoListSongs
 import com.prism.music.data.listShown
 import com.prism.music.data.model.AlbumRef
 import com.prism.music.data.model.ArtistRef
@@ -16,14 +17,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * With "Songs, not videos" → Everywhere, a music video the player found a song for shows as that song in lists (a
- * playlist, a library): its title, artists, album, cover and length, as a picked version shows its own (#328). The row
- * keeps its own id, so likes, downloads and the playlist's own entry stay the video's.
+ * With "Songs, not videos" → Everywhere, a music video "Update music videos" found a song for shows as that song in
+ * lists (a playlist, a library): its title, artists, album, cover and length, as a picked version shows its own (#328).
+ * The row keeps its own id, so likes, downloads and the playlist's own entry stay the video's. Nothing but that walk
+ * puts a pair in [VideoListSongs], so a song found while scrolling never changes a list by itself.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class VideoSongListTest {
-    private val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("video_list_test", Context.MODE_PRIVATE)
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val prefs = context.getSharedPreferences("video_list_test", Context.MODE_PRIVATE)
     private val video = Song(
         "vid", "Feel Good Inc. (Official Video)", listOf(ArtistRef("Gorillaz")), AlbumRef("Demon Days (Deluxe)"),
         durationSec = 250, thumbnail = "video.jpg", isVideo = true,
@@ -33,15 +36,19 @@ class VideoSongListTest {
         durationSec = 222, thumbnail = "song.jpg", explicit = true,
     )
 
+    private lateinit var list: VideoListSongs
+
     private fun fresh(): SongVersions {
+        context.getSharedPreferences("video_list_songs", Context.MODE_PRIVATE).edit().clear().commit()
         prefs.edit().clear().commit()
+        list = VideoListSongs(context)
         return SongVersions(prefs)
     }
 
     @Test fun everywhereShowsTheVideoAsItsSong() {
         val v = fresh()
         v.setVideosAsSongs(true)
-        v.noteVideoSong(video.id, song)
+        list.put(video.id, song)
         val shown = v.listShown(video)
         assertEquals("the row stays the video's own entry", video.id, shown.id)
         assertEquals("Feel Good Inc.", shown.title)
@@ -56,7 +63,7 @@ class VideoSongListTest {
 
     @Test fun withoutEverywhereTheVideoStaysAVideo() {
         val v = fresh()
-        v.noteVideoSong(video.id, song)
+        list.put(video.id, song)
         assertEquals(video, v.listShown(video))
         v.setVideosAsSongs(true)
         assertEquals("the setting turns it on at once", song.title, v.listShown(video).title)
@@ -64,7 +71,7 @@ class VideoSongListTest {
         assertEquals(video, v.listShown(video))
     }
 
-    @Test fun aVideoWithNoSongFoundStaysItself() {
+    @Test fun aVideoNoUpdateShowedStaysItself() {
         val v = fresh()
         v.setVideosAsSongs(true)
         assertEquals(video, v.listShown(video))
@@ -74,7 +81,7 @@ class VideoSongListTest {
         val v = fresh()
         v.setVideosAsSongs(true)
         listOf(video.copy(isLive = true), video.copy(isEpisode = true)).forEach { other ->
-            v.noteVideoSong(other.id, song)
+            list.put(other.id, song)
             assertEquals(other, v.listShown(other))
         }
     }
@@ -82,7 +89,7 @@ class VideoSongListTest {
     @Test fun theVersionTheListenerPickedWins() {
         val v = fresh()
         v.setVideosAsSongs(true)
-        v.noteVideoSong(video.id, song)
+        list.put(video.id, song)
         val take = Song("take", "Feel Good Inc. (live take)")
         v.set(video.id, SongVersions.Pick(take.id, "Live take", take))
         assertEquals("still a video, as they picked it", video.id, v.listShown(video).id)
@@ -91,10 +98,22 @@ class VideoSongListTest {
         assertEquals(song.title, v.listShown(video).title)
     }
 
+    @Test fun anUpdateIsKeptForTheNextStart() {
+        fresh()
+        list.put(video.id, song)
+        // A second start reads the pairs back, so the lists don't need the walk again.
+        list = VideoListSongs(context)
+        assertEquals(1, list.count())
+        assertEquals(song, list.of(video.id))
+        list.clear()
+        assertEquals(0, list.count())
+        assertEquals(null, list.of(video.id))
+    }
+
     @Test fun theListsAskTheOneTheAppSetUp() {
         val v = fresh()
         v.setVideosAsSongs(true)
-        v.noteVideoSong(video.id, song)
+        list.put(video.id, song)
         assertEquals(song.title, video.listShown.title)
         assertEquals("a song is its own row", song, SongVersions.listShownOf(song))
     }

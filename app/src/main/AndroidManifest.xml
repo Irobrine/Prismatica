@@ -584,6 +584,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Settings' "Update music videos" with Prism out of sight: the same walk as measuring, kept going. -->
+        <service
+            android:name=".playback.VideoMatchService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Lyrics enhancement's queue, likewise: a batch of songs can run for an hour once the screen is off. -->
         <service
             android:name=".data.enhance.EnhanceService"

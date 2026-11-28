@@ -857,8 +857,6 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             noSongFor.remove(videoId)
             videoSongs[videoId] = song
             c.queue.counterparts[song.id] = videoId
-            // Lists show the video as this song with "Songs, not videos" → Everywhere.
-            c.versions.noteVideoSong(videoId, song)
         }
         runCatching {
             c.db.videoSongs().put(
@@ -991,8 +989,6 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 if (saved != null) {
                     videoSongs[video.id] = saved
                     c.queue.counterparts[saved.id] = video.id
-                    // Read back from before, it shows in the lists as its song too.
-                    c.versions.noteVideoSong(video.id, saved)
                     return saved
                 }
                 // A row that holds no song (or one that won't read): the video plays as itself, as it did before.
