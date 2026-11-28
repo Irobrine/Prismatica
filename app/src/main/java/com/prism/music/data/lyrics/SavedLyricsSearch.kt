@@ -158,10 +158,24 @@ class SavedLyricsSearch(
         }
     }
 
+    /** Songs to spell again without their kept spelling: the player has shown them romanized since. */
+    private val fresh: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * The player has just shown [songId]'s lyrics romanized: spelled again, now, with what it showed (the search the
+     * listener makes next finds it, without waiting for Prism to start again).
+     */
+    fun respell(songId: String) {
+        fresh += songId
+        val d = snapshot.firstOrNull { it.songId == songId } ?: return
+        asked.removeIf { it.contains(":$songId:") }
+        spellInBackground(listOf(d))
+    }
+
     private fun spellInBackground(pool: List<Doc>) {
         val engine = spell ?: return
         val reading = readingKey()
-        pool.forEach { d -> if (d.foreign && d.roman == null && asked.add(spellKey(reading, d))) queue += d }
+        pool.forEach { d -> if (d.foreign && (d.roman == null || d.songId in fresh) && asked.add(spellKey(reading, d))) queue += d }
         if (queue.isEmpty() || job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
             var n = 0
@@ -170,7 +184,7 @@ class SavedLyricsSearch(
                 val d = queue.poll() ?: break
                 val k = spellKey(readingKey(), d)
                 val lines = d.lines()
-                val saved = runCatching { stored(k) }.getOrNull()
+                val saved = if (fresh.remove(d.songId)) null else runCatching { stored(k) }.getOrNull()
                 val spellings = if (saved != null) saved.split('\n').map { it.ifEmpty { null } } else {
                     (runCatching { engine(d.songId, lines) }.getOrNull() ?: List(lines.size) { null }).also { s ->
                         // Kept only when every line could be spelled: kanji without the dictionary (or before the player

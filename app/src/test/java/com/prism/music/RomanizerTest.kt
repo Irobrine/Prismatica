@@ -41,6 +41,19 @@ class RomanizerTest {
     private fun w(start: Long, end: Long, text: String) = LyricWord(start, end, text)
 
     @Test
+    fun whatThePlayerShowsIsKeptLineByLineForLyricsModeEvenWhenALineIsMissing() = runBlocking {
+        val told = ArrayList<String>()
+        romanizer.onShown = { told += it }
+        // Offline, no dictionary: the kana line is spelled, the kanji line isn't (the full entry isn't saved).
+        val shown = romanizer.romanize("song3", listOf(LyricLine(0, "こんにちは"), LyricLine(1, "会いたい")), emptySet(), network = false)
+        assertEquals("konnichiha", shown[0]?.text)
+        kotlinx.coroutines.withTimeout(5_000) { while (saved["shown:song3"] == null || told.isEmpty()) kotlinx.coroutines.delay(20) }
+        assertEquals(listOf("song3"), told)
+        // Found by the line's text, whatever lyrics search has (here: the lines in another order, one more).
+        assertEquals(listOf("会itai", "konnichiha", null), romanizer.spellLyricsForSearch("song3", listOf("会いたい", "こんにちは！", "Hello")))
+    }
+
+    @Test
     fun lyricsModeSpellsAsThePlayerShowedTheSongElseWhatThePhoneCanRead() = runBlocking {
         // The player showed this song romanized (Google's spelling): one entry per line it spelled, nulls for the rest.
         saved["song1|7|none|whole|j||123"] = RomanizedEntity("song1|7|none|whole|j||123", """[null,{"t":"kimi no na wa"},null]""", 5)
@@ -64,8 +77,8 @@ class RomanizerTest {
         assertEquals(listOf(1_000L, 2_000L), k.words.map { it.startMs })
         // A line already in Latin letters needs nothing.
         assertNull(r[1])
-        // Kept for next time.
-        assertEquals(1, saved.size)
+        // Kept for next time (and, line by line, for lyrics mode).
+        assertEquals(1, saved.keys.count { !it.startsWith("shown:") })
     }
 
     @Test

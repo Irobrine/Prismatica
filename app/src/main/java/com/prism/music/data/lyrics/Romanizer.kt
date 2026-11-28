@@ -119,6 +119,18 @@ class Romanizer(
      * with more or fewer lines), its spelled lines as they are, the second part, to be found by and shown themselves.
      */
     private suspend fun shownSpellings(songId: String, lines: List<String>): Pair<List<String?>?, List<String>>? {
+        // What the player showed, line by line with the line it spells: found by the line's text, whichever lyrics.
+        runCatching { dao.get(shownKey(songId)) }.getOrNull()?.let { e ->
+            val pairs = runCatching { json.decodeFromString<List<List<String>>>(e.content) }.getOrNull().orEmpty().filter { it.size == 2 }
+            if (pairs.isNotEmpty()) {
+                fun key(s: String) = com.prism.music.data.LibrarySearch.norm(s).replace(" ", "")
+                val byText = pairs.associate { key(it[0]) to it[1] }
+                val used = HashSet<String>()
+                val out = lines.map { l -> key(l).let { k -> byText[k]?.also { used += k } } }
+                val rest = pairs.filter { key(it[0]) !in used }.map { it[1] }.distinct()
+                return out to rest
+            }
+        }
         val saved = dao.inRange("$songId|", "$songId}", 4).filter { it.key.startsWith("$songId|") }
         val foreign = lines.indices.filter { Script.foreignIn(lines[it]).isNotEmpty() }
         val decoded = saved.mapNotNull { e ->
@@ -133,6 +145,41 @@ class Romanizer(
         val unaligned = decoded.firstOrNull()?.map { it.replace('\n', ' ').trim() }
             ?.filter { it.isNotBlank() && Script.foreignIn(it).isEmpty() }?.distinct().orEmpty()
         return if (unaligned.isEmpty()) null else null to unaligned
+    }
+
+    private fun shownKey(songId: String) = "shown:$songId"
+
+    /** Told the id of a song whose lyrics the player has just shown romanized (lyrics mode spells it again). */
+    @Volatile var onShown: ((String) -> Unit)? = null
+    private val shownSaved = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /**
+     * Keeps what the player shows for [songId], each line it spelled with the line itself, whether or not every line
+     * could be spelled (the full entry is saved only then, so a song with a line Google didn't answer was shown
+     * romanized and never kept): lyrics mode finds the song by what's on screen. Merged with what was kept before.
+     */
+    private fun keepShown(songId: String, lines: List<LyricLine>, result: List<LyricLine?>) {
+        val pairs = ArrayList<List<String>>()
+        lines.forEachIndexed { i, l ->
+            val r = result.getOrNull(i) ?: return@forEachIndexed
+            if (r.text.isNotBlank() && r.text != l.text) pairs += listOf(l.text.trim(), r.text.trim())
+            val bg = l.backgroundLine?.text
+            val rbg = r.backgroundLine?.text
+            if (bg != null && rbg != null && rbg.isNotBlank() && rbg != bg) pairs += listOf(bg.trim(), rbg.trim())
+        }
+        if (pairs.isEmpty()) return
+        val hash = pairs.hashCode()
+        if (shownSaved.put(songId, hash) == hash) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val before = dao.get(shownKey(songId))?.let { json.decodeFromString<List<List<String>>>(it.content) }.orEmpty()
+                val merged = LinkedHashMap<String, String>()
+                (before + pairs).filter { it.size == 2 }.forEach { merged[it[0]] = it[1] }
+                if (merged.size == before.size && before.all { merged[it.getOrNull(0)] == it.getOrNull(1) }) return@runCatching
+                dao.put(RomanizedEntity(shownKey(songId), json.encodeToString(merged.map { listOf(it.key, it.value) }), System.currentTimeMillis()))
+                onShown?.invoke(songId)
+            }
+        }
     }
 
     /** The dictionary that reads Japanese now: Sudachi whenever it's on the phone, else IPADIC. */
@@ -215,11 +262,12 @@ class Romanizer(
             val jaReady = japaneseReady
             val key = "$songId|$VERSION|$readingKey|${if (furiganaParts()) "parts" else "whole"}|${if (japaneseSong) "j" else ""}|${skip.sorted().joinToString(",")}|" +
                 lines.joinToString("\n") { it.text + "|" + it.backgroundLine?.text.orEmpty() }.hashCode()
-            synchronized(memory) { memory[key] }?.let { return@withContext it }
+            synchronized(memory) { memory[key] }?.let { keepShown(songId, lines, it); return@withContext it }
             runCatching { dao.get(key) }.getOrNull()?.let { saved ->
                 runCatching { json.decodeFromString<List<Stored?>>(saved.content) }.getOrNull()?.takeIf { it.size == lines.size }?.let { stored ->
                     val rebuilt = lines.mapIndexed { i, l -> stored[i]?.let { rebuild(l, it) } }
                     synchronized(memory) { memory[key] = rebuilt }
+                    keepShown(songId, lines, rebuilt)
                     return@withContext rebuilt
                 }
             }
@@ -270,6 +318,7 @@ class Romanizer(
 
             val result = lines.mapIndexed { i, l -> out[i]?.let { rebuild(l, it) } }
             synchronized(memory) { memory[key] = result }
+            keepShown(songId, lines, result)
             // Saved only when every line got its spelling (a failed request is tried again next time).
             if (complete) runCatching {
                 dao.put(RomanizedEntity(key, json.encodeToString(out.toList()), System.currentTimeMillis()))
