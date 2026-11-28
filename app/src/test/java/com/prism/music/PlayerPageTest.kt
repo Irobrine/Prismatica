@@ -201,7 +201,7 @@ class PlayerPageTest {
         "cover_flight", "cover_flight_back", "canvas_enabled", "canvas_fills_background",
         "player_hidden_parts", "player_handle", "show_playing_from", "lyrics_on_player", "show_quality", "best_part_button", "player_shuffle_repeat", "hide_volume_bar",
         "show_output_device", "player_nav_band", "crossfade_mark", "blend_covers", "player_deck", "player_buttons", "show_video_switch", "volume_control",
-        "player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local", "panel_player", "scroll_shows_controls", "player_remembers_page", "lyrics_steady",
+        "player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local", "player_menu_order", "player_menu_order_local", "panel_player", "scroll_shows_controls", "player_remembers_page", "lyrics_steady",
         "queue_headings", "queue_dj_chip", "queue_lengths", "queue_played_moves", "queue_tidy",
         "visualizer", "visualizer_color", "immersive_player", "immersive_art", "immersive_lyrics", "immersive_controls", "immersive_video", "immersive_background",
         "lock_screen_player", "lock_screen_layout", "lock_screen_volume", "lock_screen_like", "lock_screen_output", "lock_screen_repeat", "lock_screen_up_next",

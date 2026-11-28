@@ -278,6 +278,8 @@ internal data class MenuChoices(
     val tiles: List<MenuAction>,
     val localHidden: Set<MenuAction>,
     val localTiles: List<MenuAction>,
+    val order: List<MenuAction>,
+    val localOrder: List<MenuAction>,
 )
 
 /** Both menus as one line: the tiles, then what's folded under More, for each. */
@@ -386,8 +388,17 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
         ) { p, v -> p.setPlayerButtons(v.first); p.setShowVideoSwitch(v.second) },
         ps(listOf("volume_control"), g.onIt, R.string.the_volume_slider_changes, { it.volumeControl }, { it.label }) { p, v -> p.setVolumeControl(v) },
         ps(
-            listOf("player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local"), g.onIt, R.string.edit_this_menu,
-            { MenuChoices(it.view.parts.menuHidden, it.view.parts.menuTiles, it.view.parts.localMenuHidden, it.view.parts.localMenuTiles) },
+            listOf(
+                "player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local",
+                "player_menu_order", "player_menu_order_local",
+            ), g.onIt, R.string.edit_this_menu,
+            {
+                MenuChoices(
+                    it.view.parts.menuHidden, it.view.parts.menuTiles,
+                    it.view.parts.localMenuHidden, it.view.parts.localMenuTiles,
+                    it.view.parts.menuOrder, it.view.parts.localMenuOrder,
+                )
+            },
             ::menuChoicesWords,
         ) { p, _ -> p.resetMenu() },
         ps(listOf("panel_player"), g.onIt, R.string.settings_player_while_panels_open, { it.view.panelPlayer }, { it.label }) { p, v -> p.setPanelPlayer(v) },

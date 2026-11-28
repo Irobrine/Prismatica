@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,6 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -220,11 +223,92 @@ class PlayerEditorTest {
         assertEquals(PlayerParts(), settled { it.view.parts == PlayerParts() }.view.parts)
     }
 
+    /** The order actions are dragged to is kept, and a file's own is kept apart from YouTube songs'. */
+    @Test fun theMenusActionsCanBeReorderedAndKeptApart() {
+        val youtube = MenuAction.entries.toMutableList().apply { val at = indexOf(MenuAction.NOT_FOR_ME); add(0, removeAt(at)) }
+        store.setMenuOrder(youtube)
+        var s = settled { it.view.parts.menuOrder.first() == MenuAction.NOT_FOR_ME }
+        assertEquals(youtube, s.view.parts.menuOrder)
+        assertEquals(MenuAction.entries, s.view.parts.localMenuOrder)
+        val all = MenuAction.entries.filter { !it.fromPlayer }
+        assertEquals(MenuAction.NOT_FOR_ME, s.view.parts.menuLayout(all).groups.first { it.first == MenuGroup.SONG }.second.first())
+        val local = MenuAction.entries.toMutableList().apply { val at = indexOf(MenuAction.STATS); add(0, removeAt(at)) }
+        store.setMenuOrder(local, local = true)
+        s = settled { it.view.parts.localMenuOrder.first() == MenuAction.STATS }
+        assertEquals(youtube, s.view.parts.menuOrder)
+        assertEquals(local, s.view.parts.localMenuOrder)
+        assertEquals(MenuAction.STATS, s.view.parts.menuLayout(all, local = true).groups.first { it.first == MenuGroup.HELP }.second.first())
+        store.resetMenu()
+        assertEquals(PlayerParts(), settled { it.view.parts == PlayerParts() }.view.parts)
+    }
+
+    /** A row's grip moves it as it's dragged (its TalkBack "Move up" here), and the new order is handed on. */
+    @Test fun anActionRowMovedWithItsGripIsKept() {
+        var order: List<MenuAction>? = null
+        compose.setContent {
+            PrismTheme(AppSettings(), artworkColor = null) {
+                MenuEditorContent(
+                    PlayerParts(), {},
+                    onShown = { _, _, _ -> }, onTiles = { _, _ -> }, onOrder = { new, _ -> order = new }, onReset = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.reorderAction(tr(R.string.drag, tr(R.string.not_for_me)), tr(R.string.move_up))
+        val expected = MenuAction.entries.toMutableList().apply { val at = indexOf(MenuAction.NOT_FOR_ME); add(at - 1, removeAt(at)) }
+        assertEquals(expected, order)
+    }
+
+    /** A quick tile's move action reorders the tiles, which are handed on as the new order. */
+    @Test fun aQuickTileMovedWithItsActionIsKept() {
+        var tiles: List<MenuAction>? = null
+        val parts = PlayerParts(menuTiles = listOf(MenuAction.RADIO, MenuAction.SLEEP))
+        compose.setContent {
+            PrismTheme(AppSettings(), artworkColor = null) {
+                MenuEditorContent(
+                    parts, {},
+                    onShown = { _, _, _ -> }, onTiles = { new, _ -> tiles = new }, onOrder = { _, _ -> }, onReset = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val node = compose.onNodeWithTag("menuTile:SLEEP").fetchSemanticsNode()
+        val up = node.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.firstOrNull { it.label == tr(R.string.move_up) }
+        assertTrue("Sleep has Move up", up != null)
+        compose.runOnIdle { assertTrue(up!!.action()) }
+        compose.waitForIdle()
+        assertEquals(listOf(MenuAction.SLEEP, MenuAction.RADIO), tiles)
+    }
+
+    /** A hold and drag on a quick tile moves it, and doesn't take it off. */
+    @Test fun aQuickTileIsDraggedToTheNextPlace() {
+        var tiles: List<MenuAction>? = null
+        val parts = PlayerParts(menuTiles = listOf(MenuAction.RADIO, MenuAction.SLEEP))
+        compose.setContent {
+            PrismTheme(AppSettings(), artworkColor = null) {
+                MenuEditorContent(
+                    parts, {},
+                    onShown = { _, _, _ -> }, onTiles = { new, _ -> tiles = new }, onOrder = { _, _ -> }, onReset = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("menuTile:RADIO").performTouchInput {
+            down(center)
+            advanceEventTime(700)
+            moveBy(Offset(420f, 0f))
+            advanceEventTime(100)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(MenuAction.SLEEP, MenuAction.RADIO), tiles)
+    }
+
     /** The editor offers a tab for files on the phone, with their own actions, and one for YouTube songs. */
     @Test fun theEditorHasATabForFilesAndOneForYouTube() {
         compose.setContent {
             PrismTheme(AppSettings(), artworkColor = null) {
-                MenuEditorContent(PlayerParts(), {}, { _, _, _ -> }, { _, _ -> }, {}, initialLocal = true)
+                MenuEditorContent(PlayerParts(), {}, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, {}, initialLocal = true)
             }
         }
         compose.waitForIdle()
@@ -364,7 +448,7 @@ class PlayerEditorTest {
                 ) {
                     Group("What's on the player (as it ships)") { PlayerPartsPreview(plain, Modifier.padding(16.dp)) {} }
                     Group("Handle, quality, like, row hidden; crossfade on") { PlayerPartsPreview(someHidden, Modifier.padding(16.dp)) {} }
-                    Group("Edit this menu") { MenuEditorContent(menu, {}, { _, _, _ -> }, { _, _ -> }, {}) }
+                    Group("Edit this menu") { MenuEditorContent(menu, {}, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, {}) }
                 }
             }
         }

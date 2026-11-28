@@ -850,6 +850,10 @@ data class PlayerParts(
     val localMenuHidden: Set<MenuAction> = emptySet(),
     /** A file on the phone's quick tiles, in order, kept apart from YouTube songs' own. */
     val localMenuTiles: List<MenuAction> = MenuAction.LOCAL_DEFAULT_TILES,
+    /** The order of the ⋯ menu's actions, within their groups (the enum's own when never rearranged). */
+    val menuOrder: List<MenuAction> = MenuAction.entries,
+    /** A file on the phone's action order, kept apart from YouTube songs' own. */
+    val localMenuOrder: List<MenuAction> = MenuAction.entries,
     /** How many songs "More from this artist/album" adds to Next (1.8.6); a tap uses it, the button held changes it. */
     val moreFromCount: Int = com.prism.music.data.MoreFrom.DEFAULT_COUNT,
 )
@@ -948,6 +952,9 @@ fun MenuAction.availableForLocal(): Boolean = when (this) {
 fun PlayerParts.menuChoices(local: Boolean): Pair<Set<MenuAction>, List<MenuAction>> =
     if (local) localMenuHidden to localMenuTiles else menuHidden to menuTiles
 
+/** The ⋯ menu's action order as [local] songs keep it. */
+fun PlayerParts.orderFor(local: Boolean): List<MenuAction> = if (local) localMenuOrder else menuOrder
+
 /**
  * [available]: the actions this song has (a file on the phone has no download…), in any order. [folds]: the actions from
  * the player that may be folded away now ([menuFolds]). [local]: a file on the phone, laid out with its own choices.
@@ -955,11 +962,15 @@ fun PlayerParts.menuChoices(local: Boolean): Pair<Set<MenuAction>, List<MenuActi
 fun PlayerParts.menuLayout(available: Collection<MenuAction>, folds: Set<MenuAction> = emptySet(), local: Boolean = false): MenuLayout {
     val here = available.toSet()
     val (chosenHidden, chosenTiles) = menuChoices(local)
+    val order = orderFor(local)
+    val rank = order.withIndex().associate { (i, a) -> a to i }
     val tiles = chosenTiles.filter { it in here }.distinct().take(MenuAction.MAX_TILES)
     // An action from the player isn't folded away (it's there because its part is hidden), unless the player has
     // another way to it (#345).
     fun folds(a: MenuAction) = (!a.fromPlayer || a in folds) && a in chosenHidden
     val rest = MenuAction.entries.filter { it in here && it !in tiles }
+        // As the listener dragged them; a new action no order knows yet sits after those it does, in the enum's order.
+        .sortedBy { rank[it] ?: (order.size + it.ordinal) }
     return MenuLayout(
         tiles,
         MenuGroup.entries.map { g -> g to rest.filter { it.group == g && !folds(it) } }.filter { it.second.isNotEmpty() },
@@ -2597,6 +2608,8 @@ class SettingsRepository(
         val playerMenuTiles = stringPreferencesKey("player_menu_tiles")
         val playerMenuHiddenLocal = stringPreferencesKey("player_menu_hidden_local")
         val playerMenuTilesLocal = stringPreferencesKey("player_menu_tiles_local")
+        val playerMenuOrder = stringPreferencesKey("player_menu_order")
+        val playerMenuOrderLocal = stringPreferencesKey("player_menu_order_local")
         /** 1.8.6: how many songs "More from this artist/album" adds to Next. */
         val moreFromCount = intPreferencesKey("more_from_count")
         // 1.7.8 ([SoundPrefs]).
@@ -2686,7 +2699,8 @@ class SettingsRepository(
         val notLook: Set<String> by lazy {
             setOf(
                 "performance_mode", "performance_offered", "share_youtube_links", "mix_keep_albums",
-                "player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local", "more_from_count",
+                "player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local",
+                "player_menu_order", "player_menu_order_local", "more_from_count",
                 "lyrics_file_words", "lyrics_file_translation",
                 "merge_liked_videos", "dedup_enabled", "dedup_overrides", "dedup_scan_cellular",
                 "volume_control", "app_volume", "speed_dial_youtube_only", "swipe_tabs",
@@ -3965,6 +3979,11 @@ class SettingsRepository(
 
     private fun readParts(p: Preferences): PlayerParts {
         val d = PlayerParts()
+        // A saved order keeps the actions it names as they were dragged; an action added since goes after them.
+        fun order(v: String?, fallback: List<MenuAction>): List<MenuAction> {
+            val known = namesOf<MenuAction>(v)
+            return if (known.isEmpty()) fallback else known + MenuAction.entries.filter { it !in known }
+        }
         return PlayerParts(
             hidden = namesOf<PlayerPart>(p[K.playerHiddenParts]).filter { it in PlayerPart.NEW }.toSet(),
             menuHidden = namesOf<MenuAction>(p[K.playerMenuHidden]).filter { it.foldable }.toSet(),
@@ -3973,6 +3992,8 @@ class SettingsRepository(
             // A file on the phone's menu is kept apart: its own hidden actions and tiles.
             localMenuHidden = namesOf<MenuAction>(p[K.playerMenuHiddenLocal]).filter { it.foldable }.toSet(),
             localMenuTiles = p[K.playerMenuTilesLocal]?.let { v -> namesOf<MenuAction>(v).filter { !it.fromPlayer }.take(MenuAction.MAX_TILES) } ?: d.localMenuTiles,
+            menuOrder = order(p[K.playerMenuOrder], d.menuOrder),
+            localMenuOrder = order(p[K.playerMenuOrderLocal], d.localMenuOrder),
             moreFromCount = com.prism.music.data.MoreFrom.clamp(p[K.moreFromCount] ?: d.moreFromCount),
         )
     }
@@ -4015,16 +4036,28 @@ class SettingsRepository(
         if (tiles == own) it.remove(key) else it[key] = tiles.joinToString(",") { t -> t.name }
     }
 
+    /** The ⋯ menu's actions in the order they were dragged to (a group's actions among themselves). [local]: a file's. */
+    fun setMenuOrder(v: List<MenuAction>, local: Boolean = false) = edit {
+        val key = if (local) K.playerMenuOrderLocal else K.playerMenuOrder
+        // Every action stays named (one added since the order was saved follows the rest): nothing can fall out of a menu.
+        val order = (v + MenuAction.entries).distinct()
+        if (order == MenuAction.entries) it.remove(key) else it[key] = order.joinToString(",") { a -> a.name }
+    }
+
     /** Both ⋯ menus back to Prism's own (Settings' "Edit this menu" row). */
     fun resetMenu() = edit {
         it.remove(K.playerMenuHidden); it.remove(K.playerMenuTiles)
         it.remove(K.playerMenuHiddenLocal); it.remove(K.playerMenuTilesLocal)
+        it.remove(K.playerMenuOrder); it.remove(K.playerMenuOrderLocal)
     }
 
     /** One menu back to Prism's own: a file's ([local]) or YouTube songs'. */
     fun resetMenu(local: Boolean) = edit {
-        if (local) { it.remove(K.playerMenuHiddenLocal); it.remove(K.playerMenuTilesLocal) }
-        else { it.remove(K.playerMenuHidden); it.remove(K.playerMenuTiles) }
+        if (local) {
+            it.remove(K.playerMenuHiddenLocal); it.remove(K.playerMenuTilesLocal); it.remove(K.playerMenuOrderLocal)
+        } else {
+            it.remove(K.playerMenuHidden); it.remove(K.playerMenuTiles); it.remove(K.playerMenuOrder)
+        }
     }
 
     /** How many songs "More from this artist/album" adds to Next (1.8.6). */

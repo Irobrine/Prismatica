@@ -3,6 +3,7 @@ package com.prism.music.ui.player
 import com.prism.music.R
 import com.prism.music.tr
 import com.prism.music.ui.theme.PrismIcons
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,21 +18,33 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.prism.music.data.model.Song
 import com.prism.music.data.MoreFrom
 import com.prism.music.data.prefs.MenuAction
@@ -43,6 +56,7 @@ import com.prism.music.data.prefs.menuChoices
 import com.prism.music.data.prefs.menuFolds
 import com.prism.music.data.prefs.menuFromPlayer
 import com.prism.music.data.prefs.menuLayout
+import com.prism.music.data.prefs.orderFor
 import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Routes
 import com.prism.music.ui.components.ActionGroup
@@ -50,9 +64,12 @@ import com.prism.music.data.shown
 import com.prism.music.ui.components.ActionHeader
 import com.prism.music.ui.components.ActionItem
 import com.prism.music.ui.components.ActionSheet
+import com.prism.music.ui.components.DragGrip
 import com.prism.music.ui.components.Eyebrow
 import com.prism.music.ui.components.PlaylistPicker
+import com.prism.music.ui.components.QuickActionTile
 import com.prism.music.ui.components.QuickActions
+import com.prism.music.ui.components.ReorderList
 import com.prism.music.ui.components.SheetIconButton
 import com.prism.music.ui.components.pane
 import com.prism.music.ui.components.runAction
@@ -506,6 +523,7 @@ fun MenuEditor(onDone: () -> Unit, initialLocal: Boolean = false) {
         s.view.parts, onDone,
         onShown = { a, on, local -> prefs.setMenuShown(a, on, local) },
         onTiles = { tiles, local -> prefs.setMenuTiles(tiles, local) },
+        onOrder = { order, local -> prefs.setMenuOrder(order, local) },
         onReset = { local -> prefs.resetMenu(local) },
         fromPlayer = s.menuFromPlayer(), folds = s.menuFolds(),
         initialLocal = initialLocal,
@@ -519,6 +537,7 @@ fun MenuEditorContent(
     onDone: () -> Unit,
     onShown: (MenuAction, Boolean, Boolean) -> Unit,
     onTiles: (List<MenuAction>, Boolean) -> Unit,
+    onOrder: (List<MenuAction>, Boolean) -> Unit,
     onReset: (Boolean) -> Unit,
     /** What the player's hidden parts bring to the menu now ([menuFromPlayer]): the foldable ones are listed too (#345). */
     fromPlayer: Collection<MenuAction> = emptyList(),
@@ -527,11 +546,23 @@ fun MenuEditorContent(
     /** A file on the phone: open on its menu's tab. */
     initialLocal: Boolean = false,
 ) {
-    // YouTube songs and files on the phone keep their own quick tiles and hidden actions: one tab each.
+    // YouTube songs and files on the phone keep their own quick tiles, hidden actions and order: one tab each.
     var local by remember { mutableStateOf(initialLocal) }
     val (hidden, chosenTiles) = parts.menuChoices(local)
+    val order = parts.orderFor(local)
+    val ordered = (order + MenuAction.entries).distinct()
     val ownTiles = if (local) MenuAction.LOCAL_DEFAULT_TILES else MenuAction.DEFAULT_TILES
     val scheme = MaterialTheme.colorScheme
+    // A group's new order, put into the menu's: the actions this group shows keep the places they had, the rest stay.
+    fun saveOrder(before: List<MenuAction>, after: List<MenuAction>) {
+        if (before.size != after.size) return
+        val old = before.toSet()
+        val slots = ordered.withIndex().filter { it.value in old }.map { it.index }
+        if (slots.size != before.size) return
+        val next = ordered.toMutableList()
+        slots.forEachIndexed { i, at -> next[at] = after[i] }
+        onOrder(next, local)
+    }
     Column(Modifier.fillMaxWidth().testTag("menuEditor")) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr(R.string.edit_this_menu), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -541,73 +572,169 @@ fun MenuEditorContent(
             com.prism.music.ui.components.PrismChip(!local, { local = false }, tr(R.string.youtube), Modifier.testTag("menuEditorTab:youtube"))
             com.prism.music.ui.components.PrismChip(local, { local = true }, tr(R.string.local_files), Modifier.testTag("menuEditorTab:local"))
         }
-        // The tiles as the menu will show them; a tap takes one off.
-        com.prism.music.ui.screens.Label(tr(R.string.quick_tiles), info = tr(R.string.up_to_four_actions_as_tiles_at_the_top))
+        // The tiles as the menu will show them; a tap takes one off, a hold and drag moves it.
+        com.prism.music.ui.screens.Label(
+            tr(R.string.quick_tiles),
+            info = tr(R.string.up_to_four_actions_as_tiles_at_the_top) + " · " + tr(R.string.drag_to_move),
+        )
         if (chosenTiles.isEmpty()) Text(
             tr(R.string.no_quick_tiles), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        ) else QuickActions(chosenTiles.map { a -> ActionItem(menuIcon(a), menuLabel(a)) { onTiles(chosenTiles - a, local) } }) { it.onClick() }
+        ) else ReorderQuickTiles(chosenTiles, local, onTiles)
         MenuGroup.entries.forEach { g ->
-            val actions = MenuAction.entries.filter {
+            val actions = ordered.filter {
                 it.group == g && (!it.fromPlayer || (it.foldable && it in fromPlayer)) && (!local || it.availableForLocal())
             }
+            if (actions.isEmpty()) return@forEach
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp)) {
                 Eyebrow(g.label, Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Column(Modifier.fillMaxWidth().pane(LocalUi.current.card)) {
-                    actions.forEachIndexed { i, a ->
-                        if (i > 0) HorizontalDivider(Modifier.padding(start = 54.dp), color = scheme.onSurface.copy(alpha = 0.07f))
-                        val tile = a in chosenTiles
-                        // From the player (#345): never a tile; while it's the player's only way there, it stays.
-                        val stays = a.fromPlayer && a !in folds
-                        MenuEditRow(
-                            a, shown = tile || stays || a !in hidden, tile = tile,
-                            canTile = !a.fromPlayer && (tile || chosenTiles.size < MenuAction.MAX_TILES),
-                            onShown = { onShown(a, it, local) },
-                            onTile = { on -> onTiles(if (on) chosenTiles + a else chosenTiles - a, local); if (on) onShown(a, true, local) },
-                            stays = stays,
-                        )
+                    ReorderList(actions, { it }, { after -> saveOrder(actions, after) }) { a, i, _, mod ->
+                        Column(mod) {
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = 54.dp), color = scheme.onSurface.copy(alpha = 0.07f))
+                            val tile = a in chosenTiles
+                            // From the player (#345): never a tile; while it's the player's only way there, it stays.
+                            val stays = a.fromPlayer && a !in folds
+                            MenuEditRow(
+                                a, shown = tile || stays || a !in hidden, tile = tile,
+                                canTile = !a.fromPlayer && (tile || chosenTiles.size < MenuAction.MAX_TILES),
+                                onShown = { onShown(a, it, local) },
+                                onTile = { on -> onTiles(if (on) chosenTiles + a else chosenTiles - a, local); if (on) onShown(a, true, local) },
+                                stays = stays,
+                                grip = Modifier.dragHandle(),
+                            )
+                        }
                     }
                 }
             }
         }
         // Player settings and this row always stay: said once, under the ⓘ of the tiles' heading.
-        if (chosenTiles != ownTiles || hidden.isNotEmpty()) com.prism.music.ui.components.PrismTextButton(
+        if (chosenTiles != ownTiles || hidden.isNotEmpty() || order != MenuAction.entries) com.prism.music.ui.components.PrismTextButton(
             { onReset(local) }, Modifier.padding(start = 20.dp, top = 10.dp),
         ) { Text(tr(R.string.back_to_prism_s_menu)) }
     }
 }
 
-/** One action in Edit this menu: the row shows or hides it, the pin makes it a tile. */
+/**
+ * The editor's quick tiles: a tap takes one off; a hold and drag moves it (or, without touch, its "Move up" and
+ * "Move down" actions).
+ */
+@Composable
+private fun ReorderQuickTiles(tiles: List<MenuAction>, local: Boolean, onTiles: (List<MenuAction>, Boolean) -> Unit) {
+    if (tiles.isEmpty()) return
+    val haptics = LocalHapticFeedback.current
+    var shown by remember { mutableStateOf(tiles) }
+    var dragKey by remember { mutableStateOf<MenuAction?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var rowWidth by remember { mutableIntStateOf(0) }
+    val pad = with(LocalDensity.current) { 10.dp.toPx() }
+    // A tile from elsewhere (a pin, a tab switch, a reset) replaces the order; a drag being carried keeps its own.
+    LaunchedEffect(tiles) { if (dragKey == null) shown = tiles }
+    fun slot() = if (shown.isEmpty()) 0f else (rowWidth - 2 * pad) / shown.size
+    fun start(a: MenuAction) { dragKey = a; dragOffset = 0f }
+    fun move(a: MenuAction, dx: Float) {
+        dragOffset += dx
+        val width = slot()
+        if (width <= 0f) return
+        val at = shown.indexOf(a)
+        if (at < 0) return
+        if (dragOffset > width * 0.55f && at < shown.lastIndex) {
+            shown = shown.toMutableList().apply { add(at + 1, removeAt(at)) }
+            dragOffset -= width
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        } else if (dragOffset < -width * 0.55f && at > 0) {
+            shown = shown.toMutableList().apply { add(at - 1, removeAt(at)) }
+            dragOffset += width
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+    fun end(keep: Boolean) {
+        val next = shown
+        dragKey = null; dragOffset = 0f
+        if (keep) { if (next != tiles) onTiles(next, local) } else shown = tiles
+    }
+    fun moveBy(a: MenuAction, by: Int) {
+        val at = shown.indexOf(a)
+        val to = at + by
+        if (at < 0 || to !in shown.indices) return
+        val next = shown.toMutableList().apply { add(to, removeAt(at)) }
+        shown = next
+        onTiles(next, local)
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp).onSizeChanged { rowWidth = it.width },
+        verticalAlignment = Alignment.Top,
+    ) {
+        shown.forEachIndexed { i, a ->
+            val held = dragKey == a
+            val step = if (shown.size <= 4) 2 else 1
+            val moves = buildList {
+                if (i > 0) add(CustomAccessibilityAction(tr(R.string.move_up)) { moveBy(a, -1); true })
+                if (i < shown.lastIndex) add(CustomAccessibilityAction(tr(R.string.move_down)) { moveBy(a, 1); true })
+            }
+            QuickActionTile(
+                ActionItem(menuIcon(a), menuLabel(a), onClick = {}), i * step,
+                Modifier.weight(1f)
+                    .testTag("menuTile:${a.name}")
+                    .zIndex(if (held) 1f else 0f)
+                    .graphicsLayer { translationX = if (held) dragOffset else 0f }
+                    .semantics { customActions = moves }
+                    .pointerInput(shown, a) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { start(a) },
+                            onDrag = { change, amount -> change.consume(); move(a, amount.x) },
+                            onDragEnd = { end(true) },
+                            onDragCancel = { end(false) },
+                        )
+                    },
+            ) { if (dragKey == null) onTiles(shown - a, local) }
+        }
+    }
+}
+
+/** One action in Edit this menu: the row shows or hides it, the pin makes it a tile, its grip moves it. */
 @Composable
 private fun MenuEditRow(
     a: MenuAction, shown: Boolean, tile: Boolean, canTile: Boolean, onShown: (Boolean) -> Unit, onTile: (Boolean) -> Unit,
     /** The player's only way to what it does (#345): it stays in the menu, its switch on and still. */
     stays: Boolean = false,
+    modifier: Modifier = Modifier,
+    /** The grip's modifiers (a [ReorderList]'s [com.prism.music.ui.components.ReorderScope.dragHandle]); null when it can't move. */
+    grip: Modifier? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val label = menuLabel(a)
     Row(
-        // A tile is in the menu already: its switch stays on until it's unpinned.
-        Modifier.fillMaxWidth().testTag("menuEdit:${a.name}").toggleable(shown, enabled = !tile && !stays, role = Role.Switch, onValueChange = onShown)
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(menuIcon(a), null, Modifier.size(22.dp), tint = if (shown) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.6f))
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = if (shown) scheme.onSurface else scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!shown) Text(tr(R.string.under_more), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            else if (stays) Text(tr(R.string.menu_lyrics_only_way), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        Row(
+            // A tile is in the menu already: its switch stays on until it's unpinned.
+            Modifier.weight(1f).testTag("menuEdit:${a.name}")
+                .toggleable(shown, enabled = !tile && !stays, role = Role.Switch, onValueChange = onShown),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(menuIcon(a), null, Modifier.size(22.dp), tint = if (shown) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.6f))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge, color = if (shown) scheme.onSurface else scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!shown) Text(tr(R.string.under_more), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                else if (stays) Text(tr(R.string.menu_lyrics_only_way), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            val pinLabel = tr(R.string.quick_tile_s, label)
+            Icon(
+                if (tile) PrismIcons.PinFilled else PrismIcons.Pin, null,
+                Modifier.size(44.dp)
+                    .toggleable(tile, enabled = canTile, role = Role.Checkbox, onValueChange = onTile)
+                    .semantics { contentDescription = pinLabel }
+                    .padding(11.dp),
+                tint = when { tile -> scheme.onSurface; canTile -> scheme.onSurfaceVariant; else -> scheme.onSurfaceVariant.copy(alpha = 0.3f) },
+            )
+            com.prism.music.ui.components.PrismSwitch(shown, null)
         }
-        val pinLabel = tr(R.string.quick_tile_s, label)
-        Icon(
-            if (tile) PrismIcons.PinFilled else PrismIcons.Pin, null,
-            Modifier.size(44.dp)
-                .toggleable(tile, enabled = canTile, role = Role.Checkbox, onValueChange = onTile)
-                .semantics { contentDescription = pinLabel }
-                .padding(11.dp),
-            tint = when { tile -> scheme.onSurface; canTile -> scheme.onSurfaceVariant; else -> scheme.onSurfaceVariant.copy(alpha = 0.3f) },
-        )
-        com.prism.music.ui.components.PrismSwitch(shown, null)
+        if (grip != null) {
+            Spacer(Modifier.width(2.dp))
+            DragGrip(grip, tr(R.string.drag, label))
+        }
     }
 }

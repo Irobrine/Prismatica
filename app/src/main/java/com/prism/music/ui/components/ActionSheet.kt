@@ -172,40 +172,46 @@ fun SheetIconButton(icon: ImageVector, description: String, active: Boolean = fa
 @Composable
 fun QuickActions(items: List<ActionItem>, onPick: (ActionItem) -> Unit) {
     if (items.isEmpty()) return
-    val scheme = MaterialTheme.colorScheme
     val step = if (items.size <= 4) 2 else 1
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         items.forEachIndexed { i, a ->
-            val hue = com.prism.music.ui.theme.PrismTokens.hue(i * step)
-            val hold = a.onLongClick
-            Column(
-                Modifier.weight(1f).clip(LocalUi.current.tile)
-                    .then(
-                        if (hold != null) Modifier.combinedClickable(onLongClickLabel = a.longClickLabel ?: a.label, onLongClick = hold) { onPick(a) }
-                        else Modifier.clickable(onClickLabel = a.label) { onPick(a) },
-                    )
-                    .padding(horizontal = 4.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Box(
-                    Modifier.size(46.dp).clip(CircleShape)
-                        .background(hue.copy(alpha = if (com.prism.music.ui.theme.LocalUi.current.material) 1f else if (a.active) 0.42f else 0.22f))
-                        .then(if (a.active && !com.prism.music.ui.theme.LocalUi.current.material) Modifier.spectrumRing(CircleShape) else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(
-                    a.icon, null, Modifier.size(23.dp),
-                    tint = if (com.prism.music.ui.theme.LocalUi.current.material) com.prism.music.ui.theme.PrismTokens.onHue(i * step)
-                    else if (com.prism.music.ui.theme.LocalIsDark.current) hue else hue.copy(red = hue.red * 0.75f, green = hue.green * 0.75f, blue = hue.blue * 0.75f),
-                ) }
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    a.value ?: a.label, style = MaterialTheme.typography.labelMedium, color = if (a.active) scheme.onSurface else scheme.onSurfaceVariant,
-                    // Two lines: "Remove download" (#471) and longer words in other languages weren't cut short.
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                )
-            }
+            QuickActionTile(a, i * step, Modifier.weight(1f)) { onPick(a) }
         }
+    }
+}
+
+/** One [QuickActions] tile: [hueStep] places its color on the spectrum. */
+@Composable
+fun QuickActionTile(a: ActionItem, hueStep: Int, modifier: Modifier = Modifier, onPick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val hue = com.prism.music.ui.theme.PrismTokens.hue(hueStep)
+    val hold = a.onLongClick
+    Column(
+        modifier.clip(LocalUi.current.tile)
+            .then(
+                if (hold != null) Modifier.combinedClickable(onLongClickLabel = a.longClickLabel ?: a.label, onLongClick = hold) { onPick() }
+                else Modifier.clickable(onClickLabel = a.label) { onPick() },
+            )
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.size(46.dp).clip(CircleShape)
+                .background(hue.copy(alpha = if (com.prism.music.ui.theme.LocalUi.current.material) 1f else if (a.active) 0.42f else 0.22f))
+                .then(if (a.active && !com.prism.music.ui.theme.LocalUi.current.material) Modifier.spectrumRing(CircleShape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) { Icon(
+            a.icon, null, Modifier.size(23.dp),
+            tint = if (com.prism.music.ui.theme.LocalUi.current.material) com.prism.music.ui.theme.PrismTokens.onHue(hueStep)
+            else if (com.prism.music.ui.theme.LocalIsDark.current) hue else hue.copy(red = hue.red * 0.75f, green = hue.green * 0.75f, blue = hue.blue * 0.75f),
+        ) }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            a.value ?: a.label, style = MaterialTheme.typography.labelMedium, color = if (a.active) scheme.onSurface else scheme.onSurfaceVariant,
+            // Two lines: "Remove download" (#471) and longer words in other languages weren't cut short.
+            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
     }
 }
 
