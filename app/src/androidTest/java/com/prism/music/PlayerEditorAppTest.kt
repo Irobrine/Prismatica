@@ -180,7 +180,7 @@ class PlayerEditorAppTest {
         compose.clickWhenFound(hasContentDescription(tr(R.string.quick_tile_s, tr(R.string.sing))))
         compose.waitUntil(5_000) {
             val p = settings.current.view.parts
-            MenuAction.STATS in p.menuHidden && MenuAction.SING in p.menuTiles && MenuAction.ADD_TO_PLAYLIST !in p.menuTiles
+            MenuAction.STATS in p.localMenuHidden && MenuAction.SING in p.localMenuTiles && MenuAction.ADD_TO_PLAYLIST !in p.localMenuTiles
         }
         Fixture.screenshot("player-editor-edit-menu")
         compose.clickWhenFound(hasText(tr(R.string.done)) and hasClickAction())
@@ -194,7 +194,7 @@ class PlayerEditorAppTest {
         Fixture.screenshot("player-editor-menu-more")
 
         settings.resetMenu()
-        compose.waitUntil(5_000) { settings.current.view.parts.menuHidden.isEmpty() }
+        compose.waitUntil(5_000) { settings.current.view.parts.localMenuHidden.isEmpty() }
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.performSemanticsClick() =

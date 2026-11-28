@@ -3,6 +3,7 @@ package com.prism.music.ui.player
 import com.prism.music.R
 import com.prism.music.tr
 import com.prism.music.ui.theme.PrismIcons
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +37,9 @@ import com.prism.music.data.MoreFrom
 import com.prism.music.data.prefs.MenuAction
 import com.prism.music.data.prefs.MenuGroup
 import com.prism.music.data.prefs.PlayerButton
+import com.prism.music.data.prefs.availableForLocal
 import com.prism.music.data.prefs.episodeMenuFromPlayer
+import com.prism.music.data.prefs.menuChoices
 import com.prism.music.data.prefs.menuFolds
 import com.prism.music.data.prefs.menuFromPlayer
 import com.prism.music.data.prefs.menuLayout
@@ -148,8 +151,8 @@ fun PlayerOptionsSheet(
         return
     }
     if (sharing) { com.prism.music.ui.components.ShareSheet(song.shareTarget()) { sharing = false; onDismiss() }; return }
-    // Edit this menu, in its place; done, the menu comes back as it now is.
-    if (editing) { MenuEditorSheet { editing = false }; return }
+    // Edit this menu, in its place; done, the menu comes back as it now is. A file on the phone opens on its own tab.
+    if (editing) { MenuEditorSheet(initialLocal = song.isLocal) { editing = false }; return }
 
     val isLiked = song.id in liked
     val dl = downloads[song.id]
@@ -349,7 +352,7 @@ fun PlayerOptionsSheet(
         toast(tr(R.string.marked_at_d_02d).format(at / 60_000, at / 1000 % 60))
     })
 
-    val layout = settings.view.parts.menuLayout(items.keys, settings.menuFolds())
+    val layout = settings.view.parts.menuLayout(items.keys, settings.menuFolds(), local)
     var moreOpen by remember { mutableStateOf(false) }
     // 1.8.6: the number a held "More from this…" asks for, over the menu.
     moreFromCountFor?.let { from -> MoreFromCountDialog(from) { moreFromCountFor = null } }
@@ -486,22 +489,26 @@ internal fun menuLabel(a: MenuAction): String = when (a) {
 
 /**
  * Edit this menu (1.8.0): the quick tiles as they'll look, then every action in its group, each with a pin (one of the
- * tiles, up to four) and a switch (in the menu, or folded under "More"). From the ⋯ menu itself and Settings → Player.
+ * tiles, up to four) and a switch (in the menu, or folded under "More"). YouTube songs and files on the phone keep their
+ * own menus, one tab each. From the ⋯ menu itself and Settings → Player.
  */
 @Composable
-fun MenuEditorSheet(onDismiss: () -> Unit) {
-    ActionSheet(null, onDismiss) { close -> MenuEditor(onDone = { close {} }) }
+fun MenuEditorSheet(initialLocal: Boolean = false, onDismiss: () -> Unit) {
+    ActionSheet(null, onDismiss) { close -> MenuEditor(onDone = { close {} }, initialLocal = initialLocal) }
 }
 
 /** The editor's content, on its own for [MenuEditorSheet]. */
 @Composable
-fun MenuEditor(onDone: () -> Unit) {
+fun MenuEditor(onDone: () -> Unit, initialLocal: Boolean = false) {
     val prefs = LocalContainer.current.settings
     val s = prefs.flow.collectAsState().value
     MenuEditorContent(
         s.view.parts, onDone,
-        onShown = prefs::setMenuShown, onTiles = prefs::setMenuTiles, onReset = prefs::resetMenu,
+        onShown = { a, on, local -> prefs.setMenuShown(a, on, local) },
+        onTiles = { tiles, local -> prefs.setMenuTiles(tiles, local) },
+        onReset = { local -> prefs.resetMenu(local) },
         fromPlayer = s.menuFromPlayer(), folds = s.menuFolds(),
+        initialLocal = initialLocal,
     )
 }
 
@@ -510,42 +517,53 @@ fun MenuEditor(onDone: () -> Unit) {
 fun MenuEditorContent(
     parts: com.prism.music.data.prefs.PlayerParts,
     onDone: () -> Unit,
-    onShown: (MenuAction, Boolean) -> Unit,
-    onTiles: (List<MenuAction>) -> Unit,
-    onReset: () -> Unit,
+    onShown: (MenuAction, Boolean, Boolean) -> Unit,
+    onTiles: (List<MenuAction>, Boolean) -> Unit,
+    onReset: (Boolean) -> Unit,
     /** What the player's hidden parts bring to the menu now ([menuFromPlayer]): the foldable ones are listed too (#345). */
     fromPlayer: Collection<MenuAction> = emptyList(),
     /** Of those, the ones that may go under "More" now ([menuFolds]); the others stay, as the player's only way there. */
     folds: Set<MenuAction> = emptySet(),
+    /** A file on the phone: open on its menu's tab. */
+    initialLocal: Boolean = false,
 ) {
-    val tiles = parts.menuTiles
+    // YouTube songs and files on the phone keep their own quick tiles and hidden actions: one tab each.
+    var local by remember { mutableStateOf(initialLocal) }
+    val (hidden, chosenTiles) = parts.menuChoices(local)
+    val ownTiles = if (local) MenuAction.LOCAL_DEFAULT_TILES else MenuAction.DEFAULT_TILES
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().testTag("menuEditor")) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr(R.string.edit_this_menu), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             com.prism.music.ui.components.PrismTextButton(onDone) { Text(tr(R.string.done)) }
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.prism.music.ui.components.PrismChip(!local, { local = false }, tr(R.string.youtube), Modifier.testTag("menuEditorTab:youtube"))
+            com.prism.music.ui.components.PrismChip(local, { local = true }, tr(R.string.local_files), Modifier.testTag("menuEditorTab:local"))
+        }
         // The tiles as the menu will show them; a tap takes one off.
         com.prism.music.ui.screens.Label(tr(R.string.quick_tiles), info = tr(R.string.up_to_four_actions_as_tiles_at_the_top))
-        if (tiles.isEmpty()) Text(
+        if (chosenTiles.isEmpty()) Text(
             tr(R.string.no_quick_tiles), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        ) else QuickActions(tiles.map { a -> ActionItem(menuIcon(a), menuLabel(a)) { onTiles(tiles - a) } }) { it.onClick() }
+        ) else QuickActions(chosenTiles.map { a -> ActionItem(menuIcon(a), menuLabel(a)) { onTiles(chosenTiles - a, local) } }) { it.onClick() }
         MenuGroup.entries.forEach { g ->
-            val actions = MenuAction.entries.filter { it.group == g && (!it.fromPlayer || (it.foldable && it in fromPlayer)) }
+            val actions = MenuAction.entries.filter {
+                it.group == g && (!it.fromPlayer || (it.foldable && it in fromPlayer)) && (!local || it.availableForLocal())
+            }
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp)) {
                 Eyebrow(g.label, Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Column(Modifier.fillMaxWidth().pane(LocalUi.current.card)) {
                     actions.forEachIndexed { i, a ->
                         if (i > 0) HorizontalDivider(Modifier.padding(start = 54.dp), color = scheme.onSurface.copy(alpha = 0.07f))
-                        val tile = a in tiles
+                        val tile = a in chosenTiles
                         // From the player (#345): never a tile; while it's the player's only way there, it stays.
                         val stays = a.fromPlayer && a !in folds
                         MenuEditRow(
-                            a, shown = tile || stays || a !in parts.menuHidden, tile = tile,
-                            canTile = !a.fromPlayer && (tile || tiles.size < MenuAction.MAX_TILES),
-                            onShown = { onShown(a, it) },
-                            onTile = { on -> onTiles(if (on) tiles + a else tiles - a); if (on) onShown(a, true) },
+                            a, shown = tile || stays || a !in hidden, tile = tile,
+                            canTile = !a.fromPlayer && (tile || chosenTiles.size < MenuAction.MAX_TILES),
+                            onShown = { onShown(a, it, local) },
+                            onTile = { on -> onTiles(if (on) chosenTiles + a else chosenTiles - a, local); if (on) onShown(a, true, local) },
                             stays = stays,
                         )
                     }
@@ -553,8 +571,8 @@ fun MenuEditorContent(
             }
         }
         // Player settings and this row always stay: said once, under the ⓘ of the tiles' heading.
-        if (parts.menuTiles != MenuAction.DEFAULT_TILES || parts.menuHidden.isNotEmpty()) com.prism.music.ui.components.PrismTextButton(
-            onReset, Modifier.padding(start = 20.dp, top = 10.dp),
+        if (chosenTiles != ownTiles || hidden.isNotEmpty()) com.prism.music.ui.components.PrismTextButton(
+            { onReset(local) }, Modifier.padding(start = 20.dp, top = 10.dp),
         ) { Text(tr(R.string.back_to_prism_s_menu)) }
     }
 }

@@ -272,6 +272,26 @@ internal class PlayerSetting<T>(
     fun reset(prefs: SettingsRepository) = set(prefs, get(PLAYER_DEFAULTS))
 }
 
+/** Both ⋯ menus' choices: YouTube songs' own and files on the phone's ([PlayerParts]). */
+internal data class MenuChoices(
+    val hidden: Set<MenuAction>,
+    val tiles: List<MenuAction>,
+    val localHidden: Set<MenuAction>,
+    val localTiles: List<MenuAction>,
+)
+
+/** Both menus as one line: the tiles, then what's folded under More, for each. */
+private fun menuChoicesWords(v: MenuChoices): String {
+    fun menu(hidden: Set<MenuAction>, tiles: List<MenuAction>): String {
+        val listed = tiles.joinToString(" · ") { com.prism.music.ui.player.menuLabel(it) }
+        return if (hidden.isEmpty()) listed
+        else tr(R.string.settings_player_chip_info, listed, tr(R.string.hidden_s, hidden.joinToString(", ") { com.prism.music.ui.player.menuLabel(it) }))
+    }
+    val youtube = tr(R.string.settings_player_chip_info, tr(R.string.youtube), menu(v.hidden, v.tiles))
+    val local = tr(R.string.settings_player_chip_info, tr(R.string.local_files), menu(v.localHidden, v.localTiles))
+    return "$youtube · $local"
+}
+
 internal val PLAYER_DEFAULTS = AppSettings()
 
 private fun onOff(v: Boolean) = if (v) tr(R.string.on_2) else tr(R.string.off)
@@ -366,12 +386,9 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
         ) { p, v -> p.setPlayerButtons(v.first); p.setShowVideoSwitch(v.second) },
         ps(listOf("volume_control"), g.onIt, R.string.the_volume_slider_changes, { it.volumeControl }, { it.label }) { p, v -> p.setVolumeControl(v) },
         ps(
-            listOf("player_menu_hidden", "player_menu_tiles"), g.onIt, R.string.edit_this_menu,
-            { it.view.parts.menuHidden to it.view.parts.menuTiles }, { v ->
-                // Its four tiles by name, then what's folded under More.
-                val tiles = v.second.joinToString(" · ") { com.prism.music.ui.player.menuLabel(it) }
-                if (v.first.isEmpty()) tiles else tr(R.string.settings_player_chip_info, tiles, tr(R.string.hidden_s, v.first.joinToString(", ") { com.prism.music.ui.player.menuLabel(it) }))
-            },
+            listOf("player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local"), g.onIt, R.string.edit_this_menu,
+            { MenuChoices(it.view.parts.menuHidden, it.view.parts.menuTiles, it.view.parts.localMenuHidden, it.view.parts.localMenuTiles) },
+            ::menuChoicesWords,
         ) { p, _ -> p.resetMenu() },
         ps(listOf("panel_player"), g.onIt, R.string.settings_player_while_panels_open, { it.view.panelPlayer }, { it.label }) { p, v -> p.setPanelPlayer(v) },
         ps(

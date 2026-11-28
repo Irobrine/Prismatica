@@ -11,9 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -100,6 +103,9 @@ class PlayerEditorTest {
         assertTrue("nothing from the player in the menu", s.menuFromPlayer().isEmpty())
         assertEquals(listOf(MenuAction.RADIO, MenuAction.DOWNLOAD, MenuAction.ADD_TO_PLAYLIST, MenuAction.SLEEP), s.view.parts.menuTiles)
         assertTrue(s.view.parts.menuHidden.isEmpty())
+        // A file on the phone has its own menu, as the menu had it for one: no Download tile.
+        assertEquals(listOf(MenuAction.RADIO, MenuAction.ADD_TO_PLAYLIST, MenuAction.SLEEP), s.view.parts.localMenuTiles)
+        assertTrue(s.view.parts.localMenuHidden.isEmpty())
     }
 
     /** Nobody's choices change: each part with a switch of its own before 1.8.0 still reads it. */
@@ -192,6 +198,44 @@ class PlayerEditorTest {
         assertEquals(setOf(MenuAction.NOT_FOR_ME), settled { it.view.parts.menuHidden.size == 1 }.view.parts.menuHidden)
         store.resetMenu()
         assertEquals(PlayerParts(), settled { it.view.parts == PlayerParts() }.view.parts)
+    }
+
+    /** YouTube songs and files on the phone keep their own menus: editing one leaves the other as it was. */
+    @Test fun aFilesMenuIsKeptApart() {
+        store.setMenuTiles(listOf(MenuAction.ALBUM), local = true)
+        store.setMenuShown(MenuAction.STATS, false, local = true)
+        val s = settled { it.view.parts.localMenuTiles == listOf(MenuAction.ALBUM) && it.view.parts.localMenuHidden.size == 1 }
+        assertEquals(listOf(MenuAction.ALBUM), s.view.parts.localMenuTiles)
+        assertEquals(setOf(MenuAction.STATS), s.view.parts.localMenuHidden)
+        assertEquals(MenuAction.DEFAULT_TILES, s.view.parts.menuTiles)
+        assertTrue(s.view.parts.menuHidden.isEmpty())
+        // Laid out with its own: Album a tile, Stats under More; a YouTube song keeps Radio as its tile.
+        val localLayout = s.view.parts.menuLayout(listOf(MenuAction.ALBUM, MenuAction.STATS, MenuAction.RADIO), local = true)
+        assertEquals(listOf(MenuAction.ALBUM), localLayout.tiles)
+        assertEquals(listOf(MenuAction.STATS), localLayout.more)
+        val youtube = s.view.parts.menuLayout(listOf(MenuAction.ALBUM, MenuAction.STATS, MenuAction.RADIO))
+        assertEquals(listOf(MenuAction.RADIO), youtube.tiles)
+        assertEquals(listOf(MenuAction.ALBUM, MenuAction.STATS), youtube.groups.flatMap { it.second })
+        store.resetMenu(local = true)
+        assertEquals(PlayerParts(), settled { it.view.parts == PlayerParts() }.view.parts)
+    }
+
+    /** The editor offers a tab for files on the phone, with their own actions, and one for YouTube songs. */
+    @Test fun theEditorHasATabForFilesAndOneForYouTube() {
+        compose.setContent {
+            PrismTheme(AppSettings(), artworkColor = null) {
+                MenuEditorContent(PlayerParts(), {}, { _, _, _ -> }, { _, _ -> }, {}, initialLocal = true)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("menuEditorTab:local").assertIsSelected()
+        // A file's menu has no YouTube-only actions.
+        compose.onNodeWithText(tr(R.string.song_credits)).assertDoesNotExist()
+        compose.onNodeWithText(tr(R.string.download)).assertDoesNotExist()
+        compose.onNodeWithTag("menuEditorTab:youtube").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("menuEditorTab:youtube").assertIsSelected()
+        compose.onNodeWithText(tr(R.string.song_credits)).assertExists()
     }
 
     @Test fun theMenuLaysOutAsPicked() {
@@ -290,6 +334,8 @@ class PlayerEditorTest {
         assertEquals('s', store.lookKinds["player_hidden_parts"])
         assertTrue("player_menu_hidden" in store.notLookNames)
         assertTrue("player_menu_tiles" in store.notLookNames)
+        assertTrue("player_menu_hidden_local" in store.notLookNames)
+        assertTrue("player_menu_tiles_local" in store.notLookNames)
         assertTrue("Reset look brings the parts back", "player_hidden_parts" in store.resetNames)
     }
 
@@ -318,7 +364,7 @@ class PlayerEditorTest {
                 ) {
                     Group("What's on the player (as it ships)") { PlayerPartsPreview(plain, Modifier.padding(16.dp)) {} }
                     Group("Handle, quality, like, row hidden; crossfade on") { PlayerPartsPreview(someHidden, Modifier.padding(16.dp)) {} }
-                    Group("Edit this menu") { MenuEditorContent(menu, {}, { _, _ -> }, {}, {}) }
+                    Group("Edit this menu") { MenuEditorContent(menu, {}, { _, _, _ -> }, { _, _ -> }, {}) }
                 }
             }
         }
