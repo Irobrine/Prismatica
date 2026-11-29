@@ -117,6 +117,12 @@ private fun partSongId(id: String) = id.substringAfter(':')
  */
 private const val LISTENER_LYRICS_WIDTH = 3
 
+/**
+ * Where a lyrics pass notes (by song id after it, in the lyrics' own tries) that a song's romanized lines couldn't be
+ * kept: no song id starts with it, and the note waits as a lyrics look does before the song is tried again.
+ */
+private const val ROMAN_TRIED = "roman:"
+
 /** A lyrics pass's songs, worked through by a few workers at once ([DownloadRepository.backfillLyrics]). */
 internal object PassWorkers {
     /**
@@ -945,9 +951,24 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         val skip = romanSkip(song) ?: return
         // The lyrics the player would show: the same lookup, so the romanization is kept under the lines it asks for.
         val lines = shownLines(runCatching { c.lyrics.auto(song) }.getOrNull()).ifEmpty { return }
-        runCatching { c.romanizer.unsaved(song.id, lines, skip, song.title) }.getOrDefault(false).takeIf { it } ?: return
-        runCatching { c.romanizer.romanize(song.id, lines, skip, network = online(), title = song.title) }
+        if (runCatching { c.romanizer.unsaved(song.id, lines, skip, song.title) }.getOrDefault(false)) {
+            runCatching { c.romanizer.romanize(song.id, lines, skip, network = online(), title = song.title) }
+        }
+        // Still not kept, as [readingsMissing] asks: a line nothing could spell, or saved lyrics other than the ones shown.
+        // Looked at again only after the lyrics' own wait ([ROMAN_TRIED]), so a pass over a set doesn't redo it every time.
+        if (!readingsMissing(song)) return
+        lyricTries.edit().putLong(ROMAN_TRIED + song.id, System.currentTimeMillis()).apply()
+        val saved = shownLines(runCatching { c.lyrics.savedOnly(song) }.getOrNull())
+        val why = when {
+            saved.map { it.text } != lines.map { it.text } -> "the saved lyrics (${saved.size} lines) aren't the ones shown (${lines.size} lines)"
+            else -> "a line couldn't be romanized"
+        }
+        android.util.Log.i("PrismLyrics", "readings of ${song.id} (${song.title}) not kept: $why")
     }
+
+    /** Whether [song]'s romanized lines were tried lately and couldn't be kept ([prepareReadings]): they wait as lyrics do. */
+    private fun readingsWaiting(id: String): Boolean =
+        System.currentTimeMillis() - lyricTries.getLong(ROMAN_TRIED + id, 0L) < 3 * 86_400_000L
 
     private suspend fun fetchLyrics(song: Song, have: Int) {
         lyricGate.acquire()
@@ -1022,7 +1043,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      */
     private suspend fun passItem(song: Song, force: Boolean, levels: MutableMap<String, Int>): Pair<Song, Int?>? {
         lyricsDue(song, force, levels)?.let { return song to it }
-        return if (readingsMissing(song)) song to null else null
+        // Readings that couldn't be kept lately wait too, unless the wait is skipped (Get missing lyrics itself).
+        return if ((force || !readingsWaiting(song.id)) && readingsMissing(song)) song to null else null
     }
 
     /** The songs a lyrics pass goes through: the downloads and the music files on the phone, so both show offline. */
@@ -1042,7 +1064,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         // Read only: the Downloads screen's own levels aren't rewritten a song at a time for a count.
         return songs.distinctBy { it.id }.filter { s ->
             val have = runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0)
-            (have < 3 && now - lyricTries.getLong(s.id, 0L) >= 3 * 86_400_000L) || readingsMissing(s)
+            (have < 3 && now - lyricTries.getLong(s.id, 0L) >= 3 * 86_400_000L) || (!readingsWaiting(s.id) && readingsMissing(s))
         }.map { it.id }
     }
 
