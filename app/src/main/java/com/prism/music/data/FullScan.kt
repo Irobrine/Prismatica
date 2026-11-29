@@ -94,10 +94,8 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         val ids = set.ids(c)
         val out = HashSet<String>()
         c.analysis.load()
-        val toAnalyse = c.analyseSongs.pending(ids)
-        toAnalyse.mapTo(out) { it.second }
-        val toMeasure = if (c.settings.current.normalize) c.measureSongs.pending(ids) else emptyList()
-        toMeasure.mapTo(out) { it.second }
+        c.analyseSongs.pending(ids).mapTo(out) { it.second }
+        if (c.settings.current.normalize) c.measureSongs.pending(ids).mapTo(out) { it.second }
         // The lyrics' own, of the songs not counted already (none while offline: that step is skipped then). Each song
         // is looked at once for all the sets ([lyricsDue], shared by the picker: Liked songs are in the Library too),
         // a few at once, as each look is a couple of database reads. Shared by the song as the set has it, not its id
@@ -113,14 +111,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                 }
             }.awaitAll()
         }
-        val lyricsLeft = songs.filter { lyricsDue[it] == true }.map { it.id }
-        out += lyricsLeft
-        // What the picker counts as left, and for which step: a count that stays after a scan can be read off a phone.
-        if (out.isNotEmpty()) android.util.Log.i(
-            TAG,
-            "${set.name}: ${out.size} left (analysis ${toAnalyse.take(10).map { "${it.second}→${it.first}" }}, " +
-                "measuring ${toMeasure.take(10).map { "${it.second}→${it.first}" }}, lyrics ${lyricsLeft.take(10)})",
-        )
+        songs.forEach { if (lyricsDue[it] == true) out += it.id }
         return out.size
     }
 
