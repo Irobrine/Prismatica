@@ -5943,4 +5943,5 @@
     <string name="analysis_older">Analysed with an earlier version</string>
     <string name="search_lyrics_mode">Lyrics</string>
     <string name="search_lyrics_mode_description">Search the lyrics too</string>
+    <string name="analysis_score_good">Good</string>
 </resources>

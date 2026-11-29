@@ -4,11 +4,14 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** The listener's own verdict on a score while it's being tuned: too high, or too low. */
-enum class ScoreMark { HIGH, LOW }
+/**
+ * The listener's own verdict on a score while it's being tuned: too high, about right, or too low. "Good" matters as much
+ * as the other two: a change to the weights should leave those songs where they are.
+ */
+enum class ScoreMark { HIGH, GOOD, LOW }
 
 /**
- * Songs whose sleep score looks wrong to the listener, marked from the Sleep scores list ("High" / "Low") while the
+ * Songs whose sleep score looks wrong to the listener, marked from the Sleep scores list ("High" / "Good" / "Low") while the
  * weights are being tuned. **Debug only**: it changes nothing about the score, the sleep timer, radio or anything else —
  * it is a column and a flag in "Export sleep scores", so a batch of wrong scores can be collected, shared and read.
  * Kept on this phone, like a note in the margin.

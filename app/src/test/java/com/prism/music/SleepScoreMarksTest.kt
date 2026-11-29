@@ -24,6 +24,8 @@ class SleepScoreMarksTest {
         marks.toggle("a", ScoreMark.HIGH)
         assertEquals(ScoreMark.HIGH, marks.of("a"))
         // The other direction replaces it; the same one again takes it off.
+        marks.toggle("a", ScoreMark.GOOD)
+        assertEquals(ScoreMark.GOOD, marks.of("a"))
         marks.toggle("a", ScoreMark.LOW)
         assertEquals(ScoreMark.LOW, marks.of("a"))
         marks.toggle("a", ScoreMark.LOW)

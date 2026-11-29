@@ -160,6 +160,7 @@ private fun ScoredRow(
             // Tuning aids: say the score is wrong in one direction. They only reach the export.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MarkPill(tr(R.string.analysis_score_high), mark == ScoreMark.HIGH) { onMark(ScoreMark.HIGH) }
+                MarkPill(tr(R.string.analysis_score_good), mark == ScoreMark.GOOD) { onMark(ScoreMark.GOOD) }
                 MarkPill(tr(R.string.analysis_score_low), mark == ScoreMark.LOW) { onMark(ScoreMark.LOW) }
             }
         }

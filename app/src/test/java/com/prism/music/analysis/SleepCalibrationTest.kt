@@ -51,6 +51,11 @@ class SleepCalibrationTest {
             val move = pct(nows, r.now) - pct(olds, r.old)
             println("%3d  %3d  %+5.2f  %-4s  %s  |  %s".format(r.old, r.now, move, r.mark, r.title.take(26), r.detail))
         }
+        // Songs marked about right should stay where they are.
+        rows.filter { it.mark == "good" }.takeIf { it.isNotEmpty() }?.let { good ->
+            println("marked good: %d songs, mean score change %+.1f, mean distance moved %.1f".format(
+                good.size, good.map { it.now - it.old }.average(), good.map { kotlin.math.abs(it.now - it.old) }.average()))
+        }
         for (m in listOf("low", "high")) {
             val marked = rows.filter { it.mark == m }
             val moves = marked.map { pct(nows, it.now) - pct(olds, it.old) }

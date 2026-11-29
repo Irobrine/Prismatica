@@ -58,6 +58,7 @@ class SleepScoresExportTest {
         assertEquals("", SleepScoresExport.markFlag(null))
         assertEquals("marked-high;", SleepScoresExport.markFlag(com.prism.music.data.ScoreMark.HIGH))
         assertEquals("marked-low;", SleepScoresExport.markFlag(com.prism.music.data.ScoreMark.LOW))
+        assertEquals("marked-good;", SleepScoresExport.markFlag(com.prism.music.data.ScoreMark.GOOD))
     }
 
     @Test fun flagsFindAnEnergeticSoundScoringCalm() {

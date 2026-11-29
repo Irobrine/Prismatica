@@ -5879,4 +5879,5 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="analysis_score_good">ٹھیک</string>
 </resources>

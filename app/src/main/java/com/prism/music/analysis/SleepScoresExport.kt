@@ -94,6 +94,7 @@ object SleepScoresExport {
     /** "marked-high;" / "marked-low;": the listener said this score is wrong that way (a flag, not a score input). */
     fun markFlag(mark: com.prism.music.data.ScoreMark?): String = when (mark) {
         com.prism.music.data.ScoreMark.HIGH -> "marked-high;"
+        com.prism.music.data.ScoreMark.GOOD -> "marked-good;"
         com.prism.music.data.ScoreMark.LOW -> "marked-low;"
         null -> ""
     }
