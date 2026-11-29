@@ -41,9 +41,14 @@ class LoudnessStats(
 object Descriptors {
     /**
      * Bumped whenever a figure is computed differently: songs analysed the old way are analysed again. 3: sudden rises
-     * are measured against the last few seconds, not only the last half second ([suddenRises]).
+     * are measured against the last few seconds, not only the last half second ([suddenRises]). 4: a sudden rise must
+     * also top the loudest moment of the last ten seconds.
      */
-    const val VERSION = 3
+    const val VERSION = 4
+
+    /** How far (LU) a sudden rise has to top the loudest moment of the last [PEAK_WINDOW] 100 ms blocks ([suddenRises]). */
+    const val NEW_PEAK_LU = 3f
+    private const val PEAK_WINDOW = 100
 
     /**
      * A rise this big (LU) over what came before it ([suddenRises]) is a sudden loud moment. 6 rather than 10: a compressed
@@ -488,6 +493,12 @@ object Descriptors {
             val held = (pre[t - 5] - pre[t - 30]) / 25
             val before = max(recent, held)
             val base = if (before > 0) (-0.691 + 10 * log10(before)).toFloat() else integ - 40f
+            // And it has to be louder than anything in the last ten seconds (v4). A sparse piano or harp piece rests between
+            // phrases long enough that the next note rises far over the rest's average, yet it lands no louder than the
+            // notes before the rest: the ear expects it. A chorus, a drop or a fortissimo tops everything before it.
+            var peak = Float.NEGATIVE_INFINITY
+            for (u in max(0, t - PEAK_WINDOW) until t) if (m[u].isFinite() && m[u] > peak) peak = m[u]
+            if (peak.isFinite() && m[t] - peak < NEW_PEAK_LU) continue
             val rise = m[t] - base
             if (rise > worst) worst = rise
             if (rise >= SUDDEN_LU && t - lastEvent > 20) { events++; lastEvent = t }

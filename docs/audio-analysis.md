@@ -276,5 +276,18 @@ An export of ~270 songs with 24 High/Low marks showed four systematic errors; ea
   (80–160 BPM) and weight 0.7. **Instruments** now include YAMNet's style evidence (rock, metal, punk, grunge, EDM,
   techno… against lullaby, ambient, new age), at weight 1.0, since a modest reading is already evidence.
 
+### Second round of marks (descriptors v4)
+
+- **Sudden loud moments** still fired on sparse piano and harp: a rest of a few seconds lets the next note rise 10+ LU
+  over the 3 s before it. A rise now also has to top the loudest moment of the last 10 s by 3 LU (`NEW_PEAK_LU`): the ear
+  expects a note no louder than the ones before the rest, while a chorus, drop or fortissimo tops everything before it.
+  On real recordings a solo piano cue went from 9.7/min (score 29) to 0.5/min (69), a sparse piano piece from 2.0/min
+  (34) to 0 (85); punk songs kept their rises, and of 11 reference songs only one hip-hop beat lost one (score +1).
+- **Harshness** (spectral flatness) was checked and left alone. Measured above 150 Hz, the bass-heavy punk songs marked
+  too high rise from 0.01–0.03 to 0.03–0.08, but so do a recorded piano (0.07) and an ambient piece (0.05): flatness
+  can't tell distorted guitars under a big bass from them, so moving the threshold would fit the marks, not the music.
+  Bright, compressed pop really is as noise-like as distorted rock (0.15–0.22 above 150 Hz); marks wanting it calmer are
+  taste, which the per-song vote is for.
+
 `SleepCalibrationTest` (opt-in, `SLEEP_CSV` = an export) re-scores an export with the current code and prints how the
 marked songs move; the file stays on the listener's machine.

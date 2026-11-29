@@ -141,4 +141,25 @@ class DescriptorsTest {
         assertTrue(slow > 0.7f)
         assertTrue(Descriptors.danceability(120.0, 0.1f, 1f, 0.6f) < 0.2f)
     }
+
+    /** Momentary loudness every 100 ms from [level] (one value per block), integrated at [integ]. */
+    private fun rises(integ: Float, level: (Int) -> Float, blocks: Int): Pair<Float, Float> =
+        Descriptors.suddenRises(LoudnessStats(integ, null, null, FloatArray(blocks, level), FloatArray(0)), blocks / 10.0)
+
+    @Test
+    fun sparsePianoIsNotSudden() {
+        // A note every 6 s at -20, decaying 2 LU a block to a near-silent rest: each note rises far over the rest, yet
+        // lands no louder than the notes before it.
+        val (perMinute, worst) = rises(-22f, { i -> maxOf(-48f, -20f - 2f * (i % 60)) }, 1800)
+        assertEquals(0f, perMinute)
+        assertEquals(0f, worst)
+    }
+
+    @Test
+    fun chorusOverAQuietVerseIsSudden() {
+        // 30 s of verse at -24, then the chorus at -12: louder than anything before it.
+        val (perMinute, worst) = rises(-16f, { i -> if (i < 300) -24f else -12f }, 600)
+        assertTrue(perMinute > 0f)
+        assertTrue(worst >= 10f)
+    }
 }
