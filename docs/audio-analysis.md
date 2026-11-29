@@ -197,7 +197,7 @@ over the whole song and **Skim**, which plays eight seconds at four points acros
 thirds and near the end), so a score can be checked against what the song does without hearing all of it.
 Each row also has **High** / **Good** / **Low** marks (the score is too high / about right / too low), for tuning only: they change nothing about the score, the timer or
 radio — they are a `scoreMark` column and a `marked-high`/`marked-good`/`marked-low` flag in the export, so a batch of wrong scores can be
-collected and shared. **Reset marks** (beside Export, after a confirmation) takes every mark off, for a fresh round after
+collected and shared. **Reset marks** (beside the list's search, after a confirmation) takes every mark off, for a fresh round after
 the weights change. (The listener's votes, by contrast, do move scores.)
 Sleep scores' "Export sleep scores" writes the whole analysed library as CSV (score, base, completeness,
 every factor's calmness and weight, the figures behind them, tags, the catalog's genre beside the audio's (with a

@@ -74,6 +74,8 @@ fun SleepScoresScreen(bottomPadding: Dp) {
     var shown by remember { mutableStateOf<Song?>(null) }
     // Asked before every mark goes (after a change to the weights, a batch of marks is about the old scores).
     var resetting by remember { mutableStateOf(false) }
+    // Filters the list in place: every word typed has to turn up in the title or the artists, as the library's search.
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     // Every analysed song as CSV, for tuning the score on a real library: scores, each factor and its weight, and the
     // figures behind them. Shared, never uploaded.
     fun export() = scope.launch {
@@ -109,23 +111,42 @@ fun SleepScoresScreen(bottomPadding: Dp) {
         confirmButton = { PrismTextButton({ resetting = false; c.scoreMarks.clear() }) { Text(tr(R.string.reset)) } },
         dismissButton = { PrismTextButton({ resetting = false }) { Text(tr(R.string.cancel)) } },
     )
+    val shownRows = remember(rows, query) {
+        val words = libraryWords(query)
+        if (words.isEmpty()) rows
+        else rows.filter { r -> libraryHaystack(listOf(r.song.title, r.song.artistText)).let { hay -> words.all { it in hay } } }
+    }
     Box(Modifier.fillMaxSize()) {
         SubPage(
             // Room under the list for the preview bar, so the last row can still be reached while it's up.
             tr(R.string.sleep_scores), bottomPadding + if (preview.song != null) 150.dp else 0.dp,
             subtitle = tr(R.string.sleep_scores_info),
-            actions = {
-                if (marks.isNotEmpty()) PrismTextButton(onClick = { resetting = true }) { Text(tr(R.string.analysis_marks_reset)) }
-                PrismTextButton(onClick = { export() }) { Text(tr(R.string.analysis_export)) }
-            },
+            // One action up there: the bar has no room for two beside a long title. Reset marks is by the search below.
+            actions = { PrismTextButton(onClick = { export() }) { Text(tr(R.string.analysis_export)) } },
         ) {
             if (rows.isEmpty()) item("none") {
                 Text(
                     tr(R.string.sleep_scores_none), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
+            } else item("tools") {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    com.prism.music.ui.components.SearchField(
+                        query, tr(R.string.search_in, tr(R.string.sleep_scores)), { query = it }, Modifier.weight(1f),
+                    )
+                    if (marks.isNotEmpty()) PrismTextButton(onClick = { resetting = true }) { Text(tr(R.string.analysis_marks_reset)) }
+                }
             }
-            items(rows, key = { it.song.id }) { r ->
+            if (rows.isNotEmpty() && shownRows.isEmpty()) item("no-matches") {
+                Text(
+                    tr(R.string.no_matches), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
+            items(shownRows, key = { it.song.id }) { r ->
                 ScoredRow(
                     r, onPreview = { preview.open(r.song) }, onClick = { shown = r.song },
                     mark = marks[r.song.id], onMark = { c.scoreMarks.toggle(r.song.id, it) },
