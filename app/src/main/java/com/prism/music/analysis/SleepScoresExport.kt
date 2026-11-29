@@ -12,7 +12,7 @@ import com.prism.music.data.songsByIds
  * by itself: Settings' "Export sleep scores" writes the file and hands it to the share sheet.
  */
 object SleepScoresExport {
-    const val HEADER = "id,title,artist,score,base,completeness,capped,vote,lufs,lra,peak,truePeak,bpm,pulse,steady,onsets," +
+    const val HEADER = "id,title,artist,score,base,completeness,capped,vote,v,lufs,lra,peak,truePeak,bpm,pulse,steady,onsets," +
         "percussive,dance,flatness,brightShare,centroid,rolloff,lowRatio,sudden,worstRise,lraSegments,key,catalogGenre,audioGenre," +
         "tags,flags,factors,scoreMark"
 
@@ -47,7 +47,7 @@ object SleepScoresExport {
             fun factor(p: FactorPart) = "${p.factor.name} ${"%.2f".format(p.calm)}/${"%.2f".format(p.weight)}"
             val cells = listOf(
                 e.id, song?.title, song?.artistText, r.score.toString(), r.base.toString(),
-                "%.2f".format(r.completeness), r.capped.toString(), r.vote.toString(),
+                "%.2f".format(r.completeness), r.capped.toString(), r.vote.toString(), f.v.toString(),
                 num(f.lufs), num(f.lra), num(f.peakDb), num(f.truePeakDb), num(f.bpm), "%.2f".format(f.pulseClarity),
                 f.tempoStability?.let { "%.2f".format(it) } ?: "", "%.1f".format(f.onsetRate), "%.2f".format(f.percussive),
                 "%.2f".format(f.danceability), "%.3f".format(f.flatness), "%.3f".format(f.brightShare),

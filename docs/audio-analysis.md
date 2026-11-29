@@ -288,6 +288,12 @@ An export of ~270 songs with 24 High/Low marks showed four systematic errors; ea
   can't tell distorted guitars under a big bass from them, so moving the threshold would fit the marks, not the music.
   Bright, compressed pop really is as noise-like as distorted rock (0.15–0.22 above 150 Hz); marks wanting it calmer are
   taste, which the per-song vote is for.
+- **Half-time tempo** (punk at ~160 read as 80, so Tempo counts it as calm) was checked and left alone. The strength of
+  the onsets halfway between the read beats against on them does separate it on one setting (half-time punk and metal
+  0.8–0.9, piano, techno and hip-hop 0.1–0.5), but moving the onset curve's window, hop or lowest band shifts each song
+  by 0.1–0.15, which is the whole gap to a jazz swing, an ambient piece or a mid-tempo band song (0.60–0.76). Too
+  fragile to score by. The scan's own bands start at 80 Hz, so its onset curve hardly hears the kick at all.
+- The export has a `v` column: the descriptors version each song was analysed with.
 
 `SleepCalibrationTest` (opt-in, `SLEEP_CSV` = an export) re-scores an export with the current code and prints how the
 marked songs move; the file stays on the listener's machine.
