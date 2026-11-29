@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.prism.music.data.songsByIds
 import com.prism.music.AppContainer
 import com.prism.music.R
 import com.prism.music.data.MeasureSongs
@@ -153,8 +154,12 @@ fun SongsWalkRow(walk: SongsWalk, /** Said after the row's own line of help (wha
             }
             kept = work.kept(all.toList())
             older = if (walk == SongsWalk.ANALYSE) runCatching {
-                // Only songs the library knows: an analysis whose song is gone has no page to show it on.
-                c.analysis.oldIds().chunked(500).flatMap { c.db.songs().getAll(it) }.map { it.id }
+                // Only songs Prism can still name: an analysis whose song is gone has no page to show it on. Named as the
+                // export names them, the phone's music files included: a file only ever analysed has no `songs` row, and
+                // reading that table alone left every such file at its old version with the row gone.
+                val ids = c.analysis.oldIds()
+                val named = c.songsByIds(ids)
+                ids.filter { it in named }
             }.getOrDefault(emptyList()) else emptyList()
         }
         RowsSheet(title, { open = false }) {
