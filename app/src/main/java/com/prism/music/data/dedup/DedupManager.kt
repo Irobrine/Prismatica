@@ -70,6 +70,8 @@ class DedupManager(
             }
         },
         workers = DedupScanner.fingerprintWorkers(),
+        checkpoints = container.scanCheckpoints,
+        checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.DEDUP,
     )
 
     init {

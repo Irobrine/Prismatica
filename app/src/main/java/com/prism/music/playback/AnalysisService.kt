@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -14,6 +15,8 @@ import com.prism.music.AppContainer
 import com.prism.music.R
 import com.prism.music.container
 import com.prism.music.data.Notifications
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanRestoreCoordinator
 import com.prism.music.tr
 import com.prism.music.ui.screens.settings.SettingsPageId
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +37,8 @@ import kotlinx.coroutines.launch
 class AnalysisService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    @Volatile private var stopRequested = false
+    @Volatile private var stopRunId: String? = null
     /** Keeps the processor awake while the walk runs: a service alone doesn't, and a locked phone would sleep on it. */
     private var wake: android.os.PowerManager.WakeLock? = null
 
@@ -48,23 +53,38 @@ class AnalysisService : Service() {
             ?.apply { setReferenceCounted(false); runCatching { acquire() } }
         // Within the seconds Android allows: said from the first moment, its count once the walk has one.
         startForeground(ID, notification(c.analyseSongs.progress.value))
-        watcher = scope.launch {
-            combine(c.analyseSongs.running, c.analyseSongs.progress) { running, progress -> running to progress }
-                .collect { (running, progress) ->
-                    // Finished, or stopped from the row or from here: there's nothing left to keep Prism up for.
-                    if (!running) {
-                        stopSelf()
-                        return@collect
+        scope.launch {
+            if (!ScanRestoreCoordinator.restoreKind(applicationContext, ScanCheckpointStore.ANALYSE, startService = false)) {
+                stopSelf()
+                return@launch
+            }
+            if (stopRequested) {
+                ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.ANALYSE, stopRunId)
+                stopSelf()
+                return@launch
+            }
+            watcher = scope.launch {
+                combine(c.analyseSongs.running, c.analyseSongs.progress) { running, progress -> running to progress }
+                    .collect { (running, progress) ->
+                        // Finished, or stopped from the row or from here: there's nothing left to keep Prism up for.
+                        if (!running) {
+                            stopSelf()
+                            return@collect
+                        }
+                        NotificationManagerCompat.from(this@AnalysisService).notify(ID, notification(progress))
                     }
-                    NotificationManagerCompat.from(this@AnalysisService).notify(ID, notification(progress))
-                }
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // The notification's Stop: the walk stops, and the watcher above puts the service away with it.
-        if (intent?.action == ACTION_STOP) applicationContext.container.analyseSongs.stop()
-        return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP) {
+            stopRunId = ScanRestoreCoordinator.requestStop(applicationContext, ScanCheckpointStore.ANALYSE)
+            stopRequested = true
+            scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.ANALYSE, stopRunId) }
+        }
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -115,8 +135,14 @@ class AnalysisService : Service() {
          * started already ([com.prism.music.data.MeasureSongs.start]). Harmless to call with one running: the service
          * watches the same walk.
          */
-        fun start(context: Context) {
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, AnalysisService::class.java)) }
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, AnalysisService::class.java))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start analysis service", e)
+            false
         }
+
+        private const val TAG = "PrismAnalysis"
     }
 }

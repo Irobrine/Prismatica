@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -15,6 +16,8 @@ import com.prism.music.R
 import com.prism.music.container
 import com.prism.music.data.FullScan
 import com.prism.music.data.Notifications
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanRestoreCoordinator
 import com.prism.music.tr
 import com.prism.music.ui.screens.settings.SettingsPageId
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +37,8 @@ import kotlinx.coroutines.launch
 class FullScanService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    @Volatile private var stopRequested = false
+    @Volatile private var stopRunId: String? = null
     private var wake: android.os.PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -46,21 +51,36 @@ class FullScanService : Service() {
             ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "prism:fullscan")
             ?.apply { setReferenceCounted(false); runCatching { acquire() } }
         startForeground(ID, notification(c.fullScan.state.value))
-        watcher = scope.launch {
-            combine(c.fullScan.running, c.fullScan.state) { running, state -> running to state }
-                .collect { (running, state) ->
-                    if (!running) {
-                        stopSelf()
-                        return@collect
+        scope.launch {
+            if (!ScanRestoreCoordinator.restoreKind(applicationContext, ScanCheckpointStore.FULL_SCAN, startService = false)) {
+                stopSelf()
+                return@launch
+            }
+            if (stopRequested) {
+                ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.FULL_SCAN, stopRunId)
+                stopSelf()
+                return@launch
+            }
+            watcher = scope.launch {
+                combine(c.fullScan.running, c.fullScan.state) { running, state -> running to state }
+                    .collect { (running, state) ->
+                        if (!running) {
+                            stopSelf()
+                            return@collect
+                        }
+                        NotificationManagerCompat.from(this@FullScanService).notify(ID, notification(state))
                     }
-                    NotificationManagerCompat.from(this@FullScanService).notify(ID, notification(state))
-                }
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) applicationContext.container.fullScan.stop()
-        return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP) {
+            stopRunId = ScanRestoreCoordinator.requestStop(applicationContext, ScanCheckpointStore.FULL_SCAN)
+            stopRequested = true
+            scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.FULL_SCAN, stopRunId) }
+        }
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -104,9 +124,15 @@ class FullScanService : Service() {
         private const val ID = 1006
 
         /** Starts the service that keeps a scan going; the scan itself is [FullScan]'s, started already. */
-        fun start(context: Context) {
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, FullScanService::class.java)) }
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, FullScanService::class.java))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start full-scan service", e)
+            false
         }
+
+        private const val TAG = "PrismFullScan"
 
         /**
          * "Step 2 of 5: Analyse now · 12 of 300, 3 under way": the step, its count once it has one, and the songs it has

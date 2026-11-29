@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -14,6 +15,8 @@ import com.prism.music.AppContainer
 import com.prism.music.R
 import com.prism.music.container
 import com.prism.music.data.Notifications
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanRestoreCoordinator
 import com.prism.music.tr
 import com.prism.music.ui.screens.settings.SettingsPageId
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +34,8 @@ import kotlinx.coroutines.launch
 class VideoMatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    @Volatile private var stopRequested = false
+    @Volatile private var stopRunId: String? = null
     private var wake: android.os.PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -43,22 +48,37 @@ class VideoMatchService : Service() {
             ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "prism:video-match")
             ?.apply { setReferenceCounted(false); runCatching { acquire() } }
         startForeground(ID, notification(c.videoWalk.progress.value))
-        watcher = scope.launch {
-            combine(c.videoWalk.running, c.videoWalk.progress) { running, progress -> running to progress }
-                .collect { (running, progress) ->
-                    // Finished, stopped from the row or from here: there's nothing left to keep Prism up for.
-                    if (!running) {
-                        stopSelf()
-                        return@collect
+        scope.launch {
+            if (!ScanRestoreCoordinator.restoreKind(applicationContext, ScanCheckpointStore.VIDEOS, startService = false)) {
+                stopSelf()
+                return@launch
+            }
+            if (stopRequested) {
+                ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.VIDEOS, stopRunId)
+                stopSelf()
+                return@launch
+            }
+            watcher = scope.launch {
+                combine(c.videoWalk.running, c.videoWalk.progress) { running, progress -> running to progress }
+                    .collect { (running, progress) ->
+                        // Finished, stopped from the row or from here: there's nothing left to keep Prism up for.
+                        if (!running) {
+                            stopSelf()
+                            return@collect
+                        }
+                        NotificationManagerCompat.from(this@VideoMatchService).notify(ID, notification(progress))
                     }
-                    NotificationManagerCompat.from(this@VideoMatchService).notify(ID, notification(progress))
-                }
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) applicationContext.container.videoWalk.stop()
-        return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP) {
+            stopRunId = ScanRestoreCoordinator.requestStop(applicationContext, ScanCheckpointStore.VIDEOS)
+            stopRequested = true
+            scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.VIDEOS, stopRunId) }
+        }
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -108,8 +128,14 @@ class VideoMatchService : Service() {
          * [com.prism.music.data.VideoWalk]'s, started already. Harmless with one running: the service watches the same
          * walk.
          */
-        fun start(context: Context) {
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, VideoMatchService::class.java)) }
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, VideoMatchService::class.java))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start video-match service", e)
+            false
         }
+
+        private const val TAG = "PrismVideoMatch"
     }
 }

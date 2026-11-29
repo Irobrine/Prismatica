@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -13,6 +14,8 @@ import androidx.core.content.ContextCompat
 import com.prism.music.R
 import com.prism.music.container
 import com.prism.music.data.Notifications
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanRestoreCoordinator
 import com.prism.music.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +33,8 @@ import kotlinx.coroutines.launch
 class LyricsService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    @Volatile private var stopRequested = false
+    @Volatile private var stopRunId: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,22 +44,37 @@ class LyricsService : Service() {
         createChannel()
         // Within the seconds Android allows: said from the first moment, its count once the pass has one.
         startForeground(ID, notification(downloads.lyricsPass.value))
-        watcher = scope.launch {
-            combine(downloads.lyricsRunning, downloads.lyricsPass) { running, pass -> running to pass }
-                .collect { (running, pass) ->
-                    if (!running) {
-                        stopSelf()
-                        return@collect
+        scope.launch {
+            if (!ScanRestoreCoordinator.restoreKind(applicationContext, ScanCheckpointStore.LYRICS, startService = false)) {
+                stopSelf()
+                return@launch
+            }
+            if (stopRequested) {
+                ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.LYRICS, stopRunId)
+                stopSelf()
+                return@launch
+            }
+            watcher = scope.launch {
+                combine(downloads.lyricsRunning, downloads.lyricsPass) { running, pass -> running to pass }
+                    .collect { (running, pass) ->
+                        if (!running) {
+                            stopSelf()
+                            return@collect
+                        }
+                        NotificationManagerCompat.from(this@LyricsService).notify(ID, notification(pass))
                     }
-                    NotificationManagerCompat.from(this@LyricsService).notify(ID, notification(pass))
-                }
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // The notification's Stop: the pass stops, and the watcher above puts the service away with it.
-        if (intent?.action == ACTION_STOP) applicationContext.container.downloads.stopLyrics()
-        return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP) {
+            stopRunId = ScanRestoreCoordinator.requestStop(applicationContext, ScanCheckpointStore.LYRICS)
+            stopRequested = true
+            scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.LYRICS, stopRunId) }
+        }
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -97,8 +117,14 @@ class LyricsService : Service() {
         private const val ID = 1004
 
         /** Starts the service that shows the pass ([Downloads.backfillLyrics], started already). Harmless twice. */
-        fun start(context: Context) {
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, LyricsService::class.java)) }
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, LyricsService::class.java))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start lyrics service", e)
+            false
         }
+
+        private const val TAG = "PrismLyrics"
     }
 }

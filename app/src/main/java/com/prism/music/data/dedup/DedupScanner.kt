@@ -1,5 +1,9 @@
 package com.prism.music.data.dedup
 
+import com.prism.music.data.scan.DedupScanSnapshot
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.scanJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +44,9 @@ class DedupScanner(
     private val workers: Int = 1,
     /** The heap's room to grow, asked before each file starts beside others ([heapHeadroom]; a stand-in in tests). */
     private val headroom: () -> Long = { heapHeadroom() },
+    /** Durable restart records for this manual walk; completed fingerprints remain in [store]. */
+    private val checkpoints: ScanCheckpointStore? = null,
+    private val checkpointKind: String? = null,
 ) {
     data class FileRef(
         val key: String,
@@ -56,6 +63,8 @@ class DedupScanner(
     /** New files appeared since the last scan: they stay visible, with an "index out of date" hint. */
     val indexOutdated = MutableStateFlow(false)
 
+    /** Serializes starts, stops, restores and the state/checkpoint part of a walk's finalization. */
+    private val lifecycleLock = Any()
     private var job: Job? = null
     /** Read by every worker of a walk, on their own threads, to see whether a newer press has taken over. */
     @Volatile private var walk = 0
@@ -69,8 +78,32 @@ class DedupScanner(
     @Volatile private var finished = false
     /** Keys of cached files whose size or mtime changed since the last scan. */
     private var changed = emptySet<String>()
+    /** The orchestration that started this walk, so a FullScan child is not restored on its own. */
+    @Volatile private var owner: String? = null
+    /** Identity of the current walk: a delayed Stop may cancel only the walk whose id it captured. */
+    private var runId: String? = null
 
     private suspend fun remaining(set: List<FileRef>): List<FileRef> = needed(set).todo
+
+    /** Called holding [lifecycleLock]; [mine] keeps an old coroutine from touching its replacement's record. */
+    private fun saveCheckpoint(mine: Int, state: ScanState) {
+        if (mine != walk) return
+        val store = checkpoints ?: return
+        val kind = checkpointKind ?: return
+        if (walkFiles.isEmpty()) {
+            store.clear(kind)
+            return
+        }
+        val snapshot = DedupScanSnapshot(walkFiles)
+        store.save(kind, state, scanJson.encodeToString(DedupScanSnapshot.serializer(), snapshot), owner, runId)
+    }
+
+    private fun finishCheckpoint(mine: Int) {
+        if (mine != walk) return
+        val store = checkpoints ?: return
+        val kind = checkpointKind ?: return
+        store.finish(kind)
+    }
 
     /** What a scan of [set] would do, and whether the index doesn't match it (the "new files" hint). */
     private data class Need(val todo: List<FileRef>, val newFiles: Boolean)
@@ -115,9 +148,28 @@ class DedupScanner(
      * The set is only carried on while the phone's files are the ones it was taken over: a file added or removed since
      * would be left out while the walk's end marked the index up to date, so a changed set starts over.
      */
-    fun start() {
+    fun start(owner: String? = null, runId: String? = null) {
+        synchronized(lifecycleLock) {
+            this.owner = owner
+            this.runId = runId ?: ScanCheckpointStore.newRunId()
+            startLocked(restoredKeys = null)
+        }
+    }
+
+    /** Called holding [lifecycleLock]. */
+    private fun startLocked(restoredKeys: Set<String>?) {
         val mine = ++walk
         job?.cancel()
+        job = null
+        if (restoredKeys == null && checkpoints != null && checkpointKind != null) {
+            // Claim the new run before the asynchronous due-check too. A notification Stop (or process death) during
+            // that check must have a record; an empty payload is deliberately discarded by restore as "nothing known".
+            val snapshot = DedupScanSnapshot(walkFiles)
+            checkpoints.save(
+                checkpointKind, ScanState.RUNNING,
+                scanJson.encodeToString(DedupScanSnapshot.serializer(), snapshot), owner, runId,
+            )
+        }
         // Set this before launching so a foreground service started by the same tap sees the walk as running at once.
         running.value = true
         scope.launch(Dispatchers.IO) {
@@ -126,11 +178,25 @@ class DedupScanner(
                 store.dropOldVersions()
                 val current = files()
                 val currentKeys = current.map { it.key }.toSet()
-                val continuing = !finished && walkSet.isNotEmpty() && currentKeys == walkFiles
+                val continuing = synchronized(lifecycleLock) {
+                    if (mine != walk) return@launch
+                    if (restoredKeys != null) {
+                        // The checkpoint has keys, not FileRefs. Use today's refs for those keys so changed files are
+                        // stale again; a changed phone set takes the ordinary fresh-pending path below.
+                        walkFiles = restoredKeys
+                        walkSet = if (currentKeys == restoredKeys) current else emptyList()
+                        currentKeys == restoredKeys && walkSet.isNotEmpty()
+                    } else {
+                        !finished && walkSet.isNotEmpty() && currentKeys == walkFiles
+                    }
+                }
                 val todo = if (continuing) {
+                    val keys = synchronized(lifecycleLock) {
+                        if (mine != walk) return@launch
+                        walkSet.map { it.key }.toSet()
+                    }
                     // The refs as they are now, not as they were when the walk stopped: a file re-encoded meanwhile is
                     // walked again rather than counted as done by its old size.
-                    val keys = walkSet.map { it.key }.toSet()
                     remaining(current.filter { it.key in keys })
                 } else {
                     pending(current)
@@ -140,22 +206,37 @@ class DedupScanner(
                         // Stopped after its last file (or the rest was scanned some other way): finish it, so the count
                         // clears and the next press takes a new set. Its grouping may never have run, hence the compare.
                         recompute()
+                    }
+                    synchronized(lifecycleLock) { if (mine != walk) return@launch }
+                    if (continuing) {
                         store.setMeta(DedupStore.META_ALGORITHM, AudioFingerprint.VERSION.toString())
                         store.setMeta(DedupStore.META_INDEX_OUTDATED, "false")
-                        indexOutdated.value = false
-                        finished = true
-                        progress.value = null
-                    } else {
-                        walkSet = emptyList(); walkFiles = emptySet(); done = 0; finished = true; progress.value = null
+                    }
+                    synchronized(lifecycleLock) {
+                        if (mine != walk) return@launch
+                        if (continuing) {
+                            indexOutdated.value = false
+                            finished = true
+                            progress.value = null
+                        } else {
+                            walkSet = emptyList(); walkFiles = emptySet(); done = 0; finished = true; progress.value = null
+                        }
+                        finishCheckpoint(mine)
                     }
                     return@launch
                 }
-                if (!continuing) {
-                    walkSet = todo; walkFiles = currentKeys; done = 0; finished = false
+                val total = synchronized(lifecycleLock) {
+                    if (mine != walk) return@launch
+                    if (!continuing) {
+                        walkSet = todo; walkFiles = currentKeys; done = 0; finished = false
+                    }
+                    val size = walkSet.size
+                    if (continuing) done = size - todo.size
+                    // The generation, original file-key set and its durable record change under the same lock.
+                    saveCheckpoint(mine, ScanState.RUNNING)
+                    progress.value = done to size
+                    size
                 }
-                val total = walkSet.size
-                if (continuing) done = total - todo.size
-                progress.value = done to total
                 val walkJob = coroutineContext.job
                 // Files are handed out in order, up to [workers] at once. Each is counted when its own fingerprint is
                 // stored, so the count only moves forward, and a stop leaves every unfinished file for the next press
@@ -188,19 +269,31 @@ class DedupScanner(
                 }
                 if (mine == walk) {
                     recompute()
-                    store.setMeta(DedupStore.META_ALGORITHM, AudioFingerprint.VERSION.toString())
+                    val originalKeys = synchronized(lifecycleLock) {
+                        if (mine != walk) return@launch
+                        walkFiles
+                    }
                     // A file added or removed while the walk ran isn't in it: the index it just built no longer covers
                     // the phone, so the hint stays on instead of saying everything is indexed.
-                    val outdated = files().map { it.key }.toSet() != walkFiles
+                    val outdated = files().map { it.key }.toSet() != originalKeys
+                    synchronized(lifecycleLock) { if (mine != walk) return@launch }
+                    store.setMeta(DedupStore.META_ALGORITHM, AudioFingerprint.VERSION.toString())
                     store.setMeta(DedupStore.META_INDEX_OUTDATED, outdated.toString())
-                    indexOutdated.value = outdated
-                    finished = true
-                    progress.value = null
+                    synchronized(lifecycleLock) {
+                        if (mine != walk) return@launch
+                        indexOutdated.value = outdated
+                        finished = true
+                        progress.value = null
+                        finishCheckpoint(mine)
+                    }
                 }
             } finally {
-                if (mine == walk) {
-                    running.value = false
-                    // A stop keeps [progress] and [walkSet] for the next press to resume.
+                synchronized(lifecycleLock) {
+                    if (mine == walk) {
+                        running.value = false
+                        job = null
+                        // A stop keeps [progress] and [walkSet] for the next press to resume.
+                    }
                 }
             }
         }.also { job = it }
@@ -218,21 +311,52 @@ class DedupScanner(
                 store.putFingerprint(ref.key, AudioFingerprint(AudioFingerprint.VERSION, ref.durationMs, 16_000, LongArray(0)),
                     ref.sizeBytes, ref.modifiedMs, System.currentTimeMillis(), error = e.message ?: "could not decode")
             }
-        // The count and what is shown move together, so two workers finishing at once can't show it going back.
-        synchronized(counting) {
+        // The count and what is shown move together, and an old worker cannot count into its replacement's walk.
+        synchronized(lifecycleLock) {
+            if (mine != walk) return
             done++
-            if (mine == walk) progress.value = done to total
+            progress.value = done to total
         }
     }
-
-    private val counting = Any()
 
     /** Whether the heap has room for one more file beside the [running] ones. Asked only before a file starts. */
     private fun roomForAnother(running: Int): Boolean =
         headroom() > HEAP_RESERVE_BYTES + HEAP_PER_WORKER_BYTES * (running + 1)
 
+    /** Takes up only a running walk with [expectedOwner] and, when given, [expectedRunId]. */
+    fun restoreInterrupted(expectedOwner: String? = null, expectedRunId: String? = null): Boolean = synchronized(lifecycleLock) {
+        if (running.value) return@synchronized false
+        val store = checkpoints ?: return@synchronized false
+        val kind = checkpointKind ?: return@synchronized false
+        val saved = store.load(kind) ?: return@synchronized false
+        if (saved.state != ScanState.RUNNING || saved.owner != expectedOwner ||
+            (expectedRunId != null && saved.runId != expectedRunId)) return@synchronized false
+        // An empty file-key set is the valid marker written before a fresh scan's asynchronous due-check. Restore it
+        // by running that due-check again; only an undecodable payload is malformed.
+        val snapshot = runCatching {
+            scanJson.decodeFromString(DedupScanSnapshot.serializer(), saved.data)
+        }.getOrNull() ?: run {
+            store.clearIfRun(kind, saved.runId, ScanState.RUNNING)
+            return@synchronized false
+        }
+        finished = false
+        owner = saved.owner
+        runId = saved.runId ?: ScanCheckpointStore.newRunId()
+        startLocked(restoredKeys = snapshot.fileKeys)
+        true
+    }
+
     /** Skips a walk part-way. Its count and total stay on screen, and a later press resumes the same set. */
-    fun stop() { job?.cancel() }
+    fun stop(expectedRunId: String? = null, requireMatch: Boolean = false) = synchronized(lifecycleLock) {
+        if ((requireMatch || expectedRunId != null) && expectedRunId != runId) return@synchronized
+        if (!running.value) return@synchronized
+        // Write the stop before cancellation, and invalidate this generation before its finalizer can run.
+        saveCheckpoint(walk, ScanState.STOPPED)
+        walk++
+        job?.cancel()
+        job = null
+        running.value = false
+    }
 
     /** Compares cached fingerprints and hands the automatic statements to the caller for persistence. */
     private suspend fun recompute() = withContext(Dispatchers.IO) {

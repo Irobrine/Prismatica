@@ -2,6 +2,10 @@ package com.prism.music
 
 import com.prism.music.data.VideoWalk
 import com.prism.music.data.model.Song
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.VideoScanSnapshot
+import com.prism.music.data.scan.scanJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -16,7 +21,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,6 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * the place of a walk already running, which looks at nothing more.
  */
 class VideoWalkTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Every look that was asked for, finished or not. */
@@ -162,5 +171,253 @@ class VideoWalkTest {
         assertNull(walk.progress.value)
         assertFalse(walk.running.value)
         assertEquals(1, finishedCalls.get())
+    }
+
+    @Test fun `a delayed Stop for an older run cannot stop its replacement`() {
+        val checkpoints = ScanCheckpointStore(tmp.newFolder("stale-stop-video-checkpoints"))
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val oldStarted = CompletableDeferred<Unit>()
+        val replacementStarted = CompletableDeferred<Unit>()
+        val oldGate = CompletableDeferred<Unit>()
+        val replacementGate = CompletableDeferred<Unit>()
+        val walk = VideoWalk(
+            localScope,
+            look = { video ->
+                when {
+                    video.id.startsWith("a") -> { oldStarted.complete(Unit); oldGate.await() }
+                    video.id.startsWith("b") -> { replacementStarted.complete(Unit); replacementGate.await() }
+                }
+            },
+            checkpoints = checkpoints,
+            checkpointKind = ScanCheckpointStore.VIDEOS,
+        )
+        try {
+            walk.start(videos("a", 2), owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = "old-video-run")
+            until("the old walk") { oldStarted.isCompleted }
+            assertEquals("old-video-run", checkpoints.load(ScanCheckpointStore.VIDEOS)?.runId)
+            walk.stop("old-video-run")
+            assertEquals(ScanState.STOPPED, checkpoints.load(ScanCheckpointStore.VIDEOS)?.state)
+
+            walk.start(
+                videos("b", 2), owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = "replacement-video-run",
+            )
+            until("the replacement") { replacementStarted.isCompleted }
+            val replacement = checkpoints.load(ScanCheckpointStore.VIDEOS)
+            assertEquals(ScanState.RUNNING, replacement?.state)
+            assertEquals("replacement-video-run", replacement?.runId)
+
+            walk.stop("old-video-run")
+            assertTrue("the stale Stop leaves the replacement running", walk.running.value)
+            assertEquals(0 to 2, walk.progress.value)
+            assertEquals("and leaves its checkpoint untouched", replacement, checkpoints.load(ScanCheckpointStore.VIDEOS))
+
+            replacementGate.complete(Unit)
+            until("the replacement's end") { !walk.running.value }
+            val done = checkpoints.load(ScanCheckpointStore.VIDEOS)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals("replacement-video-run", done.runId)
+        } finally {
+            oldGate.complete(Unit)
+            replacementGate.complete(Unit)
+            localScope.cancel()
+        }
+    }
+
+    @Test fun `a process-interrupted walk resumes only videos not counted done`() {
+        val set = videos("v", 6)
+        val checkpoints = ScanCheckpointStore(tmp.newFolder("video-checkpoints"))
+        val firstScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val secondScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val atSecond = CompletableDeferred<Unit>()
+        val first = VideoWalk(
+            firstScope,
+            look = { if (it.id == "v1") { atSecond.complete(Unit); awaitCancellation() } },
+            checkpoints = checkpoints,
+            checkpointKind = ScanCheckpointStore.VIDEOS,
+        )
+        try {
+            // FullScan owns a one-at-a-time walk too, so this makes the one completed video deterministic.
+            first.start(set, owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = "video-run")
+            until("the first video was counted and the second started") { atSecond.isCompleted }
+            val saved = checkpoints.load(ScanCheckpointStore.VIDEOS)!!
+            assertEquals(ScanState.RUNNING, saved.state)
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, saved.owner)
+            assertEquals("video-run", saved.runId)
+            val snapshot = scanJson.decodeFromString(VideoScanSnapshot.serializer(), saved.data)
+            assertEquals(set.map { it.id }.toSet(), snapshot.targets.map { it.id }.toSet())
+            assertEquals(setOf("v0"), snapshot.done)
+            assertEquals(1, snapshot.width)
+            assertTrue(snapshot.listener)
+
+            // Process death: cancel the scope without telling the walk to stop.
+            firstScope.cancel()
+            runBlocking { firstScope.coroutineContext.job.join() }
+            assertEquals(ScanState.RUNNING, checkpoints.load(ScanCheckpointStore.VIDEOS)!!.state)
+
+            val looked = CopyOnWriteArrayList<String>()
+            val second = VideoWalk(
+                secondScope,
+                look = { looked += it.id },
+                checkpoints = checkpoints,
+                checkpointKind = ScanCheckpointStore.VIDEOS,
+            )
+            assertFalse("a manual restore must not take a FullScan-owned walk", second.restoreInterrupted())
+            assertFalse(
+                "an older run's Stop cannot claim this checkpoint",
+                second.restoreInterrupted(ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = "older-video-run"),
+            )
+            assertEquals("a refused restore leaves the record untouched", saved, checkpoints.load(ScanCheckpointStore.VIDEOS))
+            assertFalse(second.running.value)
+            assertTrue(looked.isEmpty())
+            assertTrue(second.restoreInterrupted(ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = "video-run"))
+            assertEquals(1 to set.size, second.progress.value)
+            until("the restored walk finished") { !second.running.value }
+            assertEquals(set.drop(1).map { it.id }, looked)
+            val done = checkpoints.load(ScanCheckpointStore.VIDEOS)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, done.owner)
+            assertEquals("video-run", done.runId)
+            assertEquals(
+                set.map { it.id }.toSet(),
+                scanJson.decodeFromString(VideoScanSnapshot.serializer(), done.data).done,
+            )
+        } finally {
+            firstScope.cancel()
+            secondScope.cancel()
+        }
+    }
+
+    @Test fun `a stopped walk is not restored after process death`() {
+        val checkpoints = ScanCheckpointStore(tmp.newFolder("stopped-video-checkpoints"))
+        val firstScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val secondScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val atSecond = CompletableDeferred<Unit>()
+        val first = VideoWalk(
+            firstScope,
+            look = { if (it.id == "v1") { atSecond.complete(Unit); awaitCancellation() } },
+            checkpoints = checkpoints,
+            checkpointKind = ScanCheckpointStore.VIDEOS,
+        )
+        try {
+            first.start(videos("v", 4), owner = ScanCheckpointStore.OWNER_FULL_SCAN)
+            until("the walk reached its second video") { atSecond.isCompleted }
+            first.stop()
+            val saved = checkpoints.load(ScanCheckpointStore.VIDEOS)!!
+            assertEquals(ScanState.STOPPED, saved.state)
+            assertEquals(setOf("v0"), scanJson.decodeFromString(VideoScanSnapshot.serializer(), saved.data).done)
+            firstScope.cancel()
+            runBlocking { firstScope.coroutineContext.job.join() }
+
+            val looked = CopyOnWriteArrayList<String>()
+            val second = VideoWalk(
+                secondScope,
+                look = { looked += it.id },
+                checkpoints = checkpoints,
+                checkpointKind = ScanCheckpointStore.VIDEOS,
+            )
+            assertFalse(second.restoreInterrupted(ScanCheckpointStore.OWNER_FULL_SCAN))
+            assertTrue(looked.isEmpty())
+            assertEquals(ScanState.STOPPED, checkpoints.load(ScanCheckpointStore.VIDEOS)!!.state)
+        } finally {
+            firstScope.cancel()
+            secondScope.cancel()
+        }
+    }
+
+    @Test fun `a manual resume clears a former FullScan owner`() {
+        val checkpoints = ScanCheckpointStore(tmp.newFolder("resumed-video-checkpoints"))
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val held = CompletableDeferred<Unit>()
+        val hold = AtomicBoolean(true)
+        val walk = VideoWalk(
+            localScope,
+            look = {
+                if (hold.get() && it.id == "v1") {
+                    held.complete(Unit)
+                    awaitCancellation()
+                }
+            },
+            checkpoints = checkpoints,
+            checkpointKind = ScanCheckpointStore.VIDEOS,
+        )
+        try {
+            walk.start(videos("v", 4), owner = ScanCheckpointStore.OWNER_FULL_SCAN)
+            until("the FullScan walk reached its second video") { held.isCompleted }
+            walk.stop()
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, checkpoints.load(ScanCheckpointStore.VIDEOS)!!.owner)
+
+            hold.set(false)
+            walk.resume()
+            assertEquals(1 to 4, walk.progress.value)
+            assertNull("a one-at-a-time manual resume is no longer a FullScan child", checkpoints.load(ScanCheckpointStore.VIDEOS))
+            until("the manually resumed walk finished") { !walk.running.value }
+            assertNull(checkpoints.load(ScanCheckpointStore.VIDEOS))
+        } finally {
+            localScope.cancel()
+        }
+    }
+
+    @Test fun `a running checkpoint with no videos left finishes as DONE`() {
+        val checkpoints = ScanCheckpointStore(tmp.newFolder("finished-video-checkpoints"))
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val looked = CopyOnWriteArrayList<String>()
+        val walk = VideoWalk(
+            localScope,
+            look = { looked += it.id },
+            checkpoints = checkpoints,
+            checkpointKind = ScanCheckpointStore.VIDEOS,
+        )
+        try {
+            val target = videos("v", 1).single()
+            val snapshot = VideoScanSnapshot(listOf(target), setOf(target.id), 1, true)
+            checkpoints.save(
+                ScanCheckpointStore.VIDEOS, ScanState.RUNNING,
+                scanJson.encodeToString(VideoScanSnapshot.serializer(), snapshot),
+                ScanCheckpointStore.OWNER_FULL_SCAN,
+            )
+            assertFalse(walk.restoreInterrupted(ScanCheckpointStore.OWNER_FULL_SCAN))
+            assertTrue(looked.isEmpty())
+            val done = checkpoints.load(ScanCheckpointStore.VIDEOS)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, done.owner)
+        } finally {
+            localScope.cancel()
+        }
+    }
+
+    @Test fun `a malformed video checkpoint is discarded`() {
+        val checkpoints = ScanCheckpointStore(tmp.newFolder("malformed-video-checkpoints"))
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val walk = VideoWalk(
+            localScope,
+            look = {},
+            checkpoints = checkpoints,
+            checkpointKind = ScanCheckpointStore.VIDEOS,
+        )
+        try {
+            checkpoints.save(ScanCheckpointStore.VIDEOS, ScanState.RUNNING, "{not json")
+            assertFalse(walk.restoreInterrupted())
+            assertNull(checkpoints.load(ScanCheckpointStore.VIDEOS))
+        } finally {
+            localScope.cancel()
+        }
+    }
+
+    @Test fun `an automatic one-at-a-time walk leaves no restart checkpoint`() {
+        val checkpoints = ScanCheckpointStore(tmp.newFolder("automatic-video-checkpoints"))
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val automatic = VideoWalk(
+            localScope,
+            look = {},
+            checkpoints = checkpoints,
+            checkpointKind = ScanCheckpointStore.VIDEOS,
+        )
+        try {
+            automatic.start(videos("auto", 3))
+            until("the automatic walk finished") { !automatic.running.value }
+            assertNull(checkpoints.load(ScanCheckpointStore.VIDEOS))
+        } finally {
+            localScope.cancel()
+        }
     }
 }

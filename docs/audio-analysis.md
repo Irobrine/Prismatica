@@ -72,6 +72,17 @@ leans on the listener's own feedback as soon as there is any.
   `AnalysisService` with a progress notification and a Stop. Every step goes through `MixTempo.ease()`
   (gives way to audio underruns, touches on slow phones, the background CPU budget, and the song being heard).
   Cancellation is the coroutine's: a stopped walk keeps what's done and resumes where it was.
+- **Restartable manual scans.** Analyse now, Measure songs now, a smart playlist's Measure now, Find duplicate songs,
+  Update music videos, Get missing lyrics and Scan everything write an atomic checkpoint before their work starts.
+  A process death leaves `RUNNING`, so a sticky foreground service (or the boot/update restore worker) takes up only the
+  work still left. Stop writes `STOPPED`, and a network-paused lyrics pass writes `PAUSED`, before cancellation: neither
+  is ever started by itself. A finished child stays `DONE` until Scan everything has durably moved past it, so a process
+  death in that gap cannot start it again. Each execution has a run identity: Scan everything accepts only children from
+  its own chain, and a delayed notification Stop cannot stop a newer replacement. Scan everything owns its child steps,
+  so restoring the chain cannot start a child twice.
+  Checkpoints live in `filesDir/scan_checkpoints`, are excluded from backups, and hold the scan's remaining payload
+  plus the listener's data choice; completed analysis, measurements, lyrics and fingerprints remain in their normal
+  stores.
 - **Normalization comes with the analysis.** Analysis and the loudness figure are one decode: every analysis scan measures
   and saves integrated loudness, its version and the peak exactly as "Measure songs now" does, before the descriptors are
   stored. The walks ask for the peak explicitly and count a song as done only when the player's figure is current too

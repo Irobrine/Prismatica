@@ -1,15 +1,26 @@
 package com.prism.music.data.dedup
 
 import androidx.room.Room
+import com.prism.music.data.scan.DedupScanSnapshot
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.scanJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -21,6 +32,8 @@ import org.robolectric.annotation.SQLiteMode
 @Config(sdk = [34], application = android.app.Application::class)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class DedupScannerTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     private fun ref(id: String, size: Long, modified: Long) = DedupScanner.FileRef(
         key = "local:$id", songId = id, uri = "content://media/$id", sizeBytes = size, modifiedMs = modified, durationMs = 30_000,
     )
@@ -323,6 +336,292 @@ class DedupScannerTest {
             repeat(100) { if (scanner.running.value) kotlinx.coroutines.delay(20) }
             assertTrue("no failed row for a stop: ${store.fingerprints()}", store.fingerprints().isEmpty())
             assertEquals(false, scanner.running.value)
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun `a process-interrupted walk resumes only files without cached fingerprints`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), DedupDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val firstScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val secondScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = DedupStore(db.dao())
+            val checkpoints = ScanCheckpointStore(tmp.newFolder("dedup-checkpoints"))
+            val files = listOf(ref("a", 100, 10), ref("b", 100, 10), ref("c", 100, 10), ref("d", 100, 10))
+            val fp = AudioFingerprint(AudioFingerprint.VERSION, 30_000, 16_000, longArrayOf(1, 2, 3, 4))
+            val atB = CompletableDeferred<Unit>()
+            val first = DedupScanner(
+                firstScope, store, { files },
+                { if (it.songId == "b") { atB.complete(Unit); awaitCancellation() } else fp },
+                { }, workers = 1, checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            first.start(runId = "dedup-run")
+            withTimeout(5_000) { atB.await() }
+            val saved = checkpoints.load(ScanCheckpointStore.DEDUP)!!
+            assertEquals(ScanState.RUNNING, saved.state)
+            assertEquals(null, saved.owner)
+            assertEquals("dedup-run", saved.runId)
+            assertEquals(
+                files.map { it.key }.toSet(),
+                scanJson.decodeFromString(DedupScanSnapshot.serializer(), saved.data).fileKeys,
+            )
+
+            // Process death: the scope is cancelled without scanner.stop(), leaving RUNNING behind.
+            firstScope.cancel()
+            firstScope.coroutineContext.job.join()
+            assertEquals(ScanState.RUNNING, checkpoints.load(ScanCheckpointStore.DEDUP)!!.state)
+
+            val handed = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val second = DedupScanner(
+                secondScope, store, { files }, { r -> handed += r.songId; fp }, { },
+                workers = 1, checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            assertFalse(
+                "an older run's Stop cannot claim this checkpoint",
+                second.restoreInterrupted(expectedRunId = "older-dedup-run"),
+            )
+            assertEquals("a refused restore leaves the record untouched", saved, checkpoints.load(ScanCheckpointStore.DEDUP))
+            assertFalse(second.running.value)
+            assertTrue(handed.isEmpty())
+            assertTrue(second.restoreInterrupted(expectedRunId = "dedup-run"))
+            withTimeout(5_000) { while (second.running.value) kotlinx.coroutines.delay(5) }
+            assertEquals(listOf("b", "c", "d"), handed)
+            assertEquals(4, store.fingerprints().count { it.state == "ok" })
+            val done = checkpoints.load(ScanCheckpointStore.DEDUP)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals(null, done.owner)
+            assertEquals("dedup-run", done.runId)
+            assertEquals(
+                files.map { it.key }.toSet(),
+                scanJson.decodeFromString(DedupScanSnapshot.serializer(), done.data).fileKeys,
+            )
+        } finally {
+            firstScope.cancel()
+            secondScope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun `a stopped walk is not restored after process death`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), DedupDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val firstScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val secondScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = DedupStore(db.dao())
+            val checkpoints = ScanCheckpointStore(tmp.newFolder("stopped-dedup-checkpoints"))
+            val files = listOf(ref("a", 100, 10), ref("b", 100, 10), ref("c", 100, 10))
+            val fp = AudioFingerprint(AudioFingerprint.VERSION, 30_000, 16_000, longArrayOf(1, 2, 3, 4))
+            val atB = CompletableDeferred<Unit>()
+            val first = DedupScanner(
+                firstScope, store, { files },
+                { if (it.songId == "b") { atB.complete(Unit); awaitCancellation() } else fp },
+                { }, workers = 1, checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            first.start()
+            withTimeout(5_000) { atB.await() }
+            first.stop()
+            assertEquals(ScanState.STOPPED, checkpoints.load(ScanCheckpointStore.DEDUP)!!.state)
+            firstScope.cancel()
+            firstScope.coroutineContext.job.join()
+
+            val handed = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val second = DedupScanner(
+                secondScope, store, { files }, { r -> handed += r.songId; fp }, { },
+                workers = 1, checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            assertFalse(second.restoreInterrupted())
+            assertTrue(handed.isEmpty())
+            assertEquals(ScanState.STOPPED, checkpoints.load(ScanCheckpointStore.DEDUP)!!.state)
+        } finally {
+            firstScope.cancel()
+            secondScope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun `an initial empty checkpoint restarts the due check`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), DedupDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val file = ref("a", 100, 10)
+            val checkpoints = ScanCheckpointStore(tmp.newFolder("initial-dedup-checkpoints"))
+            val data = scanJson.encodeToString(DedupScanSnapshot.serializer(), DedupScanSnapshot(emptySet()))
+            checkpoints.save(ScanCheckpointStore.DEDUP, ScanState.RUNNING, data, runId = "initial-dedup-run")
+            val handed = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val fp = AudioFingerprint(AudioFingerprint.VERSION, 30_000, 16_000, longArrayOf(1, 2, 3, 4))
+            val scanner = DedupScanner(
+                scope, DedupStore(db.dao()), { listOf(file) }, { ref -> handed += ref.songId; fp }, { },
+                workers = 1, checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+
+            assertTrue(scanner.restoreInterrupted(expectedRunId = "initial-dedup-run"))
+            withTimeout(5_000) { while (scanner.running.value) kotlinx.coroutines.delay(5) }
+            assertEquals(listOf("a"), handed)
+            val done = checkpoints.load(ScanCheckpointStore.DEDUP)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals("initial-dedup-run", done.runId)
+            assertEquals(setOf(file.key), scanJson.decodeFromString(DedupScanSnapshot.serializer(), done.data).fileKeys)
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun `a malformed dedup checkpoint is discarded`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), DedupDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val checkpoints = ScanCheckpointStore(tmp.newFolder("malformed-dedup-checkpoints"))
+            val scanner = DedupScanner(
+                scope, DedupStore(db.dao()), { emptyList() }, { error("not fingerprinted") }, { },
+                checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            checkpoints.save(ScanCheckpointStore.DEDUP, ScanState.RUNNING, "{not json")
+            assertFalse(scanner.restoreInterrupted())
+            assertNull(checkpoints.load(ScanCheckpointStore.DEDUP))
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun `dedup restore requires the checkpoint owner`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), DedupDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val file = ref("a", 100, 10)
+            val checkpoints = ScanCheckpointStore(tmp.newFolder("owned-dedup-checkpoints"))
+            val data = scanJson.encodeToString(DedupScanSnapshot.serializer(), DedupScanSnapshot(setOf(file.key)))
+            checkpoints.save(ScanCheckpointStore.DEDUP, ScanState.RUNNING, data, ScanCheckpointStore.OWNER_FULL_SCAN)
+            val fp = AudioFingerprint(AudioFingerprint.VERSION, 30_000, 16_000, longArrayOf(1, 2, 3, 4))
+            val scanner = DedupScanner(
+                scope, DedupStore(db.dao()), { listOf(file) }, { fp }, { },
+                checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            assertFalse(scanner.restoreInterrupted())
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, checkpoints.load(ScanCheckpointStore.DEDUP)!!.owner)
+            assertTrue(scanner.restoreInterrupted(ScanCheckpointStore.OWNER_FULL_SCAN))
+            withTimeout(5_000) { while (scanner.running.value) kotlinx.coroutines.delay(5) }
+            val done = checkpoints.load(ScanCheckpointStore.DEDUP)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, done.owner)
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun `a delayed Stop for an older run cannot stop its replacement`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), DedupDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val releaseOld = CompletableDeferred<Unit>()
+        val releaseReplacement = CompletableDeferred<Unit>()
+        try {
+            val store = DedupStore(db.dao())
+            val checkpoints = ScanCheckpointStore(tmp.newFolder("stale-stop-dedup-checkpoints"))
+            val oldFile = ref("a", 100, 10)
+            val replacementFile = ref("b", 100, 10)
+            var files = listOf(oldFile)
+            val atOld = CompletableDeferred<Unit>()
+            val atReplacement = CompletableDeferred<Unit>()
+            val fp = AudioFingerprint(AudioFingerprint.VERSION, 30_000, 16_000, longArrayOf(1, 2, 3, 4))
+            val scanner = DedupScanner(
+                scope, store, { files },
+                {
+                    when (it.songId) {
+                        "a" -> { atOld.complete(Unit); releaseOld.await() }
+                        "b" -> { atReplacement.complete(Unit); releaseReplacement.await() }
+                    }
+                    fp
+                },
+                { }, workers = 1, checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            scanner.start(runId = "old-dedup-run")
+            withTimeout(5_000) { atOld.await() }
+            assertEquals("old-dedup-run", checkpoints.load(ScanCheckpointStore.DEDUP)?.runId)
+            scanner.stop("old-dedup-run")
+            assertEquals(ScanState.STOPPED, checkpoints.load(ScanCheckpointStore.DEDUP)?.state)
+
+            files = listOf(replacementFile)
+            scanner.start(runId = "replacement-dedup-run")
+            withTimeout(5_000) { atReplacement.await() }
+            val replacement = checkpoints.load(ScanCheckpointStore.DEDUP)
+            assertEquals(ScanState.RUNNING, replacement?.state)
+            assertEquals("replacement-dedup-run", replacement?.runId)
+
+            scanner.stop("old-dedup-run")
+            assertTrue("the stale Stop leaves the replacement running", scanner.running.value)
+            assertEquals(0 to 1, scanner.progress.value)
+            assertEquals(
+                "and leaves its checkpoint untouched",
+                replacement,
+                checkpoints.load(ScanCheckpointStore.DEDUP),
+            )
+
+            releaseReplacement.complete(Unit)
+            withTimeout(5_000) { while (scanner.running.value) kotlinx.coroutines.delay(5) }
+            val done = checkpoints.load(ScanCheckpointStore.DEDUP)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals("replacement-dedup-run", done.runId)
+        } finally {
+            releaseOld.complete(Unit)
+            releaseReplacement.complete(Unit)
+            scope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun `a replaced walk cannot finalize over its replacement checkpoint`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), DedupDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = DedupStore(db.dao())
+            val checkpoints = ScanCheckpointStore(tmp.newFolder("replaced-dedup-checkpoints"))
+            val first = listOf(ref("a", 100, 10), ref("b", 100, 10))
+            val second = listOf(ref("c", 100, 10), ref("d", 100, 10))
+            val firstKeys = first.map { it.key }.toSet()
+            var files = first
+            val atAutomatic = CompletableDeferred<Unit>()
+            val cancelledAutomatic = CompletableDeferred<Unit>()
+            val fp = AudioFingerprint(AudioFingerprint.VERSION, 30_000, 16_000, longArrayOf(1, 2, 3, 4))
+            val scanner = DedupScanner(
+                scope, store, { files }, { fp },
+                {
+                    if (files.map { f -> f.key }.toSet() == firstKeys) {
+                        atAutomatic.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cancelledAutomatic.complete(Unit)
+                        }
+                    }
+                },
+                workers = 1, checkpoints = checkpoints, checkpointKind = ScanCheckpointStore.DEDUP,
+            )
+            scanner.start()
+            withTimeout(5_000) { atAutomatic.await() }
+            assertEquals(firstKeys, scanJson.decodeFromString(
+                DedupScanSnapshot.serializer(), checkpoints.load(ScanCheckpointStore.DEDUP)!!.data,
+            ).fileKeys)
+
+            files = second
+            scanner.start()
+            withTimeout(5_000) { cancelledAutomatic.await() }
+            withTimeout(5_000) { while (scanner.running.value) kotlinx.coroutines.delay(5) }
+            val done = checkpoints.load(ScanCheckpointStore.DEDUP)!!
+            assertEquals(ScanState.DONE, done.state)
+            assertEquals(second.map { it.key }.toSet(), scanJson.decodeFromString(
+                DedupScanSnapshot.serializer(), done.data,
+            ).fileKeys)
         } finally {
             scope.cancel()
             db.close()

@@ -154,7 +154,8 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
                 // its own foreground service (MeasureService, DedupScanService, EnhanceService): kept to a core's worth,
                 // as music playing is, rather than rested to nothing out of sight (1.1.3). Without the dedup flag the
                 // budget calls it AWAY once the screen is off, and the decode pauses until the app is opened again.
-                measuring = container.measureSongs.running.value || container.analyseSongs.running.value || container.dedup.scanner.running.value,
+                measuring = container.measureSongs.running.value || container.analyseSongs.running.value ||
+                    container.smartMeasure.running.value || container.dedup.scanner.running.value,
                 enhancing = container.enhancing,
                 playing = container.player.isPlaying.value || container.player.buffering.value,
             )
@@ -184,6 +185,13 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
             override fun onActivityDestroyed(activity: android.app.Activity) {}
         })
         runCatching { com.prism.music.data.Notifications.createChannels(this) }
+        // If Android refused the boot/update restore, opening Prism is the second chance. Stopped and paused scans are
+        // ignored by the coordinator; only a checkpoint that still says RUNNING starts work.
+        container.afterFirstFrame {
+            if (!com.prism.music.data.scan.ScanRestoreCoordinator.restoreAll(this@PrismApp)) {
+                runCatching { com.prism.music.data.scan.ScanRestoreWorker.schedule(this@PrismApp) }
+            }
+        }
         // Long-press the app icon: Search, Recognize a song, Liked songs, Downloads (Reddit 1.7).
         // Off the main thread: it talks to the launcher's service and loads their icons, and start-up shouldn't wait.
         Thread({ runCatching { com.prism.music.AppShortcuts.publish(this) } }, "PrismShortcuts").start()
@@ -321,6 +329,8 @@ internal object MemoryLine {
 @OptIn(UnstableApi::class)
 class AppContainer(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Durable "was this scan actually running?" records, kept outside the databases and outside backups. */
+    val scanCheckpoints = com.prism.music.data.scan.ScanCheckpointStore(File(app.filesDir, com.prism.music.data.scan.ScanCheckpointStore.DIR))
 
     /** One of Prism's screens is showing (an activity is started); set by [PrismApp]. */
     val visible = MutableStateFlow(false)
@@ -729,9 +739,13 @@ class AppContainer(val app: Application) {
     }
     /** "Measure now" on a smart playlist: the songs its Sound rules can't see yet, scanned one by one (Wi-Fi for streams). */
     val smartMeasure by lazy {
-        com.prism.music.data.SmartMeasure(scope, { id, network -> mixTempo.measure(id, network = network, key = true, deferToPlaying = true) }) {
-            app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false
-        }
+        com.prism.music.data.SmartMeasure(
+            scope,
+            { id, network -> mixTempo.measure(id, network = network, key = true, deferToPlaying = true) },
+            { app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
+            cellular = { settings.current.mixTempoOnCellular },
+            checkpoints = scanCheckpoints,
+        )
     }
     /**
      * Settings → Sound & quality's "Measure songs now" (1.1.3): a set of the listener's songs through the whole-song scan
@@ -761,6 +775,8 @@ class AppContainer(val app: Application) {
             skipped = { id -> mixTempo.skipped(id) },
             skip = { ids -> mixTempo.skip(ids) },
             unskipAll = { mixTempo.unskipAll() },
+            checkpoints = scanCheckpoints,
+            checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.MEASURE,
         )
     }
     /**
@@ -797,6 +813,8 @@ class AppContainer(val app: Application) {
             skipped = { id -> mixTempo.skipped(id) },
             skip = { ids -> mixTempo.skip(ids) },
             unskipAll = { mixTempo.unskipAll() },
+            checkpoints = scanCheckpoints,
+            checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.ANALYSE,
         )
     }
     /** Scores the listener marked too high or too low while tuning (debug only: an export column, nothing else). */
@@ -924,6 +942,8 @@ class AppContainer(val app: Application) {
             if (!availableOffline(id)) runCatching { yieldToPlaying(id); streams.resolve(id) }
         },
         finished = { keptPlaylists.checkCached() },
+        checkpoints = scanCheckpoints,
+        checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.VIDEOS,
     )
     /** Settings → Downloads & storage → "Scan everything": every scan above in turn over one catalogue. */
     val fullScan by lazy { com.prism.music.data.FullScan(this, scope) }

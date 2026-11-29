@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -14,6 +15,9 @@ import com.prism.music.AppContainer
 import com.prism.music.R
 import com.prism.music.container
 import com.prism.music.data.Notifications
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanRestoreCoordinator
+import com.prism.music.data.scan.ScanState
 import com.prism.music.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,6 +36,8 @@ import kotlinx.coroutines.launch
 class DedupScanService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    @Volatile private var stopRequested = false
+    @Volatile private var stopRunId: String? = null
     private var wake: android.os.PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -44,24 +50,45 @@ class DedupScanService : Service() {
             ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "prism:dedup")
             ?.apply { setReferenceCounted(false); runCatching { acquire() } }
         startForeground(ID, notification(c.dedup.scanner.progress.value))
-        watcher = scope.launch {
-            combine(c.dedup.scanner.running, c.dedup.scanner.progress) { running, progress -> running to progress }
-                .collect { (running, progress) ->
-                    if (!running) {
-                        // A tap starts the walk before this service is bound (DedupScanner.start sets running first),
-                        // so a walk that isn't running here is one that already finished or had nothing to do: the
-                        // service goes away rather than holding a foreground notice (and a wake lock) for no walk.
-                        stopSelf()
-                        return@collect
+        // A manually recreated/sticky service with no RUNNING record has nothing to take up. Decide that synchronously,
+        // rather than leaving a foreground notice until the IO restore hop finishes.
+        if (c.scanCheckpoints.load(ScanCheckpointStore.DEDUP)?.state != ScanState.RUNNING) {
+            stopSelf()
+            return
+        }
+        scope.launch {
+            if (!ScanRestoreCoordinator.restoreKind(applicationContext, ScanCheckpointStore.DEDUP, startService = false)) {
+                stopSelf()
+                return@launch
+            }
+            if (stopRequested) {
+                ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.DEDUP, stopRunId)
+                stopSelf()
+                return@launch
+            }
+            watcher = scope.launch {
+                combine(c.dedup.scanner.running, c.dedup.scanner.progress) { running, progress -> running to progress }
+                    .collect { (running, progress) ->
+                        if (!running) {
+                            // A tap starts the walk before this service is bound (DedupScanner.start sets running first),
+                            // so a walk that isn't running here is one that already finished or had nothing to do: the
+                            // service goes away rather than holding a foreground notice (and a wake lock) for no walk.
+                            stopSelf()
+                            return@collect
+                        }
+                        NotificationManagerCompat.from(this@DedupScanService).notify(ID, notification(progress))
                     }
-                    NotificationManagerCompat.from(this@DedupScanService).notify(ID, notification(progress))
-                }
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) applicationContext.container.dedup.scanner.stop()
-        return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP) {
+            stopRunId = ScanRestoreCoordinator.requestStop(applicationContext, ScanCheckpointStore.DEDUP)
+            stopRequested = true
+            scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.DEDUP, stopRunId) }
+        }
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -103,8 +130,14 @@ class DedupScanService : Service() {
         private const val CHANNEL = "dedup"
         private const val ID = 1003
 
-        fun start(context: Context) {
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, DedupScanService::class.java)) }
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, DedupScanService::class.java))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start dedup service", e)
+            false
         }
+
+        private const val TAG = "PrismDedup"
     }
 }

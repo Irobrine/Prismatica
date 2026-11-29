@@ -10,9 +10,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Best-effort autostart (1.8.5): after a restart (or Prism's own update), bring the persistent media controls back.
- * Android 15+ refuses a mediaPlayback foreground service from BOOT_COMPLETED; the start then fails quietly and the
- * card comes back the next time Prism is opened. Phones with their own Autostart switch may also stop this.
+ * Best-effort autostart (1.8.5): after a restart (or Prism's own update), bring persistent media controls and any scan
+ * that was genuinely running back. Android 15+ can refuse foreground-service starts from BOOT_COMPLETED; the scan
+ * worker keeps its RUNNING checkpoint and retries, and opening Prism is the next chance. Phones with their own
+ * Autostart switch may also stop this.
  */
 class PersistentBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -21,6 +22,8 @@ class PersistentBootReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                // A scan that was actually running when Prism stopped is taken up again after a reboot or app update.
+                runCatching { com.prism.music.data.scan.ScanRestoreWorker.schedule(app) }
                 if (app.container.settings.flow.first().persistent.controls) {
                     runCatching { context.startService(Intent(context, PlaybackServices.target(context))) }
                 }

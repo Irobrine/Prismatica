@@ -4,7 +4,14 @@ import com.prism.music.data.db.PrismDatabase
 import com.prism.music.data.db.SongEntity
 import com.prism.music.data.db.toEntity
 import com.prism.music.data.model.Song
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.SmartMeasureSnapshot
+import com.prism.music.data.scan.scanJson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -204,34 +211,127 @@ object SmartQuery {
 
 /**
  * "Measure now" (1.8.3): songs a smart playlist's Sound rules can't see yet, scanned one after another in the background
- * with the scan Normalize and DJ mode use. Songs not on the phone are fetched only on an unmetered network ([unmetered]).
- * [progress]: done of all, while it runs.
+ * with the scan Normalize and DJ mode use. Songs not on the phone are fetched on an unmetered network ([unmetered]) or
+ * when the listener allows mobile data ([cellular]). [progress]: done of all, while it runs.
  */
 class SmartMeasure(
     private val scope: kotlinx.coroutines.CoroutineScope,
     private val measure: suspend (id: String, network: Boolean) -> Unit,
     private val unmetered: () -> Boolean,
+    private val cellular: () -> Boolean = { false },
+    private val checkpoints: ScanCheckpointStore? = null,
+    private val checkpointKind: String = ScanCheckpointStore.SMART_MEASURE,
 ) {
-    val progress = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Int>?>(null)
+    val progress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val running = MutableStateFlow(false)
+    /** Serializes pass replacement, checkpoint transitions and the old pass's final writes. */
+    private val lifecycle = Any()
     private var job: kotlinx.coroutines.Job? = null
+    /** A cancelled pass's finally must not finish a newer pass's progress or checkpoint. */
+    private var walk = 0
+    private var ids: List<String> = emptyList()
+    private var cellularChoice = false
+    /** Identity of the current pass: a delayed Stop may cancel only the pass whose id it captured. */
+    private var runId: String? = null
 
-    /** Starts on [ids] unless it's already measuring; whether songs not on the phone will be fetched. */
-    fun start(ids: List<String>): Boolean {
-        val network = unmetered()
-        if (job?.isActive == true || ids.isEmpty()) return network
-        job = scope.launch(Dispatchers.IO) {
-            progress.value = 0 to ids.size
-            try {
-                ids.forEachIndexed { i, id ->
-                    runCatching { measure(id, network) }
-                    progress.value = i + 1 to ids.size
-                }
-            } finally { progress.value = null }
-        }
-        return network
+    private fun network(cellular: Boolean): Boolean = unmetered() || cellular
+
+    private fun saveCheckpoint(state: ScanState) {
+        val store = checkpoints ?: return
+        val snapshot = SmartMeasureSnapshot(ids, cellularChoice)
+        store.save(checkpointKind, state, scanJson.encodeToString(SmartMeasureSnapshot.serializer(), snapshot), runId = runId)
     }
 
-    fun stop() { job?.cancel() }
+    private fun clearCheckpoint() = checkpoints?.clear(checkpointKind)
+
+    private fun finishCheckpoint() = checkpoints?.finish(checkpointKind)
+
+    /** Starts on [ids] unless it's already measuring; whether songs not on the phone will be fetched. */
+    fun start(ids: List<String>, runId: String? = null): Boolean = synchronized(lifecycle) {
+        val choice = cellular()
+        val useNetwork = network(choice)
+        if (running.value || job?.isActive == true) return@synchronized useNetwork
+        if (ids.isEmpty()) {
+            clearCheckpoint()
+            return@synchronized useNetwork
+        }
+        cellularChoice = choice
+        this.runId = runId ?: ScanCheckpointStore.newRunId()
+        walk(ids, useNetwork)
+        useNetwork
+    }
+
+    /** Takes up only a measure pass the process left [ScanState.RUNNING], never one the listener stopped. */
+    fun restoreInterrupted(expectedRunId: String? = null): Boolean = synchronized(lifecycle) {
+        if (running.value || job?.isActive == true) return@synchronized false
+        val store = checkpoints ?: return@synchronized false
+        val checkpoint = store.load(checkpointKind)?.takeIf {
+            it.state == ScanState.RUNNING && (expectedRunId == null || it.runId == expectedRunId)
+        } ?: return@synchronized false
+        val snapshot = runCatching { scanJson.decodeFromString(SmartMeasureSnapshot.serializer(), checkpoint.data) }.getOrNull()
+        if (snapshot == null) {
+            store.clear(checkpointKind)
+            return@synchronized false
+        }
+        if (snapshot.ids.isEmpty()) {
+            clearCheckpoint()
+            return@synchronized false
+        }
+        cellularChoice = snapshot.cellular
+        runId = checkpoint.runId ?: ScanCheckpointStore.newRunId()
+        walk(snapshot.ids, network(cellularChoice))
+        true
+    }
+
+    private fun walk(items: List<String>, useNetwork: Boolean): Unit = synchronized(lifecycle) {
+        val mine = ++walk
+        ids = items
+        saveCheckpoint(ScanState.RUNNING)
+        running.value = true
+        job = scope.launch(Dispatchers.IO) {
+            var finished = false
+            try {
+                synchronized(lifecycle) {
+                    if (mine != walk || !isActive) return@launch
+                    progress.value = 0 to items.size
+                }
+                items.forEachIndexed { i, id ->
+                    synchronized(lifecycle) {
+                        if (mine != walk || !isActive) return@launch
+                    }
+                    runCatching { measure(id, useNetwork) }
+                        .exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                    synchronized(lifecycle) {
+                        if (mine != walk || !isActive) return@launch
+                        progress.value = i + 1 to items.size
+                    }
+                }
+                finished = true
+            } finally {
+                // A replacement cannot slip between the generation check and these final checkpoint/UI writes.
+                synchronized(lifecycle) {
+                    if (mine == walk) {
+                        progress.value = null
+                        if (finished && isActive) finishCheckpoint()
+                        running.value = false
+                        job = null
+                    }
+                }
+            }
+        }
+    }
+
+    fun stop(expectedRunId: String? = null, requireMatch: Boolean = false): Unit = synchronized(lifecycle) {
+        if ((requireMatch || expectedRunId != null) && expectedRunId != runId) return@synchronized
+        val current = job ?: return@synchronized
+        if (!current.isActive) return@synchronized
+        saveCheckpoint(ScanState.STOPPED)
+        walk++
+        current.cancel()
+        job = null
+        progress.value = null
+        running.value = false
+    }
 
     companion object {
         /** The most songs one tap measures (each is a whole song's scan). */

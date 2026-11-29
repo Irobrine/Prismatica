@@ -3,6 +3,10 @@ package com.prism.music.data
 import com.prism.music.AppContainer
 import com.prism.music.R
 import com.prism.music.data.model.Song
+import com.prism.music.data.scan.FullScanSnapshot
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.scanJson
 import com.prism.music.tr
 import com.prism.music.ui.screens.settings.MeasureScope
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +56,15 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
             MEASURE -> tr(R.string.measure_songs_now)
             DUPLICATES -> tr(R.string.dedup_scan_now)
         }
+
+        /** The durable record belonging to this step. */
+        val checkpointKind: String get() = when (this) {
+            VIDEOS -> ScanCheckpointStore.VIDEOS
+            LYRICS -> ScanCheckpointStore.LYRICS
+            ANALYSE -> ScanCheckpointStore.ANALYSE
+            MEASURE -> ScanCheckpointStore.MEASURE
+            DUPLICATES -> ScanCheckpointStore.DEDUP
+        }
     }
 
     /** Where a scan is: the step (1-based, of [count]) and that step's own count, when it has one yet. */
@@ -68,11 +81,17 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
     val running: StateFlow<Boolean> = _running
 
     private var job: Job? = null
+    /** Serializes a replacement with the old run's last state/checkpoint writes. */
+    private val lifecycle = Any()
     @Volatile private var run = 0
+    /** This parent execution's identity; every child checkpoint and conditional stop uses the same one. */
+    @Volatile private var runId: String? = null
     /** The steps of the scan a stop left part-way, and the one it stopped on: [resume] carries on from it. */
     @Volatile private var steps: List<Step> = emptyList()
     @Volatile private var at = 0
     @Volatile private var set: MeasureScope? = null
+    /** The listener's mobile-data choice when this scan started, kept across stop/resume and process death. */
+    @Volatile private var cellular = false
 
     /** The steps a scan of [set] runs now: those that apply to it, in their order. */
     fun stepsFor(set: MeasureScope): List<Step> = Step.entries.filter { step ->
@@ -114,132 +133,334 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
     }
 
     /** Starts a scan of [set] from its first step; one under way (or stopped part-way) is set aside. */
-    fun start(set: MeasureScope) {
+    fun start(set: MeasureScope): Unit = synchronized(lifecycle) {
+        // Invalidate the old run before stopping it: its finally must not clear or hide the replacement's record.
+        run++
         stopStep()
         job?.cancel()
+        runId = ScanCheckpointStore.newRunId()
         this.set = set
-        steps = emptyList()
+        steps = stepsFor(set)
         at = 0
-        go(fresh = true)
+        cellular = c.settings.current.mixTempoOnCellular
+        if (steps.isEmpty()) {
+            _state.value = null
+            _running.value = false
+            clearCheckpoint()
+            return
+        }
+        saveCheckpoint(ScanState.RUNNING)
+        go(fresh = true, restoring = false)
     }
 
     /** Carries on a scan a stop left part-way, from the step it stopped on. */
-    fun resume() {
+    fun resume(): Unit = synchronized(lifecycle) {
         if (_running.value) return
         if (set == null || at >= steps.size) {
             _state.value = null
+            clearCheckpoint()
             return
         }
-        go(fresh = false)
+        // A manual resume is a replacement execution: a delayed Stop from the stopped run must not reach its child.
+        runId = ScanCheckpointStore.newRunId()
+        saveCheckpoint(ScanState.RUNNING)
+        go(fresh = false, restoring = false)
     }
 
-    /** Stops the scan: the step under way stops (its own count is kept), and the next [resume] carries on from it. */
-    fun stop() {
+    /** Takes up only a FullScan the process left [ScanState.RUNNING], never one the listener stopped or paused. */
+    fun restoreInterrupted(): Boolean = synchronized(lifecycle) {
+        if (_running.value) return false
+        val checkpoint = c.scanCheckpoints.load(ScanCheckpointStore.FULL_SCAN)
+            ?.takeIf { it.state == ScanState.RUNNING } ?: return false
+        val snapshot = runCatching {
+            scanJson.decodeFromString(FullScanSnapshot.serializer(), checkpoint.data)
+        }.getOrNull()
+        val restoredSet = snapshot?.let { runCatching { MeasureScope.valueOf(it.scope) }.getOrNull() }
+        val restoredSteps = snapshot?.steps?.map { name -> runCatching { Step.valueOf(name) }.getOrNull() }
+        val restoredAt = snapshot?.at
+        if (restoredSet == null || restoredSteps.isNullOrEmpty() || restoredSteps.any { it == null } ||
+            restoredAt == null || restoredAt !in restoredSteps.indices
+        ) {
+            c.scanCheckpoints.clear(ScanCheckpointStore.FULL_SCAN)
+            return false
+        }
+        val restoredRunId = checkpoint.runId ?: ScanCheckpointStore.newRunId()
+        runId = restoredRunId
+        set = restoredSet
+        steps = restoredSteps.filterNotNull()
+        at = restoredAt
+        cellular = snapshot.cellular
+        // Old records predate run identities. Give the parent one now, before even a terminal-child skip can finish it.
+        if (checkpoint.runId == null) saveCheckpoint(ScanState.RUNNING)
+        // A child may have finished just before the process died, while the parent still named that step. Skip every
+        // such terminal child and persist the advanced place before starting anything else.
+        while (at < steps.size && shouldSkipChild(steps[at], restoring = true, parentRunId = restoredRunId)) {
+            at++
+            if (at < steps.size) saveCheckpoint(ScanState.RUNNING)
+        }
+        if (at >= steps.size) {
+            finishCheckpoint()
+            _state.value = null
+            this@FullScan.set = null
+            steps = emptyList()
+            at = 0
+            cellular = false
+            _running.value = false
+            return false
+        }
+        saveCheckpoint(ScanState.RUNNING)
+        go(fresh = false, restoring = true)
+        return true
+    }
+
+    /** Stops this execution: the step under way stops (its own count is kept), and the next [resume] carries on from it. */
+    fun stop(expectedRunId: String? = null, requireMatch: Boolean = false): Unit = synchronized(lifecycle) {
+        if ((requireMatch || expectedRunId != null) && expectedRunId != runId) return
         if (!_running.value) return
+        // Persist the listener's stop before cancelling the orchestration or its child.
+        saveCheckpoint(ScanState.STOPPED)
         run++
         job?.cancel()
         stopStep()
         _running.value = false
     }
 
+    private fun saveCheckpoint(state: ScanState) {
+        val scope = set ?: return
+        if (steps.isEmpty() || at !in steps.indices) {
+            clearCheckpoint()
+            return
+        }
+        val snapshot = FullScanSnapshot(scope.name, steps.map { it.name }, at, cellular = cellular)
+        c.scanCheckpoints.save(
+            ScanCheckpointStore.FULL_SCAN, state, scanJson.encodeToString(FullScanSnapshot.serializer(), snapshot),
+            runId = runId,
+        )
+    }
+
+    private fun clearCheckpoint() = c.scanCheckpoints.clear(ScanCheckpointStore.FULL_SCAN)
+    private fun finishCheckpoint() = c.scanCheckpoints.finish(ScanCheckpointStore.FULL_SCAN)
+
+    /** Terminal children of this FullScan execution are skipped on process restore, but never on a manual resume. */
+    private fun shouldSkipChild(step: Step, restoring: Boolean, parentRunId: String): Boolean {
+        val checkpoint = c.scanCheckpoints.load(step.checkpointKind) ?: return false
+        if (checkpoint.owner != ScanCheckpointStore.OWNER_FULL_SCAN || checkpoint.runId != parentRunId) return false
+        return checkpoint.state == ScanState.DONE ||
+            (restoring && (checkpoint.state == ScanState.STOPPED || checkpoint.state == ScanState.PAUSED))
+    }
+
+    /** A child already moving may be followed only when its durable record belongs to this FullScan execution. */
+    private fun ownsRunningChild(step: Step, parentRunId: String): Boolean {
+        val checkpoint = c.scanCheckpoints.load(step.checkpointKind) ?: return false
+        if (checkpoint.state != ScanState.RUNNING || checkpoint.owner != ScanCheckpointStore.OWNER_FULL_SCAN ||
+            checkpoint.runId != parentRunId
+        ) return false
+        return childRunning(step)
+    }
+
+    private fun childRunning(step: Step): Boolean = when (step) {
+        Step.VIDEOS -> c.videoWalk.running.value
+        Step.LYRICS -> c.downloads.lyricsRunning.value
+        Step.ANALYSE -> c.analyseSongs.running.value
+        Step.MEASURE -> c.measureSongs.running.value
+        Step.DUPLICATES -> c.dedup.scanner.running.value
+    }
+
     private fun stopStep() {
         if (!_running.value) return
         when (steps.getOrNull(at)) {
-            Step.VIDEOS -> c.videoWalk.stop()
-            Step.LYRICS -> c.downloads.stopLyrics()
-            Step.ANALYSE -> c.analyseSongs.stop()
-            Step.MEASURE -> c.measureSongs.stop()
-            Step.DUPLICATES -> c.dedup.scanner.stop()
+            Step.VIDEOS -> c.videoWalk.stop(expectedRunId = runId, requireMatch = true)
+            Step.LYRICS -> c.downloads.stopLyrics(expectedRunId = runId, requireMatch = true)
+            Step.ANALYSE -> c.analyseSongs.stop(expectedRunId = runId, requireMatch = true)
+            Step.MEASURE -> c.measureSongs.stop(expectedRunId = runId, requireMatch = true)
+            Step.DUPLICATES -> c.dedup.scanner.stop(expectedRunId = runId, requireMatch = true)
             null -> Unit
         }
     }
 
-    private fun go(fresh: Boolean) {
+    private fun go(fresh: Boolean, restoring: Boolean): Unit = synchronized(lifecycle) {
         val set = set ?: return
+        if (steps.isEmpty() || at !in steps.indices) {
+            _running.value = false
+            clearCheckpoint()
+            return
+        }
+        val parentRunId = runId ?: return@synchronized
         val mine = ++run
         // Set before launching, so the foreground service started by the same tap sees the scan as running at once.
         _running.value = true
         if (!fresh) _state.value = State(set, steps[at], at + 1, steps.size, null)
         job = scope.launch(Dispatchers.IO) {
+            var finished = false
             try {
-                // Which steps apply is worked out as the scan starts (the settings as they are then).
-                if (fresh) steps = stepsFor(set)
-                // The step a stop left part-way carries on its own walk, rather than starting it over.
-                var carryOn = !fresh
-                while (at < steps.size) {
-                    if (mine != run) return@launch
-                    val step = steps[at]
-                    _state.value = State(set, step, at + 1, steps.size, null)
-                    val resuming = carryOn
+                // Only a manual resume carries on the stopped child's in-memory state. Process restoration is driven by
+                // the child's durable record and the parent's saved place.
+                var carryOn = !fresh && !restoring
+                while (true) {
+                    val next = synchronized(lifecycle) {
+                        if (mine != run) return@launch
+                        if (at >= steps.size) {
+                            finished = true
+                            return@launch
+                        }
+                        val step = steps[at]
+                        if (!fresh && shouldSkipChild(step, restoring, parentRunId)) {
+                            carryOn = false
+                            at++
+                            if (at >= steps.size) {
+                                finished = true
+                                return@launch
+                            }
+                            // The skipped child is terminal; persist the next place before any later child starts.
+                            saveCheckpoint(ScanState.RUNNING)
+                            null
+                        } else {
+                            // Move the durable place before this step starts: death during step N must restore N, not step 1.
+                            saveCheckpoint(ScanState.RUNNING)
+                            _state.value = State(set, step, at + 1, steps.size, null)
+                            Triple(step, carryOn, restoring)
+                        }
+                    } ?: continue
+                    val (step, resuming, processRestore) = next
                     carryOn = false
                     runCatching {
-                        runStep(step, set, resuming) { p, underWay ->
-                            if (mine == run) _state.value = State(set, step, at + 1, steps.size, p, underWay)
+                        runStep(step, set, resuming, processRestore, parentRunId) { p, underWay ->
+                            synchronized(lifecycle) {
+                                if (mine == run) _state.value = State(set, step, at + 1, steps.size, p, underWay)
+                            }
                         }
                     }.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                     // Stopped during it: the place is kept, for [resume] to take this step up again.
-                    if (mine != run) return@launch
-                    at++
-                }
-                // Every step done: the row rests, and the next tap asks for a catalogue again.
-                if (mine == run) {
-                    _state.value = null
-                    this@FullScan.set = null
-                    steps = emptyList()
-                    at = 0
+                    synchronized(lifecycle) {
+                        if (mine != run) return@launch
+                        at++
+                    }
                 }
             } finally {
-                if (mine == run) _running.value = false
+                // Every step done: the row rests, and the next tap asks for a catalogue again. The lifecycle lock keeps
+                // a replacement from superseding this run between the generation check and these last writes.
+                synchronized(lifecycle) {
+                    if (mine == run) {
+                        if (finished) {
+                            _state.value = null
+                            this@FullScan.set = null
+                            steps = emptyList()
+                            at = 0
+                            cellular = false
+                            finishCheckpoint()
+                        }
+                        _running.value = false
+                    }
+                }
             }
         }
     }
 
     /** Runs [step] over [set] and returns once it has ended, telling [show] its count as it goes. */
-    private suspend fun runStep(step: Step, set: MeasureScope, resuming: Boolean, show: (Pair<Int, Int>?, Int) -> Unit) {
+    private suspend fun runStep(
+        step: Step, set: MeasureScope, resuming: Boolean, restoring: Boolean, parentRunId: String,
+        show: (Pair<Int, Int>?, Int) -> Unit,
+    ) {
+        if ((resuming || restoring) && shouldSkipChild(step, restoring, parentRunId)) return
+        val mayResume = resuming || restoring
         when (step) {
             Step.VIDEOS -> {
+                val restored = mayResume && c.videoWalk.restoreInterrupted(
+                    expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = parentRunId,
+                )
+                if (restored) {
+                    follow(c.videoWalk.running, c.videoWalk.progress, show)
+                    return
+                }
+                if (mayResume && ownsRunningChild(step, parentRunId)) {
+                    follow(c.videoWalk.running, c.videoWalk.progress, show)
+                    return
+                }
                 if (!c.network.isOnline()) return
                 if (resuming && c.videoWalk.progress.value != null) {
-                    c.videoWalk.resume()
+                    c.videoWalk.resume(owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = parentRunId)
                 } else {
                     val videos = VideoScope.valueOf(set.name).videos(c)
                     if (videos.isEmpty()) return
-                    c.videoWalk.start(videos, VideoWalk.LISTENER_WIDTH)
+                    c.videoWalk.start(
+                        videos, VideoWalk.LISTENER_WIDTH, owner = ScanCheckpointStore.OWNER_FULL_SCAN,
+                        runId = parentRunId,
+                    )
                 }
                 follow(c.videoWalk.running, c.videoWalk.progress, show)
             }
             Step.LYRICS -> {
+                val restored = mayResume && c.downloads.restoreInterruptedLyrics(
+                    expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = parentRunId,
+                )
+                if (restored) {
+                    follow(c.downloads.lyricsRunning, c.downloads.lyricsPass, show)
+                    return
+                }
+                if (mayResume && ownsRunningChild(step, parentRunId)) {
+                    follow(c.downloads.lyricsRunning, c.downloads.lyricsPass, show)
+                    return
+                }
                 if (!c.network.isOnline()) return
                 if (resuming && c.downloads.lyricsPaused.value) {
                     // The stopped pass carries on with the songs it hadn't got to.
-                    c.downloads.backfillLyrics(force = true, service = false)
+                    c.downloads.backfillLyrics(
+                        force = true, service = false, owner = ScanCheckpointStore.OWNER_FULL_SCAN,
+                        runId = parentRunId,
+                    )
                 } else {
                     val songs = songsOf(set)
                     if (songs.isEmpty()) return
                     // Songs looked up in the last few days are left out, as the automatic pass leaves them: a scan run
                     // again over the same set only asks for what's new (Get missing lyrics itself asks for them all).
-                    c.downloads.backfillLyrics(force = true, songs = songs, service = false, retryWait = true)
+                    c.downloads.backfillLyrics(
+                        force = true, songs = songs, service = false, retryWait = true,
+                        owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = parentRunId,
+                    )
                 }
                 follow(c.downloads.lyricsRunning, c.downloads.lyricsPass, show)
             }
             Step.ANALYSE -> {
                 // The analysis counts what's analysed from what it keeps in memory: read first, as its own row does.
                 c.analysis.load()
-                walk(c.analyseSongs, set, show)
+                walk(step, c.analyseSongs, set, resuming, restoring, parentRunId, show)
             }
-            Step.MEASURE -> walk(c.measureSongs, set, show)
+            Step.MEASURE -> walk(step, c.measureSongs, set, resuming, restoring, parentRunId, show)
             Step.DUPLICATES -> {
-                c.dedup.scanner.start()
+                val restored = mayResume && c.dedup.scanner.restoreInterrupted(
+                    expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = parentRunId,
+                )
+                if (restored) {
+                    follow(c.dedup.scanner.running, c.dedup.scanner.progress, show)
+                    return
+                }
+                if (mayResume && ownsRunningChild(step, parentRunId)) {
+                    follow(c.dedup.scanner.running, c.dedup.scanner.progress, show)
+                    return
+                }
+                c.dedup.scanner.start(owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = parentRunId)
                 follow(c.dedup.scanner.running, c.dedup.scanner.progress, show)
             }
         }
     }
 
     /** "Analyse now" or "Measure songs now" over [set]: only what's left, on the network its own row would use. */
-    private suspend fun walk(work: MeasureSongs, set: MeasureScope, show: (Pair<Int, Int>?, Int) -> Unit) {
-        val pairs = work.pending(set.ids(c))
-        if (pairs.isEmpty()) return
-        work.start(pairs, work.network(c.settings.current.mixTempoOnCellular))
+    private suspend fun walk(
+        step: Step, work: MeasureSongs, set: MeasureScope, resuming: Boolean, restoring: Boolean, parentRunId: String,
+        show: (Pair<Int, Int>?, Int) -> Unit,
+    ) {
+        val mayResume = resuming || restoring
+        val restored = mayResume && work.restoreInterrupted(
+            expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = parentRunId,
+        )
+        if (!restored && !(mayResume && ownsRunningChild(step, parentRunId))) {
+            val pairs = work.pending(set.ids(c))
+            if (pairs.isEmpty()) return
+            work.start(
+                pairs, work.network(cellular), cellular = cellular, owner = ScanCheckpointStore.OWNER_FULL_SCAN,
+                runId = parentRunId,
+            )
+        }
         // With the songs under way: several long ones at once can be a minute before the first is counted.
         combine(work.running, work.progress, work.underWay) { r, p, u -> Triple(r, p, u) }
             .takeWhile { it.first }.collect { (_, p, u) -> show(p, u) }

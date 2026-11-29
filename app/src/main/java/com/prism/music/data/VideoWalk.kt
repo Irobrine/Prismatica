@@ -1,6 +1,10 @@
 package com.prism.music.data
 
 import com.prism.music.data.model.Song
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.VideoScanSnapshot
+import com.prism.music.data.scan.scanJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +37,9 @@ class VideoWalk(
     private val look: suspend (Song) -> Unit,
     /** After a walk runs through its whole set (not one stopped part-way): what its pairs mean elsewhere. */
     private val finished: () -> Unit = {},
+    /** Durable restart records for listener and FullScan walks; automatic one-at-a-time walks leave none. */
+    private val checkpoints: ScanCheckpointStore? = null,
+    private val checkpointKind: String? = null,
 ) {
     companion object {
         /** How many videos a walk the listener started looks at at once (the daily preparation's looks at one). */
@@ -57,12 +64,18 @@ class VideoWalk(
     private var done: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** How many videos at once the current set is walked with, kept for [resume]. */
     private var width = 1
+    /** Who started this set, kept across a stop and written in the checkpoint envelope. */
+    private var owner: String? = null
+    /** Identity of the current walk: a delayed Stop may cancel only the walk whose id it captured. */
+    private var runId: String? = null
+    /** Listener walks and FullScan's own walk survive the process; the player's and daily walk do not. */
+    private var listener = false
 
     /**
-     * Whether the current set (running, or stopped part-way) is the listener's ([LISTENER_WIDTH]), not the daily
-     * automatic one: Prism's own run leaves a listener's walk alone, but not a stopped run of its own.
+     * Whether the current set (running, or stopped part-way) is the listener's ([LISTENER_WIDTH]) or FullScan's, not the
+     * daily automatic one: Prism's own run leaves a listener's walk alone, but not a stopped run of its own.
      */
-    val listeners: Boolean get() = synchronized(lock) { width > 1 }
+    val listeners: Boolean get() = synchronized(lock) { listener }
 
     /** The music videos [videos] holds, each once: the walk's own set. */
     private fun videosOf(videos: List<Song>): List<Song> = videos
@@ -73,12 +86,15 @@ class VideoWalk(
      * Starts a walk over [videos], from its first video, looking at [width] of them at a time. Any walk already running
      * stops and this one takes its place.
      */
-    fun start(videos: List<Song>, width: Int = 1) {
+    fun start(videos: List<Song>, width: Int = 1, owner: String? = null, runId: String? = null) {
         synchronized(lock) {
             targets = videosOf(videos)
             // A new set of its own: a replaced walk's last step can't land in this one's count.
             done = ConcurrentHashMap.newKeySet()
             this.width = width.coerceAtLeast(1)
+            this.owner = owner
+            this.runId = runId ?: ScanCheckpointStore.newRunId()
+            listener = this.width > 1 || owner == ScanCheckpointStore.OWNER_FULL_SCAN
             go()
         }
     }
@@ -87,21 +103,52 @@ class VideoWalk(
      * Carries on a stopped walk with the videos it hadn't looked at, as many at a time as it was started with; does nothing
      * when there's none (or it finished).
      */
-    fun resume() {
+    fun resume(owner: String? = null, runId: String? = null) {
         synchronized(lock) {
+            // A manual resume is a new owner decision, even when it carries on a stopped FullScan set.
+            this.owner = owner
+            this.runId = runId ?: ScanCheckpointStore.newRunId()
+            listener = width > 1 || owner == ScanCheckpointStore.OWNER_FULL_SCAN
             if (targets.isEmpty() || done.size >= targets.size) {
                 targets = emptyList()
                 done = ConcurrentHashMap.newKeySet()
                 progress.value = null
+                finishCheckpoint()
                 return
             }
             go()
         }
     }
 
+    /** Takes up only a running walk with [expectedOwner] and, when given, [expectedRunId]. */
+    fun restoreInterrupted(expectedOwner: String? = null, expectedRunId: String? = null): Boolean = synchronized(lock) {
+        if (running.value) return@synchronized false
+        val store = checkpoints ?: return@synchronized false
+        val kind = checkpointKind ?: return@synchronized false
+        val saved = store.load(kind) ?: return@synchronized false
+        if (saved.state != ScanState.RUNNING || saved.owner != expectedOwner ||
+            (expectedRunId != null && saved.runId != expectedRunId)) return@synchronized false
+        val snapshot = runCatching {
+            scanJson.decodeFromString(VideoScanSnapshot.serializer(), saved.data)
+        }.getOrNull()?.takeIf { it.targets.isNotEmpty() && it.width > 0 } ?: run {
+            store.clear(kind)
+            return@synchronized false
+        }
+        targets = snapshot.targets
+        done = ConcurrentHashMap.newKeySet<String>().apply { addAll(snapshot.done) }
+        width = snapshot.width
+        listener = snapshot.listener
+        owner = saved.owner
+        runId = saved.runId ?: ScanCheckpointStore.newRunId()
+        go()
+    }
+
     /** Stops the walk, keeping its count so [resume] carries on rather than starting over. */
-    fun stop() {
+    fun stop(expectedRunId: String? = null, requireMatch: Boolean = false) {
         synchronized(lock) {
+            if ((requireMatch || expectedRunId != null) && expectedRunId != runId) return
+            // The durable stop is written before cancellation: death from here on must not restart this walk.
+            if (targets.isNotEmpty()) saveCheckpoint(ScanState.STOPPED)
             walk++
             job?.cancel()
             job = null
@@ -109,8 +156,33 @@ class VideoWalk(
         }
     }
 
+    /** Called holding [lock]. An automatic walk replaces any restart record with no record of its own. */
+    private fun saveCheckpoint(state: ScanState) {
+        val store = checkpoints ?: return
+        val kind = checkpointKind ?: return
+        if (!listener || targets.isEmpty()) {
+            store.clear(kind)
+            return
+        }
+        val snapshot = VideoScanSnapshot(targets, done.toSet(), width, listener)
+        store.save(kind, state, scanJson.encodeToString(VideoScanSnapshot.serializer(), snapshot), owner, runId)
+    }
+
+    private fun clearCheckpoint() {
+        val store = checkpoints ?: return
+        val kind = checkpointKind ?: return
+        store.clear(kind)
+    }
+
+    /** Keeps the last payload and owner as DONE so FullScan can tell a finished child from a missing one. */
+    private fun finishCheckpoint() {
+        val store = checkpoints ?: return
+        val kind = checkpointKind ?: return
+        store.finish(kind)
+    }
+
     /** Runs the current set's videos not looked at yet, in place of any walk running. Called holding [lock]. */
-    private fun go() {
+    private fun go(): Boolean {
         // Only one walk at a time: the one running stops here, and its workers see they're no longer the current walk.
         val mine = ++walk
         job?.cancel()
@@ -119,14 +191,25 @@ class VideoWalk(
         if (list.isEmpty()) {
             running.value = false
             progress.value = null
-            return
+            finishCheckpoint()
+            return false
         }
         val seen = done
         val left = list.filter { it.id !in seen }
+        if (left.isEmpty()) {
+            targets = emptyList()
+            done = ConcurrentHashMap.newKeySet()
+            running.value = false
+            progress.value = null
+            finishCheckpoint()
+            return false
+        }
+        // Save before launching: a process death from here on leaves a RUNNING record to take up again.
+        saveCheckpoint(ScanState.RUNNING)
         // Set before launching, so a foreground service started by the same tap sees the walk as running at once.
         running.value = true
         progress.value = seen.size to list.size
-        val workers = width.coerceIn(1, left.size.coerceAtLeast(1))
+        val workers = width.coerceIn(1, left.size)
         job = scope.launch(Dispatchers.IO) {
             try {
                 // Each worker takes the next video when it's free, so the set's order holds; a video is counted only when
@@ -153,6 +236,8 @@ class VideoWalk(
                                     if (walk != mine) return@launch
                                     seen += video.id
                                     progress.value = seen.size to list.size
+                                    // One atomic write per finished video: death may redo only the looks still in flight.
+                                    saveCheckpoint(ScanState.RUNNING)
                                 }
                             }
                         }
@@ -164,6 +249,7 @@ class VideoWalk(
                         targets = emptyList()
                         done = ConcurrentHashMap.newKeySet()
                         progress.value = null
+                        finishCheckpoint()
                     }
                     walk == mine
                 }
@@ -177,5 +263,6 @@ class VideoWalk(
                 }
             }
         }
+        return true
     }
 }

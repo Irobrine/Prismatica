@@ -1,12 +1,18 @@
 package com.prism.music
 
 import com.prism.music.data.MeasureSongs
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.SongsScanSnapshot
+import com.prism.music.data.scan.scanJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -14,7 +20,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -26,6 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class MeasureSongsTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @get:Rule val tmp = TemporaryFolder()
 
     /** The forms measured so far, by the current scan (as [com.prism.music.playback.MixTempo.loudnessCurrent] has it). */
     private val measuredNow = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -43,11 +53,28 @@ class MeasureSongsTest {
     @After fun close() = scope.cancel()
 
     private fun engine(
+        scope: CoroutineScope = this.scope,
         metered: Boolean = false,
         width: () -> Int = { 1 },
         measure: suspend (String, String?, Boolean) -> Unit = { form, song, network -> asked += Triple(form, song, network); measuredNow += form },
-    ) = MeasureSongs(scope, measure, { form, _ -> form in measuredNow }, { versions[it] ?: it }, width = width, unmetered = { !metered })
+        measured: (String, String) -> Boolean = { form, _ -> form in measuredNow },
+        checkpoints: ScanCheckpointStore? = null,
+        checkpointKind: String? = null,
+    ) = MeasureSongs(
+        scope,
+        measure,
+        measured,
+        { versions[it] ?: it },
+        width = width,
+        unmetered = { !metered },
+        checkpoints = checkpoints,
+        checkpointKind = checkpointKind,
+    )
 
+    private fun checkpointStore() = ScanCheckpointStore(tmp.root.resolve("checkpoints"))
+
+    /** Process death: cancel the old scope and wait for it, without calling the runner's cooperative [MeasureSongs.stop]. */
+    private fun processDeath(scope: CoroutineScope) = runBlocking { scope.coroutineContext.job.cancelAndJoin() }
 
     /** Waits for [check] to hold (the walk runs on threads of its own), failing with what was waited for instead of hanging. */
     private fun until(what: String, check: () -> Boolean) = runBlocking {
@@ -277,5 +304,396 @@ class MeasureSongsTest {
         e.start(e.pending(listOf("a")), network)
         until("the walk") { e.progress.value == null && asked.isNotEmpty() }
         assertEquals("a metered network with it off: nothing is fetched", false, asked[0].third)
+    }
+
+    /** Process death after one song: the RUNNING record brings back only the two that haven't been measured. */
+    @Test fun anInterruptedWalkRestoresOnlyRemainingWork() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val oldScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val hold = CompletableDeferred<Unit>()
+        val restoredGate = CompletableDeferred<Unit>()
+        val before = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val after = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String?, Boolean>>()
+        val pairs = listOf("a" to "a", "b" to "b", "c" to "c")
+        try {
+            val old = engine(
+                scope = oldScope,
+                metered = true,
+                measure = { form, _, _ ->
+                    before += form
+                    if (form == "a") measuredNow += form else hold.await()
+                },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            old.start(
+                pairs, network = false, owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = "measure-run",
+            )
+            until("one measured and the next under way") { before == listOf("a", "b") }
+            assertEquals(1 to 3, old.progress.value)
+            processDeath(oldScope)
+
+            val saved = store.load(kind)
+            assertEquals(ScanState.RUNNING, saved?.state)
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, saved?.owner)
+            assertEquals("measure-run", saved?.runId)
+            val snapshot = scanJson.decodeFromString(SongsScanSnapshot.serializer(), saved!!.data)
+            assertEquals("the original set is durable", pairs, snapshot.pairs.map { it.form to it.song })
+
+            val restarted = engine(
+                metered = true,
+                measure = { form, song, network ->
+                    after += Triple(form, song, network)
+                    if (form == "b") restoredGate.await()
+                    measuredNow += form
+                },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            assertFalse("a standalone restore cannot take a FullScan child", restarted.restoreInterrupted())
+            assertFalse(
+                "a Stop from an older run cannot claim this checkpoint",
+                restarted.restoreInterrupted(
+                    expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN,
+                    expectedRunId = "older-measure-run",
+                ),
+            )
+            assertEquals("a refused restore leaves the record untouched", saved, store.load(kind))
+            assertFalse(restarted.running.value)
+            assertTrue(after.isEmpty())
+            assertTrue(
+                restarted.restoreInterrupted(
+                    expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN,
+                    expectedRunId = "measure-run",
+                ),
+            )
+            until("the restored walk's first remaining song") { after.size == 1 }
+            assertEquals("it counts from the work already done", 1 to 3, restarted.progress.value)
+            restoredGate.complete(Unit)
+            until("the restored walk's end") { restarted.progress.value == null && !restarted.running.value }
+            assertEquals(
+                listOf(Triple("b", null, false), Triple("c", null, false)),
+                after.toList(),
+            )
+            val done = store.load(kind)
+            assertEquals("a natural finish leaves a DONE child record", ScanState.DONE, done?.state)
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, done?.owner)
+            assertEquals("measure-run", done?.runId)
+            assertEquals(pairs, scanJson.decodeFromString(SongsScanSnapshot.serializer(), done!!.data).pairs.map { it.form to it.song })
+        } finally {
+            processDeath(oldScope)
+        }
+    }
+
+    /** A listener's stop is durable too: cancelling the process afterwards must not turn it into an interrupted walk. */
+    @Test fun aStoppedWalkIsNotRestoredAfterProcessDeath() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val oldScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val hold = CompletableDeferred<Unit>()
+        val oldAsked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val restoredAsked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        try {
+            val old = engine(
+                scope = oldScope,
+                measure = { form, _, _ -> oldAsked += form; hold.await() },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            old.start(listOf("a" to "a", "b" to "b"), network = false)
+            until("the stopped walk's first song") { oldAsked.size == 1 }
+            old.stop()
+            assertEquals("STOPPED is written before cancellation", ScanState.STOPPED, store.load(kind)?.state)
+            assertFalse(old.running.value)
+            processDeath(oldScope)
+
+            val restarted = engine(
+                measure = { form, _, _ -> restoredAsked += form },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            assertFalse(restarted.restoreInterrupted())
+            assertTrue(restoredAsked.isEmpty())
+            assertNull(restarted.progress.value)
+            assertEquals(ScanState.STOPPED, store.load(kind)?.state)
+        } finally {
+            processDeath(oldScope)
+        }
+    }
+
+    /** Wi-Fi with mobile data off stays offline after a restart on a metered network. */
+    @Test fun aRestoredWalkKeepsTheCellularChoiceRatherThanTodaysNetwork() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val oldScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val hold = CompletableDeferred<Unit>()
+        val entered = AtomicInteger()
+        val after = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String?, Boolean>>()
+        try {
+            val old = engine(
+                scope = oldScope,
+                metered = false,
+                measure = { _, _, _ -> entered.incrementAndGet(); hold.await() },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            old.start(listOf("a" to "a"), network = true, cellular = false)
+            until("the Wi-Fi walk") { entered.get() == 1 }
+            processDeath(oldScope)
+            assertFalse(scanJson.decodeFromString(SongsScanSnapshot.serializer(), store.load(kind)!!.data).cellular)
+
+            val restarted = engine(
+                metered = true,
+                measure = { form, song, network -> after += Triple(form, song, network); measuredNow += form },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            assertTrue(restarted.restoreInterrupted())
+            until("the restored walk") { restarted.progress.value == null && !restarted.running.value }
+            assertEquals("mobile data is still not allowed", listOf(Triple("a", null, false)), after.toList())
+            assertEquals(ScanState.DONE, store.load(kind)?.state)
+        } finally {
+            processDeath(oldScope)
+        }
+    }
+
+    /** A replaced walk's cancelled finally cannot clear the newer walk's RUNNING record. */
+    @Test fun aReplacedWalkLeavesTheNewCheckpointAlone() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val walkAsked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val e = engine(
+            measure = { form, _, _ ->
+                walkAsked += form
+                if (form == "a") first.await() else second.await()
+            },
+            checkpoints = store,
+            checkpointKind = kind,
+        )
+        e.start(listOf("a" to "a", "b" to "b"), network = false)
+        until("the first walk") { walkAsked == listOf("a") }
+        e.start(listOf("c" to "c", "d" to "d"), network = false)
+        until("the replacement") { walkAsked.contains("c") }
+        first.complete(Unit)
+        runBlocking { delay(50) }
+
+        val saved = store.load(kind)
+        assertEquals(ScanState.RUNNING, saved?.state)
+        val snapshot = scanJson.decodeFromString(SongsScanSnapshot.serializer(), saved!!.data)
+        assertEquals(listOf("c" to "c", "d" to "d"), snapshot.pairs.map { it.form to it.song })
+        second.complete(Unit)
+        until("the replacement's end") { e.progress.value == null && !e.running.value }
+        val done = store.load(kind)
+        assertEquals(ScanState.DONE, done?.state)
+        assertEquals(listOf("c" to "c", "d" to "d"), scanJson.decodeFromString(SongsScanSnapshot.serializer(), done!!.data).pairs.map { it.form to it.song })
+    }
+
+    /** A queued Stop carrying the replaced walk's id cannot cancel or overwrite the replacement. */
+    @Test fun aDelayedStopForAnOlderRunCannotStopItsReplacement() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val oldGate = CompletableDeferred<Unit>()
+        val replacementGate = CompletableDeferred<Unit>()
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val e = engine(
+            measure = { form, _, _ ->
+                asked += form
+                if (form == "a") oldGate.await() else replacementGate.await()
+                measuredNow += form
+            },
+            checkpoints = store,
+            checkpointKind = kind,
+        )
+        e.start(listOf("a" to "a"), network = false, runId = "old-measure-run")
+        until("the old walk") { asked == listOf("a") }
+        assertEquals("old-measure-run", store.load(kind)?.runId)
+        e.stop("old-measure-run")
+        assertEquals(ScanState.STOPPED, store.load(kind)?.state)
+
+        e.start(listOf("b" to "b"), network = false, runId = "replacement-measure-run")
+        until("the replacement") { asked == listOf("a", "b") }
+        val replacement = store.load(kind)
+        assertEquals(ScanState.RUNNING, replacement?.state)
+        assertEquals("replacement-measure-run", replacement?.runId)
+
+        e.stop("old-measure-run")
+        assertTrue("the stale Stop leaves the replacement running", e.running.value)
+        assertEquals(0 to 1, e.progress.value)
+        assertEquals("and leaves its checkpoint untouched", replacement, store.load(kind))
+
+        replacementGate.complete(Unit)
+        until("the replacement's end") { e.progress.value == null && !e.running.value }
+        assertEquals(ScanState.DONE, store.load(kind)?.state)
+        assertEquals("replacement-measure-run", store.load(kind)?.runId)
+    }
+
+    /** An explicitly captured legacy null identity is still conditional, unlike the no-argument UI Stop. */
+    @Test fun anExplicitNullIdentityCannotStopANewRun() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val gate = CompletableDeferred<Unit>()
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val e = engine(
+            measure = { form, _, _ -> asked += form; gate.await(); measuredNow += form },
+            checkpoints = store,
+            checkpointKind = kind,
+        )
+        try {
+            e.start(listOf("a" to "a"), network = false, runId = "new-measure-run")
+            until("the new walk") { asked == listOf("a") }
+
+            e.stop(expectedRunId = null, requireMatch = true)
+            assertTrue(e.running.value)
+            assertEquals("new-measure-run", store.load(kind)?.runId)
+
+            e.stop()
+            assertFalse(e.running.value)
+            assertEquals(ScanState.STOPPED, store.load(kind)?.state)
+        } finally {
+            gate.complete(Unit)
+        }
+    }
+
+    /** A RUNNING record whose payload cannot be read is not retried forever. */
+    @Test fun aMalformedRunningSnapshotIsCleared() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        store.save(kind, ScanState.RUNNING, "{")
+        val e = engine(checkpoints = store, checkpointKind = kind)
+
+        assertFalse(e.restoreInterrupted())
+        assertNull(store.load(kind))
+        assertFalse(e.running.value)
+    }
+
+    /** Manually carrying on a FullScan child detaches it, so the standalone restart coordinator can take it later. */
+    @Test fun aManualResumeClearsFullScanOwnership() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val oldScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = CompletableDeferred<Unit>()
+        val resumed = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val before = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val after = java.util.concurrent.CopyOnWriteArrayList<String>()
+        try {
+            val old = engine(
+                scope = oldScope,
+                measure = { form, _, _ ->
+                    before += form
+                    when (calls.incrementAndGet()) {
+                        1 -> first.await()
+                        2 -> resumed.await()
+                    }
+                    measuredNow += form
+                },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            old.start(
+                listOf("a" to "a", "b" to "b"), network = false,
+                owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = "full-scan-measure",
+            )
+            until("the FullScan child") { before == listOf("a") }
+            old.stop()
+            assertEquals(ScanState.STOPPED, store.load(kind)?.state)
+            assertEquals(ScanCheckpointStore.OWNER_FULL_SCAN, store.load(kind)?.owner)
+
+            old.resume(runId = "manual-measure")
+            until("the manually resumed child") { before == listOf("a", "a") }
+            assertEquals(ScanState.RUNNING, store.load(kind)?.state)
+            assertEquals("manual-measure", store.load(kind)?.runId)
+            assertNull("manual resume clears the former FullScan owner", store.load(kind)?.owner)
+            processDeath(oldScope)
+
+            val restarted = engine(
+                measure = { form, _, _ -> after += form; measuredNow += form },
+                checkpoints = store,
+                checkpointKind = kind,
+            )
+            assertFalse(restarted.restoreInterrupted(expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN))
+            assertEquals(ScanState.RUNNING, store.load(kind)?.state)
+            assertTrue(
+                "the standalone coordinator can now restore it",
+                restarted.restoreInterrupted(expectedRunId = "manual-measure"),
+            )
+            until("the independent restored walk") { restarted.progress.value == null && !restarted.running.value }
+            assertEquals(listOf("a", "b"), after.toList())
+            val done = store.load(kind)
+            assertEquals(ScanState.DONE, done?.state)
+            assertEquals("manual-measure", done?.runId)
+            assertNull(done?.owner)
+        } finally {
+            processDeath(oldScope)
+        }
+    }
+
+    /** The lifecycle lock makes a replacement wait for the old natural finalization instead of being finished by it. */
+    @Test fun aReplacementCannotBeFinishedByTheOldWalksFinalization() {
+        val store = checkpointStore()
+        val kind = ScanCheckpointStore.MEASURE
+        val finalizing = CompletableDeferred<Unit>()
+        val releaseFinalization = java.util.concurrent.CountDownLatch(1)
+        val replacementGate = CompletableDeferred<Unit>()
+        val measuredChecks = AtomicInteger()
+        val walked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val e = engine(
+            measure = { form, _, _ ->
+                walked += form
+                if (form == "c") replacementGate.await()
+                measuredNow += form
+            },
+            measured = { form, _ ->
+                if (measuredChecks.incrementAndGet() == 1) {
+                    finalizing.complete(Unit)
+                    check(releaseFinalization.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                form in measuredNow
+            },
+            checkpoints = store,
+            checkpointKind = kind,
+        )
+        var replacing: Thread? = null
+        try {
+            e.start(listOf("a" to "a", "b" to "b"), network = false)
+            until("the old walk's finalization") { finalizing.isCompleted }
+
+            val replacementStarted = CompletableDeferred<Unit>()
+            val replacementDone = CompletableDeferred<Unit>()
+            val replacementThread = kotlin.concurrent.thread(start = false) {
+                replacementStarted.complete(Unit)
+                e.start(listOf("c" to "c", "d" to "d"), network = false)
+                replacementDone.complete(Unit)
+            }
+            replacing = replacementThread
+            replacementThread.start()
+            runBlocking { withTimeout(5_000) { replacementStarted.await() } }
+            until("the replacement waiting for the lifecycle lock") { replacementThread.state == Thread.State.BLOCKED }
+            assertFalse(replacementDone.isCompleted)
+
+            releaseFinalization.countDown()
+            until("the replacement running") { replacementDone.isCompleted && walked.contains("c") }
+            val running = store.load(kind)
+            assertEquals(ScanState.RUNNING, running?.state)
+            assertEquals(
+                listOf("c" to "c", "d" to "d"),
+                scanJson.decodeFromString(SongsScanSnapshot.serializer(), running!!.data).pairs.map { it.form to it.song },
+            )
+            replacementGate.complete(Unit)
+            until("the replacement's end") { e.progress.value == null && !e.running.value }
+            val done = store.load(kind)
+            assertEquals(ScanState.DONE, done?.state)
+            assertEquals(
+                listOf("c" to "c", "d" to "d"),
+                scanJson.decodeFromString(SongsScanSnapshot.serializer(), done!!.data).pairs.map { it.form to it.song },
+            )
+        } finally {
+            releaseFinalization.countDown()
+            replacementGate.complete(Unit)
+            replacing?.join()
+        }
     }
 }

@@ -50,6 +50,11 @@ class SignInBackupTest {
         assertTrue(extraction.substringBefore("</cloud-backup>").contains(webview))
         assertTrue(extraction.substringAfter("<device-transfer>").contains(webview))
         assertTrue(File(res, "backup_rules.xml").readText().contains(webview))
+        // Interrupted scans belong to this phone and this install; restoring one elsewhere must not start them.
+        val checkpoint = """exclude domain="file" path="scan_checkpoints/""""
+        assertTrue(File(res, "backup_rules.xml").readText().contains(checkpoint))
+        assertTrue(extraction.substringBefore("</cloud-backup>").contains(checkpoint))
+        assertTrue(extraction.substringAfter("<device-transfer>").contains(checkpoint))
         val manifest = listOf(File("src/main/AndroidManifest.xml"), File("app/src/main/AndroidManifest.xml")).first { it.isFile }.readText()
         assertTrue(manifest.contains("@xml/data_extraction_rules") && manifest.contains("@xml/backup_rules"))
     }

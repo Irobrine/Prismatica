@@ -17,6 +17,8 @@
     <exclude domain="file" path="lyrics-tags/" />
     <exclude domain="file" path="songs_from/" />
     <exclude domain="file" path="diagnostics/" />
+    <!-- A scan interrupted on this phone is not work to carry onto another one. -->
+    <exclude domain="file" path="scan_checkpoints/" />
     <exclude domain="file" path="crashes/" />
     <exclude domain="file" path="artwork/" />
     <exclude domain="file" path="canvas_saved/" />

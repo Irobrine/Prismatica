@@ -573,6 +573,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- A smart playlist's one-off "Measure now", kept going and restored only when it was running. -->
+        <service
+            android:name=".playback.SmartMeasureService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Settings' "Analyse now" (the sound analysis) with Prism out of sight: the same walk as measuring, kept going. -->
         <service
             android:name=".playback.AnalysisService"

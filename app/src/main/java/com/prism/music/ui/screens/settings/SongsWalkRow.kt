@@ -110,7 +110,7 @@ fun SongsWalkRow(walk: SongsWalk, /** Said after the row's own line of help (wha
     }
     fun start(pairs: List<Pair<String, String>>) {
         val network = work.network(s.mixTempoOnCellular)
-        work.start(pairs, network)
+        work.start(pairs, network, cellular = s.mixTempoOnCellular)
         // Kept going with Prism out of sight: a foreground service (the kind downloads use) and the budget's allowance
         // for it, rather than resting the walk until the screen comes back.
         walk.start(context)
@@ -131,7 +131,10 @@ fun SongsWalkRow(walk: SongsWalk, /** Said after the row's own line of help (wha
         when {
             running -> work.stop()
             // A stopped walk carries on where it stopped: its count is kept, and what it counted isn't walked again.
-            done != null -> work.resume()
+            done != null -> {
+                work.resume()
+                walk.start(context)
+            }
             else -> open = true
         }
     }

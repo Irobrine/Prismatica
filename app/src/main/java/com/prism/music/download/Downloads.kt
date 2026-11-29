@@ -22,6 +22,10 @@ import com.prism.music.data.db.toEntity
 import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.AudioQuality
+import com.prism.music.data.scan.LyricsScanSnapshot
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.scanJson
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -269,6 +273,13 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     @Volatile private var lyricsTotal = 0
     /** Whether the listener's pass under way (or stopped part-way) asks again for songs looked up in the last few days. */
     @Volatile private var lyricsSkipWait = true
+    /** The explicit catalogue a forced pass was started with, kept across a stop and a process restart. */
+    @Volatile private var lyricsPassSongs: List<Song>? = null
+    /** Whether [lyricsStop] is a forced pass with a durable record, and which orchestration owns that record. */
+    @Volatile private var lyricsCheckpointed = false
+    @Volatile private var lyricsOwner: String? = null
+    /** The current forced pass's identity; a queued Stop may act only on the run it belongs to. */
+    @Volatile private var lyricsRunId: String? = null
     private val _lyricsRunning = MutableStateFlow(false)
     /** A Get missing lyrics pass is under way (or about to start): [LyricsService] keeps it going and shows it. */
     val lyricsRunning: StateFlow<Boolean> = _lyricsRunning
@@ -987,9 +998,12 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * catalogue it picked). [service]: false when the caller keeps the pass going under its own foreground service.
      * [retryWait]: a forced pass still leaves out songs looked up in the last few days ("Scan everything", which is run
      * again and again over a whole set: only "Get missing lyrics" itself asks for every song again at once).
+     * [owner]: FullScan owns its child's checkpoint; a standalone listener pass leaves this null.
+     * [runId]: the interrupted identity a restore keeps; a new or manually resumed pass gets a fresh one when omitted.
      */
     fun backfillLyrics(
         force: Boolean = false, songs: List<Song>? = null, service: Boolean = true, retryWait: Boolean = false,
+        owner: String? = null, runId: String? = null,
     ): Unit = synchronized(lyricTries) {
         // The automatic pass leaves the listener's alone, running or stopped part-way.
         if (!force && (_lyricsRunning.value || _lyricsPaused.value)) return
@@ -997,11 +1011,29 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         lyricsStop?.set(true)
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         lyricsStop = stop
+        if (force) lyricsRunId = runId ?: ScanCheckpointStore.newRunId()
         // A stopped pass of the listener's is carried on, not started over.
         val resume = force && songs == null && _lyricsPaused.value && lyricsLeft.isNotEmpty()
         // A carried-on pass keeps the wait its start had; a new one takes the one asked for.
         val skipWait = if (resume) lyricsSkipWait else force && !retryWait
         if (force && !resume) lyricsSkipWait = skipWait
+        if (force) {
+            lyricsCheckpointed = true
+            lyricsOwner = owner
+            if (resume) {
+                // Keep the interrupted work restorable while the carried-on pass waits for the previous job to end.
+                saveLyricsCheckpoint(stop, ScanState.RUNNING)
+            } else {
+                // A new forced pass supersedes the old one before its replacement starts looking at songs. Keep a
+                // RUNNING marker from this point too: its service may be recreated before the local due-check finishes.
+                val initial = songs?.distinctBy { it.id } ?: passSongs()
+                lyricsPassSongs = songs
+                lyricsTotal = initial.size
+                lyricsLeft.clear()
+                initial.forEach { lyricsLeft[it.id] = it }
+                saveLyricsCheckpoint(stop, ScanState.RUNNING)
+            }
+        }
         _lyricsPaused.value = false
         if (force) _lyricsRunning.value = true
         lyricsJob = c.scope.launch(Dispatchers.IO) {
@@ -1018,14 +1050,75 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         if (force && service) LyricsService.start(context)
     }
 
+    /** Takes up a standalone forced pass the process left running; the caller decides whether to start its service. */
+    suspend fun restoreInterruptedLyrics(): Boolean = restoreInterruptedLyrics(expectedOwner = null)
+
+    /** FullScan uses its own owner so a child checkpoint is never taken up as a standalone pass. */
+    internal suspend fun restoreInterruptedLyrics(expectedOwner: String?, expectedRunId: String? = null): Boolean {
+        val candidate = c.scanCheckpoints.load(ScanCheckpointStore.LYRICS)
+            ?.takeIf {
+                it.state == ScanState.RUNNING && it.owner == expectedOwner &&
+                    (expectedRunId == null || it.runId == expectedRunId)
+            } ?: return false
+        synchronized(lyricTries) {
+            // A pass already moving is handled by its owner (or by FullScan's running-child check), never hydrated twice.
+            if (_lyricsRunning.value) return false
+            // Re-read under the pass lock: a replacement may have started or finished since the candidate was read.
+            val checkpoint = c.scanCheckpoints.load(ScanCheckpointStore.LYRICS) ?: return false
+            if (checkpoint.state != ScanState.RUNNING || checkpoint.owner != expectedOwner ||
+                checkpoint.runId != candidate.runId
+            ) return false
+            val snapshot = runCatching {
+                scanJson.decodeFromString(LyricsScanSnapshot.serializer(), checkpoint.data)
+            }.getOrNull()?.takeIf { it.left.isNotEmpty() && it.total >= it.left.size }
+            if (snapshot == null) {
+                c.scanCheckpoints.clearIfRun(ScanCheckpointStore.LYRICS, checkpoint.runId, ScanState.RUNNING)
+                return false
+            }
+            lyricsLeft.clear()
+            snapshot.left.distinctBy { it.id }.forEach { lyricsLeft[it.id] = it }
+            lyricsTotal = snapshot.total
+            lyricsSkipWait = snapshot.skipWait
+            lyricsPassSongs = snapshot.songs
+            lyricsCheckpointed = true
+            lyricsOwner = checkpoint.owner
+            _lyricsPass.value = (snapshot.total - lyricsLeft.size) to snapshot.total
+            _lyricsPaused.value = true
+            // Start while still holding the pass lock, so no replacement can slip between hydration and this resume.
+            // Legacy records have no identity yet; the resumed RUNNING save persists the one assigned to them.
+            val runId = checkpoint.runId ?: ScanCheckpointStore.newRunId()
+            backfillLyrics(force = true, service = false, owner = checkpoint.owner, runId = runId)
+            return true
+        }
+    }
+
+    /** Writes only the current forced pass's record: a replaced job must not pause or clear its successor's checkpoint. */
+    private fun saveLyricsCheckpoint(stop: java.util.concurrent.atomic.AtomicBoolean, state: ScanState) {
+        if (lyricsStop !== stop || !lyricsCheckpointed) return
+        val snapshot = LyricsScanSnapshot(lyricsLeft.values.toList(), lyricsTotal, lyricsSkipWait, lyricsPassSongs)
+        c.scanCheckpoints.save(
+            ScanCheckpointStore.LYRICS, state, scanJson.encodeToString(LyricsScanSnapshot.serializer(), snapshot), lyricsOwner,
+            lyricsRunId,
+        )
+    }
+
+    private fun finishLyricsCheckpoint() {
+        if (!lyricsCheckpointed) return
+        c.scanCheckpoints.finish(ScanCheckpointStore.LYRICS)
+    }
+
     /**
      * Stops the listener's lyrics pass where it is (the Downloads menu's "Stop getting lyrics", the notification's Stop):
      * the song it's on is still saved, every song it got keeps its lyrics, and its count stays for the next "Get missing
-     * lyrics" to carry on from.
+     * lyrics" to carry on from. A delayed [expectedRunId] Stop leaves a replacement pass untouched.
      */
-    fun stopLyrics(): Unit = synchronized(lyricTries) {
+    fun stopLyrics(expectedRunId: String? = null, requireMatch: Boolean = false): Unit = synchronized(lyricTries) {
+        if ((requireMatch || expectedRunId != null) && lyricsRunId != expectedRunId) return
         if (!_lyricsRunning.value) return
-        lyricsStop?.set(true)
+        val stop = lyricsStop
+        // Persist the listener's stop before flags or cancellation: a process death from here on must not auto-resume it.
+        if (stop != null) saveLyricsCheckpoint(stop, ScanState.PAUSED)
+        stop?.set(true)
         _lyricsRunning.value = false
         _lyricsPaused.value = _lyricsPass.value != null
     }
@@ -1119,15 +1212,31 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         if (stop.get()) return
         if (todo.isEmpty()) {
             synchronized(lyricTries) {
-                if (lyricsStop === stop) _lyricsPass.value = null
-                if (force) lyricsLeft.clear()
+                if (lyricsStop !== stop) return
+                _lyricsPass.value = null
+                if (force) {
+                    finishLyricsCheckpoint()
+                    lyricsLeft.clear()
+                    lyricsPassSongs = null
+                    lyricsCheckpointed = false
+                    lyricsOwner = null
+                    lyricsRunId = null
+                }
             }
             return
         }
         var done = total - todo.size
         synchronized(lyricTries) {
-            if (force) { lyricsTotal = total; lyricsLeft.clear(); todo.forEach { (s, _) -> lyricsLeft[s.id] = s } }
-            if (lyricsStop === stop) _lyricsPass.value = done to total
+            if (lyricsStop !== stop) return
+            if (force) {
+                lyricsTotal = total
+                lyricsLeft.clear()
+                todo.forEach { (s, _) -> lyricsLeft[s.id] = s }
+                // The remaining set is known and only local reads have happened so far: persist it before any worker
+                // can ask a lyrics service. A restart re-checks these songs against the lyrics saved since this write.
+                saveLyricsCheckpoint(stop, ScanState.RUNNING)
+            }
+            _lyricsPass.value = done to total
         }
         // A few songs at a time for the listener's own pass; the one at launch takes them one by one, in the background.
         PassWorkers.run(todo, if (force) LISTENER_LYRICS_WIDTH else 1, go = { !stop.get() && online() }) { (song, have) ->
@@ -1137,9 +1246,11 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             prepareReadings(song)
             synchronized(lyricTries) {
                 done++
-                if (force) lyricsLeft.remove(song.id)
-                // A pass another has taken over from doesn't write over the newer one's count.
-                if (lyricsStop === stop) _lyricsPass.value = done to total
+                // A pass another has taken over from doesn't write over the newer one's count or remaining list.
+                if (lyricsStop === stop) {
+                    if (force) lyricsLeft.remove(song.id)
+                    _lyricsPass.value = done to total
+                }
             }
         }
         synchronized(lyricTries) {
@@ -1148,9 +1259,18 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 // Every song got to: nothing to carry on.
                 _lyricsPass.value = null
                 _lyricsPaused.value = false
-                if (force) lyricsLeft.clear()
+                if (force) {
+                    finishLyricsCheckpoint()
+                    lyricsLeft.clear()
+                    lyricsPassSongs = null
+                    lyricsCheckpointed = false
+                    lyricsOwner = null
+                    lyricsRunId = null
+                }
             } else if (force) {
                 // The listener's pass stopped part-way (Stop, or the network going): its count stays, to carry on from.
+                // Save before exposing the paused state, so a process death from here on cannot auto-resume it.
+                saveLyricsCheckpoint(stop, ScanState.PAUSED)
                 _lyricsPaused.value = true
             } else {
                 // An automatic pass cut short leaves no count behind.

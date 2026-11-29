@@ -1968,6 +1968,7 @@ private fun SmartMeasureRow(rules: com.prism.music.data.SmartRules, unmeasured: 
             scope.launch {
                 val ids = c.smart.unmeasuredIds(rules, com.prism.music.data.SmartMeasure.AT_ONCE)
                 val streams = c.smartMeasure.start(ids)
+                com.prism.music.playback.SmartMeasureService.start(context)
                 if (!streams) Toast.makeText(context, tr(R.string.on_wi_fi_songs_not_on_the_phone_are_measured_too), Toast.LENGTH_LONG).show()
             }
         }, modifier = Modifier.testTag("measureNow")) { Text(tr(R.string.measure_now)) }

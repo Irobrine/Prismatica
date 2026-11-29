@@ -1,5 +1,10 @@
 package com.prism.music.data
 
+import com.prism.music.data.scan.ScanCheckpointStore
+import com.prism.music.data.scan.ScanState
+import com.prism.music.data.scan.SongPairSnapshot
+import com.prism.music.data.scan.SongsScanSnapshot
+import com.prism.music.data.scan.scanJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +66,9 @@ class MeasureSongs(
     private val skip: (Collection<String>) -> Unit = {},
     /** Lets every song kept from being scanned be scanned again ([com.prism.music.playback.MixTempo.unskipAll]). */
     private val unskipAll: () -> Unit = {},
+    /** Durable process-death record; absent for callers that don't need one. */
+    private val checkpoints: ScanCheckpointStore? = null,
+    private val checkpointKind: String? = null,
 ) {
     val progress = MutableStateFlow<Pair<Int, Int>?>(null)
 
@@ -79,18 +87,43 @@ class MeasureSongs(
      */
     val couldnt = MutableStateFlow<List<Pair<String, String>>?>(null)
 
+    /** Serializes walk replacement, checkpoint transitions and the old walk's final writes. */
+    private val lifecycle = Any()
     private var job: Job? = null
     /** Which walk is the current one: an older walk's last step and end are not its to show ([start]). */
     private var walk = 0
     /** The set the last walk was of, and the network it was given: a stop keeps both, so [resume] carries on with them. */
     private var walkSet: List<Pair<String, String>> = emptyList()
     private var network = true
+    /** The listener's mobile-data choice and the scan that owns this checkpoint across a stop or process restart. */
+    private var cellular = false
+    private var owner: String? = null
+    /** Identity of the current walk: a delayed Stop may cancel only the walk whose id it captured. */
+    private var runId: String? = null
 
     /**
      * Whether a walk now may fetch songs not on the phone from the network: an unmetered network, or [cellular] (the
      * listener's "Measure songs on mobile data", shared with the scan's own queue) allowing mobile data.
      */
     fun network(cellular: Boolean): Boolean = unmetered() || cellular
+
+    /** Called holding [lifecycle], so a generation check and its checkpoint write cannot be interleaved. */
+    private fun saveCheckpoint(state: ScanState) {
+        val store = checkpoints ?: return
+        val kind = checkpointKind ?: return
+        val snapshot = SongsScanSnapshot(walkSet.map { SongPairSnapshot(it.first, it.second) }, cellular)
+        store.save(kind, state, scanJson.encodeToString(SongsScanSnapshot.serializer(), snapshot), owner, runId)
+    }
+
+    private fun clearCheckpoint() {
+        val kind = checkpointKind ?: return
+        checkpoints?.clear(kind)
+    }
+
+    private fun finishCheckpoint() {
+        val kind = checkpointKind ?: return
+        checkpoints?.finish(kind)
+    }
 
     /**
      * The pairs a walk over [songIds] would measure: each song's [formOf] with the song it plays for, once per form (two
@@ -128,15 +161,28 @@ class MeasureSongs(
      * A walk already running is stopped first, so two taps never leave two walks interleaving their counts — and a set
      * started this way sets aside whatever a stopped one was part-way through.
      */
-    fun start(pairs: List<Pair<String, String>>, network: Boolean) {
+    fun start(
+        pairs: List<Pair<String, String>>,
+        network: Boolean,
+        cellular: Boolean = false,
+        owner: String? = null,
+        runId: String? = null,
+    ): Unit = synchronized(lifecycle) {
         job?.cancel()
         couldnt.value = null
         walkSet = pairs
         this.network = network
+        this.cellular = cellular
+        this.owner = owner
+        this.runId = runId ?: ScanCheckpointStore.newRunId()
         if (pairs.isEmpty()) {
+            // Invalidate the old walk before clearing: its finally must not clear a newer walk's record.
+            ++walk
+            job = null
             progress.value = null
             running.value = false
-            return
+            clearCheckpoint()
+            return@synchronized
         }
         walk(pairs, done = 0)
     }
@@ -146,31 +192,71 @@ class MeasureSongs(
      * on from where it stopped instead of starting again. Nothing left — everything measured meanwhile, by a play or
      * another walk — means the row is done.
      */
-    fun resume() {
-        if (running.value) return
+    fun resume(owner: String? = null, runId: String? = null): Unit = synchronized(lifecycle) {
+        if (running.value) return@synchronized
+        // A manual resume is the listener's own walk again, not a FullScan child still owned by that scan.
+        this.owner = owner
+        this.runId = runId ?: ScanCheckpointStore.newRunId()
         couldnt.value = null
         val left = walkSet.filter { !measured(it.first, it.second) && !skipped(it.first) && !skipped(it.second) }
         if (left.isEmpty()) {
             progress.value = null
-            return
+            clearCheckpoint()
+            return@synchronized
         }
         walk(left, done = walkSet.size - left.size)
     }
 
-    private fun walk(items: List<Pair<String, String>>, done: Int) {
+    /**
+     * Takes up only a walk the process left [ScanState.RUNNING], never one the listener stopped or paused. FullScan passes
+     * [ScanCheckpointStore.OWNER_FULL_SCAN]; the standalone coordinator's null default takes only an independently owned walk.
+     */
+    fun restoreInterrupted(expectedOwner: String? = null, expectedRunId: String? = null): Boolean = synchronized(lifecycle) {
+        if (running.value || job?.isActive == true) return@synchronized false
+        val store = checkpoints ?: return@synchronized false
+        val kind = checkpointKind ?: return@synchronized false
+        val checkpoint = store.load(kind)?.takeIf {
+            it.state == ScanState.RUNNING && it.owner == expectedOwner &&
+                (expectedRunId == null || it.runId == expectedRunId)
+        } ?: return@synchronized false
+        val snapshot = runCatching { scanJson.decodeFromString(SongsScanSnapshot.serializer(), checkpoint.data) }.getOrNull()
+        if (snapshot == null) {
+            store.clear(kind)
+            return@synchronized false
+        }
+        walkSet = snapshot.pairs.map { it.form to it.song }
+        cellular = snapshot.cellular
+        owner = checkpoint.owner
+        runId = checkpoint.runId ?: ScanCheckpointStore.newRunId()
+        network = network(cellular)
+        couldnt.value = null
+        val left = walkSet.filter { !measured(it.first, it.second) && !skipped(it.first) && !skipped(it.second) }
+        if (left.isEmpty()) {
+            progress.value = null
+            store.clear(kind)
+            return@synchronized false
+        }
+        walk(left, done = walkSet.size - left.size)
+        true
+    }
+
+    private fun walk(items: List<Pair<String, String>>, done: Int): Unit = synchronized(lifecycle) {
+        // Claim this walk before touching its checkpoint, so the replaced walk's finally cannot finish it.
         val mine = ++walk
+        saveCheckpoint(ScanState.RUNNING)
+        val total = walkSet.size
+        val useNetwork = network
         running.value = true
         job = scope.launch(Dispatchers.IO) {
             var finished = false
             // This walk's to show, only while it is the current one: a newer start cancels it, and the count is then the
             // newer walk's (this one's last step landing on it would take the newer one's place). Two scans finishing at
             // once can land in either order, so the count only ever moves forward.
-            val shown = Any()
             var at = -1
-            fun note(step: Int) = synchronized(shown) {
-                if (mine != walk || step <= at) return
+            fun note(step: Int): Unit = synchronized(lifecycle) {
+                if (mine != walk || step <= at) return@synchronized
                 at = step
-                progress.value = step to walkSet.size
+                progress.value = step to total
             }
             note(done)
             try {
@@ -186,35 +272,44 @@ class MeasureSongs(
                         launch {
                             while (true) {
                                 // Stopped (or taken over) part-way: nothing more is measured.
-                                if (mine != walk || !isActive) return@launch
-                                val i = next.getAndIncrement()
+                                val i = synchronized(lifecycle) {
+                                    if (mine != walk || !isActive) return@launch
+                                    next.getAndIncrement()
+                                }
                                 if (i >= items.size) return@launch
                                 val (form, song) = items[i]
                                 underWay.update { it + 1 }
                                 try {
-                                    runCatching { measure(form, song.takeIf { it != form }, network) }
+                                    runCatching { measure(form, song.takeIf { it != form }, useNetwork) }
                                         .exceptionOrNull()?.let { if (it is CancellationException) throw it }
                                 } finally {
                                     underWay.update { (it - 1).coerceAtLeast(0) }
                                 }
                                 // Stopped during it: that song wasn't measured, and a [resume] takes it up again — no step
                                 // is counted for it, so the count never runs ahead of the work done.
-                                if (mine != walk || !isActive) return@launch
-                                note(done + counted.incrementAndGet())
+                                synchronized(lifecycle) {
+                                    if (mine != walk || !isActive) return@launch
+                                    note(done + counted.incrementAndGet())
+                                }
                             }
                         }
                     }
                 }
                 finished = true
             } finally {
-                if (mine == walk) {
-                    running.value = false
-                    // Everything walked and measured: the row asks for a set again. A stop leaves the count where it got
-                    // to, for [resume] to carry on from. Songs walked but left unmeasured (a scan that failed, no network
-                    // for a stream) are said instead: the count would otherwise clear as if they had all been done.
-                    if (finished) {
-                        progress.value = null
-                        couldnt.value = items.filter { !measured(it.first, it.second) }.takeIf { it.isNotEmpty() }
+                // The generation check and every last write are one lifecycle transaction: a replacement cannot slip
+                // between them and have its checkpoint or progress finished by this walk.
+                synchronized(lifecycle) {
+                    if (mine == walk) {
+                        // Everything walked and measured: the row asks for a set again. A stop leaves the count where it
+                        // got to, for [resume] to carry on from. Songs walked but left unmeasured are said instead.
+                        if (finished && isActive) {
+                            progress.value = null
+                            couldnt.value = items.filter { !measured(it.first, it.second) }.takeIf { it.isNotEmpty() }
+                            finishCheckpoint()
+                        }
+                        running.value = false
+                        job = null
                     }
                 }
             }
@@ -222,5 +317,16 @@ class MeasureSongs(
     }
 
     /** Stops the walk where it is: nothing more is measured, and its count is kept for [resume]. */
-    fun stop() { job?.cancel() }
+    fun stop(expectedRunId: String? = null, requireMatch: Boolean = false): Unit = synchronized(lifecycle) {
+        if ((requireMatch || expectedRunId != null) && expectedRunId != runId) return@synchronized
+        val current = job ?: return@synchronized
+        if (!current.isActive) return@synchronized
+        // Persist the listener's stop and invalidate this walk before cancellation; neither its workers nor its finally
+        // may overwrite the stop or a replacement that follows.
+        saveCheckpoint(ScanState.STOPPED)
+        walk++
+        current.cancel()
+        job = null
+        running.value = false
+    }
 }
