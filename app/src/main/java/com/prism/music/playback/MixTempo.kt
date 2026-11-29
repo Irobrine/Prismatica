@@ -1034,48 +1034,12 @@ class MixTempo(
         val tagWindows: List<FloatArray> = emptyList(),
     )
 
-    private fun decodeAll(uri: android.net.Uri, describe: Boolean = false, tagger: Boolean = false): Decoded? {
-        val open: (MediaExtractor) -> Unit = { ex -> ex.setDataSource(context, uri, null) }
-        val began = System.nanoTime()
-        val decoded = decodeAll(describe, tagger, reopenable = true, open)
-        // A debug build decodes a batched song once more the classic way and says whether the two agree ([checkBatched]).
-        if (com.prism.music.BuildConfig.DEBUG && decoded != null && lastBatched) {
-            checkBatched(uri.toString(), describe, tagger, decoded, System.nanoTime() - began, open)
-        }
-        return decoded
-    }
+    private fun decodeAll(uri: android.net.Uri, describe: Boolean = false, tagger: Boolean = false): Decoded? =
+        decodeAll(describe, tagger) { ex -> ex.setDataSource(context, uri, null) }
 
-    /**
-     * [decodeAll] of a source read on demand (a stream fetched as the decoder reads it), not a file. Never read twice: a
-     * second read would fetch the song over the network again, and the extractor closes the source when it's released.
-     */
+    /** [decodeAll] of a source read on demand (a stream fetched as the decoder reads it), not a file. */
     private fun decodeAll(source: android.media.MediaDataSource, describe: Boolean = false, tagger: Boolean = false): Decoded? =
-        decodeAll(describe, tagger, reopenable = false) { ex -> ex.setDataSource(source) }
-
-    /**
-     * [decodeOnce], with several access units to a buffer where the codec takes them ([decodeBatched]) and the classic loop
-     * everywhere else. A batched decode that fails is decoded again the classic way when the source can be read again
-     * ([reopenable]), and the codec is not asked to batch again in this process.
-     */
-    private fun decodeAll(describe: Boolean, tagger: Boolean, reopenable: Boolean, open: (MediaExtractor) -> Unit): Decoded? {
-        lastBatched = false
-        if (Batched.usable() && reopenable && batchFailures < 2) {
-            try {
-                decodeBatched(describe, tagger, open)?.let { batchFailures = 0; lastBatched = true; return it }
-            } catch (e: Exception) {
-                if (e is ScansAbandoned || e is InterruptedException || e is kotlinx.coroutines.CancellationException) throw e
-                // A decoder that won't batch is asked twice, then never again in this process: the classic loop.
-                batchFailures++
-                Log.w(TAG, "a batched decode failed ($e): decoding it the classic way")
-            }
-        }
-        return decodeOnce(describe, tagger, open)
-    }
-
-    /** Whether the last [decodeAll] decoded in batches (the debug check reads a batched song again, the classic way). */
-    private var lastBatched = false
-    /** Batched decodes that failed in a row: a phone whose codec won't batch is decoded the classic way from then on. */
-    private var batchFailures = 0
+        decodeAll(describe, tagger) { ex -> ex.setDataSource(source) }
 
     /**
      * The whole file as mono PCM, decimated to roughly 11 kHz, and its loudness over every channel as it decodes
@@ -1083,7 +1047,7 @@ class MixTempo(
      * 16 MB for a song of 12, and be copied once more at the end); the loudness needs no copy of its own. [open] gives
      * the extractor its source (a file or a stream).
      */
-    private fun decodeOnce(describe: Boolean, tagger: Boolean, open: (MediaExtractor) -> Unit): Decoded? {
+    private fun decodeAll(describe: Boolean, tagger: Boolean, open: (MediaExtractor) -> Unit): Decoded? {
         // Where the decode's time goes, for the scan's log line ([decodeSplit]).
         val began = System.nanoTime()
         val split = decodeSplit.get()!!.also { it.fill(0L) }
@@ -1098,9 +1062,21 @@ class MixTempo(
             val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
             dec.configure(fmt, null, null, 0)
             dec.start()
-            // Everything a decoded buffer becomes (mono, loudness, peaks, the tagger's windows): the same for the classic
-            // loop here and for a batched one ([decodeBatched]), so both hear exactly the same audio.
-            val sink = DecodeSink(describe, tagger, fmt)
+            var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var isFloat = false
+            var factor = max(1, rate / 11025)
+            var out = FloatArray(decodedSize(if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000 else 0, rate / factor))
+            var count = 0
+            val mono = Downmix()
+            // The sound analysis' extras, from the same buffers: the true peak, and the tagger's windows at 16 kHz.
+            mono.measureTruePeak = describe
+            val durationUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+            var tap: com.prism.music.analysis.TaggerTap? = null
+            var tapRate = 0
+            var meter: LoudnessMeter? = null
+            var meterRate = 0
+            var meterChannels = 0
             val info = MediaCodec.BufferInfo()
             // Kept fed ([CodecLoop]): every free input filled and every ready output read, without waiting, before it
             // waits at all. The outputs come in the order they always did, and each is read as before.
@@ -1134,7 +1110,7 @@ class MixTempo(
                     dec.dequeueOutputBuffer(info, timeoutUs).also { split[0] += System.nanoTime() - s }
                 },
                 // After the end went in, a wait that brings nothing ends the decode once it has samples (as it always did).
-                idle = { sink.count > 0 },
+                idle = { count > 0 },
                 ease = {
                     val s = System.nanoTime()
                     ease()
@@ -1142,89 +1118,45 @@ class MixTempo(
                 },
             ) { o ->
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    sink.formatChanged(dec.outputFormat)
+                    val f = dec.outputFormat
+                    rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    isFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                    if (count == 0) factor = max(1, rate / 11025)
                     false
                 } else if (o >= 0) {
                     val buf = dec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
+                    buf.position(info.offset)
+                    buf.limit(info.offset + info.size)
+                    val frames = info.size / (channels * (if (isFloat) 4 else 2))
+                    // The loudness hears every channel at the decimated rate, from the same frames the mono comes from.
+                    val sr = rate / factor
+                    val loudChannels = channels.coerceAtMost(MAX_LOUDNESS_CHANNELS)
+                    if (meter == null || meterRate != sr || meterChannels != loudChannels) {
+                        if (count > 0 && meter != null) Log.w(TAG, "the decoder's format changed mid-scan: its loudness is measured from here")
+                        meter = LoudnessMeter(sr, loudChannels).also { mono.meter = it }
+                        meterRate = sr
+                        meterChannels = loudChannels
+                    }
+                    if (tagger && tapRate != rate) {
+                        // A new rate part-way (rare) starts the windows over at it: none is ever resampled from two rates.
+                        tap = com.prism.music.analysis.TaggerTap(rate, durationUs / 1000).also { t -> mono.tap = t::sample }
+                        tapRate = rate
+                    }
                     val s = System.nanoTime()
-                    val end = sink.frame(buf, info.offset, info.size) ||
-                        info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    mono.add(buf, frames, channels, isFloat, factor) { v ->
+                        if (count == out.size) out = out.copyOf(out.size + out.size / 2)
+                        out[count++] = v
+                    }
                     split[2] += System.nanoTime() - s
                     val r = System.nanoTime()
                     dec.releaseOutputBuffer(o, false)
                     split[5] += System.nanoTime() - r
-                    end
+                    // The end of the song, or as much of it as is measured ([MAX_SECONDS]): nothing after it is read.
+                    info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 || count > MAX_SECONDS * (rate / factor)
                 } else false
             }
             split[7] = System.nanoTime() - loopFrom
-            return sink.finish()
-        } finally {
-            runCatching { codec?.stop() }
-            runCatching { codec?.release() }
-            ex.release()
-        }
-    }
-
-    /**
-     * What a decoder's output becomes, buffer by buffer: the mono at ~11 kHz, the loudness of every channel, the samples'
-     * peak (and the true peak, for the analysis), and the tagger's windows. One place, so the classic loop
-     * ([decodeOnce]) and the batched one ([decodeBatched]) hear exactly the same samples the same way.
-     */
-    private class DecodeSink(private val describe: Boolean, private val tagger: Boolean, fmt: MediaFormat) {
-        var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            private set
-        var channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            private set
-        private var isFloat = false
-        private var factor = max(1, rate / 11025)
-        private var out = FloatArray(decodedSize(if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000 else 0, rate / factor))
-        var count = 0
-            private set
-        private val mono = Downmix().also { it.measureTruePeak = describe }
-        private val durationUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
-        private var tap: com.prism.music.analysis.TaggerTap? = null
-        private var tapRate = 0
-        private var meter: LoudnessMeter? = null
-        private var meterRate = 0
-        private var meterChannels = 0
-
-        fun formatChanged(f: MediaFormat) {
-            rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            isFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-            if (count == 0) factor = max(1, rate / 11025)
-        }
-
-        /** Reads [size] bytes of [buf] from [offset] into the mono, the loudness and the analysis; true once the cut-off is reached. */
-        fun frame(buf: java.nio.ByteBuffer, offset: Int, size: Int): Boolean {
-            if (size <= 0) return false
-            buf.position(offset)
-            buf.limit(offset + size)
-            val frames = size / (channels * (if (isFloat) 4 else 2))
-            // The loudness hears every channel at the decimated rate, from the same frames the mono comes from.
-            val sr = rate / factor
-            val loudChannels = channels.coerceAtMost(MAX_LOUDNESS_CHANNELS)
-            if (meter == null || meterRate != sr || meterChannels != loudChannels) {
-                if (count > 0 && meter != null) Log.w(TAG, "the decoder's format changed mid-scan: its loudness is measured from here")
-                meter = LoudnessMeter(sr, loudChannels).also { mono.meter = it }
-                meterRate = sr
-                meterChannels = loudChannels
-            }
-            if (tagger && tapRate != rate) {
-                // A new rate part-way (rare) starts the windows over at it: none is ever resampled from two rates.
-                tap = com.prism.music.analysis.TaggerTap(rate, durationUs / 1000).also { t -> mono.tap = t::sample }
-                tapRate = rate
-            }
-            mono.add(buf, frames, channels, isFloat, factor) { v ->
-                if (count == out.size) out = out.copyOf(out.size + out.size / 2)
-                out[count++] = v
-            }
-            // The end of the song, or as much of it as is measured ([MAX_SECONDS]): nothing after it is read.
-            return count > MAX_SECONDS * (rate / factor)
-        }
-
-        /** The decoded song, or null when it was too short to be one. */
-        fun finish(): Decoded? {
             val sr = rate / factor
             if (count < sr * 20) return null
             // A mono file is heard on both speakers: one channel's power is 3 dB short of what plays.
@@ -1240,203 +1172,11 @@ class MixTempo(
                 truePeak = mono.truePeak,
                 tagWindows = tap?.windows().orEmpty(),
             )
-        }
-    }
-
-    /**
-     * Decoding with several access units to a buffer (Android 15's large audio frames), where the phone's decoder says it
-     * takes them ([FEATURE_MultipleFrames]). A song of two minutes in 20 ms packets was some 7,000 round trips to the
-     * codec's process each way (measured: 45% of a decode's time in handing input over); a batch of [Batched.UNITS] makes
-     * one of them. The samples are read frame by frame, in order, through [DecodeSink], exactly as one buffer at a time.
-     *
-     * Only in asynchronous mode ([MediaCodec.queueInputBuffers] requires it): a handler thread takes the codec's
-     * callbacks, which are handed to this thread in order through a queue. Nothing batched is kept after an exception:
-     * the caller decodes the song again the classic way.
-     */
-    private fun decodeBatched(describe: Boolean, tagger: Boolean, open: (MediaExtractor) -> Unit): Decoded? {
-        val began = System.nanoTime()
-        val split = decodeSplit.get()!!.also { it.fill(0L) }
-        val ex = MediaExtractor()
-        var codec: MediaCodec? = null
-        val handlerThread = android.os.HandlerThread("prism-decode").apply { start() }
-        try {
-            open(ex)
-            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
-            ex.selectTrack(track)
-            val fmt = ex.getTrackFormat(track)
-            val mime = fmt.getString(MediaFormat.KEY_MIME)!!
-            val dec = MediaCodec.createDecoderByType(mime).also { codec = it }
-            val queue = java.util.concurrent.LinkedBlockingQueue<Batched.Event>()
-            val batchFmt = MediaFormat(fmt)
-            batchFmt.setInteger(MediaFormat.KEY_BUFFER_BATCH_MAX_OUTPUT_SIZE, Batched.OUTPUT_BYTES)
-            batchFmt.setInteger(MediaFormat.KEY_BUFFER_BATCH_THRESHOLD_OUTPUT_SIZE, Batched.OUTPUT_BYTES / 4)
-            val asked = if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
-            if (asked < Batched.INPUT_BYTES) batchFmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Batched.INPUT_BYTES)
-            dec.setCallback(Batched.Callback(queue), android.os.Handler(handlerThread.looper))
-            dec.configure(batchFmt, null, null, 0)
-            dec.start()
-            val sink = DecodeSink(describe, tagger, fmt)
-            var inputDone = false
-            var done = false
-            var idle = 0
-            val infos = ArrayList<MediaCodec.BufferInfo>(Batched.UNITS)
-            split[6] = System.nanoTime() - began
-            val loopFrom = System.nanoTime()
-            while (!done) {
-                val e = queue.poll(Batched.POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-                if (e == null) {
-                    // Nothing from the codec: after the end went in, a few quiet looks finish it (as a classic loop's do).
-                    if (inputDone && sink.count > 0 && ++idle > Batched.IDLE_TURNS) done = true
-                    continue
-                }
-                idle = 0
-                when (e.kind) {
-                    Batched.Event.Kind.FORMAT -> if (e.format != null) sink.formatChanged(e.format)
-                    Batched.Event.Kind.ERROR -> throw java.io.IOException("the decoder failed: ${e.error}")
-                    Batched.Event.Kind.INPUT -> if (!inputDone) inputDone = Batched.fill(dec, ex, e.index, infos)
-                    Batched.Event.Kind.OUTPUT, Batched.Event.Kind.OUTPUTS -> {
-                        val frames = if (e.infos != null) e.infos else arrayListOf(e.info!!)
-                        val t = System.nanoTime()
-                        for (bi in frames) {
-                            if (sink.frame(dec.getOutputBuffer(e.index)!!.order(ByteOrder.nativeOrder()), bi.offset, bi.size)) done = true
-                            if (bi.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) done = true
-                            if (done) break
-                        }
-                        split[2] += System.nanoTime() - t
-                        val r = System.nanoTime()
-                        dec.releaseOutputBuffer(e.index, false)
-                        split[5] += System.nanoTime() - r
-                    }
-                }
-                val es = System.nanoTime()
-                ease()
-                split[3] += System.nanoTime() - es
-            }
-            split[7] = System.nanoTime() - loopFrom
-            return sink.finish()
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
-            runCatching { handlerThread.quitSafely() }
             ex.release()
         }
-    }
-
-    /** Android 15's batched decoding ([decodeBatched]): when it can be had, and what it hands over. */
-    internal object Batched {
-        /** Access units in one input buffer: ~0.6 s of a 20 ms packet's audio, well inside one buffer. */
-        const val UNITS = 32
-        /** The input buffer asked for: room for those, of the largest packets (a FLAC frame, say). */
-        const val INPUT_BYTES = 512 * 1024
-        /** Output of a batched buffer: a second or so of 48 kHz stereo PCM. */
-        const val OUTPUT_BYTES = 192 * 1024
-        const val POLL_MS = 50L
-        /** Quiet looks, after the end went in, before a decode with samples is taken as finished. */
-        const val IDLE_TURNS = 4
-
-        /** Whether this phone's Android and a decoder take several access units at once. */
-        fun usable(): Boolean = android.os.Build.VERSION.SDK_INT >= 35
-
-        class Event private constructor(
-            val kind: Kind, val index: Int = 0, val info: MediaCodec.BufferInfo? = null,
-            val infos: ArrayList<MediaCodec.BufferInfo>? = null, val format: MediaFormat? = null, val error: Exception? = null,
-        ) {
-            enum class Kind { INPUT, OUTPUT, OUTPUTS, FORMAT, ERROR }
-            companion object {
-                fun input(index: Int) = Event(Kind.INPUT, index)
-                fun output(index: Int, info: MediaCodec.BufferInfo) = Event(Kind.OUTPUT, index, info)
-                fun outputs(index: Int, infos: ArrayList<MediaCodec.BufferInfo>) = Event(Kind.OUTPUTS, index, infos = infos)
-                fun format(f: MediaFormat) = Event(Kind.FORMAT, format = f)
-                fun error(e: Exception) = Event(Kind.ERROR, error = e)
-            }
-        }
-
-        /** The codec's callbacks, queued for the scan's own thread (never processed here: the samples' work is theirs). */
-        @androidx.annotation.RequiresApi(35)
-        class Callback(private val queue: java.util.concurrent.BlockingQueue<Event>) : MediaCodec.Callback() {
-            override fun onInputBufferAvailable(codec: MediaCodec, index: Int) { queue.offer(Event.input(index)) }
-            override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) { queue.offer(Event.output(index, info)) }
-            override fun onOutputBuffersAvailable(codec: MediaCodec, index: Int, infos: java.util.ArrayDeque<MediaCodec.BufferInfo>) {
-                queue.offer(Event.outputs(index, ArrayList(infos)))
-            }
-            override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) { queue.offer(Event.format(format)) }
-            override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) { queue.offer(Event.error(e)) }
-        }
-
-        /**
-         * Reads up to [UNITS] access units into input buffer [index], contiguous and in order, and queues them as one
-         * ([MediaCodec.queueInputBuffers]); true once the end of the stream went in with them.
-         */
-        @androidx.annotation.RequiresApi(35)
-        fun fill(dec: MediaCodec, ex: MediaExtractor, index: Int, infos: ArrayList<MediaCodec.BufferInfo>): Boolean {
-            val buf = dec.getInputBuffer(index) ?: return false
-            infos.clear()
-            val units = pack(buf.capacity(), read = { at -> runCatching { ex.readSampleData(buf, at) }.getOrDefault(-1) }, time = { ex.sampleTime })
-                .onEach { if (!it.end) ex.advance() }
-            val end = units.lastOrNull()?.end == true
-            for (u in units) {
-                infos += MediaCodec.BufferInfo().apply {
-                    offset = u.offset
-                    size = u.size
-                    presentationTimeUs = u.timeUs
-                    flags = if (u.end) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
-                }
-            }
-            if (infos.isEmpty()) return end
-            dec.queueInputBuffers(index, java.util.ArrayDeque(infos))
-            return end
-        }
-
-        /** One access unit of a batch: where it sits in the input buffer, its size, its time, and whether it ends the stream. */
-        internal data class Packed(val offset: Int, val size: Int, val timeUs: Long, val end: Boolean)
-
-        /**
-         * Where up to [UNITS] access units go in an input buffer of [capacity] bytes, contiguous and in order: [read] fills
-         * the buffer from the offset it's given and answers the bytes it wrote (-1 at the end of the stream, which is
-         * given an empty unit of its own with [end]). The last unit's [Packed.end] says the end went in. Room is left
-         * for one more packet at the furthest end explored ([reserve]) so a packet always fits where it's asked to go.
-         */
-        internal fun pack(capacity: Int, reserve: Int = 4096, read: (offset: Int) -> Int, time: () -> Long = { 0L }): List<Packed> {
-            val out = ArrayList<Packed>(UNITS)
-            var at = 0
-            while (out.size < UNITS) {
-                val got = read(at)
-                if (got < 0) {
-                    out += Packed(at, 0, 0, end = true)
-                    break
-                }
-                out += Packed(at, got, time(), end = false)
-                at += got
-                if (capacity - at < reserve) break
-            }
-            return out
-        }
-    }
-
-    /**
-     * Debug builds only ([com.prism.music.BuildConfig.DEBUG]): [batched] against the classic decode of the same source,
-     * one after the other, in one line of the scan log. The batched result is the one kept either way.
-     */
-    private fun checkBatched(what: String, describe: Boolean, tagger: Boolean, batched: Decoded, batchedNs: Long, open: (MediaExtractor) -> Unit) {
-        val split = decodeSplit.get()!!
-        val kept = split.copyOf()
-        val t = System.nanoTime()
-        val classic = try { decodeOnce(describe, tagger, open) } catch (e: Exception) {
-            Log.w(SCAN_TAG, "batched decode $what: the classic decode to check it against failed: $e")
-            null
-        }
-        val classicNs = System.nanoTime() - t
-        // The check's own time stays out of the scan's figures: its split is the batched decode's again.
-        kept.copyInto(split)
-        if (classic == null) return
-        var same = classic.count == batched.count && classic.rate == batched.rate &&
-            classic.lufs?.toRawBits() == batched.lufs?.toRawBits() && classic.peak.toRawBits() == batched.peak.toRawBits()
-        if (same) for (i in 0 until batched.count) if (batched.pcm[i].toRawBits() != classic.pcm[i].toRawBits()) { same = false; break }
-        Log.i(
-            SCAN_TAG,
-            "batched decode $what: samples match ${if (same) "yes" else "NO"} (${batched.count} vs ${classic.count} at ${batched.rate} Hz, " +
-                "lufs ${batched.lufs}/${classic.lufs}, peak ${batched.peak}/${classic.peak}), batched ${batchedNs / 1_000_000} ms vs classic ${classicNs / 1_000_000} ms",
-        )
     }
 
     companion object {
