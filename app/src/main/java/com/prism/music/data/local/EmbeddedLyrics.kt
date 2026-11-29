@@ -27,8 +27,11 @@ class EmbeddedLyricsFiles(private val context: Context, private val fileOf: (Son
                 val stamp = "${st.st_size}:${st.st_mtime}"
                 val key = uri.toString()
                 known.get(key)?.takeIf { it.stamp == stamp }?.let { return@use it.text }
-                // Not closed here: the stream only borrows the descriptor, and [pfd] closes it.
-                EmbeddedLyrics.read(FileInputStream(pfd.fileDescriptor).channel).also { known.put(key, Read(stamp, it)) }
+                // The stream only borrows the descriptor (a FileInputStream made on one never closes it: [pfd] does), but
+                // its channel is a resource of its own: closed with the stream here, or every file read left one for the
+                // garbage collector ("A resource failed to call close", thousands in a lyrics pass over the phone's files).
+                FileInputStream(pfd.fileDescriptor).use { stream -> EmbeddedLyrics.read(stream.channel) }
+                    .also { known.put(key, Read(stamp, it)) }
             }
         }.getOrNull()
     }
