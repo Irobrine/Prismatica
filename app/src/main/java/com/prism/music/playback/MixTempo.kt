@@ -887,6 +887,10 @@ class MixTempo(
         var from = "-"
         var downloadMs = 0L
         var decodeMs = -1L
+        /** Of [decodeMs]: waiting on the codec, reading the source, and the work on each buffer ([decodeSplit]). */
+        var codecMs = 0L
+        var readMs = 0L
+        var workMs = 0L
         var analyseMs = -1L
         var audioSec = 0.0
         var result = "-"
@@ -897,7 +901,7 @@ class MixTempo(
         val perSecond = if (n.audioSec > 0 && n.decodeMs >= 0) " (%.1f ms decoding per second of audio)".format(n.decodeMs / n.audioSec) else ""
         Log.i(
             SCAN_TAG,
-            "$id ${n.result}: decode ${n.decodeMs} ms, analysis ${n.analyseMs} ms, ${"%.1f".format(n.audioSec)} s of audio$perSecond" +
+            "$id ${n.result}: decode ${n.decodeMs} ms (codec ${n.codecMs}, reading ${n.readMs}, per-buffer work ${n.workMs}), analysis ${n.analyseMs} ms, ${"%.1f".format(n.audioSec)} s of audio$perSecond" +
                 ", from ${n.from} (found in ${n.locateMs} ms${if (n.downloadMs > 0) ", downloaded in ${n.downloadMs} ms" else ""})" +
                 ", waited ${n.waitMs} ms for a place (${n.place}, ${n.running} running, walk width ${n.width})" +
                 ", priority ${n.priority}${if (n.eager) " (eager walk)" else ""}" +
@@ -933,7 +937,10 @@ class MixTempo(
         /** [decode], timed, and the audio's length noted. */
         fun timed(decode: () -> Decoded?): () -> Decoded = {
             val t = System.nanoTime()
-            val d = try { decode() } finally { note.decodeMs = (System.nanoTime() - t) / 1_000_000 }
+            val d = try { decode() } finally {
+                note.decodeMs = (System.nanoTime() - t) / 1_000_000
+                decodeSplit.get()!!.let { s -> note.codecMs = s[0] / 1_000_000; note.readMs = s[1] / 1_000_000; note.workMs = s[2] / 1_000_000 }
+            }
             d?.also { note.audioSec = it.count.toDouble() / it.rate } ?: throw java.io.IOException("couldn't decode its audio")
         }
         /** [analyse], its time after the decode noted. */
@@ -1059,10 +1066,18 @@ class MixTempo(
             val info = MediaCodec.BufferInfo()
             // Kept fed ([CodecLoop]): every free input filled and every ready output read, without waiting, before it
             // waits at all. The outputs come in the order they always did, and each is read as before.
+            // Where the decode's time goes, for the scan's log line ([decodeSplit]): waiting on the codec, reading the file
+            // or stream, and Prism's own work on each buffer (the mono, the loudness, the true peak, the tagger's windows).
+            val split = decodeSplit.get()!!.also { it.fill(0L) }
             CodecLoop.run(
-                dequeueInput = { timeoutUs -> dec.dequeueInputBuffer(timeoutUs) },
+                dequeueInput = { timeoutUs ->
+                    val s = System.nanoTime()
+                    dec.dequeueInputBuffer(timeoutUs).also { split[0] += System.nanoTime() - s }
+                },
                 feed = { i ->
+                    val s = System.nanoTime()
                     val size = runCatching { ex.readSampleData(dec.getInputBuffer(i)!!, 0) }.getOrDefault(-1)
+                    split[1] += System.nanoTime() - s
                     if (size < 0) {
                         dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         true
@@ -1072,7 +1087,10 @@ class MixTempo(
                         false
                     }
                 },
-                dequeueOutput = { timeoutUs -> dec.dequeueOutputBuffer(info, timeoutUs) },
+                dequeueOutput = { timeoutUs ->
+                    val s = System.nanoTime()
+                    dec.dequeueOutputBuffer(info, timeoutUs).also { split[0] += System.nanoTime() - s }
+                },
                 // After the end went in, a wait that brings nothing ends the decode once it has samples (as it always did).
                 idle = { count > 0 },
                 ease = { ease() },
@@ -1103,10 +1121,12 @@ class MixTempo(
                         tap = com.prism.music.analysis.TaggerTap(rate, durationUs / 1000).also { t -> mono.tap = t::sample }
                         tapRate = rate
                     }
+                    val s = System.nanoTime()
                     mono.add(buf, frames, channels, isFloat, factor) { v ->
                         if (count == out.size) out = out.copyOf(out.size + out.size / 2)
                         out[count++] = v
                     }
+                    split[2] += System.nanoTime() - s
                     dec.releaseOutputBuffer(o, false)
                     // The end of the song, or as much of it as is measured ([MAX_SECONDS]): nothing after it is read.
                     info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 || count > MAX_SECONDS * (rate / factor)
@@ -1370,6 +1390,9 @@ class MixTempo(
          * phone, a song scan of a minute's work kept running while the output starved, again and again). Called from
          * the decode loops, off the main thread.
          */
+        /** The last decode on this thread, in ns: waiting on the codec, reading its source, the work on each buffer. */
+        private val decodeSplit = ThreadLocal.withInitial { LongArray(3) }
+
         /** Whether this thread's scan was raised above background for a listener's walk ([measure]'s `eager`). */
         private val raised = ThreadLocal.withInitial { false }
 

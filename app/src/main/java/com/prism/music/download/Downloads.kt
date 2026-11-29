@@ -1104,7 +1104,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         val (todo, total) = try {
             if (resume) {
                 // The songs the stopped pass hadn't got to, less any that have found karaoke (and their readings) since.
-                inOrder(synchronized(lyricTries) { lyricsLeft.values.toList() }, lookWidth) { s -> passItem(s, skipWait, levels) } to lyricsTotal
+                inOrder(synchronized(lyricTries) { lyricsLeft.values.toList() }, lookWidth) { s -> if (stop.get()) null else passItem(s, skipWait, levels) } to lyricsTotal
             } else {
                 // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
                 val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
@@ -1118,7 +1118,10 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.scanned.first { it } }
                 }
                 if (stop.get()) return
-                inOrder(songs?.distinctBy { it.id } ?: passSongs(), lookWidth) { s -> passItem(s, skipWait, levels) }.let { it to it.size }
+                // A pass taken over (a Stop, or a newer pass, which waits for this one to end) stops looking at once:
+                // the launch's pass going through every download and file held "Scan everything" for a minute.
+                inOrder(songs?.distinctBy { it.id } ?: passSongs(), lookWidth) { s -> if (stop.get()) null else passItem(s, skipWait, levels) }
+                    .let { it to it.size }
             }
         } finally {
             if (levels.isNotEmpty()) _lyricLevels.update { it + levels }

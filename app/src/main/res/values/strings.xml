@@ -5627,6 +5627,7 @@
     <string name="full_scan_keywords" translatable="false">scan all everything full comprehensive lyrics analyse analysis measure normalize loudness music videos duplicates</string>
     <string name="full_scan_step" translatable="false">Step %1$d of %2$d: %3$s</string>
     <string name="full_scan_n_of_n" translatable="false">%1$d of %2$d</string>
+    <string name="full_scan_under_way" translatable="false">%1$d under way</string>
     <string name="full_scan_left" translatable="false">%1$s left of %2$d</string>
     <string name="full_scan_nothing_left" translatable="false">Nothing left to scan of %1$d songs</string>
     <string name="full_scan_counting" translatable="false">counting what\'s left…</string>

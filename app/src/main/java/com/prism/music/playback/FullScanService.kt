@@ -108,10 +108,14 @@ class FullScanService : Service() {
             runCatching { ContextCompat.startForegroundService(context, Intent(context, FullScanService::class.java)) }
         }
 
-        /** "Step 2 of 5: Analyse now · 12 of 300": the step, and its count once it has one. */
+        /**
+         * "Step 2 of 5: Analyse now · 12 of 300, 3 under way": the step, its count once it has one, and the songs it has
+         * in hand (several long songs at once can be a while before the first is counted).
+         */
         fun fullScanText(state: FullScan.State): String {
             val step = tr(R.string.full_scan_step, state.index, state.count, state.step.title)
-            return state.progress?.let { step + " · " + tr(R.string.full_scan_n_of_n, it.first, it.second) } ?: step
+            val count = state.progress?.let { step + " · " + tr(R.string.full_scan_n_of_n, it.first, it.second) } ?: step
+            return if (state.underWay > 0) count + ", " + tr(R.string.full_scan_under_way, state.underWay) else count
         }
     }
 }

@@ -57,7 +57,11 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
     private companion object { const val TAG = "PrismFullScan" }
 
     /** Where a scan is: the step (1-based, of [count]) and that step's own count, when it has one yet. */
-    data class State(val set: MeasureScope, val step: Step, val index: Int, val count: Int, val progress: Pair<Int, Int>?)
+    data class State(
+        val set: MeasureScope, val step: Step, val index: Int, val count: Int, val progress: Pair<Int, Int>?,
+        /** Songs the step has in hand and not yet counted (the analysis' and measuring's several at once). */
+        val underWay: Int = 0,
+    )
 
     private val _state = MutableStateFlow<State?>(null)
     /** The scan under way, or the one a stop left part-way ([running] says which). Null when none is. */
@@ -172,9 +176,9 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                     val began = android.os.SystemClock.elapsedRealtime()
                     var last: Pair<Int, Int>? = null
                     runCatching {
-                        runStep(step, set, resuming) { p ->
+                        runStep(step, set, resuming) { p, underWay ->
                             if (p != null) last = p
-                            if (mine == run) _state.value = State(set, step, at + 1, steps.size, p)
+                            if (mine == run) _state.value = State(set, step, at + 1, steps.size, p, underWay)
                         }
                     }.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                     val took = android.os.SystemClock.elapsedRealtime() - began
@@ -197,7 +201,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
     }
 
     /** Runs [step] over [set] and returns once it has ended, telling [show] its count as it goes. */
-    private suspend fun runStep(step: Step, set: MeasureScope, resuming: Boolean, show: (Pair<Int, Int>?) -> Unit) {
+    private suspend fun runStep(step: Step, set: MeasureScope, resuming: Boolean, show: (Pair<Int, Int>?, Int) -> Unit) {
         when (step) {
             Step.VIDEOS -> {
                 if (!c.network.isOnline()) return
@@ -238,16 +242,18 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
     }
 
     /** "Analyse now" or "Measure songs now" over [set]: only what's left, on the network its own row would use. */
-    private suspend fun walk(work: MeasureSongs, set: MeasureScope, show: (Pair<Int, Int>?) -> Unit) {
+    private suspend fun walk(work: MeasureSongs, set: MeasureScope, show: (Pair<Int, Int>?, Int) -> Unit) {
         val pairs = work.pending(set.ids(c))
         if (pairs.isEmpty()) return
         work.start(pairs, work.network(c.settings.current.mixTempoOnCellular))
-        follow(work.running, work.progress, show)
+        // With the songs under way: several long ones at once can be a minute before the first is counted.
+        combine(work.running, work.progress, work.underWay) { r, p, u -> Triple(r, p, u) }
+            .takeWhile { it.first }.collect { (_, p, u) -> show(p, u) }
     }
 
     /** Waits for a walk to end ([running] false), passing its count on as it moves. */
-    private suspend fun follow(running: Flow<Boolean>, progress: Flow<Pair<Int, Int>?>, show: (Pair<Int, Int>?) -> Unit) {
-        combine(running, progress) { r, p -> r to p }.takeWhile { it.first }.collect { show(it.second) }
+    private suspend fun follow(running: Flow<Boolean>, progress: Flow<Pair<Int, Int>?>, show: (Pair<Int, Int>?, Int) -> Unit) {
+        combine(running, progress) { r, p -> r to p }.takeWhile { it.first }.collect { show(it.second, 0) }
     }
 
     /** [set]'s songs themselves (the lyrics pass needs more than ids). */

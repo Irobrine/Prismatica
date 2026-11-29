@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -65,6 +66,12 @@ class MeasureSongs(
 
     /** Whether a walk is moving [progress] now: a stopped one keeps its count still, for [resume] to carry on. */
     val running = MutableStateFlow(false)
+
+    /**
+     * Songs the walk has in hand now (being measured, not yet counted): several long songs at once can take a minute
+     * before the first is done and [progress] moves, so this says the walk is working meanwhile.
+     */
+    val underWay = MutableStateFlow(0)
 
     /**
      * The last walk's songs it walked but couldn't measure (a scan that failed, no network for a stream), as form to song:
@@ -183,8 +190,13 @@ class MeasureSongs(
                                 val i = next.getAndIncrement()
                                 if (i >= items.size) return@launch
                                 val (form, song) = items[i]
-                                runCatching { measure(form, song.takeIf { it != form }, network) }
-                                    .exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                                underWay.update { it + 1 }
+                                try {
+                                    runCatching { measure(form, song.takeIf { it != form }, network) }
+                                        .exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                                } finally {
+                                    underWay.update { (it - 1).coerceAtLeast(0) }
+                                }
                                 // Stopped during it: that song wasn't measured, and a [resume] takes it up again — no step
                                 // is counted for it, so the count never runs ahead of the work done.
                                 if (mine != walk || !isActive) return@launch
