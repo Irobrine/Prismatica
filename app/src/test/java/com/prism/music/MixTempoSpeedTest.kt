@@ -181,12 +181,15 @@ class MixTempoSpeedTest {
 
     @Test fun aWalksWidthFollowsTheHeapTheCoresAndTheHeat() {
         val mb = MixTempo.MB
-        // Six with the room and the cores (measured best on an eight-core phone), four once the phone is moderately hot.
+        // Every core but two with the room (six on eight cores, measured best there), between two and eight; four at most
+        // once the phone is moderately hot.
         assertEquals(6, MixTempo.walkWidthOf(512 * mb, 380 * mb, cores = 8, thermalStatus = 0))
-        assertEquals(6, MixTempo.walkWidthOf(512 * mb, 320 * mb, cores = 8, thermalStatus = 1))
+        assertEquals(6, MixTempo.walkWidthOf(512 * mb, 300 * mb, cores = 8, thermalStatus = 1))
+        assertEquals(4, MixTempo.walkWidthOf(512 * mb, 380 * mb, cores = 6, thermalStatus = 0))
+        assertEquals(8, MixTempo.walkWidthOf(512 * mb, 380 * mb, cores = 10, thermalStatus = 0))
+        assertEquals("never past eight", 8, MixTempo.walkWidthOf(1024 * mb, 800 * mb, cores = 16, thermalStatus = 0))
         assertEquals(4, MixTempo.walkWidthOf(512 * mb, 380 * mb, cores = 8, thermalStatus = MixTempo.THERMAL_MODERATE))
-        assertEquals(3, MixTempo.walkWidthOf(512 * mb, 380 * mb, cores = 6, thermalStatus = 0))
-        assertEquals(4, MixTempo.walkWidthOf(512 * mb, 300 * mb, cores = 8, thermalStatus = 0))
+        assertEquals(4, MixTempo.walkWidthOf(512 * mb, 380 * mb, cores = 6, thermalStatus = MixTempo.THERMAL_MODERATE))
         assertEquals(3, MixTempo.walkWidthOf(512 * mb, 200 * mb, cores = 8, thermalStatus = null))
         assertEquals(3, MixTempo.walkWidthOf(384 * mb, 300 * mb, cores = 6, thermalStatus = 2))
         assertEquals(2, MixTempo.walkWidthOf(256 * mb, 200 * mb, cores = 8, thermalStatus = 0))

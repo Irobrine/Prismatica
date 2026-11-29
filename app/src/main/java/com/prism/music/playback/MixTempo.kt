@@ -1161,10 +1161,11 @@ class MixTempo(
     }
 
         /**
-         * Whole scans running at once at most ([MixTempo.withScanSlot]): six, for a listener's walk on a phone with the
-         * heap and cores for them ([walkWidthOf], [extraFits]); every other scan stays within [BASE_SCANS].
+         * Whole scans running at once at most ([MixTempo.withScanSlot]): eight (a ten-core phone's cores less two), for a
+         * listener's walk on a phone with the heap and cores for them ([walkWidthOf], [extraFits]); every other scan stays
+         * within [BASE_SCANS].
          */
-        private const val MAX_SCANS = 6
+        internal const val MAX_SCANS = 8
         /** Shared scans at once for everything but a listener's eager walk: two, on the phones [MixTempo.mayScanTwice] allows. */
         private const val BASE_SCANS = 2
         /** How often an eager scan waiting for a place looks again (a place freed, or room in the heap). */
@@ -1192,20 +1193,22 @@ class MixTempo(
             freeHeap >= EXTRA_BASE_FREE + EXTRA_PER_RUNNING * running.coerceAtLeast(0)
 
         /**
-         * How many songs a listener's walk measures at once, on a phone [MixTempo.mayScanTwice] allows two on: six with a
-         * large heap (448 MB, 320 free) and eight cores (four from the moment it's moderately hot), four with 256 free,
-         * three with 384 MB (192 free) and six cores, else two; one when the phone is severely hot ([THERMAL_SEVERE] or
-         * worse; null: not known).
+         * How many songs a listener's walk measures at once, on a phone [MixTempo.mayScanTwice] allows two on: with a
+         * large heap (448 MB, 256 free), every core but two (two left for the screen and the player), between two and
+         * [MAX_SCANS] (four from the moment it's moderately hot); three with 384 MB (192 free) and six cores, else two; one
+         * when the phone is severely hot ([THERMAL_SEVERE] or worse; null: not known). Each song past the second still
+         * waits for room in the heap ([extraFits]), so the heap, not this, is what holds a phone short of memory back.
          *
-         * Six, measured (1.4.2, an eight-core phone, the same 12 songs a run, scanned as an analysis walk does): 4 at once
-         * took ~37 s, 5 took 28.8 s, 6 took 28.0 s, 7 took 31.3 s. Past six the scans and their key passes only take turns
-         * on the cores.
+         * Measured (1.4.2, an eight-core phone, the same 12 songs a run, scanned as an analysis walk does): 4 at once took
+         * ~37 s, 5 took 28.8 s, 6 (its cores less two) 28.0 s, 7 took 31.3 s: past that the scans and their key passes
+         * only take turns on the cores.
          */
         internal fun walkWidthOf(maxHeap: Long, freeHeap: Long, cores: Int, thermalStatus: Int?): Int = when {
             thermalStatus != null && thermalStatus >= THERMAL_SEVERE -> 1
-            maxHeap >= 448 * MB && freeHeap >= 320 * MB && cores >= 8 ->
-                if (thermalStatus != null && thermalStatus >= THERMAL_MODERATE) 4 else 6
-            maxHeap >= 448 * MB && freeHeap >= 256 * MB && cores >= 8 -> 4
+            maxHeap >= 448 * MB && freeHeap >= 256 * MB && cores >= 6 -> {
+                val width = (cores - 2).coerceIn(2, MAX_SCANS)
+                if (thermalStatus != null && thermalStatus >= THERMAL_MODERATE) minOf(width, 4) else width
+            }
             maxHeap >= 384 * MB && freeHeap >= 192 * MB && cores >= 6 -> 3
             else -> 2
         }
