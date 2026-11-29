@@ -90,7 +90,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
      * make, or (with Normalize on) a loudness figure to measure — what the picker says is left, so a finished scan reads
      * as finished. Music videos aren't counted: their step gets each one's sound address again on every run.
      */
-    suspend fun left(set: MeasureScope, lyricsDue: MutableMap<String, Boolean> = java.util.concurrent.ConcurrentHashMap()): Int {
+    suspend fun left(set: MeasureScope, lyricsDue: MutableMap<Song, Boolean> = java.util.concurrent.ConcurrentHashMap()): Int {
         val ids = set.ids(c)
         val out = HashSet<String>()
         c.analysis.load()
@@ -100,18 +100,20 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         toMeasure.mapTo(out) { it.second }
         // The lyrics' own, of the songs not counted already (none while offline: that step is skipped then). Each song
         // is looked at once for all the sets ([lyricsDue], shared by the picker: Liked songs are in the Library too),
-        // a few at once, as each look is a couple of database reads.
+        // a few at once, as each look is a couple of database reads. Shared by the song as the set has it, not its id
+        // alone: a download keeps its own copy of the song (its title, artists, length), and its lyrics are looked up
+        // by those; the Library's answer for its own row once came from the download's, and stayed "left" for good.
         val songs = songsOf(set)
-        val unknown = songs.filter { it.id !in out && it.id !in lyricsDue }
+        val unknown = songs.filter { it.id !in out && it !in lyricsDue }
         kotlinx.coroutines.coroutineScope {
             unknown.chunked(((unknown.size + 3) / 4).coerceAtLeast(1)).map { chunk ->
                 async(Dispatchers.IO) {
                     val due = c.downloads.lyricsLeft(chunk).toHashSet()
-                    chunk.forEach { lyricsDue[it.id] = it.id in due }
+                    chunk.forEach { lyricsDue[it] = it.id in due }
                 }
             }.awaitAll()
         }
-        val lyricsLeft = songs.filter { lyricsDue[it.id] == true }.map { it.id }
+        val lyricsLeft = songs.filter { lyricsDue[it] == true }.map { it.id }
         out += lyricsLeft
         // What the picker counts as left, and for which step: a count that stays after a scan can be read off a phone.
         if (out.isNotEmpty()) android.util.Log.i(

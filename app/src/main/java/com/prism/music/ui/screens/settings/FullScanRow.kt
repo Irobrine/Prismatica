@@ -67,7 +67,7 @@ fun FullScanRow() {
             }
             // What's left takes longer (each song's lyrics are looked at): said once it's known, set by set, each song's
             // lyrics looked at once for all four (the sets overlap).
-            val lyricsDue = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+            val lyricsDue = java.util.concurrent.ConcurrentHashMap<com.prism.music.data.model.Song, Boolean>()
             for (set in sets) {
                 val n = withContext(Dispatchers.IO) { runCatching { scan.left(set, lyricsDue) }.getOrNull() } ?: continue
                 left = left + (set to n)
