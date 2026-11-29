@@ -5955,4 +5955,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">טוב</string>
+    <string name="analysis_marks_reset">איפוס סימונים</string>
+    <string name="analysis_marks_reset_title">לאפס את כל הסימונים?</string>
+    <string name="analysis_marks_reset_info">מסיר גבוה, טוב ונמוך מכל השירים. הציונים עצמם לא משתנים.</string>
 </resources>

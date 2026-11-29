@@ -6030,4 +6030,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Точна</string>
+    <string name="analysis_marks_reset">Скинути позначки</string>
+    <string name="analysis_marks_reset_title">Скинути всі позначки?</string>
+    <string name="analysis_marks_reset_info">Знімає «Висока», «Точна» і «Низька» з усіх пісень. Самі оцінки не змінюються.</string>
 </resources>

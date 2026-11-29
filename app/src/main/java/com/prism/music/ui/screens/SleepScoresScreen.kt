@@ -68,10 +68,12 @@ fun SleepScoresScreen(bottomPadding: Dp) {
     val scope = rememberCoroutineScope()
     // A preview of its own: the queue isn't touched, the main player steps aside while it plays.
     val preview = rememberSongPreview()
-    // The listener's own verdict while tuning: "High"/"Low" per row, exported with the scores, never used by them.
+    // The listener's own verdict while tuning: "High"/"Good"/"Low" per row, exported with the scores, never used by them.
     val marks by c.scoreMarks.marks.collectAsState()
     val changes by c.analysis.changes.collectAsState()
     var shown by remember { mutableStateOf<Song?>(null) }
+    // Asked before every mark goes (after a change to the weights, a batch of marks is about the old scores).
+    var resetting by remember { mutableStateOf(false) }
     // Every analysed song as CSV, for tuning the score on a real library: scores, each factor and its weight, and the
     // figures behind them. Shared, never uploaded.
     fun export() = scope.launch {
@@ -100,12 +102,22 @@ fun SleepScoresScreen(bottomPadding: Dp) {
             }.sortedWith(compareByDescending<Scored> { it.score }.thenBy { it.song.title.lowercase() })
         }
     }
+    if (resetting) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { resetting = false },
+        title = { Text(tr(R.string.analysis_marks_reset_title)) },
+        text = { Text(tr(R.string.analysis_marks_reset_info)) },
+        confirmButton = { PrismTextButton({ resetting = false; c.scoreMarks.clear() }) { Text(tr(R.string.reset)) } },
+        dismissButton = { PrismTextButton({ resetting = false }) { Text(tr(R.string.cancel)) } },
+    )
     Box(Modifier.fillMaxSize()) {
         SubPage(
             // Room under the list for the preview bar, so the last row can still be reached while it's up.
             tr(R.string.sleep_scores), bottomPadding + if (preview.song != null) 150.dp else 0.dp,
             subtitle = tr(R.string.sleep_scores_info),
-            actions = { PrismTextButton(onClick = { export() }) { Text(tr(R.string.analysis_export)) } },
+            actions = {
+                if (marks.isNotEmpty()) PrismTextButton(onClick = { resetting = true }) { Text(tr(R.string.analysis_marks_reset)) }
+                PrismTextButton(onClick = { export() }) { Text(tr(R.string.analysis_export)) }
+            },
         ) {
             if (rows.isEmpty()) item("none") {
                 Text(

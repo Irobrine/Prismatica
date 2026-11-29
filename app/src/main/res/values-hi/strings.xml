@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">सही</string>
+    <string name="analysis_marks_reset">निशान रीसेट करें</string>
+    <string name="analysis_marks_reset_title">सभी निशान रीसेट करें?</string>
+    <string name="analysis_marks_reset_info">सभी गानों से ज़्यादा, सही और कम हटा देता है। स्कोर खुद नहीं बदलते।</string>
 </resources>

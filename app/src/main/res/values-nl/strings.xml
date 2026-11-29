@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Goed</string>
+    <string name="analysis_marks_reset">Markeringen wissen</string>
+    <string name="analysis_marks_reset_title">Alle markeringen wissen?</string>
+    <string name="analysis_marks_reset_info">Haalt Hoog, Goed en Laag van elk nummer. De scores zelf veranderen niet.</string>
 </resources>

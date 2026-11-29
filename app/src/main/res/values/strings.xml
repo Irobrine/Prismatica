@@ -5944,4 +5944,7 @@
     <string name="search_lyrics_mode">Lyrics</string>
     <string name="search_lyrics_mode_description">Search the lyrics too</string>
     <string name="analysis_score_good">Good</string>
+    <string name="analysis_marks_reset">Reset marks</string>
+    <string name="analysis_marks_reset_title">Reset all marks?</string>
+    <string name="analysis_marks_reset_info">Takes High, Good and Low off every song. The scores themselves don\'t change.</string>
 </resources>

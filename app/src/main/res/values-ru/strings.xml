@@ -6030,4 +6030,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Верная</string>
+    <string name="analysis_marks_reset">Сбросить отметки</string>
+    <string name="analysis_marks_reset_title">Сбросить все отметки?</string>
+    <string name="analysis_marks_reset_info">Снимает «Высокая», «Верная» и «Низкая» со всех песен. Сами оценки не меняются.</string>
 </resources>

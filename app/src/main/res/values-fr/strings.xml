@@ -5955,4 +5955,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Bon</string>
+    <string name="analysis_marks_reset">Effacer les repères</string>
+    <string name="analysis_marks_reset_title">Effacer tous les repères ?</string>
+    <string name="analysis_marks_reset_info">Retire Haut, Bon et Bas de tous les titres. Les scores eux-mêmes ne changent pas.</string>
 </resources>

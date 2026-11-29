@@ -6180,4 +6180,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">مناسبة</string>
+    <string name="analysis_marks_reset">إعادة تعيين العلامات</string>
+    <string name="analysis_marks_reset_title">إعادة تعيين كل العلامات؟</string>
+    <string name="analysis_marks_reset_info">يزيل مرتفعة ومناسبة ومنخفضة من كل الأغاني. لا تتغير النتائج نفسها.</string>
 </resources>

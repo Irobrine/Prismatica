@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Gut</string>
+    <string name="analysis_marks_reset">Markierungen zurücksetzen</string>
+    <string name="analysis_marks_reset_title">Alle Markierungen zurücksetzen?</string>
+    <string name="analysis_marks_reset_info">Entfernt Hoch, Gut und Niedrig von allen Songs. Die Werte selbst ändern sich nicht.</string>
 </resources>

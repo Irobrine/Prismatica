@@ -5955,4 +5955,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Certo</string>
+    <string name="analysis_marks_reset">Limpar marcações</string>
+    <string name="analysis_marks_reset_title">Limpar todas as marcações?</string>
+    <string name="analysis_marks_reset_info">Remove Alto, Certo e Baixo de todas as músicas. As pontuações não mudam.</string>
 </resources>

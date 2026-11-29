@@ -5805,4 +5805,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">適切</string>
+    <string name="analysis_marks_reset">マークをリセット</string>
+    <string name="analysis_marks_reset_title">すべてのマークをリセットしますか？</string>
+    <string name="analysis_marks_reset_info">すべての曲から「高い」「適切」「低い」を外します。スコア自体は変わりません。</string>
 </resources>

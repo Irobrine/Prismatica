@@ -5805,4 +5805,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">พอดี</string>
+    <string name="analysis_marks_reset">รีเซ็ตเครื่องหมาย</string>
+    <string name="analysis_marks_reset_title">รีเซ็ตเครื่องหมายทั้งหมดไหม</string>
+    <string name="analysis_marks_reset_info">ลบ สูง พอดี และ ต่ำ ออกจากทุกเพลง คะแนนเองไม่เปลี่ยน</string>
 </resources>

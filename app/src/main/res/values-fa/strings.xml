@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">درست</string>
+    <string name="analysis_marks_reset">بازنشانی نشانه‌ها</string>
+    <string name="analysis_marks_reset_title">همهٔ نشانه‌ها بازنشانی شود؟</string>
+    <string name="analysis_marks_reset_info">بالا، درست و پایین را از همهٔ آهنگ‌ها برمی‌دارد. خود امتیازها تغییر نمی‌کنند.</string>
 </resources>

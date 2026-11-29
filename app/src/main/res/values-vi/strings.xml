@@ -5805,4 +5805,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Đúng</string>
+    <string name="analysis_marks_reset">Đặt lại đánh dấu</string>
+    <string name="analysis_marks_reset_title">Đặt lại tất cả đánh dấu?</string>
+    <string name="analysis_marks_reset_info">Bỏ Cao, Đúng và Thấp khỏi mọi bài hát. Bản thân điểm số không đổi.</string>
 </resources>

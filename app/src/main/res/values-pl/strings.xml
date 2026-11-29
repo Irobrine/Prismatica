@@ -6030,4 +6030,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Dobra</string>
+    <string name="analysis_marks_reset">Wyczyść oznaczenia</string>
+    <string name="analysis_marks_reset_title">Wyczyścić wszystkie oznaczenia?</string>
+    <string name="analysis_marks_reset_info">Usuwa Wysoka, Dobra i Niska ze wszystkich utworów. Same oceny się nie zmieniają.</string>
 </resources>

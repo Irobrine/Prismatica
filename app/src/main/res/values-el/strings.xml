@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Σωστό</string>
+    <string name="analysis_marks_reset">Διαγραφή σημάνσεων</string>
+    <string name="analysis_marks_reset_title">Διαγραφή όλων των σημάνσεων;</string>
+    <string name="analysis_marks_reset_info">Αφαιρεί τα Υψηλό, Σωστό και Χαμηλό από όλα τα τραγούδια. Οι βαθμολογίες δεν αλλάζουν.</string>
 </resources>

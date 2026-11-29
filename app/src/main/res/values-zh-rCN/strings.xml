@@ -5805,4 +5805,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">合适</string>
+    <string name="analysis_marks_reset">重置标记</string>
+    <string name="analysis_marks_reset_title">重置所有标记？</string>
+    <string name="analysis_marks_reset_info">清除所有歌曲上的“高”“合适”“低”。评分本身不会改变。</string>
 </resources>

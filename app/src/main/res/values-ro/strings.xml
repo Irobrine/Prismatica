@@ -5955,4 +5955,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Bun</string>
+    <string name="analysis_marks_reset">Șterge marcajele</string>
+    <string name="analysis_marks_reset_title">Ștergi toate marcajele?</string>
+    <string name="analysis_marks_reset_info">Elimină Mare, Bun și Mic de pe toate melodiile. Scorurile nu se schimbă.</string>
 </resources>

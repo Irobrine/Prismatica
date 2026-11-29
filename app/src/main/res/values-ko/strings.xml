@@ -5805,4 +5805,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">적절</string>
+    <string name="analysis_marks_reset">표시 초기화</string>
+    <string name="analysis_marks_reset_title">모든 표시를 초기화할까요?</string>
+    <string name="analysis_marks_reset_info">모든 곡에서 높음, 적절, 낮음 표시를 지웁니다. 점수 자체는 바뀌지 않습니다.</string>
 </resources>

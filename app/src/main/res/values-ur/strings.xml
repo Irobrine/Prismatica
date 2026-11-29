@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">ٹھیک</string>
+    <string name="analysis_marks_reset">نشانات ری سیٹ کریں</string>
+    <string name="analysis_marks_reset_title">تمام نشانات ری سیٹ کریں؟</string>
+    <string name="analysis_marks_reset_info">تمام گانوں سے زیادہ، ٹھیک اور کم ہٹا دیتا ہے۔ اسکور خود نہیں بدلتے۔</string>
 </resources>

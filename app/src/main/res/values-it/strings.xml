@@ -5955,4 +5955,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Giusto</string>
+    <string name="analysis_marks_reset">Azzera segni</string>
+    <string name="analysis_marks_reset_title">Azzerare tutti i segni?</string>
+    <string name="analysis_marks_reset_info">Toglie Alto, Giusto e Basso da tutti i brani. I punteggi non cambiano.</string>
 </resources>

@@ -5805,4 +5805,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Tepat</string>
+    <string name="analysis_marks_reset">Set semula tanda</string>
+    <string name="analysis_marks_reset_title">Set semula semua tanda?</string>
+    <string name="analysis_marks_reset_info">Membuang Tinggi, Tepat dan Rendah daripada semua lagu. Skor itu sendiri tidak berubah.</string>
 </resources>

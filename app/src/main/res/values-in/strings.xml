@@ -5805,4 +5805,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Pas</string>
+    <string name="analysis_marks_reset">Atur ulang tanda</string>
+    <string name="analysis_marks_reset_title">Atur ulang semua tanda?</string>
+    <string name="analysis_marks_reset_info">Menghapus Tinggi, Pas, dan Rendah dari semua lagu. Skornya sendiri tidak berubah.</string>
 </resources>

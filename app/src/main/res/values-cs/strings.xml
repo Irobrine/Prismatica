@@ -6030,4 +6030,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Dobré</string>
+    <string name="analysis_marks_reset">Smazat značky</string>
+    <string name="analysis_marks_reset_title">Smazat všechny značky?</string>
+    <string name="analysis_marks_reset_info">Odebere Vysoké, Dobré a Nízké u všech skladeb. Samotná skóre se nemění.</string>
 </resources>

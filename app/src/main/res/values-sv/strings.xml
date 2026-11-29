@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Bra</string>
+    <string name="analysis_marks_reset">Rensa markeringar</string>
+    <string name="analysis_marks_reset_title">Rensa alla markeringar?</string>
+    <string name="analysis_marks_reset_info">Tar bort Hög, Bra och Låg från alla låtar. Själva poängen ändras inte.</string>
 </resources>

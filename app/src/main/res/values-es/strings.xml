@@ -5955,4 +5955,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Bien</string>
+    <string name="analysis_marks_reset">Borrar marcas</string>
+    <string name="analysis_marks_reset_title">¿Borrar todas las marcas?</string>
+    <string name="analysis_marks_reset_info">Quita Alto, Bien y Bajo de todas las canciones. Las puntuaciones no cambian.</string>
 </resources>

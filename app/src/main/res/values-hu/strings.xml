@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Jó</string>
+    <string name="analysis_marks_reset">Jelölések törlése</string>
+    <string name="analysis_marks_reset_title">Törlöd az összes jelölést?</string>
+    <string name="analysis_marks_reset_info">Eltávolítja a Magas, Jó és Alacsony jelölést minden dalról. A pontszámok nem változnak.</string>
 </resources>

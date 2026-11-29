@@ -5880,4 +5880,7 @@
         <item quantity="other">%1$d music videos</item>
     </plurals>
     <string name="analysis_score_good">Tama</string>
+    <string name="analysis_marks_reset">I-reset ang mga marka</string>
+    <string name="analysis_marks_reset_title">I-reset ang lahat ng marka?</string>
+    <string name="analysis_marks_reset_info">Tinatanggal ang Mataas, Tama at Mababa sa lahat ng kanta. Hindi nagbabago ang mga score mismo.</string>
 </resources>
