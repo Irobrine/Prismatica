@@ -199,7 +199,7 @@ Each row also has **High** / **Good** / **Low** marks (the score is too high / a
 radio — they are a `scoreMark` column and a `marked-high`/`marked-good`/`marked-low` flag in the export, so a batch of wrong scores can be
 collected and shared. **Reset marks** (beside the list's search, after a confirmation) takes every mark off, for a fresh round after
 the weights change. (The listener's votes, by contrast, do move scores.)
-Sleep scores' "Export sleep scores" writes the whole analysed library as CSV (score, base, completeness,
+Sleep scores' "Export sleep scores" writes the marked songs (every analysed song while none is marked) as CSV (score, base, completeness,
 every factor's calmness and weight, the figures behind them, tags, the catalog's genre beside the audio's (with a
 `genre-mismatch` flag — a metal track filed as classical stays out of the score, but is worth seeing), and flags for
 sounds that look energetic but score calm), handed to the share sheet — the data for tuning the weights on a real

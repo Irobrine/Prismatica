@@ -18,11 +18,13 @@ object SleepScoresExport {
 
     /**
      * The CSV. [analysis] is read as it is (the listener's weights, votes and feedback included), names from the songs
-     * table or the phone's own music list, so a file only ever analysed is named too.
+     * table or the phone's own music list, so a file only ever analysed is named too. While any song is marked
+     * (High / Good / Low), only the marked songs: those are what a round of tuning looks at. With none, every song.
      */
     suspend fun csv(c: AppContainer): String {
         c.analysis.load()
-        val entries = c.analysis.all()
+        val marked = c.scoreMarks.marks.value.keys
+        val entries = c.analysis.all().let { all -> if (marked.isEmpty()) all else all.filter { it.id in marked } }
         val names = if (entries.isEmpty()) emptyMap() else c.songsByIds(entries.map { it.id })
         // The catalog's genre (a Deezer/iTunes answer, or the listener's edit), to compare with what the audio sounds like:
         // a wrong label ("classical" on a metal track) stays out of the score but is worth seeing. Cached answers only.

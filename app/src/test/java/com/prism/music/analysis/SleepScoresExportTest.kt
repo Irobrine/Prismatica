@@ -54,6 +54,19 @@ class SleepScoresExportTest {
         assertTrue(lines[1], lines[1].contains("marked-high;"))
     }
 
+    @Test fun onlyMarkedSongsWhileAnyAreMarked() = runBlocking {
+        val a = "${Song.LOCAL_PREFIX}9201"
+        val b = "${Song.LOCAL_PREFIX}9202"
+        c.analysis.record(a, null, calm, emptyList())
+        c.analysis.record(b, null, calm, emptyList())
+        // No marks: every analysed song.
+        assertEquals(3, SleepScoresExport.csv(c).trim().lines().size)
+        c.scoreMarks.mark(b, com.prism.music.data.ScoreMark.GOOD)
+        val lines = SleepScoresExport.csv(c).trim().lines()
+        assertEquals(2, lines.size)
+        assertTrue(lines[1], lines[1].startsWith("$b,"))
+    }
+
     @Test fun theMarksFlagIsEmptyWhenThereIsNoMark() {
         assertEquals("", SleepScoresExport.markFlag(null))
         assertEquals("marked-high;", SleepScoresExport.markFlag(com.prism.music.data.ScoreMark.HIGH))
