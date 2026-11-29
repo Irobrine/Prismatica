@@ -123,6 +123,9 @@ private const val LISTENER_LYRICS_WIDTH = 3
  */
 private const val ROMAN_TRIED = "roman:"
 
+/** How many songs the listener's lyrics pass looks at at once while working out which need anything (local reads only). */
+private const val PRE_PASS_WIDTH = 6
+
 /** A lyrics pass's songs, worked through by a few workers at once ([DownloadRepository.backfillLyrics]). */
 internal object PassWorkers {
     /**
@@ -1068,17 +1071,40 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         }.map { it.id }
     }
 
+    /** [look] at each of [items], [width] at a time, keeping their order; null answers are left out. */
+    private suspend fun <T, R : Any> inOrder(items: List<T>, width: Int, look: suspend (T) -> R?): List<R> {
+        if (width <= 1 || items.size < 2) return items.mapNotNull { look(it) }
+        val out = arrayOfNulls<Any>(items.size)
+        val next = java.util.concurrent.atomic.AtomicInteger()
+        kotlinx.coroutines.coroutineScope {
+            repeat(width.coerceAtMost(items.size)) {
+                launch(Dispatchers.IO) {
+                    while (true) {
+                        val i = next.getAndIncrement()
+                        if (i >= items.size) break
+                        out[i] = look(items[i])
+                    }
+                }
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        return out.filterNotNull() as List<R>
+    }
+
     private suspend fun lyricsPassBody(
         force: Boolean, resume: Boolean, stop: java.util.concurrent.atomic.AtomicBoolean, songs: List<Song>? = null,
         skipWait: Boolean = force,
     ) {
         // Every song's saved level, shown once the songs are gone through: shown a song at a time, a big set copied the
         // whole map (and redrew the Downloads screen) once per song.
-        val levels = HashMap<String, Int>()
+        val levels = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        // Going through the set reads each song's saved lyrics (a few times over): the listener's pass looks at several
+        // songs at once, so a whole set's check before the first song is fetched takes seconds, not most of a minute.
+        val lookWidth = if (force) PRE_PASS_WIDTH else 1
         val (todo, total) = try {
             if (resume) {
                 // The songs the stopped pass hadn't got to, less any that have found karaoke (and their readings) since.
-                synchronized(lyricTries) { lyricsLeft.values.toList() }.mapNotNull { s -> passItem(s, skipWait, levels) } to lyricsTotal
+                inOrder(synchronized(lyricTries) { lyricsLeft.values.toList() }, lookWidth) { s -> passItem(s, skipWait, levels) } to lyricsTotal
             } else {
                 // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
                 val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
@@ -1092,7 +1118,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.scanned.first { it } }
                 }
                 if (stop.get()) return
-                (songs?.distinctBy { it.id } ?: passSongs()).mapNotNull { s -> passItem(s, skipWait, levels) }.let { it to it.size }
+                inOrder(songs?.distinctBy { it.id } ?: passSongs(), lookWidth) { s -> passItem(s, skipWait, levels) }.let { it to it.size }
             }
         } finally {
             if (levels.isNotEmpty()) _lyricLevels.update { it + levels }

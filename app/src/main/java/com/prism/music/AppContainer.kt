@@ -128,6 +128,13 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         language = AppLanguage.shown(this)
         // A crash's details kept on the phone (Settings → About → Diagnostics), from the very start.
         CrashLog.install(this)
+        // The debug build says where a file, stream or cursor left for the garbage collector to close was opened (a
+        // release build only counts them: "A resource failed to call close").
+        if (BuildConfig.DEBUG) {
+            android.os.StrictMode.setVmPolicy(
+                android.os.StrictMode.VmPolicy.Builder().detectLeakedClosableObjects().penaltyLog().build(),
+            )
+        }
         // A restore from a backup goes in before anything opens the files it replaces.
         com.prism.music.data.Backup.applyPending(this)
         // AppContainer's constructor reads the stored settings synchronously (the first screen needs the real values,
