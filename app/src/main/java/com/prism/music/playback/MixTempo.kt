@@ -891,6 +891,8 @@ class MixTempo(
         var codecMs = 0L
         var readMs = 0L
         var workMs = 0L
+        /** Of [decodeMs]: in [MixTempo.ease] (giving way to playback, the touch, the background budget). */
+        var easeMs = 0L
         var analyseMs = -1L
         var audioSec = 0.0
         var result = "-"
@@ -901,7 +903,7 @@ class MixTempo(
         val perSecond = if (n.audioSec > 0 && n.decodeMs >= 0) " (%.1f ms decoding per second of audio)".format(n.decodeMs / n.audioSec) else ""
         Log.i(
             SCAN_TAG,
-            "$id ${n.result}: decode ${n.decodeMs} ms (codec ${n.codecMs}, reading ${n.readMs}, per-buffer work ${n.workMs}), analysis ${n.analyseMs} ms, ${"%.1f".format(n.audioSec)} s of audio$perSecond" +
+            "$id ${n.result}: decode ${n.decodeMs} ms (codec ${n.codecMs}, reading ${n.readMs}, per-buffer work ${n.workMs}, easing ${n.easeMs}), analysis ${n.analyseMs} ms, ${"%.1f".format(n.audioSec)} s of audio$perSecond" +
                 ", from ${n.from} (found in ${n.locateMs} ms${if (n.downloadMs > 0) ", downloaded in ${n.downloadMs} ms" else ""})" +
                 ", waited ${n.waitMs} ms for a place (${n.place}, ${n.running} running, walk width ${n.width})" +
                 ", priority ${n.priority}${if (n.eager) " (eager walk)" else ""}" +
@@ -939,7 +941,9 @@ class MixTempo(
             val t = System.nanoTime()
             val d = try { decode() } finally {
                 note.decodeMs = (System.nanoTime() - t) / 1_000_000
-                decodeSplit.get()!!.let { s -> note.codecMs = s[0] / 1_000_000; note.readMs = s[1] / 1_000_000; note.workMs = s[2] / 1_000_000 }
+                decodeSplit.get()!!.let { s ->
+                    note.codecMs = s[0] / 1_000_000; note.readMs = s[1] / 1_000_000; note.workMs = s[2] / 1_000_000; note.easeMs = s[3] / 1_000_000
+                }
             }
             d?.also { note.audioSec = it.count.toDouble() / it.rate } ?: throw java.io.IOException("couldn't decode its audio")
         }
@@ -1093,7 +1097,11 @@ class MixTempo(
                 },
                 // After the end went in, a wait that brings nothing ends the decode once it has samples (as it always did).
                 idle = { count > 0 },
-                ease = { ease() },
+                ease = {
+                    val s = System.nanoTime()
+                    ease()
+                    split[3] += System.nanoTime() - s
+                },
             ) { o ->
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val f = dec.outputFormat
@@ -1391,7 +1399,7 @@ class MixTempo(
          * the decode loops, off the main thread.
          */
         /** The last decode on this thread, in ns: waiting on the codec, reading its source, the work on each buffer. */
-        private val decodeSplit = ThreadLocal.withInitial { LongArray(3) }
+        private val decodeSplit = ThreadLocal.withInitial { LongArray(4) }
 
         /** Whether this thread's scan was raised above background for a listener's walk ([measure]'s `eager`). */
         private val raised = ThreadLocal.withInitial { false }
