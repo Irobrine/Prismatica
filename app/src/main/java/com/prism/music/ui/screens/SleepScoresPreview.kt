@@ -34,11 +34,9 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.prism.music.AppContainer
 import com.prism.music.R
 import com.prism.music.data.model.Song
-import com.prism.music.playback.toMediaItem
 import com.prism.music.tr
 import com.prism.music.ui.theme.PrismIcons
 import androidx.annotation.OptIn
@@ -133,8 +131,9 @@ class SongPreviewState(private val context: Context, private val c: AppContainer
         wasPlaying = c.player.isPlaying.value
         resumeMain = wasPlaying
         if (wasPlaying) c.player.setPlaying(false)
+        // The main player's sources, files on the phone included.
         val p = ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(c.playbackDataSourceFactory()))
+            .setMediaSourceFactory(c.sidePlayerSources(context))
             .build()
             .also { player = it }
         p.setAudioAttributes(
@@ -144,8 +143,7 @@ class SongPreviewState(private val context: Context, private val c: AppContainer
         )
         p.addListener(listener)
         p.volume = playbackLevel(song)
-        val file = runCatching { c.localFileFor(song) }.getOrNull()
-        p.setMediaItem(if (file != null) song.toMediaItem(localFile = file, localReady = true) else song.toMediaItem())
+        p.setMediaItem(c.sidePlayerItem(song))
         p.prepare()
         p.seekTo(SkimPlan.start(durationMs))
         p.play()

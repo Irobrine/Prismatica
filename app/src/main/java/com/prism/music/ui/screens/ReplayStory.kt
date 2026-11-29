@@ -104,10 +104,8 @@ import com.prism.music.data.db.SongPlays
 import com.prism.music.data.db.mainArtist
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.hiRes
-import com.prism.music.playback.PrismMediaSourceFactory
 import com.prism.music.playback.QueueKind
 import com.prism.music.playback.QueueSource
-import com.prism.music.playback.toMediaItem
 import com.prism.music.ui.components.PlayingBars
 import com.prism.music.ui.components.recordInto
 import com.prism.music.ui.components.shareLayer
@@ -370,8 +368,10 @@ private fun slidesFor(s: ReplayStory): List<Slide> {
 @OptIn(UnstableApi::class)
 private class StoryAudio(context: Context, c: AppContainer) {
     private val bestParts = c.bestParts
+    private val container = c
     private val player = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(PrismMediaSourceFactory(c.playbackDataSourceFactory(), c.videoDataSourceFactory()))
+        // The main player's sources, files on the phone included: a local song's slide plays its file.
+        .setMediaSourceFactory(c.sidePlayerSources(context))
         .build().apply { volume = 0f; repeatMode = Player.REPEAT_MODE_ONE }
     var current by mutableStateOf<Song?>(null)
         private set
@@ -388,7 +388,9 @@ private class StoryAudio(context: Context, c: AppContainer) {
             // Its best part (the most replayed stretch, or the chorus in the lyrics); else roughly where most choruses land.
             val best = withTimeoutOrNull(2_500) { runCatching { bestParts.startMs(song) }.getOrNull() }
             val start = best ?: if (song.durationSec > 90) (song.durationSec * 0.33).toLong().coerceIn(30, 80) * 1000 else 0L
-            player.setMediaItem(song.toMediaItem(), start)
+            // The file the main player would pick (a local song, your own copy), found off the main thread.
+            val item = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { container.sidePlayerItem(song) }
+            player.setMediaItem(item, start)
             player.prepare()
             player.play()
             withTimeoutOrNull(8_000) { while (player.playbackState != Player.STATE_READY) delay(40) }

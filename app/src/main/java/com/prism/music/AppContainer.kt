@@ -31,6 +31,7 @@ import com.prism.music.download.DownloadRepository
 import com.prism.music.playback.NerdStats
 import com.prism.music.playback.PlayerConnection
 import com.prism.music.playback.QueueState
+import com.prism.music.playback.toMediaItem
 import com.prism.music.playback.fileFormatName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1375,6 +1376,26 @@ class AppContainer(val app: Application) {
         while (player.buffering.value && (id == null || player.currentSong.value?.id != id) && android.os.SystemClock.elapsedRealtime() < until) {
             Thread.sleep(150)
         }
+    }
+
+    /**
+     * The sources for a player of Prism's own beside the main one (Sleep scores' preview, a Replay story's music): the
+     * main player's streams and caches, and the platform's file reader for a song on the phone, whose content:// or file:
+     * address the stream source can't open. One place, so the side players can't drift from the main one again.
+     */
+    fun sidePlayerSources(context: android.content.Context): androidx.media3.exoplayer.source.MediaSource.Factory =
+        com.prism.music.playback.PrismMediaSourceFactory(
+            playbackDataSourceFactory(), videoDataSourceFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context),
+        )
+
+    /**
+     * [song] as a side player plays it: from the file on the phone the main player would pick ([localFileFor]: a local
+     * song, a version picked as a file, your own copy where those settings are on), else streamed. Reads the phone's
+     * file list, so it's called off the main thread where it can be.
+     */
+    fun sidePlayerItem(song: com.prism.music.data.model.Song): androidx.media3.common.MediaItem {
+        val file = runCatching { localFileFor(song) }.getOrNull()
+        return if (file != null) song.toMediaItem(localFile = file, localReady = true) else song.toMediaItem()
     }
 
     /**
