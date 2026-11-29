@@ -1140,7 +1140,10 @@ class MixTempo(
                     }
                     if (tagger && tapRate != rate) {
                         // A new rate part-way (rare) starts the windows over at it: none is ever resampled from two rates.
-                        tap = com.prism.music.analysis.TaggerTap(rate, durationUs / 1000).also { t -> mono.tap = t::sample }
+                        // Spread over what's decoded ([MAX_SECONDS] at most): over a whole mix of an hour, every window
+                        // fell past the cut-off, the song was analysed without its tags, and every walk did it again.
+                        val heardMs = (durationUs / 1000).let { if (it > 0) minOf(it, MAX_SECONDS * 1000L) else it }
+                        tap = com.prism.music.analysis.TaggerTap(rate, heardMs).also { t -> mono.tap = t::sample }
                         tapRate = rate
                     }
                     val s = System.nanoTime()
