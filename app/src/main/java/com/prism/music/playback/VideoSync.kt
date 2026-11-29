@@ -228,11 +228,6 @@ class VideoSync(
             }
             val sr = rate / factor
             if (count < sr * 30) return null
-            if (DUMP) runCatching {
-                val bb = java.nio.ByteBuffer.allocate(count * 4).order(ByteOrder.LITTLE_ENDIAN)
-                for (i in 0 until count) bb.putFloat(out[i])
-                File(context.getExternalFilesDir(null), "pcm_${file.nameWithoutExtension}_$sr.f32").writeBytes(bb.array())
-            }
             return Pcm(out, count, sr)
         } finally {
             runCatching { codec?.stop() }
@@ -243,7 +238,6 @@ class VideoSync(
 
     companion object {
         private const val TAG = "VideoSync"
-        private const val DUMP = false
         /** Diagnostics hook (tests print it). */
         var log: (String) -> Unit = { Log.d(TAG, it) }
         /**

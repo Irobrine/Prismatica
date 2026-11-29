@@ -4,19 +4,14 @@ import com.prism.music.R
 import com.prism.music.tr
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,7 +21,6 @@ import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,16 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.lyrics.LyricWord
-import com.prism.music.data.prefs.LyricsAhead
 import com.prism.music.data.prefs.LyricsAlign
 import com.prism.music.data.prefs.LyricsBackground
-import com.prism.music.data.prefs.LyricsColor
-import com.prism.music.data.prefs.LyricsExtraPlace
 import com.prism.music.data.prefs.LyricsLookPrefs
-import com.prism.music.data.prefs.LyricsMotion
-import com.prism.music.data.prefs.LyricsPosition
-import com.prism.music.data.prefs.LyricsStyle
-import com.prism.music.data.prefs.LyricsWeight
 import com.prism.music.ui.player.LyricsLook
 import com.prism.music.ui.player.RestingLine
 import com.prism.music.ui.player.drawNote
@@ -68,7 +54,6 @@ import com.prism.music.ui.player.rememberLyricsLook
 import com.prism.music.ui.player.solid
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
-import kotlin.math.roundToInt
 
 /*
  * Customize Prism → Lyrics: how the lyrics look, in four parts (1.8.0, #253), each picked on its own: the Animation (how

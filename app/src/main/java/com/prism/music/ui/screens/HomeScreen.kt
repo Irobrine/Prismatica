@@ -73,7 +73,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
-import coil3.compose.AsyncImage
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.BrowseItem
 import com.prism.music.data.model.PlaylistItem
@@ -93,10 +92,8 @@ import com.prism.music.ui.components.Artwork
 import com.prism.music.ui.components.ErrorState
 import com.prism.music.ui.components.ItemCard
 import com.prism.music.ui.components.ItemCarousel
-import com.prism.music.ui.components.LocalFrosted
 import com.prism.music.ui.components.TopScrollEdge
 import com.prism.music.ui.components.pane
-import com.prism.music.ui.components.quietFill
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.rememberLazyListState

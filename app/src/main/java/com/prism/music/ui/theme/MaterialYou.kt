@@ -33,9 +33,6 @@ import kotlin.math.sin
  * are a coordinated neutral palette rather than the same grey at different opacities.
  */
 object MaterialYou {
-    /** The Material 3 baseline seed (the lavender every M3 template starts from). */
-    const val BASELINE_SEED = 0xFF6750A4.toInt()
-
     /**
      * The seed Material 3 uses for [s]: the wallpaper palette when the accent follows it (and Android has one), the
      * cover's color when the accent comes from the artwork, otherwise the picked accent (light mode's own when set).
@@ -284,12 +281,3 @@ internal val com.prism.music.data.prefs.ContrastLevel.materialContrast: Float
         com.prism.music.data.prefs.ContrastLevel.MEDIUM -> 0.5f
         com.prism.music.data.prefs.ContrastLevel.HIGH -> 1f
     }
-
-/** Material 3's shape scale, in dp: components take extraSmall … extraLarge (4, 8, 12, 16, 28). */
-object MaterialShapeScale {
-    const val EXTRA_SMALL = 4f
-    const val SMALL = 8f
-    const val MEDIUM = 12f
-    const val LARGE = 16f
-    const val EXTRA_LARGE = 28f
-}

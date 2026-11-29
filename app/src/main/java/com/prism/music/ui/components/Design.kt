@@ -61,11 +61,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.data.prefs.TitleSize
 import com.prism.music.ui.LocalNavigator
-import com.prism.music.ui.theme.GlassSurface
 import com.prism.music.ui.theme.LocalIsDark
 import com.prism.music.ui.theme.LocalUi
-import com.prism.music.ui.theme.hairline
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics

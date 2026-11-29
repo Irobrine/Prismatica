@@ -3567,10 +3567,8 @@ class SettingsRepository(
     }
     fun setColorSource(v: ColorSource) = edit { it[K.colorSource] = v.name }
     fun setAccent(v: Int) = edit { it[K.accent] = v }
-    fun setLiquidGlass(v: Boolean) = edit { it[K.liquidGlass] = v; if (v) it[K.frostedGlass] = false }
     fun setFrostedGlass(v: Boolean) = edit { it[K.frostedGlass] = v; if (v) it[K.liquidGlass] = false }
     fun setHaptics(v: Boolean) = edit { it[K.haptics] = v }
-    fun setGlassKind(v: GlassKind) = edit { it[K.glassKind] = v.name }
     /** A glass choice in one write, so Undo takes all of it back: as separate writes it could leave the kind behind. */
     fun setGlassChoice(liquid: Boolean, kind: GlassKind?, frosted: Boolean?) = edit { p ->
         kind?.let { p[K.glassKind] = it.name }
@@ -3596,9 +3594,6 @@ class SettingsRepository(
     fun setArtworkVivid(v: Boolean) = edit { it[K.artworkVivid] = v }
     fun setArtworkChange(v: ArtworkChange) = edit { it[K.artworkChange] = v.name }
     fun setPageColors(v: Boolean) = edit { it[K.pageColors] = v }
-    /** Appearance → Color → Reset colors: style, accent, split light, background, contrast and cover color as Prism ships. */
-    @Suppress("UNCHECKED_CAST")
-    fun resetColors() = edit { p -> K.colors.forEach { p.remove(it as Preferences.Key<Any>) } }
     // 1.8.0 player editor: the cover and the video are one switch (see [fullBleed]).
     fun setFullBleedArtwork(v: Boolean) = edit { it[K.fullBleedArtwork] = v }
     fun setVideoFullBleed(v: Boolean) = edit { it[K.videoFullBleed] = v }
@@ -3606,22 +3601,18 @@ class SettingsRepository(
     fun setImmersiveArt(v: ImmersiveArt) = edit { it[K.immersiveArt] = v.name }
     fun setImmersiveLyrics(v: ImmersiveLyrics) = edit { it[K.immersiveLyrics] = v.name }
     fun setImmersiveControls(v: Boolean) = edit { it[K.immersiveControls] = v }
-    fun setPlayerShuffleRepeat(v: Boolean) = edit { it[K.playerShuffleRepeat] = v }
     fun setPreload(v: Preload) = edit { it[K.preload] = v.name }
     fun setPreloadCellular(v: Boolean) = edit { it[K.preloadCellular] = v }
     fun setCanvasEnabled(v: Boolean) = edit { it[K.canvasEnabled] = v }
     fun setCanvasOnCellular(v: Boolean) = edit { it[K.canvasOnCellular] = v }
     fun setHideVolumeBar(v: Boolean) = edit { it[K.hideVolumeBar] = v }
-    fun setShowPlayingFrom(v: Boolean) = edit { it[K.showPlayingFrom] = v }
     fun setSpatial(v: Boolean) = edit { it[K.spatial] = v }
     fun setSpatialAmount(v: Float) = edit { it[K.spatialAmount] = v }
-    fun setLyricsBlur(v: Boolean) = edit { it[K.lyricsBlur] = v }
     fun setLyricsProgressLine(v: Boolean) = edit { it[K.lyricsProgressLine] = v }
     fun setLyricsSourceButton(v: Boolean) = edit { it[K.lyricsSourceButton] = v }
     fun setBackdrops(v: Map<String, String>) = edit { it[K.backdrops] = json.encodeToString<Map<String, String>>(v) }
     fun setBackdropDim(v: Float) = edit { it[K.backdropDim] = v }
     fun setBackdropMotion(v: Boolean) = edit { it[K.backdropMotion] = v }
-    fun setLyricsOnPlayer(v: Boolean) = edit { it[K.lyricsOnPlayer] = v }
     fun setLyricsOrder(v: List<LyricsSource>) = edit { it[K.lyricsOrder] = v.joinToString(",") { s -> s.name } }
     fun setPreferSynced(v: Boolean) = edit { it[K.preferSynced] = v }
     fun setLyricsOff(v: Set<LyricsSource>) = edit { it[K.lyricsOff] = v.joinToString(",") { s -> s.name } }
@@ -3655,10 +3646,8 @@ class SettingsRepository(
     fun setAutoGrid(v: Boolean) = edit { it[K.autoGrid] = v }
     fun setShareYoutubeLinks(v: Boolean) = edit { it[K.shareYoutubeLinks] = v }
     fun setShowNerdStats(v: Boolean) = edit { it[K.showNerdStats] = v }
-    fun setShowQuality(v: Boolean) = edit { it[K.showQuality] = v }
     fun setSquareVideoCovers(v: Boolean) = edit { it[K.squareVideoCovers] = v }
     fun setLyricsOnMobileData(v: Boolean) = edit { it[K.lyricsOnMobileData] = v }
-    fun setBestPartButton(v: Boolean) = edit { it[K.bestPartButton] = v }
     fun setShowVideoSwitch(v: Boolean) = edit { it[K.showVideoSwitch] = v }
     fun setHoldSeekSeconds(v: Int) = edit { it[K.holdSeekSeconds] = v.coerceIn(0, 20) }
     fun setPreviousAlwaysBack(v: Boolean) = edit { it[K.previousAlwaysBack] = v }
@@ -3837,7 +3826,6 @@ class SettingsRepository(
     fun setLyricsExtraColor(v: LyricsColor) = edit { it[K.lyricsExtraColor] = v.name }
     fun setLyricsExtraItalic(v: Boolean) = edit { it[K.lyricsExtraItalic] = v }
     fun setLyricsExtraPlace(v: LyricsExtraPlace) = edit { it[K.lyricsExtraPlace] = v.name }
-    fun setLyricsBackground(v: LyricsBackground) = edit { it[K.lyricsBackground] = v.name }
     fun setImmersiveBackground(v: LyricsBackground) = edit { it[K.immersiveBackground] = v.name }
     fun setLyricsBgColors(first: Int, second: Int) = edit { it[K.lyricsBgColor] = first; it[K.lyricsBgColor2] = second }
     fun setLyricsEverywhere(v: Boolean) = edit { it[K.lyricsEverywhere] = v }
@@ -3923,8 +3911,6 @@ class SettingsRepository(
     fun setArtistYou(v: Boolean) = edit { it[K.artistYou] = v }
     fun setArtistEssentials(v: Boolean) = edit { it[K.artistEssentials] = v }
     fun setScreenFades(v: Boolean) = edit { it[K.screenFades] = v }
-    fun setCrossfadeMark(v: Boolean) = edit { it[K.crossfadeMark] = v }
-    fun setBlendCovers(v: Boolean) = edit { it[K.blendCovers] = v }
     fun setButtonsPill(v: Boolean) = edit { it[K.buttonsPill] = v }
     fun setCrossfadeShape(v: Boolean) = edit { it[K.crossfadeShape] = v }
     fun setDownloadsAlbums(v: Boolean) = edit { it[K.downloadsAlbums] = v }
@@ -4103,7 +4089,6 @@ class SettingsRepository(
     fun setSongSwipeRight(v: SongSwipeAction) = edit { it[K.songSwipeRight] = v.name }
     fun setSongSwipeLibrary(v: Boolean) = edit { it[K.songSwipeLibrary] = v }
     fun setArtShrinkOnPause(v: Boolean) = edit { it[K.artShrinkOnPause] = v }
-    fun setShowOutputDevice(v: Boolean) = edit { it[K.showOutputDevice] = v }
     fun setLyricsAlign(v: LyricsAlign) = edit { it[K.lyricsAlign] = v.name }
     fun setLibraryView(v: LibraryView) = edit { it[K.libraryView] = v.name; it.remove(K.libraryViews) }
     /** One Library tab's view ("PLAYLISTS", "ALBUMS", "ARTISTS"). */

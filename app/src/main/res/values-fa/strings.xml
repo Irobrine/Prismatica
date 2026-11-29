@@ -1343,7 +1343,6 @@
     <string name="live_3">● زنده</string>
     <string name="turn_on_first">اول %1$s را روشن کنید</string>
     <string name="animated_covers">کاورهای متحرک</string>
-    <string name="animated_covers_and_save_with_downloads">کاورهای متحرک و «ذخیره همراه دانلودها»</string>
     <string name="hold_previous_next_to_seek">نگه داشتن قبلی / بعدی برای جلو و عقب رفتن</string>
     <string name="previous_always_goes_back">قبلی همیشه به عقب برمی‌گردد</string>
     <string name="previous_always_goes_back_info">دکمه قبلی همیشه به آهنگ قبلی می‌رود، هر جا که این آهنگ باشد. خاموش: ابتدا همین آهنگ را از اول پخش می‌کند و فقط نزدیک ابتدایش به عقب می‌رود.</string>

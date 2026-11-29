@@ -136,8 +136,4 @@ internal object AudioScratch {
         }
         return if (at == out.size) out else out.copyOf(at)
     }
-
-    /** The song's own bytes (file, download or whole-song cache) or a null when they aren't on the phone. */
-    fun sourceUri(container: AppContainer, songId: String, scratch: File): Uri? =
-        container.audioOnPhone(songId, songId, scratch)
 }

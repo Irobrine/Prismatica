@@ -2,7 +2,6 @@ package com.prism.music.ui.screens
 
 import com.prism.music.R
 import com.prism.music.tr
-import androidx.compose.foundation.border
 import com.prism.music.ui.components.PrismButton
 import com.prism.music.ui.components.PrismOutlinedButton
 import com.prism.music.ui.components.PrismSwitch

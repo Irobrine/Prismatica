@@ -4,7 +4,6 @@ import com.prism.music.R
 import com.prism.music.tr
 import com.prism.music.ui.components.PrismButton
 import com.prism.music.ui.components.PrismOutlinedButton
-import com.prism.music.ui.components.PrismSwitch
 import com.prism.music.ui.components.PrismTextButton
 import com.prism.music.ui.components.PrismTextField
 import com.prism.music.ui.theme.PrismIcons
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme

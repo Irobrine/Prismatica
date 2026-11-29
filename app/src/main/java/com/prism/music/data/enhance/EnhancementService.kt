@@ -27,9 +27,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToLong
 
 /** What a manual enhancement needs and doesn't have. The UI offers the download, never starts it. */
@@ -177,32 +175,17 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
      * deletes or hides what it made), is applied. A source's own words are never changed when the record doesn't fit.
      */
     fun overlay(song: Song, lyrics: Lyrics): Lyrics {
-        val record = store.alignment(song.id) ?: return lyrics.also { Log.i("PrismEnhance", "overlay ${song.id}: no record") }
+        val record = store.alignment(song.id) ?: return lyrics
         // The listener may have turned this song's generated words off: the source's own timings are shown instead.
-        if (!store.lyricsEnabled(song.id)) return lyrics.also { Log.i("PrismEnhance", "overlay ${song.id}: turned off") }
-        if (record.lyricsHash != EnhanceKeys.lyricsHash(lyrics)) return lyrics.also { Log.i("PrismEnhance", "overlay ${song.id}: other lyrics") }
-        if (record.audioKey != EnhanceKeys.audioKey(song)) return lyrics.also { Log.i("PrismEnhance", "overlay ${song.id}: other recording") }
+        if (!store.lyricsEnabled(song.id)) return lyrics
+        if (record.lyricsHash != EnhanceKeys.lyricsHash(lyrics)) return lyrics
+        if (record.audioKey != EnhanceKeys.audioKey(song)) return lyrics
         // The fingerprint is checked when one has been measured for this song; before the first enhancement there is none.
         val known = store.currentFingerprint(song.id)
-        if (known != null && record.audioFingerprint.isNotEmpty() && known != record.audioFingerprint) {
-            return lyrics.also { Log.i("PrismEnhance", "overlay ${song.id}: audio changed") }
-        }
+        if (known != null && record.audioFingerprint.isNotEmpty() && known != record.audioFingerprint) return lyrics
         val installed = models.versionOnPhone(EnhanceModel.ALIGNER)
-        if (installed != null && installed != record.modelVersion) return lyrics.also { Log.i("PrismEnhance", "overlay ${song.id}: other model") }
-        val applied = store.apply(lyrics, record)
-        // What the drawing will get: a sample line's words and how many carry no duration at all (a block-like answer).
-        val timedLines = record.lines.filter { it.words.isNotEmpty() }
-        val words = timedLines.sumOf { it.words.size }
-        val empty = timedLines.sumOf { l -> l.words.count { it.endMs <= it.startMs } }
-        val sample = timedLines.firstOrNull { it.words.size > 1 }
-            ?.let { l -> l.words.take(4).joinToString(" ") { "${it.text}[${it.startMs}..${it.endMs}]" } }
-        Log.i(
-            "PrismEnhance",
-            "overlay ${song.id}: ${if (applied === lyrics) "not taken" else "applied"} " +
-                "(${timedLines.size} of ${record.lines.size} lines timed, ${lyrics.lines.size} lines; " +
-                "$words words, $empty zero-length${sample?.let { "; first: $it" } ?: ""})",
-        )
-        return applied
+        if (installed != null && installed != record.modelVersion) return lyrics
+        return store.apply(lyrics, record)
     }
 
     // ------------------------------------------------------------------ public operations

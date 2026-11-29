@@ -88,14 +88,8 @@ abstract class AnalysisDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun put(e: SongAnalysisEntity)
 
-    @Query("UPDATE song_analysis SET sleepScore = :score WHERE songId = :id")
-    abstract suspend fun setSleepScore(id: String, score: Int?)
-
     @Query("SELECT COUNT(*) FROM song_analysis")
     abstract suspend fun count(): Int
-
-    @Query("DELETE FROM song_analysis")
-    abstract suspend fun clearAnalyses()
 
     // ---- machine tags
 
@@ -136,10 +130,6 @@ abstract class AnalysisDao {
     /** Every row of one tag, whatever the listener said about it (a tag that's no longer made is taken back). */
     @Query("DELETE FROM song_auto_tags WHERE tag = :tag")
     abstract suspend fun deleteByTag(tag: String): Int
-
-    /** Songs carrying [tag] as their own (sure, or accepted). */
-    @Query("SELECT songId FROM song_auto_tags WHERE tag = :tag AND status IN (0, 2)")
-    abstract suspend fun songsTagged(tag: String): List<String>
 
     // ---- sleep votes
 

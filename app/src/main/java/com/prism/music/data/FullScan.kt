@@ -54,8 +54,6 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         }
     }
 
-    private companion object { const val TAG = "PrismFullScan" }
-
     /** Where a scan is: the step (1-based, of [count]) and that step's own count, when it has one yet. */
     data class State(
         val set: MeasureScope, val step: Step, val index: Int, val count: Int, val progress: Pair<Int, Int>?,
@@ -174,17 +172,11 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                     _state.value = State(set, step, at + 1, steps.size, null)
                     val resuming = carryOn
                     carryOn = false
-                    // How long each step took and over how much: logged, so a scan's speed can be read off a phone.
-                    val began = android.os.SystemClock.elapsedRealtime()
-                    var last: Pair<Int, Int>? = null
                     runCatching {
                         runStep(step, set, resuming) { p, underWay ->
-                            if (p != null) last = p
                             if (mine == run) _state.value = State(set, step, at + 1, steps.size, p, underWay)
                         }
                     }.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
-                    val took = android.os.SystemClock.elapsedRealtime() - began
-                    android.util.Log.i(TAG, "${step.name} over ${set.name}: ${took} ms, ${last?.let { "${it.first} of ${it.second}" } ?: "nothing to do"}")
                     // Stopped during it: the place is kept, for [resume] to take this step up again.
                     if (mine != run) return@launch
                     at++

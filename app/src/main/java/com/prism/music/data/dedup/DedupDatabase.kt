@@ -99,9 +99,6 @@ interface DedupDao {
     @Query("DELETE FROM dedup_fingerprints WHERE `key` = :key")
     fun deleteFingerprint(key: String)
 
-    @Query("DELETE FROM dedup_fingerprints")
-    fun clearFingerprints()
-
     @Query("SELECT * FROM dedup_relations ORDER BY at")
     fun relations(): List<RelationRow>
 

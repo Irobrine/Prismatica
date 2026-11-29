@@ -25,14 +25,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import com.prism.music.ui.components.FrostedBackdrop
 import com.prism.music.ui.components.rememberArtPalette
 import com.prism.music.ui.components.rememberFrost
-import com.prism.music.ui.player.ArtworkMeshBackdrop
 import com.prism.music.ui.player.rememberArtworkMesh
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
@@ -122,12 +120,6 @@ fun TvAuraFrom(url: String?, modifier: Modifier = Modifier) {
     // Made once into a picture (a TV's GPU drew it live at half of each frame's time), and shown as that picture.
     FrostedBackdrop(frost, palette, TV_AURA_HEIGHT, { 0f }, modifier.fillMaxSize(), parallax = 0f, ambient = true, baked = true)
 }
-
-/**
- * A backdrop that doesn't move: drawn into a layer of its own, whose pixels the TV keeps and puts back each frame (a
- * focus move redraws what moved, not the frost and its grain under it).
- */
-fun Modifier.tvStill(): Modifier = graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
 
 /** How much of the screen's top the frost's picture covers before its colors run on down (a TV's whole height). */
 private val TV_AURA_HEIGHT = 540.dp

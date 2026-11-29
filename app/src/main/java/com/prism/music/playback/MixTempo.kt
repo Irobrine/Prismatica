@@ -17,7 +17,6 @@ import okhttp3.Request
 import java.io.File
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
@@ -738,10 +737,8 @@ class MixTempo(
                                     ", key ${s.key?.let { "${it.name} (${it.camelot}, confidence %.3f)".format(it.confidence) } ?: "unclear"}")
                                 // The analysis last: its tagger's inference never holds up the figure Normalize waits for.
                                 s.features?.let { f ->
-                                    val a = System.nanoTime()
                                     runCatching { BackgroundBudget.asJob(scheduled) { analyzer?.record(id, sourceSongId, f, s.tagWindows) } }
                                         .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w(TAG, "analysis of $id failed: $it") }
-                                    Log.i(TAG, "analysed $id in ${(System.nanoTime() - a) / 1_000_000} ms after its scan (${s.tagWindows.size} tagger windows)")
                                 }
                                 t
                             }

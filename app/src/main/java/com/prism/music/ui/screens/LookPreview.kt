@@ -52,7 +52,6 @@ import com.prism.music.data.prefs.PlayerBackground
 import com.prism.music.data.prefs.ScrubberStyle
 import com.prism.music.data.prefs.TransportStyle
 import com.prism.music.ui.components.Artwork
-import com.prism.music.ui.components.pageTitleStyle
 import com.prism.music.ui.components.rememberArtPalette
 import com.prism.music.ui.theme.AppFonts
 import com.prism.music.ui.theme.LocalAppSettings
@@ -63,7 +62,6 @@ import com.prism.music.ui.theme.PrismIcons
 import com.prism.music.ui.theme.PrismUi
 import com.prism.music.ui.theme.ThemeColors
 import com.prism.music.ui.theme.isAppDark
-import com.prism.music.ui.theme.prismTypography
 
 /*
  * Looks (1.7.3): small phones showing Prism in a set of settings (the app's now, or a Look's before it's picked):

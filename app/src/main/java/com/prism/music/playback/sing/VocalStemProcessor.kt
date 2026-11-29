@@ -93,9 +93,6 @@ class VocalStemProcessor(private val sing: Source) : BaseAudioProcessor() {
     private var periodFrames = -1L
     /** The song frame the next input sample is (in the song's own frames). */
     private var position = 0L
-    private var inEnergy = 0.0
-    private var outEnergy = 0.0
-    private var energyFrames = 0L
 
     private var fade = 0f
     private var gain = 0f
@@ -152,7 +149,6 @@ class VocalStemProcessor(private val sing: Source) : BaseAudioProcessor() {
         instGain = 0f
         synchronized(ringLock) { ringFilled = 0 }
         recheck = true
-        Log.d(TAG, "flush: song=$songId at ${position * 1000 / rate} ms (period ${periodFrames * 1000 / rate.coerceAtLeast(1)} ms)")
     }
 
     override fun onReset() {
@@ -195,7 +191,6 @@ class VocalStemProcessor(private val sing: Source) : BaseAudioProcessor() {
         instGain = 0f
         synchronized(ringLock) { ringFilled = 0 }
         recheck = true
-        Log.d(TAG, "gapless move to $songId")
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -302,14 +297,8 @@ class VocalStemProcessor(private val sing: Source) : BaseAudioProcessor() {
                 // at once, so the backing doesn't get louder while the choice changes.
                 val y = backing * (1f - instGain) + whole * instGain
                 if (float) out.putFloat(y) else out.putShort((y * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
-                inEnergy += x * x; outEnergy += y * y
             }
             if (mono != null) mono[f] = sum / channels
-        }
-        energyFrames += frames
-        if (energyFrames >= rate * 10L) {
-            if (matched) Log.d(TAG, "last 10 s: ${"%.1f".format(10 * kotlin.math.log10(outEnergy / inEnergy.coerceAtLeast(1e-12)))} dB with the vocals taken out (gain ${"%.2f".format(gain)})")
-            inEnergy = 0.0; outEnergy = 0.0; energyFrames = 0
         }
         if (mono != null) remember(id!!, mono, frames, position)
         position += frames

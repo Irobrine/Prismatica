@@ -1343,7 +1343,6 @@
     <string name="live_3">● ไลฟ์</string>
     <string name="turn_on_first">เปิด %1$s ก่อน</string>
     <string name="animated_covers">ปกเคลื่อนไหว</string>
-    <string name="animated_covers_and_save_with_downloads">ปกเคลื่อนไหว และบันทึกพร้อมการดาวน์โหลด</string>
     <string name="hold_previous_next_to_seek">กดค้างที่ก่อนหน้า / ถัดไปเพื่อกรอ</string>
     <string name="previous_always_goes_back">ก่อนหน้ากลับไปเพลงก่อนหน้าเสมอ</string>
     <string name="previous_always_goes_back_info">ปุ่มก่อนหน้าจะไปยังเพลงก่อนหน้าเสมอ ไม่ว่าเพลงนี้จะเล่นไปถึงไหน ปิด: จะเริ่มเพลงนี้ใหม่ก่อน แล้วจึงย้อนกลับเมื่ออยู่ใกล้จุดเริ่มต้นเท่านั้น</string>

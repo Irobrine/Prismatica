@@ -205,12 +205,10 @@ class AnalysisStore(
     private fun runTagger(windows: List<FloatArray>): TaggerOutput? = synchronized(taggerLock) {
         closeLater?.cancel(false)
         val t = tagger ?: runCatching { makeTagger() }.onFailure { Log.w(TAG, "the tagger didn't start: $it") }.getOrNull()?.also { tagger = it }
-        val started = System.nanoTime()
         val out = t?.let { runCatching { it.run(windows) { com.prism.music.playback.MixTempo.ease() } }.onFailure { e ->
             if (e is com.prism.music.playback.ScansAbandoned) throw e
             Log.w(TAG, "the tagger failed: $e")
         }.getOrNull() }
-        if (out != null) Log.i(TAG, "tagged ${out.frames} frames in ${(System.nanoTime() - started) / 1_000_000} ms")
         closeLater = closer.schedule({ closeTagger() }, IDLE_CLOSE_S, TimeUnit.SECONDS)
         out
     }
@@ -233,8 +231,6 @@ class AnalysisStore(
         if (!loaded) ensureLoading()
         return entries.values
     }
-
-    fun classScores(id: String): FloatArray? = scores[id]
 
     /** Whether [id] has an analysis at all (any version). */
     fun has(id: String): Boolean = entries.containsKey(id)

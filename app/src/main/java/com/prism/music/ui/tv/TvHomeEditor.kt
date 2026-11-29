@@ -149,7 +149,6 @@ fun TvHomeEditorScreen(
                 Row(
                     Modifier.fillMaxWidth().bringIntoViewRequester(bring).onPreviewKeyEvent { e ->
                         val carried = r.key == movingNow.value
-                        if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionUp || e.key == Key.DirectionDown)) android.util.Log.d(EDITOR_LOG, "key ${e.key} on ${r.key} moving=$carried")
                         if (!carried || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (e.key) {
                             Key.DirectionUp -> { stepNow.value(r.key, -1); scope.launch { runCatching { bring.bringIntoView() } }; true }
@@ -262,7 +261,7 @@ fun TvHomeEditorPage(nav: TvNav) {
                 keepTv(now)
             }
         },
-        onPickUp = { android.util.Log.d(EDITOR_LOG, "pick up $it"); moving = it },
+        onPickUp = { moving = it },
         // Each press carries the row past one row Home shows: rows hidden, empty or out of season now are passed on the way
         // (what Home showed last, plus rows turned on here; before Home has shown, every row turned on counts).
         onStep = { key, by ->
@@ -271,10 +270,9 @@ fun TvHomeEditorPage(nav: TvNav) {
             val home = TvHomeOnHome.keys
             val visible = now.filter { it.visible }.map { it.key }.toSet()
             val next = TvHomeLayout.movedPast(now, key, by) { k -> k in visible && (home.isEmpty() || k in home || k in turnedOn) }
-            android.util.Log.d(EDITOR_LOG, "step $key by $by: ${now.indexOfFirst { it.key == key }} -> ${next.indexOfFirst { it.key == key }}")
             keepTv(next)
         },
-        onPutDown = { android.util.Log.d(EDITOR_LOG, "put down $moving"); moving = null },
+        onPutDown = { moving = null },
         movingState = movingState,
         onReset = {
             moving = null
@@ -300,8 +298,6 @@ internal fun tvHomeAvailable(shelves: List<Shelf>, owner: String?, phone: List<H
 }
 
 const val TAG_HOME_EDITOR = "tv_home_editor"
-/** Customize Home's moves in logcat (pick up, each step, put down), for a failure on a TV. */
-private const val EDITOR_LOG = "PrismTvEditor"
 
 /** How long OK is held to pick a row up (Android's own long press). */
 private const val HOLD_MS = 500L

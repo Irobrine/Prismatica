@@ -11,8 +11,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.channels.Channel
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -485,9 +483,6 @@ class MetaRepository(
     // Artists waiting for their iTunes songs (asked one at a time, as iTunes allows about 20 requests a minute).
     private val refineQueue = Channel<Pair<String, List<Song>>>(Channel.UNLIMITED)
     private val queued = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val _refined = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 64)
-    /** An artist whose songs' genres were just made exact (lists showing them can read [cachedGenres] again). */
-    val refined: kotlinx.coroutines.flow.SharedFlow<String> = _refined
 
     /** Starts the background refiner (the app's scope; tests ask inline instead). */
     fun startRefining(scope: kotlinx.coroutines.CoroutineScope) {
@@ -503,7 +498,6 @@ class MetaRepository(
                     if (dao.genre(k) != null) continue
                     runCatching { songGenre(s, songs) }.getOrNull()?.let { dao.putGenre(GenreEntity(k, it, System.currentTimeMillis())) }
                 }
-                _refined.tryEmit(name)
             }
         }
     }

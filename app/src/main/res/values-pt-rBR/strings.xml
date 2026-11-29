@@ -1343,7 +1343,6 @@
     <string name="live_3">● AO VIVO</string>
     <string name="turn_on_first">Ative %1$s primeiro</string>
     <string name="animated_covers">Capas animadas</string>
-    <string name="animated_covers_and_save_with_downloads">Capas animadas e Salvar com os downloads</string>
     <string name="hold_previous_next_to_seek">Segurar anterior / próxima para avançar</string>
     <string name="previous_always_goes_back">Anterior sempre volta</string>
     <string name="previous_always_goes_back_info">O botão anterior vai para a música anterior, onde quer que esta esteja. Desativado: ele reinicia esta música primeiro e só volta perto do início dela.</string>

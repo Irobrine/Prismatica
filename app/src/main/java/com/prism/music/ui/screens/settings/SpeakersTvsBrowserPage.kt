@@ -49,7 +49,6 @@ import com.prism.music.tr
 import com.prism.music.ui.components.tickWhileShown
 import com.prism.music.ui.screens.SettingEntry
 import com.prism.music.ui.screens.SettingNeeds
-import com.prism.music.ui.screens.SettingsSection
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.PrismIcons

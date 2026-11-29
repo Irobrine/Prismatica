@@ -1,6 +1,5 @@
 package com.prism.music.data.enhance
 
-import com.prism.music.data.lyrics.LyricLine
 import java.text.BreakIterator
 import java.util.Locale
 

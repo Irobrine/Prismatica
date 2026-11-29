@@ -278,7 +278,6 @@ class ForYou(private val c: AppContainer) {
         if (missing.isNotEmpty()) coroutineScope {
             missing.map { a -> async { a to withTimeoutOrNull(15_000) { runCatching { c.meta.artistGenre(a) }.getOrNull() } } }.awaitAll()
         }.forEach { (a, g) -> if (g != null) out[a] = g }
-        Log.i(TAG, "genres for ${artists.size} artists, ${out.values.count { it != null }} known: " + artists.joinToString { "$it=${out[it]}" })
         return out
     }
 

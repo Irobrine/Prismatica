@@ -384,9 +384,6 @@ class YouTubeMusic(
         ))
     }
 
-    /** The card at the top of YouTube Music's unfiltered search, if it shows one. */
-    suspend fun youtubeTopResult(query: String): BrowseItem? = youtubeTop(query).first
-
     /**
      * That card, and the songs (not videos) on the same page: they sometimes hold the song a title is known for when
      * the song search leaves it out ("halo": Beyoncé's, under a Halo game soundtrack card).
@@ -914,7 +911,6 @@ class YouTubeMusic(
         val cpn = (1..16).map { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".random() }.joinToString("")
         val sep = if (base.contains("?")) "&" else "?"
         val code = api.ping("$base${sep}ver=2&c=WEB_REMIX&cver=${api.clientVersion}&cpn=$cpn")
-        android.util.Log.i("PrismHistory", "play sent to YouTube Music: HTTP $code")
         // #377: a 204 taken for a request that isn't the account's would still not be in its history; so it says both.
         com.prism.music.playback.AudioDiagnostics.log("history", "$songId: sent${if (api.brandChannel) " for the brand channel" else ""}, YouTube answered ${code?.let { "HTTP $it" } ?: "nothing (no connection?)"}; ${extras.seen ?: "not said if signed in"}")
         return code != null && code in 200..299

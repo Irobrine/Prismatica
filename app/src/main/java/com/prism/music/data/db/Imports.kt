@@ -135,9 +135,6 @@ interface ImportDao {
     @Query("SELECT status, COUNT(*) AS n FROM import_matches GROUP BY status")
     fun statusFlow(): Flow<List<StatusCount>>
 
-    @Query("SELECT status, COUNT(*) AS n FROM import_matches GROUP BY status")
-    suspend fun statusCounts(): List<StatusCount>
-
     /** Every play of [key] gets its song (or loses it: [id] null). */
     @Query("UPDATE imported_plays SET matchedId = :id WHERE songKey = :key")
     suspend fun setPlaysMatched(key: String, id: String?)
@@ -211,9 +208,6 @@ interface ImportDao {
            FROM play_events e JOIN songs s ON s.id = e.songId WHERE e.timestamp BETWEEN :from AND :to"""
     )
     suspend fun prismPlays(from: Long, to: Long): List<PrismPlayName>
-
-    @Query("SELECT COUNT(*) FROM imported_plays WHERE matchedId IS NOT NULL AND playedMs >= 10000 AND origin IN (:origins)")
-    suspend fun countedCount(origins: List<String>): Int
 }
 
 /**

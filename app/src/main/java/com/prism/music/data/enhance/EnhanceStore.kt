@@ -1,6 +1,5 @@
 package com.prism.music.data.enhance
 
-import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.lyrics.LyricPart
 import com.prism.music.data.lyrics.LyricWord
 import com.prism.music.data.lyrics.Lyrics
@@ -128,7 +127,6 @@ class EnhanceStore(private val filesDir: File) {
 
     fun alignment(songId: String): AlignmentRecord? = read(alignmentFile(songId))
     fun putAlignment(r: AlignmentRecord) = write(alignmentFile(r.songId), r)
-    fun deleteAlignment(songId: String) { alignmentFile(songId).delete() }
 
     /**
      * Whether the generated words are shown for this song: on until the listener turns them off, and the record is kept
@@ -175,11 +173,6 @@ class EnhanceStore(private val filesDir: File) {
     fun deleteGeneratedAudio(songId: String) {
         vocals.delete(songId); generated.delete(songId)
         recordFile(vocals, songId).delete(); recordFile(generated, songId).delete()
-    }
-
-    /** Forgets an imported instrumental copy; the file the listener picked is never touched. */
-    fun deleteExternalInstrumental(songId: String) {
-        external.delete(songId); recordFile(external, songId).delete()
     }
 
     /** How much room the generated audio takes, for Settings. */

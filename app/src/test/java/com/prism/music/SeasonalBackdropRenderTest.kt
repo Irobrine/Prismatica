@@ -113,13 +113,12 @@ class SeasonalBackdropRenderTest {
                 drawDesign(style.kind, style.colors(true).map { Color(it) }, true, t, density)
             }
             val built = System.nanoTime().also { frame(0f) }.let { System.nanoTime() - it }
-            val still = com.prism.music.ui.theme.seasonalStillNanos
             repeat(5) { frame(it / 5f) } // warm-up
             val start = System.nanoTime()
             repeat(30) { frame(it / 30f) }
             val each = (System.nanoTime() - start) / 30
-            println("${style.label} at ${fw}x$fh px: built in ${built / 1_000_000} ms; still parts ${still / 1_000_000.0} ms " +
-                "(each frame's cost if they weren't kept as a picture); a frame now (picture + what moves) ${each / 1_000_000.0} ms")
+            println("${style.label} at ${fw}x$fh px: built in ${built / 1_000_000} ms; " +
+                "a frame now (picture + what moves) ${each / 1_000_000.0} ms")
             assertTrue("${style.name}: a frame took ${each / 1_000_000} ms", each < 100_000_000)
         }
     }

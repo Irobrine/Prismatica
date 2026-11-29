@@ -57,8 +57,6 @@ object CoverFlight {
 
     /** #223: whether closing the player flies the cover back. As the way in, it's never with Reduce motion (or Performance mode). */
     fun returnsWith(flight: Boolean, back: Boolean, reduceMotion: Boolean): Boolean = flight && back && !reduceMotion
-
-    const val FLIGHT_MS = 420
 }
 
 /** The flying cover, over everything, while [CoverFlight.flying]. */

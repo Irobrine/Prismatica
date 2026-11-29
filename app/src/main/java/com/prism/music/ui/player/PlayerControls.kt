@@ -8,8 +8,6 @@ import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRouter2
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
@@ -27,8 +25,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -46,12 +42,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -80,7 +74,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.CornerRadius
@@ -89,7 +82,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -112,13 +104,11 @@ import com.prism.music.data.outputOptions
 import com.prism.music.data.prefs.PlayerButton
 import com.prism.music.data.prefs.ScrubberStyle
 import com.prism.music.data.prefs.TransportStyle
-import com.prism.music.playback.AudioEffects
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.PrismIcons
 import com.prism.music.ui.theme.rememberHaptics
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 val PLAYER_GUTTER = 30.dp
 private val BOTTOM_ACTION_SIZE = 44.dp
@@ -388,18 +378,14 @@ private fun onDark(c: Color): Color {
 }
 
 /**
- * [PlayerScrubber] reading the playhead itself ([rememberPositionState]): as the song plays the bar alone is redrawn and
+ * Seek bar with elapsed / remaining under it and a centre label between them, reading the playhead itself
+ * ([rememberPositionState]): as the song plays the bar alone is redrawn and
  * only the times recompose, once a second, rather than the player around them (1.7.4 stopped its own four-a-second
  * recompositions of the player; 1.8.5 that of the scrubber too).
  */
 @Composable
 fun PlayheadScrubber(position: androidx.compose.runtime.State<Long>, durationMs: Long, centerLabel: @Composable BoxScope.() -> Unit = {}) =
     PlayerScrubberBody(0L, position, durationMs, centerLabel)
-
-/** Seek bar with elapsed / remaining under it and a centre label between them. */
-@Composable
-fun PlayerScrubber(positionMs: Long, durationMs: Long, centerLabel: @Composable BoxScope.() -> Unit = {}) =
-    PlayerScrubberBody(positionMs, null, durationMs, centerLabel)
 
 /**
  * The bar itself. [positionState], when there is one, is read where it's used: in the bar's drawing, so a playhead moving
@@ -1254,8 +1240,6 @@ private fun EpisodeActionRow(queueOpen: Boolean, onToggleQueue: () -> Unit) {
 
 /** The episode speeds a tap cycles through (the player's ⋯ has the same). */
 val EPISODE_SPEEDS = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
-/** Songs' speeds (1.7.4): small steps, as music sounds odd far from its own tempo. */
-val MUSIC_SPEEDS = listOf(1f, 1.1f, 1.25f, 1.5f, 0.75f, 0.9f)
 
 private fun speedText(speed: Float) = speed.toString().removeSuffix(".0") + "×"
 

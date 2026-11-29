@@ -1343,7 +1343,6 @@
     <string name="live_3">● مباشر</string>
     <string name="turn_on_first">فعّل %1$s أولًا</string>
     <string name="animated_covers">الأغلفة المتحركة</string>
-    <string name="animated_covers_and_save_with_downloads">الأغلفة المتحركة والحفظ مع التنزيلات</string>
     <string name="hold_previous_next_to_seek">الضغط مطولًا على السابق / التالي للتنقل</string>
     <string name="previous_always_goes_back">السابق يعود دائمًا</string>
     <string name="previous_always_goes_back_info">زر السابق ينتقل إلى الأغنية السابقة، أينما وصلت هذه. عند الإيقاف: يعيد تشغيل هذه من البداية أولًا، ولا يعود إلا قرب بدايتها.</string>

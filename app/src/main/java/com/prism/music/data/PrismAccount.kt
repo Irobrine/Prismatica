@@ -6,7 +6,6 @@ import android.net.Uri
 import com.prism.music.AppContainer
 import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.model.AlbumItem
-import com.prism.music.data.model.ArtistItem
 import com.prism.music.data.model.PlaylistItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow

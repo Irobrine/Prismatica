@@ -118,15 +118,12 @@ class SavedLyricsSearch(
 
     private suspend fun load(): List<Doc> = withContext(Dispatchers.IO) {
         lock.withLock {
-            val started = System.nanoTime()
-            var read = 0
             var changed = false
             // From the last row itself: replaced, the newest row keeps its rowid.
             var after = (lastRow - 1).coerceAtLeast(0)
             while (true) {
                 val rows = runCatching { page(after, PAGE) }.getOrDefault(emptyList())
                 if (rows.isEmpty()) break
-                read += rows.size
                 for (r in rows) {
                     if (r.row == lastRow && r.fetchedAt == lastRowAt) continue
                     changed = true
@@ -144,9 +141,6 @@ class SavedLyricsSearch(
                 if (rows.size < PAGE) break
             }
             if (changed || snapshot.size != docs.size) snapshot = docs.values.toList()
-            if (read > 1) runCatching {
-                android.util.Log.i("PrismLyricsSearch", "read $read saved lyrics rows, ${docs.size} songs, in ${(System.nanoTime() - started) / 1_000_000} ms")
-            }
             snapshot
         }
     }

@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
-import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -117,17 +116,7 @@ class LockScreenActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = done()
     }
 
-    private var startedAt = 0L
-    private var drawnSinceStart = false
-    private val firstDraw = ViewTreeObserver.OnDrawListener {
-        if (!drawnSinceStart && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            drawnSinceStart = true
-            Log.i(LockScreenGate.TAG, "first frame ${SystemClock.elapsedRealtime() - startedAt} ms after start, interactive=${power.isInteractive}")
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
-        startedAt = SystemClock.elapsedRealtime()
         // The page is always dark, so the bars' icons are always light, even when the phone is in light mode.
         val darkBars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = darkBars, navigationBarStyle = darkBars)
@@ -144,7 +133,6 @@ class LockScreenActivity : ComponentActivity() {
         // (a Pixel on Android 17, 1.8.2's check). It's a protected broadcast: no other app can send it.
         ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_EXPORTED)
         c.player.connect()
-        window.decorView.viewTreeObserver.addOnDrawListener(firstDraw)
         setContent {
             val settings by c.settings.flow.collectAsState()
             CompositionLocalProvider(LocalContainer provides c) {
@@ -158,8 +146,6 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        startedAt = SystemClock.elapsedRealtime()
-        drawnSinceStart = false
         // Woken during the lock delay (never locked), or the music has been paused too long for it to stay: Android's own.
         if (!mayShow()) finishNow()
     }
@@ -221,7 +207,6 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(unlocked) }
-        runCatching { window.decorView.viewTreeObserver.removeOnDrawListener(firstDraw) }
         if (live === this) live = null
         super.onDestroy()
     }

@@ -1343,7 +1343,6 @@
     <string name="live_3">● LIVE</string>
     <string name="turn_on_first">Schalte zuerst %1$s ein</string>
     <string name="animated_covers">Animierte Cover</string>
-    <string name="animated_covers_and_save_with_downloads">Animierte Cover und „Mit Downloads speichern“</string>
     <string name="hold_previous_next_to_seek">Zurück / Weiter halten zum Spulen</string>
     <string name="previous_always_goes_back">Zurück geht immer zurück</string>
     <string name="previous_always_goes_back_info">Die Zurück-Taste springt zum vorherigen Titel, egal wie weit dieser schon ist. Aus: Sie startet diesen Titel erst von vorn und springt nur nahe seinem Anfang zurück.</string>

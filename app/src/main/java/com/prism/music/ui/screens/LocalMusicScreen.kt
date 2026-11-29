@@ -36,7 +36,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,11 +71,9 @@ import com.prism.music.ui.components.LocatePlaying
 import com.prism.music.ui.components.LocatePlayingRow
 import com.prism.music.ui.components.LocateState
 import com.prism.music.ui.components.locatePulse
-import com.prism.music.ui.components.PagerChips
 import com.prism.music.ui.components.PrismChip
 import com.prism.music.ui.components.RoundAction
 import com.prism.music.ui.components.SongRow
-import com.prism.music.ui.components.SortBar
 import com.prism.music.ui.components.SwipeToQueue
 import com.prism.music.ui.components.pageTitleStyle
 import com.prism.music.ui.theme.LocalContainer

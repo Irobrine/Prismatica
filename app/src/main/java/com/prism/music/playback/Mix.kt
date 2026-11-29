@@ -14,12 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
-import kotlin.math.sin
 
 /**
  * Crossfade (after Spotify's): when a song runs into the next one, the ending song fades out while the next one fades
@@ -527,10 +524,6 @@ class MixEngine(
                     syncActionAt = now
                 }
             }
-        }
-        if (com.prism.music.BuildConfig.DEBUG && now - lastSyncLog > 100) {
-            lastSyncLog = now
-            Log.v(TAG, "in step? tail $drift ms off as read, ${p.startMs - pos} ms to the blend")
         }
         // Where the main player really is: its last reading may be a few hundred ms old (see above).
         val at = if (main.isPlaying && clockLead != Long.MIN_VALUE) maxOf(pos, now + clockLead) else pos

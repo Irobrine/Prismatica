@@ -6,7 +6,6 @@ import com.prism.music.data.model.BrowseItem
 import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.SongItem
 import java.text.Normalizer
-import kotlin.math.max
 
 /** "Top results": the single best match, then each kind of result, best-matching kind first. */
 data class TopSearch(val top: BrowseItem?, val sections: List<Pair<SearchFilter, List<BrowseItem>>>) {

@@ -2,29 +2,15 @@ package com.prism.music.ui.screens
 
 import com.prism.music.R
 import com.prism.music.tr
-import com.prism.music.ui.components.PrismSlider
-import com.prism.music.ui.components.PrismSwitch
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import com.prism.music.data.prefs.CrossfadeCurve
-import com.prism.music.data.prefs.NORMALIZE_TARGETS
-import kotlin.math.roundToInt
-import com.prism.music.ui.theme.LocalAppSettings
-import com.prism.music.ui.theme.LocalContainer
 
 @Composable
 internal fun CurveSample(curve: CrossfadeCurve) {

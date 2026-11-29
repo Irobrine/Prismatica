@@ -39,13 +39,9 @@ import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.Shelf
 import com.prism.music.data.model.SongItem
 import com.prism.music.data.model.hiRes
-import com.prism.music.playback.CarLyricsCard
 import com.prism.music.playback.QueueKind
 import com.prism.music.playback.QueueSource
 import com.prism.music.tr
-import com.prism.music.ui.player.MusicVideoSurface
-import com.prism.music.ui.player.rememberLyricClock
-import com.prism.music.ui.player.rememberLyricsState
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.pickSwatch
 import kotlinx.coroutines.Dispatchers

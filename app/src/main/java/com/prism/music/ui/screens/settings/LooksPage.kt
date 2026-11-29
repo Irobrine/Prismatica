@@ -67,7 +67,6 @@ import com.prism.music.ui.screens.PendingLookDialog
 import com.prism.music.ui.screens.PreviewPhone
 import com.prism.music.ui.screens.SeasonCard
 import com.prism.music.ui.screens.SettingEntry
-import com.prism.music.ui.screens.SettingsSection
 import com.prism.music.ui.screens.ShareLookSheet
 import com.prism.music.ui.screens.lookStepLine
 import com.prism.music.ui.theme.LocalAppSettings

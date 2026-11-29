@@ -1,6 +1,5 @@
 package com.prism.music.playback
 
-import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -60,11 +59,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private val apMs = floatArrayOf(5.0f, 1.7f)
     private var aps = Array(0) { FloatArray(0) }
     private var apPos = IntArray(0)
-
-    /** Diagnostics: frames processed with the effect engaged, and when that was last logged. */
-    @Volatile var framesProcessed = 0L
-        private set
-    private var lastLog = 0L
 
     val engaged: Boolean get() = wet > 0.01f || target > 0f
 
@@ -153,12 +147,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             return
         }
         val t0 = if (AudioDiagnostics.enabled) System.nanoTime() else 0L
-        framesProcessed += frames
-        val now = System.currentTimeMillis()
-        if (now - lastLog > 10_000) {
-            lastLog = now
-            runCatching { Log.i("PrismSpatial", "processing ${rate} Hz ${if (float) "float" else "16-bit"}, intensity ${(goal * 100).roundToInt()}%, ${framesProcessed / rate} s so far") }
-        }
         val glide = 1f - exp(-1f / (0.05f * rate))
         for (f in 0 until frames) {
             wet += (goal - wet) * glide

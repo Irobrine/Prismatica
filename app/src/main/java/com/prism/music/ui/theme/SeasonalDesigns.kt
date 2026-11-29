@@ -192,12 +192,8 @@ private fun DrawScope.scene(kind: BackdropKind, colors: List<Color>, dark: Boole
     }
 }
 
-/** How long the last scene's still parts took to draw (what each frame would cost without the picture); for tests. */
-@Volatile internal var seasonalStillNanos = 0L
-
 /** Draws [s]'s still parts once, at the page's size, and lets go of their shapes. */
 private fun still(s: Scene, w: Float, h: Float, d: Float, base: Color): ImageBitmap {
-    val start = System.nanoTime()
     // Opaque (the page's own color is in it), so two bytes a pixel.
     val bmp = ImageBitmap(kotlin.math.ceil(w).toInt().coerceAtLeast(1), kotlin.math.ceil(h).toInt().coerceAtLeast(1), ImageBitmapConfig.Rgb565)
     CanvasDrawScope().draw(Density(d), LayoutDirection.Ltr, Canvas(bmp), Size(w, h)) {
@@ -207,7 +203,6 @@ private fun still(s: Scene, w: Float, h: Float, d: Float, base: Color): ImageBit
         for (p in s.front) drawPath(p.path, p.color, style = p.style)
     }
     s.glows = emptyList(); s.back = emptyList(); s.front = emptyList()
-    seasonalStillNanos = System.nanoTime() - start
     return bmp
 }
 

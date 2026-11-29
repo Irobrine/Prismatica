@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.prism.music.ui.components.ChoiceFlow
 import com.prism.music.ui.components.Eyebrow
@@ -42,11 +40,9 @@ import com.prism.music.ui.theme.LocalUi
 import com.prism.music.ui.theme.hairline
 import com.prism.music.ui.theme.ink3
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.stateDescription
 
 /** The group a Settings search result opened its page at (#73): it scrolls into view and glows for a moment. */
 val LocalSettingsFind = androidx.compose.runtime.compositionLocalOf<String?> { null }
@@ -178,30 +174,8 @@ fun Item(title: String, subtitle: String?, onClick: () -> Unit, icon: ImageVecto
     }
 }
 
-/** One thing that can be shown or hidden, for [ShowChips]. */
+/** One thing that can be shown or hidden, for [com.prism.music.ui.screens.settings.ShowChipsRow]. */
 class ShowOption(val label: String, val on: Boolean, val onChange: (Boolean) -> Unit)
-
-/**
- * Several things to show or hide (what's on the player), as chips that tick on and off, instead of a long run of
- * switches: the whole set reads at a glance.
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-fun ShowChips(options: List<ShowOption>) {
-    androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-    ) {
-        options.forEach { o ->
-            com.prism.music.ui.components.PrismChip(
-                o.on, { o.onChange(!o.on) }, o.label,
-                icon = if (o.on) PrismIcons.Check else null,
-                modifier = androidx.compose.ui.Modifier.semantics { role = androidx.compose.ui.semantics.Role.Checkbox; stateDescription = if (o.on) tr(R.string.shown) else tr(R.string.hidden) },
-            )
-        }
-    }
-}
 
 /**
  * A row that opens another page: an icon, title, summary, chevron. With a [hue] (Settings' sections, red to violet in

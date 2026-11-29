@@ -3,7 +3,6 @@ package com.prism.music.ui.screens
 import com.prism.music.R
 import com.prism.music.tr
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.border
 import com.prism.music.ui.components.PrismTextButton
 import com.prism.music.ui.theme.PrismIcons
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -26,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import com.prism.music.ui.components.shareTarget
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,7 +66,6 @@ import com.prism.music.ui.components.SectionHeader
 import com.prism.music.ui.components.SongActionsSheet
 import androidx.compose.ui.text.withLink
 import com.prism.music.ui.components.SubPage
-import com.prism.music.ui.components.quietFill
 import com.prism.music.ui.rememberLoad
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
