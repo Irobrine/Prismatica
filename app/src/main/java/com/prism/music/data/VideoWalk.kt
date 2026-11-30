@@ -40,6 +40,13 @@ class VideoWalk(
     /** Durable restart records for listener and FullScan walks; automatic one-at-a-time walks leave none. */
     private val checkpoints: ScanCheckpointStore? = null,
     private val checkpointKind: String? = null,
+    /**
+     * A gentle walk's work on one video (Keep sets scanned): its song found and kept, without getting its sound ready —
+     * a stream address expires within hours, and a keep-up runs whether or not the video is played soon.
+     */
+    private val match: suspend (Song) -> Unit = look,
+    /** A gentle walk's wait before each video: returns once no music is playing or loading. */
+    private val quiet: suspend () -> Unit = {},
 ) {
     companion object {
         /** How many videos a walk the listener started looks at at once (the daily preparation's looks at one). */
@@ -70,6 +77,8 @@ class VideoWalk(
     private var runId: String? = null
     /** Listener walks and FullScan's own walk survive the process; the player's and daily walk do not. */
     private var listener = false
+    /** A keep-up's walk: one video at a time, only matched ([match]), none started while music plays ([quiet]). */
+    private var gentle = false
 
     /**
      * Whether the current set (running, or stopped part-way) is the listener's ([LISTENER_WIDTH]) or FullScan's, not the
@@ -84,14 +93,15 @@ class VideoWalk(
 
     /**
      * Starts a walk over [videos], from its first video, looking at [width] of them at a time. Any walk already running
-     * stops and this one takes its place.
+     * stops and this one takes its place. [gentle]: a keep-up's walk, one video at a time.
      */
-    fun start(videos: List<Song>, width: Int = 1, owner: String? = null, runId: String? = null) {
+    fun start(videos: List<Song>, width: Int = 1, owner: String? = null, runId: String? = null, gentle: Boolean = false) {
         synchronized(lock) {
             targets = videosOf(videos)
             // A new set of its own: a replaced walk's last step can't land in this one's count.
             done = ConcurrentHashMap.newKeySet()
-            this.width = width.coerceAtLeast(1)
+            this.gentle = gentle
+            this.width = if (gentle) 1 else width.coerceAtLeast(1)
             this.owner = owner
             this.runId = runId ?: ScanCheckpointStore.newRunId()
             listener = this.width > 1 || owner == ScanCheckpointStore.OWNER_FULL_SCAN
@@ -109,6 +119,7 @@ class VideoWalk(
             this.owner = owner
             this.runId = runId ?: ScanCheckpointStore.newRunId()
             listener = width > 1 || owner == ScanCheckpointStore.OWNER_FULL_SCAN
+            gentle = gentle && owner == ScanCheckpointStore.OWNER_FULL_SCAN
             if (targets.isEmpty() || done.size >= targets.size) {
                 targets = emptyList()
                 done = ConcurrentHashMap.newKeySet()
@@ -138,6 +149,7 @@ class VideoWalk(
         done = ConcurrentHashMap.newKeySet<String>().apply { addAll(snapshot.done) }
         width = snapshot.width
         listener = snapshot.listener
+        gentle = snapshot.gentle
         owner = saved.owner
         runId = saved.runId ?: ScanCheckpointStore.newRunId()
         go()
@@ -164,7 +176,7 @@ class VideoWalk(
             store.clear(kind)
             return
         }
-        val snapshot = VideoScanSnapshot(targets, done.toSet(), width, listener)
+        val snapshot = VideoScanSnapshot(targets, done.toSet(), width, listener, gentle)
         store.save(kind, state, scanJson.encodeToString(VideoScanSnapshot.serializer(), snapshot), owner, runId)
     }
 
@@ -209,7 +221,8 @@ class VideoWalk(
         // Set before launching, so a foreground service started by the same tap sees the walk as running at once.
         running.value = true
         progress.value = seen.size to list.size
-        val workers = width.coerceIn(1, left.size)
+        val easy = gentle
+        val workers = if (easy) 1 else width.coerceIn(1, left.size)
         job = scope.launch(Dispatchers.IO) {
             try {
                 // Each worker takes the next video when it's free, so the set's order holds; a video is counted only when
@@ -225,7 +238,12 @@ class VideoWalk(
                                 if (i >= left.size) return@launch
                                 val video = left[i]
                                 try {
-                                    look(video)
+                                    if (easy) {
+                                        quiet()
+                                        match(video)
+                                    } else {
+                                        look(video)
+                                    }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {

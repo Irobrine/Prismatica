@@ -72,6 +72,8 @@ fun ScansPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = true,
     val overrides = DedupSettingsLogic.parse(dedup.overrides)
 
     // What differs from how Prism comes, for the rows' dots and for Reset this page (top to bottom, as the page).
+    // One after another: sets scanned through aren't kept up.
+    val keepSetsChanged = reset.add(tr(R.string.keep_sets_scanned), s.behavior.keepSetsScanned, d.behavior.keepSetsScanned, onOff) { prefs.setKeepSetsScanned(it) }
     // The sound analysis: on in the background while charging, no tagger, vocals count.
     val backgroundChanged = reset.add(tr(R.string.analysis_background), an.background, dAn.background, onOff) { prefs.setAnalysisBackground(it); AnalysisSchedule.later(c, context) }
     val chargingChanged = reset.add(tr(R.string.analysis_charging), an.charging, dAn.charging, onOff) { prefs.setAnalysisCharging(it); AnalysisSchedule.later(c, context) }
@@ -90,6 +92,10 @@ fun ScansPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = true,
         // Every scan in turn over the catalogue picked from the sheet ([com.prism.music.data.FullScan]).
         group(ScansGroups.everything) {
             FullScanRow()
+            // A set scanned through stays so: its new songs are scanned soon after they join ([com.prism.music.data.KeptScans]).
+            SwitchRow(tr(R.string.keep_sets_scanned), s.behavior.keepSetsScanned, info = tr(R.string.keep_sets_scanned_info), changed = keepSetsChanged) {
+                prefs.setKeepSetsScanned(it)
+            }
         }
         // The sound analysis (docs/audio-analysis.md): on the phone, from the scan Normalize already makes.
         group(ScansGroups.analysis, info = tr(R.string.analysis_group_info)) {
@@ -312,6 +318,7 @@ val scansIndex: List<SettingEntry> by lazy {
     val dedupWords = tr(R.string.scans_dedup_keywords)
     listOf(
         SettingEntry(page, g.everything, tr(R.string.full_scan), tr(R.string.full_scan_keywords)),
+        SettingEntry(page, g.everything, tr(R.string.keep_sets_scanned), tr(R.string.keep_sets_scanned_keywords)),
         // The sound analysis.
         SettingEntry(page, g.analysis, tr(R.string.analysis_background), analysis),
         SettingEntry(page, g.analysis, tr(R.string.analysis_charging), analysis),

@@ -58,6 +58,8 @@ import java.util.concurrent.TimeUnit
 /** About 10 seconds of a song's stream (Opus ~160 kbps, AAC up to 256 kbps), saved ahead by [AppContainer.warmUp]. */
 private const val PREBUFFER_BYTES = 320L * 1024
 private const val YIELD_MS = 8_000L
+/** How often a keep-up's walk waiting for the music to stop looks again ([AppContainer.whileMusicPlays]). */
+private const val KEEP_UP_PLAYING_POLL_MS = 5_000L
 /** How long startup work waits for the first screen before going ahead anyway. */
 private const val FIRST_FRAME_WAIT_MS = 5_000L
 /** A moment after the screen is up, so its first frame has been drawn before the work starts. */
@@ -185,6 +187,8 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
             override fun onActivityDestroyed(activity: android.app.Activity) {}
         })
         runCatching { com.prism.music.data.Notifications.createChannels(this) }
+        // Settings → Scans → Keep sets scanned: nothing is watched until the switch is on and a set has been scanned through.
+        container.keepSetsScanned.watch()
         // If Android refused the boot/update restore, opening Prism is the second chance. Stopped and paused scans are
         // ignored by the coordinator; only a checkpoint that still says RUNNING starts work.
         container.afterFirstFrame {
@@ -777,6 +781,7 @@ class AppContainer(val app: Application) {
             unskipAll = { mixTempo.unskipAll() },
             checkpoints = scanCheckpoints,
             checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.MEASURE,
+            quiet = { whileMusicPlays() },
         )
     }
     /**
@@ -815,6 +820,7 @@ class AppContainer(val app: Application) {
             unskipAll = { mixTempo.unskipAll() },
             checkpoints = scanCheckpoints,
             checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.ANALYSE,
+            quiet = { whileMusicPlays() },
         )
     }
     /** The listener's Prism Account: a name and picture kept on this phone ([com.prism.music.data.PrismAccount]). */
@@ -929,13 +935,7 @@ class AppContainer(val app: Application) {
     val videoWalk = com.prism.music.data.VideoWalk(
         scope,
         look = { video ->
-            val song = player.songFor(video, 20_000)
-            if (song != null) {
-                videoListSongs.put(video.id, song)
-                if (player.songsEverywhere()) downloads.videoPlaysAs(video.id, song.id)
-                // "Also download each music video's song": a video downloaded as itself gets its song too (when on).
-                downloads.alsoDownloadSong(video, song)
-            }
+            val song = matchVideo(video)
             val id = song?.id ?: video.id
             // Downloaded, a file on the phone, or a whole cached song: the player reads it from the phone, so there's no
             // address to get and nothing of it to expire — a downloaded video is still matched, just not fetched again.
@@ -944,9 +944,39 @@ class AppContainer(val app: Application) {
         finished = { keptPlaylists.checkCached() },
         checkpoints = scanCheckpoints,
         checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.VIDEOS,
+        // Keep sets scanned: the song found, its sound left until it plays.
+        match = { video -> matchVideo(video) },
+        quiet = { whileMusicPlays() },
     )
+
+    /** One music video's song found and kept for the lists (and its download, where that's on): [videoWalk]'s first half. */
+    private suspend fun matchVideo(video: com.prism.music.data.model.Song): com.prism.music.data.model.Song? {
+        val song = player.songFor(video, 20_000)
+        if (song != null) {
+            videoListSongs.put(video.id, song)
+            if (player.songsEverywhere()) downloads.videoPlaysAs(video.id, song.id)
+            // "Also download each music video's song": a video downloaded as itself gets its song too (when on).
+            downloads.alsoDownloadSong(video, song)
+        }
+        return song
+    }
+
+    /**
+     * Returns once no music is playing or loading, or once [stop] says so: where a keep-up's walk (Settings → Scans →
+     * Keep sets scanned) waits before each song, as the listener didn't ask for it and is likely listening.
+     */
+    suspend fun whileMusicPlays(stop: () -> Boolean = { false }) {
+        while (!stop() && (player.isPlaying.value || player.buffering.value)) delay(KEEP_UP_PLAYING_POLL_MS)
+    }
+
     /** Settings → Downloads & storage → "Scan a set of songs": every scan above in turn over one catalogue. */
     val fullScan by lazy { com.prism.music.data.FullScan(this, scope) }
+    /** Which sets a scan left with nothing to scan, and their songs then: what Keep sets scanned keeps up with. */
+    val keptScans by lazy {
+        com.prism.music.data.KeptScans(app.getSharedPreferences(com.prism.music.data.KeptScans.PREFS, android.content.Context.MODE_PRIVATE))
+    }
+    /** Keep sets scanned's watch over the sets ([PrismApp] starts it once the container is built). */
+    val keepSetsScanned by lazy { com.prism.music.data.KeepSetsScanned(this, scope) }
     // "Songs, not videos" → Everywhere, where a music video the player found a song for shows as that song in lists —
     // as the match lands (scrolling, playing, a playlist's pairing) or through "Update music videos".
     init {

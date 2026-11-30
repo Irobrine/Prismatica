@@ -704,6 +704,9 @@ class Backup(private val c: AppContainer) {
             // 1.4.2: what the scans found, a part of its own (before, these went with History, Settings and Downloads:
             // [BackupScans.PREFS_LEGACY] reads older backups that way).
             BackupScans.PREFS_LEGACY.keys.forEach { put(it, BackupPart.SCANS) }
+            // Which sets Scan a set of songs left with nothing to scan, and their songs then ([KeptScans]): newer than
+            // the part, so no older backup files it elsewhere.
+            put(KeptScans.PREFS, BackupPart.SCANS)
             // The Last.fm session key is sealed to this phone (a key only it has): a restored phone reconnects instead.
             put("lastfm", null)
             // 1.8.1: the Spotify connection's Client ID and switches go with the accounts (a Client ID is public in

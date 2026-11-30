@@ -69,6 +69,8 @@ class MeasureSongs(
     /** Durable process-death record; absent for callers that don't need one. */
     private val checkpoints: ScanCheckpointStore? = null,
     private val checkpointKind: String? = null,
+    /** A gentle walk's wait before each song: returns once no music is playing or loading (Keep sets scanned). */
+    private val quiet: suspend () -> Unit = {},
 ) {
     val progress = MutableStateFlow<Pair<Int, Int>?>(null)
 
@@ -100,6 +102,11 @@ class MeasureSongs(
     private var owner: String? = null
     /** Identity of the current walk: a delayed Stop may cancel only the walk whose id it captured. */
     private var runId: String? = null
+    /**
+     * A keep-up's walk (Settings → Scans → Keep sets scanned): one song at a time whatever the phone could spare, and
+     * none started while music plays ([quiet]), as the listener didn't ask for it and is likely listening.
+     */
+    private var gentle = false
 
     /**
      * Whether a walk now may fetch songs not on the phone from the network: an unmetered network, or [cellular] (the
@@ -111,7 +118,7 @@ class MeasureSongs(
     private fun saveCheckpoint(state: ScanState) {
         val store = checkpoints ?: return
         val kind = checkpointKind ?: return
-        val snapshot = SongsScanSnapshot(walkSet.map { SongPairSnapshot(it.first, it.second) }, cellular)
+        val snapshot = SongsScanSnapshot(walkSet.map { SongPairSnapshot(it.first, it.second) }, cellular, gentle)
         store.save(kind, state, scanJson.encodeToString(SongsScanSnapshot.serializer(), snapshot), owner, runId)
     }
 
@@ -159,7 +166,7 @@ class MeasureSongs(
      * a time (or two, where [width] says the phone can spare them): the count the page shows must be of one walk.
      *
      * A walk already running is stopped first, so two taps never leave two walks interleaving their counts — and a set
-     * started this way sets aside whatever a stopped one was part-way through.
+     * started this way sets aside whatever a stopped one was part-way through. [gentle]: a keep-up's walk ([quiet]).
      */
     fun start(
         pairs: List<Pair<String, String>>,
@@ -167,6 +174,7 @@ class MeasureSongs(
         cellular: Boolean = false,
         owner: String? = null,
         runId: String? = null,
+        gentle: Boolean = false,
     ): Unit = synchronized(lifecycle) {
         job?.cancel()
         couldnt.value = null
@@ -174,6 +182,7 @@ class MeasureSongs(
         this.network = network
         this.cellular = cellular
         this.owner = owner
+        this.gentle = gentle
         this.runId = runId ?: ScanCheckpointStore.newRunId()
         if (pairs.isEmpty()) {
             // Invalidate the old walk before clearing: its finally must not clear a newer walk's record.
@@ -196,6 +205,7 @@ class MeasureSongs(
         if (running.value) return@synchronized
         // A manual resume is the listener's own walk again, not a FullScan child still owned by that scan.
         this.owner = owner
+        gentle = gentle && owner == ScanCheckpointStore.OWNER_FULL_SCAN
         this.runId = runId ?: ScanCheckpointStore.newRunId()
         couldnt.value = null
         val left = walkSet.filter { !measured(it.first, it.second) && !skipped(it.first) && !skipped(it.second) }
@@ -226,6 +236,7 @@ class MeasureSongs(
         }
         walkSet = snapshot.pairs.map { it.form to it.song }
         cellular = snapshot.cellular
+        gentle = snapshot.gentle
         owner = checkpoint.owner
         runId = checkpoint.runId ?: ScanCheckpointStore.newRunId()
         network = network(cellular)
@@ -246,6 +257,7 @@ class MeasureSongs(
         saveCheckpoint(ScanState.RUNNING)
         val total = walkSet.size
         val useNetwork = network
+        val easy = gentle
         running.value = true
         job = scope.launch(Dispatchers.IO) {
             var finished = false
@@ -266,7 +278,7 @@ class MeasureSongs(
                 // one is counted only when its scan has finished.
                 val counted = java.util.concurrent.atomic.AtomicInteger()
                 val next = java.util.concurrent.atomic.AtomicInteger()
-                val workers = width().coerceIn(1, items.size.coerceAtLeast(1))
+                val workers = if (easy) 1 else width().coerceIn(1, items.size.coerceAtLeast(1))
                 coroutineScope {
                     repeat(workers) {
                         launch {
@@ -278,6 +290,8 @@ class MeasureSongs(
                                 }
                                 if (i >= items.size) return@launch
                                 val (form, song) = items[i]
+                                // A keep-up's song waits while music plays: the song in hand is never cut short.
+                                if (easy) quiet()
                                 underWay.update { it + 1 }
                                 try {
                                     runCatching { measure(form, song.takeIf { it != form }, useNetwork) }

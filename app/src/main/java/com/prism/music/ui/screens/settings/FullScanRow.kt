@@ -13,6 +13,7 @@ import com.prism.music.R
 import com.prism.music.data.model.songCount
 import com.prism.music.playback.FullScanService
 import com.prism.music.tr
+import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,6 +52,8 @@ fun FullScanRow() {
     // How many songs each set holds, and how many of them a scan would still work on: empty until counted.
     var sizes by remember(title) { mutableStateOf<Map<MeasureScope, Int>>(emptyMap()) }
     var left by remember(title) { mutableStateOf<Map<MeasureScope, Int>>(emptyMap()) }
+    val marked by c.keptScans.marked.collectAsState()
+    val keepOn = LocalAppSettings.current.behavior.keepSetsScanned
 
     val now = state
     LinkRow(
@@ -73,9 +76,12 @@ fun FullScanRow() {
             left = emptyMap()
             // The sets Prism has to hand first, so the sheet fills as it opens; the Library's needs the database read.
             val sets = MeasureScope.entries.filter { it != MeasureScope.LIBRARY } + MeasureScope.LIBRARY
+            // Each set's songs as counted: what a set with nothing left is marked as scanned with (Keep sets scanned).
+            val counted = HashMap<MeasureScope, List<String>>()
             for (set in sets) {
-                val n = withContext(Dispatchers.IO) { runCatching { set.ids(c).distinct().size }.getOrNull() } ?: continue
-                sizes = sizes + (set to n)
+                val ids = withContext(Dispatchers.IO) { runCatching { set.ids(c).distinct() }.getOrNull() } ?: continue
+                counted[set] = ids
+                sizes = sizes + (set to ids.size)
             }
             // What's left takes longer (each song's lyrics are looked at): said once it's known, set by set, each song's
             // lyrics looked at once for all four (the sets overlap).
@@ -83,6 +89,11 @@ fun FullScanRow() {
             for (set in sets) {
                 val n = withContext(Dispatchers.IO) { runCatching { scan.left(set, lyricsDue) }.getOrNull() } ?: continue
                 left = left + (set to n)
+                // "Nothing left to scan": the set is scanned through, with the switch on or not (turned on later, it
+                // knows). An empty set isn't: there's nothing it was scanned with. Nor one counted offline, where no
+                // song's lyrics are counted as left.
+                val ids = counted[set]
+                if (n == 0 && !ids.isNullOrEmpty() && c.network.isOnline()) c.keptScans.mark(set, ids)
             }
         }
         // The steps each set would run with the settings as they are now.
@@ -95,14 +106,16 @@ fun FullScanRow() {
             MeasureScope.entries.forEach { set ->
                 val count = sizes[set]
                 val todo = left[set]
+                // Keep sets scanned: a set scanned through says it's kept so (with the switch on).
+                val kept = if (keepOn && set in marked) " · " + tr(R.string.keep_sets_scanned_kept) else ""
                 LinkRow(
                     set.title,
                     // "12 songs left of 300", "Nothing left to scan", or the set's size while what's left is counted.
                     value = when {
                         count == null -> null
                         todo == null -> songCount(count) + " · " + tr(R.string.full_scan_counting)
-                        todo == 0 -> tr(R.string.full_scan_nothing_left, count)
-                        else -> tr(R.string.full_scan_left, songCount(todo), count)
+                        todo == 0 -> tr(R.string.full_scan_nothing_left, count) + kept
+                        else -> tr(R.string.full_scan_left, songCount(todo), count) + kept
                     },
                     info = steps[set],
                     // A set with no songs says so (0 songs) and does nothing.

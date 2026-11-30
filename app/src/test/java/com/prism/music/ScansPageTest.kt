@@ -54,6 +54,7 @@ class ScansPageTest : ListeningPageHarness(SettingsPageId.SCANS) {
     private fun t(id: Int, vararg args: Any?) = if (args.isEmpty()) tr(id) else tr(id, *args)
 
     private val fullScan = t(R.string.full_scan)
+    private val keepSets = t(R.string.keep_sets_scanned)
     private val background = t(R.string.analysis_background)
     private val charging = t(R.string.analysis_charging)
     private val tagger = t(R.string.analysis_tagger)
@@ -85,17 +86,17 @@ class ScansPageTest : ListeningPageHarness(SettingsPageId.SCANS) {
         show()
         assertBudgets("defaults")
         assertEquals(listOf(gEverything, gAnalysis, gLoudness, gLyrics, gVideos, gDuplicates), groupTitles())
-        assertEquals(listOf(1, 7, 1, 1, 2, 5), groupSizes())
+        assertEquals(listOf(2, 7, 1, 1, 2, 5), groupSizes())
         assertEquals("nothing differs from how Prism comes", 0, changedRows())
         assertTrue(groupTitles().none { it == SettingsPageId.SCANS.title })
-        val all = listOf(fullScan, background, charging, tagger, vocals, analyseNow, sleepScores, reviewTags, measureSongs, lyrics, videos, videoSongs, findDuplicates, hide, perSection, cellular, seeDuplicates)
+        val all = listOf(fullScan, keepSets, background, charging, tagger, vocals, analyseNow, sleepScores, reviewTags, measureSongs, lyrics, videos, videoSongs, findDuplicates, hide, perSection, cellular, seeDuplicates)
         for (title in all) assertTrue("the row \"$title\" is drawn", hasRow(title))
         for (g in groupTitles()) assertFalse("a group and a row are both \"$g\"", g in all)
         // Each row is the type it is, and the walks say nothing at rest.
         for (link in listOf(fullScan, analyseNow, sleepScores, reviewTags, measureSongs, lyrics, videos, findDuplicates, perSection, seeDuplicates)) {
             assertEquals(link, SettingsTags.ROW_LINK, typeOf(link))
         }
-        for (switch in listOf(background, charging, tagger, vocals, videoSongs, hide, cellular)) assertEquals(switch, SettingsTags.ROW_SWITCH, typeOf(switch))
+        for (switch in listOf(keepSets, background, charging, tagger, vocals, videoSongs, hide, cellular)) assertEquals(switch, SettingsTags.ROW_SWITCH, typeOf(switch))
         for (atRest in listOf(fullScan, analyseNow, measureSongs, lyrics, videos, findDuplicates)) assertEquals(atRest, "", valueOf(atRest))
         assertEquals(t(R.string.scans_dedup_per_section_none), valueOf(perSection))
         // Six groups: the jump chips are there.
@@ -299,6 +300,23 @@ class ScansPageTest : ListeningPageHarness(SettingsPageId.SCANS) {
         tap(lyrics)
         compose.waitUntil(5_000) { app.peekNextStartedService() != null }
         assertEquals(LyricsService::class.java.name, app.nextStartedService.component?.className)
+    }
+
+    /**
+     * "Keep sets scanned", beside Scan a set of songs: off as Prism comes, it stores, and Reset this page puts it back.
+     * (What it keeps up is KeptScansTest's.)
+     */
+    @Test fun keepSetsScannedStoresAndResets() {
+        show()
+        assertFalse(stored.behavior.keepSetsScanned)
+        tap(keepSets)
+        until("keep_sets_scanned") { it.behavior.keepSetsScanned }
+        assertEquals(1, changedRows())
+        val lines = resetLines(confirm = true)
+        assertEquals(lines.joinToString("\n"), 1, lines.size)
+        until("the reset") { !it.behavior.keepSetsScanned }
+        assertEquals(0, changedRows())
+        assertTrue(SettingsIndex.search("keep sets scanned").any { it.page == SettingsPageId.SCANS && it.title == keepSets && it.group == gEverything })
     }
 
     // ------------------------------------------------------------------ Music videos (from Downloads & data)

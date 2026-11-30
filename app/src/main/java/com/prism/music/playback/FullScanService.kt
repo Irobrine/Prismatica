@@ -141,7 +141,9 @@ class FullScanService : Service() {
         fun fullScanText(state: FullScan.State): String {
             val step = tr(R.string.full_scan_step, state.index, state.count, state.step.title)
             val count = state.progress?.let { step + " · " + tr(R.string.full_scan_n_of_n, it.first, it.second) } ?: step
-            return if (state.underWay > 0) count + ", " + tr(R.string.full_scan_under_way, state.underWay) else count
+            val text = if (state.underWay > 0) count + ", " + tr(R.string.full_scan_under_way, state.underWay) else count
+            // A keep-up (Keep sets scanned) says whose set, as the listener didn't start it.
+            return if (state.keepUp) tr(R.string.keep_sets_scanned_running, state.set.title, text) else text
         }
     }
 }

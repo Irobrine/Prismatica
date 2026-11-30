@@ -507,6 +507,11 @@ data class BehaviorPrefs(
      * offline where the video plays as its song (radios, Songs everywhere). Off, as Prism came.
      */
     val downloadVideoSongs: Boolean = false,
+    /**
+     * Settings → Scans → One after another: a set of songs that "Scan a set of songs" has finished stays scanned, as songs
+     * that join it later are scanned soon after, one at a time ([com.prism.music.data.KeptScans]). Off, as Prism came.
+     */
+    val keepSetsScanned: Boolean = false,
     /** Songs after the one playing to keep downloaded too: 0 (off) to 5. */
     val downloadQueueAhead: Int = 0,
     /** 1.8.5: a notice on the 1st that last month's recap is ready (the Home card shows either way). */
@@ -2308,6 +2313,7 @@ class SettingsRepository(
         val downloadOnStream = booleanPreferencesKey("download_on_stream")
         val downloadVideoOnStream = booleanPreferencesKey("download_video_on_stream")
         val downloadVideoSongs = booleanPreferencesKey("download_video_songs")
+        val keepSetsScanned = booleanPreferencesKey("keep_sets_scanned")
         val downloadQueueAhead = intPreferencesKey("download_queue_ahead")
         val smartDownloads = booleanPreferencesKey("smart_downloads")
         val smartDownloadGb = floatPreferencesKey("smart_download_gb")
@@ -2722,7 +2728,7 @@ class SettingsRepository(
                 "audio_diagnostics", "search_keyboard", "search_keyboard_second_tap", "double_tap_seek_seconds", "stop_on_swipe_away", "data_saver",
                 "video_continues", "lossless", "lossless_local", "normalize", "skip_silence", "mix", "mix_seconds", "mix_auto",
                 "mix_beat_match", "mix_tempo_cellular", "content_country", "video_max_height", "cache_size_mb", "download_wifi_only",
-                "download_likes", "download_on_stream", "download_video_on_stream", "download_video_songs", "download_queue_ahead", "smart_downloads", "smart_download_gb", "offline_gb", "smart_downloads_cellular", "eq",
+                "download_likes", "download_on_stream", "download_video_on_stream", "download_video_songs", "keep_sets_scanned", "download_queue_ahead", "smart_downloads", "smart_download_gb", "offline_gb", "smart_downloads_cellular", "eq",
                 "home_layout", "auto_add_sections", "home_hide_kinds", "home_header_picture", "search_sections", "search_chips", "replay_hours", "greeting_text", "greeting_show_name", "home_shortcuts",
                 "home_recent_tiles", "home_playlists", "home_customize_button", "home_continue", "quick_picks_radio",
                 "home_customize_top_button", "home_podcasts_button", "font_stamp", "lyrics_font_name", "local_sections", "local_sort",
@@ -3134,6 +3140,7 @@ class SettingsRepository(
                 downloadOnStream = p[K.downloadOnStream] ?: d.behavior.downloadOnStream,
                 downloadVideoOnStream = p[K.downloadVideoOnStream] ?: d.behavior.downloadVideoOnStream,
                 downloadVideoSongs = p[K.downloadVideoSongs] ?: d.behavior.downloadVideoSongs,
+                keepSetsScanned = p[K.keepSetsScanned] ?: d.behavior.keepSetsScanned,
                 downloadQueueAhead = (p[K.downloadQueueAhead] ?: d.behavior.downloadQueueAhead).coerceIn(0, 5),
                 recapNotify = p[K.recapNotify] ?: d.behavior.recapNotify,
                 milestoneNotify = p[K.milestoneNotify] ?: d.behavior.milestoneNotify,
@@ -3694,6 +3701,7 @@ class SettingsRepository(
     fun setDownloadOnStream(v: Boolean) = edit { it[K.downloadOnStream] = v }
     fun setDownloadVideoOnStream(v: Boolean) = edit { it[K.downloadVideoOnStream] = v }
     fun setDownloadVideoSongs(v: Boolean) = edit { it[K.downloadVideoSongs] = v }
+    fun setKeepSetsScanned(v: Boolean) = edit { it[K.keepSetsScanned] = v }
     fun setDownloadQueueAhead(v: Int) = edit { it[K.downloadQueueAhead] = v.coerceIn(0, 5) }
     fun setSmartDownloads(v: Boolean) = edit { it[K.smartDownloads] = v }
     fun setSmartDownloadGb(v: Float) = edit { it[K.smartDownloadGb] = v }
