@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">ڈاؤن لوڈ شدہ گانے</string>
     <string name="the_audio_itself_otherwise_they_re">خود آڈیو (ورنہ بحال کرنے کے بعد دوبارہ لائے جاتے ہیں)</string>
     <string name="that_file_isn_t_a_prism_2">یہ فائل Prism بیک اپ نہیں ہے</string>
+    <string name="restore_needs_space">اس بیک اپ کو بحال کرنے کے لیے اس فون میں کافی خالی جگہ نہیں ہے۔ کچھ جگہ خالی کریں اور دوبارہ کوشش کریں۔</string>
     <string name="that_backup_is_from_a_newer">یہ بیک اپ نئے Prism کا ہے؛ پہلے اپ ڈیٹ کریں</string>
     <string name="it_stopped_without_saying_why">یہ وجہ بتائے بغیر رک گیا</string>
     <string name="youtube_refused_the_download_link_403">YouTube نے ڈاؤن لوڈ لنک مسترد کر دیا (403)۔ دوبارہ کوشش سے نیا لنک ملتا ہے</string>

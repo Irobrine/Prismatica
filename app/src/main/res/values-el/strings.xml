@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Τραγούδια σε λήψη</string>
     <string name="the_audio_itself_otherwise_they_re">Ο ίδιος ο ήχος (αλλιώς λαμβάνονται ξανά μετά την επαναφορά)</string>
     <string name="that_file_isn_t_a_prism_2">Αυτό το αρχείο δεν είναι αντίγραφο ασφαλείας του Prism</string>
+    <string name="restore_needs_space">Δεν υπάρχει αρκετός ελεύθερος χώρος σε αυτό το τηλέφωνο για την επαναφορά αυτού του αντιγράφου ασφαλείας. Ελευθερώστε χώρο και δοκιμάστε ξανά.</string>
     <string name="that_backup_is_from_a_newer">Αυτό το αντίγραφο ασφαλείας είναι από νεότερο Prism· κάνε πρώτα ενημέρωση</string>
     <string name="it_stopped_without_saying_why">Σταμάτησε χωρίς να πει γιατί</string>
     <string name="youtube_refused_the_download_link_403">Το YouTube απέρριψε τον σύνδεσμο λήψης (403). Αν ξαναδοκιμάσεις, θα πάρεις νέο</string>

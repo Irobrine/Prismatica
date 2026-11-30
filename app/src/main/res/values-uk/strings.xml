@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Завантажені пісні</string>
     <string name="the_audio_itself_otherwise_they_re">Самі аудіофайли (інакше їх буде завантажено знову після відновлення)</string>
     <string name="that_file_isn_t_a_prism_2">Цей файл не є резервною копією Prism</string>
+    <string name="restore_needs_space">На цьому телефоні недостатньо вільного місця, щоб відновити цю резервну копію. Звільніть місце та спробуйте ще раз.</string>
     <string name="that_backup_is_from_a_newer">Ця резервна копія з новішого Prism; спершу онови застосунок</string>
     <string name="it_stopped_without_saying_why">Зупинилося без пояснення причини</string>
     <string name="youtube_refused_the_download_link_403">YouTube відхилив посилання для завантаження (403). Повторна спроба отримає нове</string>

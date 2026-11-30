@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">ダウンロードした曲</string>
     <string name="the_audio_itself_otherwise_they_re">音声そのもの（含めない場合は復元後に再取得されます）</string>
     <string name="that_file_isn_t_a_prism_2">そのファイルは Prism のバックアップではありません</string>
+    <string name="restore_needs_space">このバックアップを復元するための空き容量がこのスマートフォンに足りません。空き容量を増やしてからもう一度お試しください。</string>
     <string name="that_backup_is_from_a_newer">そのバックアップは新しい Prism のものです。先にアップデートしてください</string>
     <string name="it_stopped_without_saying_why">理由不明のまま停止しました</string>
     <string name="youtube_refused_the_download_link_403">YouTube がダウンロード リンクを拒否しました（403）。再試行すると新しいリンクを取得します</string>

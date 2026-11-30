@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Letöltött dalok</string>
     <string name="the_audio_itself_otherwise_they_re">Maga a hang (különben a visszaállítás után újra letöltődnek)</string>
     <string name="that_file_isn_t_a_prism_2">Ez a fájl nem Prism biztonsági mentés</string>
+    <string name="restore_needs_space">Nincs elég szabad hely a telefonon a biztonsági mentés visszaállításához. Szabadíts fel helyet, és próbáld újra.</string>
     <string name="that_backup_is_from_a_newer">Ez a mentés egy újabb Prismből származik; előbb frissíts</string>
     <string name="it_stopped_without_saying_why">Ok nélkül leállt</string>
     <string name="youtube_refused_the_download_link_403">A YouTube elutasította a letöltési linket (403). Újrapróbálkozáskor friss linket kap</string>

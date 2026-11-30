@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">ডাউনলোড করা গান</string>
     <string name="the_audio_itself_otherwise_they_re">অডিও নিজেই (নইলে রিস্টোরের পর আবার আনা হয়)</string>
     <string name="that_file_isn_t_a_prism_2">এই ফাইলটি কোনো Prism ব্যাকআপ নয়</string>
+    <string name="restore_needs_space">এই ব্যাকআপ পুনরুদ্ধার করার জন্য এই ফোনে যথেষ্ট খালি জায়গা নেই। কিছু জায়গা খালি করে আবার চেষ্টা করুন।</string>
     <string name="that_backup_is_from_a_newer">এই ব্যাকআপটি Prism-এর নতুন সংস্করণের; আগে আপডেট করুন</string>
     <string name="it_stopped_without_saying_why">কারণ না জানিয়েই থেমে গেছে</string>
     <string name="youtube_refused_the_download_link_403">YouTube ডাউনলোড লিঙ্ক প্রত্যাখ্যান করেছে (403)। আবার চেষ্টা করলে নতুন লিঙ্ক পাওয়া যায়</string>

@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">เพลงที่ดาวน์โหลด</string>
     <string name="the_audio_itself_otherwise_they_re">ไฟล์เสียงเอง (ไม่อย่างนั้นจะดาวน์โหลดใหม่หลังกู้คืน)</string>
     <string name="that_file_isn_t_a_prism_2">ไฟล์นั้นไม่ใช่ข้อมูลสำรองของ Prism</string>
+    <string name="restore_needs_space">พื้นที่ว่างในโทรศัพท์เครื่องนี้ไม่พอสำหรับกู้คืนข้อมูลสำรองนี้ ล้างพื้นที่บางส่วนแล้วลองอีกครั้ง</string>
     <string name="that_backup_is_from_a_newer">ข้อมูลสำรองนั้นมาจาก Prism เวอร์ชันใหม่กว่า อัปเดตก่อน</string>
     <string name="it_stopped_without_saying_why">หยุดไปโดยไม่บอกสาเหตุ</string>
     <string name="youtube_refused_the_download_link_403">YouTube ปฏิเสธลิงก์ดาวน์โหลด (403) ลองอีกครั้งเพื่อรับลิงก์ใหม่</string>

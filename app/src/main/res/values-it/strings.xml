@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Brani scaricati</string>
     <string name="the_audio_itself_otherwise_they_re">L\'audio vero e proprio (altrimenti vengono riscaricati dopo il ripristino)</string>
     <string name="that_file_isn_t_a_prism_2">Quel file non è un backup di Prism</string>
+    <string name="restore_needs_space">Non c\'è abbastanza spazio libero su questo telefono per ripristinare questo backup. Libera un po\' di spazio e riprova.</string>
     <string name="that_backup_is_from_a_newer">Quel backup viene da un Prism più recente; prima aggiorna</string>
     <string name="it_stopped_without_saying_why">Si è interrotto senza dire perché</string>
     <string name="youtube_refused_the_download_link_403">YouTube ha rifiutato il link di download (403). Riprovando se ne ottiene uno nuovo</string>

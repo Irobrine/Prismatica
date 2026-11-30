@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">الأغاني المنزّلة</string>
     <string name="the_audio_itself_otherwise_they_re">الصوت نفسه (وإلا فستُجلب مجددًا بعد الاستعادة)</string>
     <string name="that_file_isn_t_a_prism_2">هذا الملف ليس نسخة احتياطية من Prism</string>
+    <string name="restore_needs_space">لا توجد مساحة خالية كافية على هذا الهاتف لاستعادة هذه النسخة الاحتياطية. أفرغ بعض المساحة وحاول مرة أخرى.</string>
     <string name="that_backup_is_from_a_newer">هذه النسخة الاحتياطية من إصدار أحدث من Prism، حدّث أولًا</string>
     <string name="it_stopped_without_saying_why">توقف دون ذكر السبب</string>
     <string name="youtube_refused_the_download_link_403">رفض YouTube رابط التنزيل (403). إعادة المحاولة تجلب رابطًا جديدًا</string>

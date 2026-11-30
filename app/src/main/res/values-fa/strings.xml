@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">آهنگ‌های دانلودشده</string>
     <string name="the_audio_itself_otherwise_they_re">خود فایل‌های صوتی (در غیر این صورت بعد از بازیابی دوباره گرفته می‌شوند)</string>
     <string name="that_file_isn_t_a_prism_2">این فایل پشتیبان Prism نیست</string>
+    <string name="restore_needs_space">فضای خالی کافی در این گوشی برای بازیابی این پشتیبان وجود ندارد. مقداری فضا آزاد کنید و دوباره امتحان کنید.</string>
     <string name="that_backup_is_from_a_newer">این پشتیبان از نسخه جدیدتر Prism است؛ اول به‌روزرسانی کنید</string>
     <string name="it_stopped_without_saying_why">بدون گفتن دلیل متوقف شد</string>
     <string name="youtube_refused_the_download_link_403">YouTube پیوند دانلود را رد کرد (403). تلاش دوباره یک پیوند تازه می‌گیرد</string>

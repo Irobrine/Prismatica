@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Bài hát đã tải xuống</string>
     <string name="the_audio_itself_otherwise_they_re">Chính tệp âm thanh (nếu không, chúng sẽ được tải lại sau khi khôi phục)</string>
     <string name="that_file_isn_t_a_prism_2">Tệp đó không phải bản sao lưu Prism</string>
+    <string name="restore_needs_space">Điện thoại này không đủ dung lượng trống để khôi phục bản sao lưu này. Hãy giải phóng bớt dung lượng rồi thử lại.</string>
     <string name="that_backup_is_from_a_newer">Bản sao lưu đó từ Prism mới hơn; hãy cập nhật trước</string>
     <string name="it_stopped_without_saying_why">Nó đã dừng mà không rõ lý do</string>
     <string name="youtube_refused_the_download_link_403">YouTube từ chối đường liên kết tải xuống (403). Thử lại sẽ lấy liên kết mới</string>

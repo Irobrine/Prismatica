@@ -89,6 +89,11 @@ private data class RestoreJournal(
     val old: List<String> = emptyList(),
     /** Paths the backup puts there; a failed apply takes these out again. */
     val new: List<String> = emptyList(),
+    /**
+     * Paths the backup holds byte for byte as this phone already had them ([Backup.stage] keeps no second copy): put
+     * back in place from [old]'s moved-aside copy, and moved back there again if the apply is rolled back.
+     */
+    val reused: List<String> = emptyList(),
 )
 
 /**
@@ -327,11 +332,14 @@ class Backup(private val c: AppContainer) {
         var integrity: BackupIntegrity? = null
         var opened: BackupCrypto.Opened? = null
         val hashes = LinkedHashMap<String, String>()
+        val reused = LinkedHashMap<String, Long>()
         val seen = HashSet<String>()
-        // How much a file may unpack to: never more than the space there is, and a hard ceiling for a zip bomb.
-        val room = runCatching { data.usableSpace }.getOrDefault(0L)
-        val cap = if (room > RESERVE) minOf(MAX_TOTAL, room - RESERVE) else MAX_TOTAL
+        // A hard ceiling on what a file may unpack to (a zip bomb), and on what it may write: the space there is, less a
+        // reserve. A file this phone already holds as it is isn't written again ([unpackEntry]), so it takes none.
+        val room = runCatching { data.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        val space = if (room > RESERVE) room - RESERVE else room
         var total = 0L
+        var written = 0L
         try {
             val input = ctx.contentResolver.openInputStream(uri) ?: error(tr(R.string.couldn_t_open_that_file))
             opened = try {
@@ -367,21 +375,21 @@ class Backup(private val c: AppContainer) {
                         if (!inside(staging, target)) continue
                         val limit = entryLimit(name)
                         if (e.size > limit) error(tr(R.string.that_file_isn_t_a_prism_2))
-                        target.parentFile?.mkdirs()
                         val digest = MessageDigest.getInstance("SHA-256")
-                        var entry = 0L
-                        target.outputStream().use { out ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = zip.read(buf)
-                                if (n < 0) break
-                                entry += n
+                        val mine = File(data, name).takeIf { reusable(name) && it.isFile && inside(data, it) }
+                        val same = unpackEntry(
+                            zip, target, mine, digest,
+                            read = { n ->
                                 total += n
-                                if (entry > limit || total > cap) error(tr(R.string.that_file_isn_t_a_prism_2))
-                                digest.update(buf, 0, n)
-                                out.write(buf, 0, n)
-                            }
-                        }
+                                if (total > MAX_TOTAL) error(tr(R.string.that_file_isn_t_a_prism_2))
+                            },
+                            wrote = { n ->
+                                written += n
+                                if (written > space) error(tr(R.string.restore_needs_space))
+                            },
+                            limit = limit,
+                        )
+                        if (same != null) reused[name] = same
                         hashes[name] = hex(digest.digest())
                     }
                 }
@@ -401,6 +409,7 @@ class Backup(private val c: AppContainer) {
                 if (!entryAllowed(name, whole, parts, split)) {
                     File(staging, name).delete()
                     hashes.remove(name)
+                    reused.remove(name)
                 }
             }
             if (m.integrity > 1) error(tr(R.string.that_file_isn_t_a_prism_2))
@@ -414,10 +423,13 @@ class Backup(private val c: AppContainer) {
                 File(staging, INTEGRITY).writeText(InnerTube.json.encodeToString(BackupIntegrity.serializer(), i))
             }
             File(staging, MANIFEST).writeText(InnerTube.json.encodeToString(BackupManifest.serializer(), m))
+            if (reused.isNotEmpty()) File(staging, REUSED).writeText(InnerTube.json.encodeToString(REUSED_MAP, reused))
             // Only a restore unpacked and checked all the way through is applied at the next start.
             File(staging, COMPLETE).writeText(m.integrity.toString())
         } catch (e: Throwable) {
             staging.deleteRecursively()
+            // A full phone is a full phone, protected file or not: not "the wrong password", nor "not a Prism backup".
+            if (e is java.io.IOException && isOutOfSpace(e)) error(tr(R.string.restore_needs_space))
             // A protected file that won't open is either the wrong password or one that was changed/cut short. A
             // chunked seal's bad tag is a GeneralSecurityException, the whole-file seal's came as an IOException.
             if (opened?.encrypted == true && (e is BackupCrypto.NeedsPassword || e is java.io.IOException || e is java.security.GeneralSecurityException)) {
@@ -546,6 +558,13 @@ class Backup(private val c: AppContainer) {
         private const val INTEGRITY = "prism-integrity.json"
         /** Written only once every entry of a restore has been unpacked and checked: an unfinished one is never applied. */
         private const val COMPLETE = ".complete"
+        /**
+         * The staged restore's files that are this phone's own, unchanged (name to size): not unpacked a second time,
+         * put back from where the apply moves them aside. A restore of a backup with the downloads onto the phone that
+         * made it needed the downloads' size free a second time, and failed on a full phone (2026-11-30).
+         */
+        private const val REUSED = ".reused.json"
+        private val REUSED_MAP = MapSerializer(String.serializer(), Long.serializer())
         /** What an apply moves, and where the replaced files wait until it's through (both under the app's data folder). */
         private const val JOURNAL = "restore_journal.json"
         private const val OLD = "restore_old"
@@ -780,6 +799,104 @@ class Backup(private val c: AppContainer) {
             else -> MAX_ENTRY
         }
 
+        /**
+         * Whether a restore may keep this phone's own copy of [name] when the backup's is the same, byte for byte: a
+         * file under files/ (downloads, covers, artwork), not the databases or preferences (merged or replaced whole),
+         * nor the small state checked again and read right after the restart.
+         */
+        private fun reusable(name: String): Boolean =
+            name.startsWith("files/") && name !in VERIFY_AT_START && name != VIDEO_SONGS_ENTRY && name != SCAN_FILES_ENTRY &&
+                !name.startsWith("files/$STAGING/")
+
+        /**
+         * Unpacks the entry [zip] is at into [target], hashing it into [digest] and holding it to [limit]. [mine] is this
+         * phone's own file of that name: while the entry matches it byte for byte nothing is written, and once it
+         * differs, what matched is copied from [mine] and the rest from the entry. Answers the size when the entry is
+         * [mine] exactly (nothing staged: the apply puts [mine] back), null when it was written to [target].
+         * [read] and [wrote] count what goes through, so the caller can hold a restore to its ceilings.
+         */
+        private fun unpackEntry(
+            zip: InputStream, target: File, mine: File?, digest: MessageDigest,
+            read: (Int) -> Unit, wrote: (Long) -> Unit, limit: Long,
+        ): Long? {
+            val buf = ByteArray(64 * 1024)
+            val theirs = ByteArray(64 * 1024)
+            var size = 0L
+            var compare: InputStream? = mine?.inputStream()
+            var out: OutputStream? = null
+            fun startWriting(matched: Long) {
+                compare?.close()
+                compare = null
+                target.parentFile?.mkdirs()
+                val o = target.outputStream()
+                out = o
+                if (matched > 0) mine!!.inputStream().use { src -> copyPrefix(src, o, matched, wrote) }
+            }
+            try {
+                if (compare == null) startWriting(0)
+                while (true) {
+                    val n = zip.read(buf)
+                    if (n < 0) break
+                    size += n
+                    if (size > limit) error(tr(R.string.that_file_isn_t_a_prism_2))
+                    read(n)
+                    digest.update(buf, 0, n)
+                    val c = compare
+                    if (c != null) {
+                        if (readUpTo(c, theirs, n) == n && sameBytes(buf, theirs, n)) continue
+                        startWriting(size - n)
+                    }
+                    out!!.write(buf, 0, n)
+                    wrote(n.toLong())
+                }
+                val c = compare
+                if (c != null) {
+                    // The entry is all of this phone's file, and the file has nothing more: the same file.
+                    if (c.read() < 0) return size
+                    startWriting(size)
+                }
+                return null
+            } finally {
+                runCatching { compare?.close() }
+                out?.close()
+            }
+        }
+
+        private fun copyPrefix(src: InputStream, dst: OutputStream, count: Long, wrote: (Long) -> Unit) {
+            val buf = ByteArray(64 * 1024)
+            var left = count
+            while (left > 0) {
+                val n = src.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                // The phone's file got shorter while it was being read: nothing to stand on.
+                if (n < 0) error(tr(R.string.that_file_isn_t_a_prism_2))
+                dst.write(buf, 0, n)
+                wrote(n.toLong())
+                left -= n
+            }
+        }
+
+        private fun readUpTo(input: InputStream, buf: ByteArray, count: Int): Int {
+            var got = 0
+            while (got < count) {
+                val n = input.read(buf, got, count - got)
+                if (n < 0) break
+                got += n
+            }
+            return got
+        }
+
+        private fun sameBytes(a: ByteArray, b: ByteArray, count: Int): Boolean {
+            for (i in 0 until count) if (a[i] != b[i]) return false
+            return true
+        }
+
+        /** An IOException that's a full disk (ENOSPC), anywhere in its causes. */
+        private fun isOutOfSpace(e: Throwable): Boolean =
+            generateSequence(e) { it.cause }.take(8).any { t ->
+                t is android.system.ErrnoException && t.errno == android.system.OsConstants.ENOSPC ||
+                    t.message?.let { "ENOSPC" in it || "No space left" in it } == true
+            }
+
         /** The part an entry belongs to, or null for one that never travels or isn't Prism's at all. */
         private fun entryPart(name: String, split: Boolean = true): BackupPart? = when {
             name == SETTINGS_ENTRY -> BackupPart.SETTINGS
@@ -918,8 +1035,15 @@ class Backup(private val c: AppContainer) {
                 }
                 // A backup from before Scan results was a part of its own is read with the parts it was written with.
                 val split = m.scans >= BackupScans.VERSION
+                // This phone's own files the backup holds as they are: each must be one a restore may keep, of this backup's parts.
+                val reused = File(staging, REUSED).takeIf { it.isFile }?.let { f ->
+                    runCatching { InnerTube.json.decodeFromString(REUSED_MAP, f.readText()) }.getOrNull() ?: error(tr(R.string.that_file_isn_t_a_prism_2))
+                }.orEmpty()
+                if (reused.keys.any { !safeEntryName(it) || !reusable(it) || !entryAllowed(it, whole, parts, split) || File(staging, it).exists() }) {
+                    error(tr(R.string.that_file_isn_t_a_prism_2))
+                }
                 // Every staged file is checked again against the backup's hashes before a single thing is replaced.
-                val staged = (stagedFiles(staging, m, whole, parts, split) ?: error(tr(R.string.that_file_isn_t_a_prism_2))).toMutableList()
+                val staged = (stagedFiles(staging, m, whole, parts, split, reused.keys) ?: error(tr(R.string.that_file_isn_t_a_prism_2))).toMutableList()
                 // History or Scan results alone: each database is the backup's part with this phone's other part, put
                 // together here (in the staging) so the moves below replace it as one file, journal and all.
                 if (split && onlyOneOf(parts)) {
@@ -951,10 +1075,11 @@ class Backup(private val c: AppContainer) {
                     if (dataOffer.isNotEmpty()) add("files/$RESTORE_DATA_DOWNLOADS")
                 }
                 val journal = File(data, JOURNAL)
-                writeAtomically(journal, InnerTube.json.encodeToString(RestoreJournal.serializer(), RestoreJournal(old, new)))
+                writeAtomically(journal, InnerTube.json.encodeToString(RestoreJournal.serializer(), RestoreJournal(old, new, reused.keys.toList())))
                 try {
                     moveOldAside(data, old)
                     moveIn(data, staging, staged)
+                    putReusedBack(data, reused)
                     settingsText?.let { File(files, RESTORED_SETTINGS).writeText(it) }
                     if (redownload) manifestFile.copyTo(File(files, REDOWNLOAD), overwrite = true)
                     if (dataOffer.isNotEmpty()) File(files, RESTORE_DATA_DOWNLOADS).writeText(InnerTube.json.encodeToString(STRING_LIST, dataOffer))
@@ -976,7 +1101,9 @@ class Backup(private val c: AppContainer) {
         }
 
         /** Every whole file in [staging], as paths under the app's data folder; null if one isn't the backup's own, or a small one's hash doesn't match. */
-        private fun stagedFiles(staging: File, m: BackupManifest, whole: Boolean, parts: Set<BackupPart>, split: Boolean): List<String>? {
+        private fun stagedFiles(
+            staging: File, m: BackupManifest, whole: Boolean, parts: Set<BackupPart>, split: Boolean, reused: Set<String> = emptySet(),
+        ): List<String>? {
             val integrity = if (m.integrity == 1) {
                 runCatching { InnerTube.json.decodeFromString(BackupIntegrity.serializer(), File(staging, INTEGRITY).readText()) }.getOrNull()
                     ?: return null
@@ -985,7 +1112,7 @@ class Backup(private val c: AppContainer) {
             val rels = mutableListOf<String>()
             staging.walkTopDown().filter { it.isFile }.forEach { f ->
                 val rel = f.relativeTo(staging).invariantSeparatorsPath
-                if (rel == MANIFEST || rel == INTEGRITY || rel == COMPLETE) return@forEach
+                if (rel == MANIFEST || rel == INTEGRITY || rel == COMPLETE || rel == REUSED) return@forEach
                 names += rel
                 // A backup made before this version's part map may carry files it now keeps off a phone (the settings
                 // store, crash and diagnostic logs, migration marks): those are skipped, not a reason to refuse the
@@ -998,6 +1125,8 @@ class Backup(private val c: AppContainer) {
                 // Settings are values read above, not a file put among this phone's own (it's a transfer file).
                 if (rel != SETTINGS_ENTRY) rels += rel
             }
+            // Files kept as this phone had them are the backup's too: its list must still name every one.
+            names += reused
             if (integrity != null) {
                 if (integrity.version > 1 || integrity.entries.keys != names) return null
                 // The whole list is checked here; a file's own bytes were hashed when the backup was unpacked. Only
@@ -1105,10 +1234,38 @@ class Backup(private val c: AppContainer) {
             }
         }
 
+        /**
+         * This phone's own files the backup holds unchanged ([REUSED]), from where [moveOldAside] put them back into
+         * place (a rename: no second copy). One still in place was never moved aside, and is the same file already.
+         */
+        private fun putReusedBack(data: File, reused: Map<String, Long>) {
+            for ((rel, size) in reused) {
+                val saved = File(data, "$OLD/$rel")
+                val dst = File(data, rel)
+                if (!saved.exists()) {
+                    if (dst.isFile && dst.length() == size) continue
+                    error(tr(R.string.that_file_isn_t_a_prism_2))
+                }
+                if (!saved.isFile || saved.length() != size || dst.exists()) error(tr(R.string.that_file_isn_t_a_prism_2))
+                dst.parentFile?.mkdirs()
+                if (!saved.renameTo(dst)) error(tr(R.string.that_file_isn_t_a_prism_2))
+            }
+        }
+
         /** Puts back what [JOURNAL] says was moved, then forgets it. Safe to run again after being cut short itself. */
         private fun rollBack(data: File) {
             val journal = runCatching { InnerTube.json.decodeFromString(RestoreJournal.serializer(), File(data, JOURNAL).readText()) }.getOrNull()
             if (journal != null) {
+                // This phone's own files that went back in place from the moved-aside copy go back there first, so
+                // putting the copy back below brings them along rather than losing them with the backup's files.
+                for (rel in journal.reused.asReversed()) {
+                    if (journal.old.none { rel == it || rel.startsWith("$it/") }) continue
+                    val here = File(data, rel)
+                    val saved = File(data, "$OLD/$rel")
+                    if (!here.isFile || saved.exists()) continue
+                    saved.parentFile?.mkdirs()
+                    if (!here.renameTo(saved)) runCatching { here.copyTo(saved); here.delete() }
+                }
                 // Out with anything the backup put in, then this phone's own back. A file that was never moved aside
                 // (the rename failed) is still this phone's, so it isn't taken away.
                 for (rel in journal.new.asReversed()) {

@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">已下載的歌曲</string>
     <string name="the_audio_itself_otherwise_they_re">音訊本身（否則還原後會重新下載）</string>
     <string name="that_file_isn_t_a_prism_2">這個檔案不是 Prism 備份</string>
+    <string name="restore_needs_space">這支手機的可用空間不足，無法還原這份備份。請釋出一些空間後再試一次。</string>
     <string name="that_backup_is_from_a_newer">這個備份來自較新版本的 Prism；請先更新</string>
     <string name="it_stopped_without_saying_why">在未說明原因的情況下停止了</string>
     <string name="youtube_refused_the_download_link_403">YouTube 拒絕了下載連結（403）。重試即可取得新的連結</string>

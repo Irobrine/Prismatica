@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Nedladdade låtar</string>
     <string name="the_audio_itself_otherwise_they_re">Själva ljudet (annars hämtas de igen efter återställningen)</string>
     <string name="that_file_isn_t_a_prism_2">Den filen är ingen Prism-säkerhetskopia</string>
+    <string name="restore_needs_space">Det finns inte tillräckligt med ledigt utrymme på telefonen för att återställa den här säkerhetskopian. Frigör utrymme och försök igen.</string>
     <string name="that_backup_is_from_a_newer">Den säkerhetskopian är från en nyare Prism; uppdatera först</string>
     <string name="it_stopped_without_saying_why">Den stoppades utan att säga varför</string>
     <string name="youtube_refused_the_download_link_403">YouTube nekade nedladdningslänken (403). Ett nytt försök hämtar en ny</string>

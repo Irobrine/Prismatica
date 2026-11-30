@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Pobrane utwory</string>
     <string name="the_audio_itself_otherwise_they_re">Sam dźwięk (inaczej zostaną pobrane ponownie po przywróceniu)</string>
     <string name="that_file_isn_t_a_prism_2">Ten plik nie jest kopią zapasową Prism</string>
+    <string name="restore_needs_space">Na tym telefonie brakuje wolnego miejsca, by przywrócić tę kopię zapasową. Zwolnij trochę miejsca i spróbuj ponownie.</string>
     <string name="that_backup_is_from_a_newer">Ta kopia pochodzi z nowszego Prism; najpierw zaktualizuj</string>
     <string name="it_stopped_without_saying_why">Zatrzymało się bez podania przyczyny</string>
     <string name="youtube_refused_the_download_link_403">YouTube odrzucił link do pobrania (403). Ponowna próba pobierze nowy</string>

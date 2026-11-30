@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Stažené skladby</string>
     <string name="the_audio_itself_otherwise_they_re">Samotný zvuk (jinak se po obnovení stáhnou znovu)</string>
     <string name="that_file_isn_t_a_prism_2">Ten soubor není záloha Prismu</string>
+    <string name="restore_needs_space">V tomto telefonu není dost volného místa na obnovení této zálohy. Uvolněte místo a zkuste to znovu.</string>
     <string name="that_backup_is_from_a_newer">Ta záloha je z novějšího Prismu; nejdřív aktualizuj</string>
     <string name="it_stopped_without_saying_why">Zastavilo se to bez udání důvodu</string>
     <string name="youtube_refused_the_download_link_403">YouTube odmítl odkaz ke stažení (403). Nový pokus získá čerstvý</string>

@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Melodii descărcate</string>
     <string name="the_audio_itself_otherwise_they_re">Sunetul propriu-zis (altfel sunt aduse din nou după restaurare)</string>
     <string name="that_file_isn_t_a_prism_2">Fișierul nu e un backup Prism</string>
+    <string name="restore_needs_space">Nu există suficient spațiu liber pe acest telefon pentru a restaura această copie de rezervă. Eliberează spațiu și încearcă din nou.</string>
     <string name="that_backup_is_from_a_newer">Backupul e dintr-un Prism mai nou; actualizează întâi</string>
     <string name="it_stopped_without_saying_why">S-a oprit fără să spună de ce</string>
     <string name="youtube_refused_the_download_link_403">YouTube a refuzat linkul de descărcare (403). O nouă încercare primește unul nou</string>

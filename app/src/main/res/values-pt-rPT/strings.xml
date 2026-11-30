@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Músicas transferidas</string>
     <string name="the_audio_itself_otherwise_they_re">O próprio áudio (caso contrário, são obtidas de novo depois de restaurar)</string>
     <string name="that_file_isn_t_a_prism_2">Esse ficheiro não é uma cópia de segurança do Prism</string>
+    <string name="restore_needs_space">Não há espaço livre suficiente neste telemóvel para restaurar esta cópia de segurança. Liberte espaço e tente novamente.</string>
     <string name="that_backup_is_from_a_newer">Essa cópia de segurança é de um Prism mais recente; atualiza primeiro</string>
     <string name="it_stopped_without_saying_why">Parou sem dizer porquê</string>
     <string name="youtube_refused_the_download_link_403">O YouTube recusou o link de transferência (403). Tentar de novo obtém um novo</string>

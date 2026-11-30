@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Lagu yang didownload</string>
     <string name="the_audio_itself_otherwise_they_re">Audionya sendiri (jika tidak, didownload lagi setelah dipulihkan)</string>
     <string name="that_file_isn_t_a_prism_2">File itu bukan cadangan Prism</string>
+    <string name="restore_needs_space">Ruang kosong di ponsel ini tidak cukup untuk memulihkan cadangan ini. Kosongkan sebagian ruang lalu coba lagi.</string>
     <string name="that_backup_is_from_a_newer">Cadangan itu dari Prism yang lebih baru; update dulu</string>
     <string name="it_stopped_without_saying_why">Berhenti tanpa alasan yang jelas</string>
     <string name="youtube_refused_the_download_link_403">YouTube menolak link download (403). Mencoba lagi akan mendapat link baru</string>

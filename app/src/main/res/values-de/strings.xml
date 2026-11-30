@@ -3350,6 +3350,7 @@
     <string name="downloaded_songs">Heruntergeladene Songs</string>
     <string name="the_audio_itself_otherwise_they_re">Der Ton selbst (sonst werden sie nach dem Wiederherstellen neu geladen)</string>
     <string name="that_file_isn_t_a_prism_2">Diese Datei ist kein Prism-Backup</string>
+    <string name="restore_needs_space">Auf diesem Telefon ist nicht genug freier Speicher, um dieses Backup wiederherzustellen. Gib etwas Speicher frei und versuche es erneut.</string>
     <string name="that_backup_is_from_a_newer">Dieses Backup stammt von einem neueren Prism; aktualisiere zuerst</string>
     <string name="it_stopped_without_saying_why">Er wurde ohne Begründung abgebrochen</string>
     <string name="youtube_refused_the_download_link_403">YouTube hat den Download-Link abgelehnt (403). Ein neuer Versuch holt einen frischen</string>
