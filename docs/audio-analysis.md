@@ -67,8 +67,9 @@ leans on the listener's own feedback as soon as there is any.
   normalization uses.
 - **Background, incremental, cancellable.** Songs are analysed when they are scanned anyway (playing / up next /
   "Measure songs now") and by `AnalysisWorker` (WorkManager, once a day while charging, battery not low, screen off and
-  nothing playing). "Analyse now" in Settings is the listener's own walk: the same `MeasureSongs` machinery and sheet as
-  "Measure songs now" (Library, Downloaded, On this phone, Liked songs, each with what's left), kept going by
+  nothing playing). "Analyse now" in Settings → Scans → Sound analysis is the listener's own walk: the same
+  `MeasureSongs` machinery and sheet as "Measure songs now" (Scans → Loudness: Library, Downloaded, On this phone,
+  Liked songs, each with what's left), kept going by
   `AnalysisService` with a progress notification and a Stop. Every step goes through `MixTempo.ease()`
   (gives way to audio underruns, touches on slow phones, the background CPU budget, and the song being heard).
   Cancellation is the coroutine's: a stopped walk keeps what's done and resumes where it was.
@@ -200,7 +201,7 @@ Only what the model heard is a tag. An earlier build also offered "Instrumental"
 being quiet: every instrumental track got a made-up 99 %, so it filled the review list and told the listener nothing the
 model had measured. It is no longer a tag (rows written then are taken back as the analysis loads); the voice evidence
 still feeds the sleep score's vocals factor. The score and the tags are shown in three places: a song's Sound profile,
-Settings → Sound analysis → Sleep scores (the library, calmest first), and Stats for nerds (the playing song's score,
+Settings → Scans → Sound analysis → Sleep scores (the library, calmest first), and Stats for nerds (the playing song's score,
 read live). Each row of Sleep scores has a **preview** button: it plays the song from the app's own data source (a file,
 a download, the stream cache or the stream, resolved as a play) at the level Normalize would give it, pausing the
 listener's music and picking it up again when the bar closes — the queue is untouched. The bar has play/pause, a slider

@@ -174,8 +174,8 @@ private fun sectionsText(sections: List<LocalSection>): String = sections.joinTo
 
 /**
  * Settings → Downloads & data (1.8.4's map, plan §2.3), built with the kit: downloads, the files on the phone that
- * Prism plays and lists, Smart Downloads with its space, saved animated covers, and what is loaded ahead and over
- * mobile data. This file is the only place for the page: its composable, its lines in Settings' search
+ * Prism plays and lists (with the link to Scans), Smart Downloads with its space, saved animated covers, and what is
+ * loaded ahead and over mobile data. This file is the only place for the page: its composable, its lines in Settings' search
  * ([downloadsDataIndex]), its "Reset this page" keys ([downloadsDataLookKeys]), its line on the root
  * ([downloadsDataValue]) and the old group names it answers to ([downloadsDataOldGroups]).
  *
@@ -299,14 +299,6 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
             ) { choosingKept = true }
             if (choosingKept) DdKeptPlaylistsSheet { choosingKept = false }
         }
-        // The library's music videos: the song that replaces them in lists, its sound got ready ahead of a tap — the
-        // whole set at once, over the catalogue picked from the sheet. Lists also update by themselves as songs are found.
-        // The page's scans (it holds six groups at most, so they share one): the music videos' own, then every scan Prism
-        // has in turn over the catalogue picked from the sheet ([com.prism.music.data.FullScan]).
-        group(tr(R.string.full_scan_group)) {
-            VideoWalkRow()
-            FullScanRow()
-        }
         group(tr(R.string.dd_files_on_your_phone)) {
             DdOwnSongFiles(ownChanged)
             // #207, #249 (1.8.2): which folders Local files lists.
@@ -320,6 +312,9 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
             LinkRow(tr(R.string.dd_sections_in_local_files), value = sectionsText(s.localSections), changed = sectionsChanged) { editingSections = true }
             if (editingSections) SectionsEditor(s.localSections, onFolders = { choosingFolders = true }) { editingSections = false }
             if (choosingFolders) LocalFoldersSheet { choosingFolders = false }
+            // The scans (Scan everything, music videos, lyrics…) have a page of their own; while Scan everything runs
+            // this says how far it is.
+            LinkRow(tr(R.string.full_scan_group), value = fullScanStatus() ?: tr(R.string.scans_link_value)) { nav.go(scansRoute()) }
         }
         // Not "Smart Downloads": that is its first row's name (§2.7).
         group(tr(R.string.dd_downloaded_for_you)) {
@@ -491,7 +486,7 @@ val downloadsDataLookKeys: List<String> = emptyList()
 /**
  * Old group titles → this page's groups: "Your own song files" and "Local files" are Files on your phone, "Smart
  * Downloads" is the group around the row of that name, and "Load ahead" is the first row of Mobile data. "Downloads",
- * "Animated covers" and "Mobile data" are still called that.
+ * "Animated covers" and "Mobile data" are still called that. The scans' group is a page of its own ([ScansPage]).
  */
 val downloadsDataOldGroups: Map<String, String> by lazy {
     mapOf(
@@ -499,15 +494,15 @@ val downloadsDataOldGroups: Map<String, String> by lazy {
         tr(R.string.local_files) to tr(R.string.dd_files_on_your_phone),
         tr(R.string.smart_downloads) to tr(R.string.dd_downloaded_for_you),
         tr(R.string.load_ahead) to tr(R.string.mobile_data),
-        // "Update music videos" and "Scan everything" are both scans: their group is called that.
-        tr(R.string.music_videos) to tr(R.string.full_scan_group),
+        // "Scans" (and "Music Videos" before it) went to the Scans page; old links to them land on the link to it.
+        tr(R.string.full_scan_group) to tr(R.string.dd_files_on_your_phone),
+        tr(R.string.music_videos) to tr(R.string.dd_files_on_your_phone),
     )
 }
 
 /** The page's lines in Settings' search (each names the group it is drawn in). */
 val downloadsDataIndex: List<SettingEntry> by lazy {
     val downloads = tr(R.string.downloads)
-    val videos = tr(R.string.full_scan_group)
     val files = tr(R.string.dd_files_on_your_phone)
     val smart = tr(R.string.dd_downloaded_for_you)
     val covers = tr(R.string.animated_covers)
@@ -528,8 +523,6 @@ val downloadsDataIndex: List<SettingEntry> by lazy {
             SettingEntry(page, downloads, tr(R.string.download_videos_when_you_play_them), tr(R.string.download_on_stream_keywords)),
             SettingEntry(page, downloads, tr(R.string.download_songs_ahead), tr(R.string.download_ahead_keywords)),
             SettingEntry(page, downloads, tr(R.string.keep_playlists_downloaded), tr(R.string.keep_playlists_keywords)),
-            SettingEntry(page, videos, tr(R.string.update_music_videos), tr(R.string.update_music_videos_keywords)),
-            SettingEntry(page, videos, tr(R.string.full_scan), tr(R.string.full_scan_keywords)),
             // #314 (1.8.1).
             SettingEntry(page, files, tr(R.string.use_your_own_song_files), tr(R.string.own_files_keywords)),
             SettingEntry(page, files, tr(R.string.scan_your_song_files_again), tr(R.string.own_files_keywords), needs = ownFiles),

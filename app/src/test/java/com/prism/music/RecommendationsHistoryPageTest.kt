@@ -6,7 +6,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performSemanticsAction
@@ -14,9 +13,7 @@ import androidx.navigation.compose.ComposeNavigator
 import com.prism.music.data.HistoryPause
 import com.prism.music.data.PlayCount
 import com.prism.music.data.db.ImportedPlayEntity
-import com.prism.music.data.db.toEntity
 import com.prism.music.data.imports.ImportSource
-import com.prism.music.data.model.songCount
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.ThemeMode
 import com.prism.music.ui.Routes
@@ -76,10 +73,10 @@ class RecommendationsHistoryPageTest : ListeningPageHarness(SettingsPageId.RECOM
     private val milestone = t(R.string.milestone_notification)
     private val finishLyric = t(R.string.finish_lyric_title)
     private val countFrom = t(R.string.imp_count_history_from)
+    private val soundAnalysis = t(R.string.analysis_group)
 
     private val gMade = t(R.string.made_for_you)
     private val gRadios = t(R.string.tune_radios)
-    private val gSound = t(R.string.analysis_group)
     private val gHistory = t(R.string.hist_title)
     private val gReplay = t(R.string.replay_2)
 
@@ -113,14 +110,16 @@ class RecommendationsHistoryPageTest : ListeningPageHarness(SettingsPageId.RECOM
         show()
         assertBudgets("defaults")
         // The ledger's layout with a fresh install's settings ("Bring your history" is a row of History: its group was named as its row).
-        assertEquals(listOf(gMade, gRadios, gSound, gHistory, gReplay), groupTitles())
-        assertEquals(listOf(5, 3, 7, 3, 6), groupSizes())
+        assertEquals(listOf(gMade, gRadios, gHistory, gReplay), groupTitles())
+        // (Sound analysis is a group of Scans now: a link to it closes Tune your radios.)
+        assertEquals(listOf(5, 4, 3, 6), groupSizes())
         assertEquals("nothing differs from how Prism comes", 0, changedRows())
         assertTrue(groupTitles().none { it == SettingsPageId.RECOMMENDATIONS_HISTORY.title })
         for (g in groupTitles()) assertFalse("a group and a row are both \"$g\"", hasRow(g))
         assertEquals(1, compose.onAllNodes(hasTestTag(SettingsTags.JUMP_CHIPS)).fetchSemanticsNodes().size)
         // Each row is the type the ledger gives it, and says its state.
-        for (link in listOf(artists, mixesAgain, exclusions, forget, bring)) assertEquals(link, SettingsTags.ROW_LINK, typeOf(link))
+        for (link in listOf(artists, mixesAgain, exclusions, forget, bring, soundAnalysis)) assertEquals(link, SettingsTags.ROW_LINK, typeOf(link))
+        assertEquals(t(R.string.analysis_count, 0), valueOf(soundAnalysis))
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(releases))
         for (slider in listOf(newness, depth, energy)) {
             assertEquals(SettingsTags.ROW_SLIDER, typeOf(slider))
@@ -150,54 +149,32 @@ class RecommendationsHistoryPageTest : ListeningPageHarness(SettingsPageId.RECOM
         assertTrue(SettingsIndex.entries.none { it.page == SettingsPageId.RECOMMENDATIONS_HISTORY && it.title == t(R.string.a_song_and_its_video_as) })
     }
 
-    /** Principle 8: every stored setting the ledger gives Recommendations & history has its control here, and the control stores it. */
     /**
-     * "Analyse now": the same walk and sheet as "Measure songs now" (SoundQualityPageTest's), here from the Sound analysis
-     * group — the row says how far the walk is, a tap stops it, and a tap again opens the sets it can run.
+     * The sound analysis is on Scans: what is left here is one link, saying how much of the library is analysed and
+     * opening Scans at Sound analysis (ScansPageTest works the analysis' own rows and its walk).
      */
-    @Test fun analyseNowWalksASetAndStops() {
-        // One song of the listener's, a file on the phone: the walk needs no network for it.
-        val own = com.prism.music.data.model.Song("${com.prism.music.data.model.Song.LOCAL_PREFIX}9001", "Own song")
-        runBlocking { container.db.songs().upsertAll(listOf(own.toEntity().copy(liked = true, likedAt = 1L))) }
+    @Test fun soundAnalysisLinksToScans() {
         show()
-        compose.waitUntil(5_000) { container.library.likedIds.value == setOf(own.id) }
-        val rowTitle = t(R.string.analysis_now)
-        assertEquals(SettingsTags.ROW_LINK, typeOf(rowTitle))
-        // Running: the row says how far; a tap stops the walk (and starts no sheet).
-        container.analyseSongs.progress.value = 2 to 5
-        container.analyseSongs.running.value = true
-        compose.waitForIdle()
-        assertEquals(t(R.string.analysing_n_of_n, 2, 5), valueOf(rowTitle))
-        tap(rowTitle)
-        assertEquals("tapping the row while it runs stops the walk", 0, sheets())
-        container.analyseSongs.running.value = false
-        compose.waitForIdle()
-        assertEquals("a stopped walk keeps its count to carry on from", t(R.string.analysis_stopped_at, 2, 5), valueOf(rowTitle))
-        tap(rowTitle)
-        assertEquals("not the sheet", 0, sheets())
-        compose.waitUntil(5_000) { valueOf(rowTitle) == "" }
-        // Idle: the sets, each with what's left of it (nothing analysed yet, so the liked song is work).
-        tap(rowTitle)
-        assertEquals(1, sheets())
-        assertEquals(songCount(1), valueOf(t(R.string.liked_songs)))
-        compose.onNode(rowIs(t(R.string.downloaded))).assertIsNotEnabled()
+        for (gone in listOf(R.string.analysis_background, R.string.analysis_charging, R.string.analysis_tagger, R.string.analysis_vocals_count, R.string.analysis_now)) {
+            assertFalse(t(gone), hasRow(t(gone)))
+        }
+        tap(soundAnalysis)
+        compose.waitUntil(5_000) { openedSettings() != null }
+        assertEquals(SettingsPageId.SCANS.key to soundAnalysis, openedSettings())
+        // An old link to the group lands on the link, and one by the old key goes to Scans.
+        assertEquals(SettingsTarget(SettingsPageId.RECOMMENDATIONS_HISTORY, gRadios), SettingsMap.resolve(SettingsPageId.RECOMMENDATIONS_HISTORY.key, soundAnalysis))
+        assertEquals(SettingsTarget(SettingsPageId.SCANS, soundAnalysis), SettingsMap.resolve("library", soundAnalysis))
     }
 
+    /** Principle 8: every stored setting the ledger gives Recommendations & history has its control here, and the control stores it. */
     @Test fun everyStoredSettingHasItsControl() {
         show(over = signedIn)
         val d = AppSettings()
-        assertEquals("signed in, History has its third setting", listOf(5, 3, 7, 4, 6), groupSizes())
+        assertEquals("signed in, History has its third setting", listOf(5, 4, 4, 6), groupSizes())
 
         // release_notifications
         tap(releases)
         until("release_notifications") { !it.releaseNotifications }
-        // The sound analysis: its background job, the charging rule and whether vocals count (the tagger is a download).
-        tap(t(R.string.analysis_vocals_count))
-        until("sleep_vocals_count") { !it.behavior.analysis.vocalsCount }
-        tap(t(R.string.analysis_charging))
-        until("analysis_charging") { !it.behavior.analysis.charging }
-        tap(t(R.string.analysis_background))
-        until("analysis_background") { !it.behavior.analysis.background }
         // radio_tune_newness, radio_tune_depth, radio_tune_energy: each slider moves its own value and leaves the others.
         slide(newness, 0.5f)
         until("radio_tune_newness") { abs(it.behavior.radioTune.newness - 0.5f) < 0.01f }
@@ -253,21 +230,20 @@ class RecommendationsHistoryPageTest : ListeningPageHarness(SettingsPageId.RECOM
 
         // Every row with a setting now differs from how Prism comes, says so, and the page still fits.
         assertBudgets("everything changed")
-        assertEquals(listOf(5, 3, 7, 4, 6), groupSizes())
-        // Twelve, and the sound analysis' three switches.
-        assertEquals(15, changedRows())
+        assertEquals(listOf(5, 4, 4, 6), groupSizes())
+        // (The sound analysis' switches are Scans' now.)
+        assertEquals(12, changedRows())
 
         // Reset this page lists each of them and puts them all back (history is recorded again).
         val lines = resetLines(confirm = true)
-        assertEquals(lines.joinToString("\n"), 17, lines.size)
+        assertEquals(lines.joinToString("\n"), 14, lines.size)
         assertTrue(lines.toString(), lines.any { it.startsWith("$pause: ") && it.endsWith("→ " + t(R.string.off)) })
         assertTrue(lines.toString(), lines.any { it == "$countAfter: ${PlayCount.label(30)} → ${PlayCount.label(10)}" })
         until("the reset") {
             it.behavior.radioTune == d.behavior.radioTune && it.behavior.historyPausedUntil == 0L && it.behavior.playCountSeconds == d.behavior.playCountSeconds &&
                 it.behavior.playCountOnAccount == d.behavior.playCountOnAccount && it.releaseNotifications == d.releaseNotifications && it.replayHours == d.replayHours &&
                 it.replayThemeColors == d.replayThemeColors && it.rewindNotification == d.rewindNotification && it.view.replayStoryFont == d.view.replayStoryFont &&
-                !it.behavior.recapNotify && !it.behavior.milestoneNotify && !it.behavior.finishLyric &&
-                it.behavior.analysis == d.behavior.analysis
+                !it.behavior.recapNotify && !it.behavior.milestoneNotify && !it.behavior.finishLyric
         }
         assertEquals(0, changedRows())
     }
@@ -313,7 +289,7 @@ class RecommendationsHistoryPageTest : ListeningPageHarness(SettingsPageId.RECOM
         show()
         addRoutes(Routes.BRING_HISTORY)
         compose.waitUntil(5_000) { hasRow(shapeMixes) }
-        assertEquals("with a history brought in, its switch shows", listOf(5, 3, 7, 4, 6), groupSizes())
+        assertEquals("with a history brought in, its switch shows", listOf(5, 4, 4, 6), groupSizes())
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(shapeMixes))
         assertEquals(t(R.string.imp_prism_plays), valueOf(countFrom))
 
@@ -363,7 +339,7 @@ class RecommendationsHistoryPageTest : ListeningPageHarness(SettingsPageId.RECOM
         val mine = SettingsIndex.entries.filter { it.page == SettingsPageId.RECOMMENDATIONS_HISTORY && it.group.isNotBlank() }
         val lost = mine.filter { it.group !in drawn }
         assertTrue("search lines in groups the page doesn't have: ${lost.map { it.group + " › " + it.title }}", lost.isEmpty())
-        for (title in listOf(artists, releases, mixesAgain, exclusions, forget, newness, depth, energy, pause, countAfter, account, bring, shapeMixes, hours, themeColors, storyType, notices, finishLyric, countFrom)) {
+        for (title in listOf(artists, releases, mixesAgain, exclusions, forget, newness, depth, energy, pause, countAfter, account, bring, shapeMixes, hours, themeColors, storyType, notices, finishLyric, countFrom, soundAnalysis)) {
             assertEquals(title, 1, mine.count { it.title == title })
         }
         // The three notices are in one row's sheet: each one's name finds that row.

@@ -94,7 +94,7 @@ class SettingsRootRenderTest {
         show(settings, glass)
         val shot = save(name)
         assertEquals("360 dp wide at xxhdpi", 1080, shot.width)
-        // The whole root is in the picture: all 17 entries, none below the fold.
+        // The whole root is in the picture: all 18 entries, none below the fold.
         val rows = rows()
         assertEquals(SettingsPageId.entries.map { it.key }, rows.map { it.config[SettingsRootEntry] })
         val bottom = shot.height

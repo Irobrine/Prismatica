@@ -66,7 +66,7 @@ import java.io.File
 
 /**
  * 1.8.4, the settings rules across every page in one place (plan §2.1 principles 1–7, §2.9). Each `<Page>PageTest`
- * holds its own page to them; this one holds all 17 pages of the map, and Customize Home (a settings page behind a
+ * holds its own page to them; this one holds all 18 pages of the map, and Customize Home (a settings page behind a
  * Link row of Home & Library), to the same rules with one reading of each page as it draws with a fresh install's
  * settings, so a page that is added or changed later cannot be left out:
  *
@@ -344,7 +344,7 @@ class SettingsDesignTest {
 
     @Test fun everyPageDrawsWithTheKit() {
         val seen = seen()
-        assertEquals("the 17 pages of the map, and Customize Home", 18, seen.size)
+        assertEquals("the 18 pages of the map, and Customize Home", 19, seen.size)
         none("A page with no group of rows", seen.filter { s -> s.groups.isEmpty() || s.groups.any { it.second == 0 } }.map { "${it.name}: ${it.groups}" })
     }
 

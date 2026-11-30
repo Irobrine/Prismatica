@@ -39,7 +39,7 @@ class SettingsPagesTest {
         Fixture.ready()
         Fixture.launch()
         compose.openSettings()
-        assertEquals("the map's 17 pages", 17, everyPage().size)
+        assertEquals("the map's 18 pages", 18, everyPage().size)
         walk(everyPage())
     }
 

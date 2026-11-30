@@ -45,7 +45,7 @@ private val page = SettingsPageId.SOUND_QUALITY
 
 /**
  * Settings → Sound & quality (1.8.4's map, plan §2.3), built with the kit: lossless and the streaming quality, Premium
- * quality and music videos' quality; then loudness, measuring the library's songs ahead of time (1.8.5), Prism Spatial,
+ * quality and music videos' quality; then loudness, a link to measuring the library's songs ahead of time (Scans), Prism Spatial,
  * the Equalizer and skip silence. This file is the only place for the page: its composable, its lines in Settings'
  * search ([soundQualityIndex]), its "Reset this page" keys ([soundQualityLookKeys]), its line on the root
  * ([soundQualityValue]) and the old group names it answers to ([soundQualityOldGroups]).
@@ -165,8 +165,9 @@ fun SoundQualityPage(bottomPadding: Dp, find: String? = null, showBack: Boolean 
                 },
             ) { LoudnessSample(it) }
             if (s.normalize) SwitchRow(tr(R.string.albums_as_they_are), s.sound.normalizeAlbums, info = tr(R.string.while_an_album_plays_through_every), changed = albumsChanged) { prefs.setNormalizeAlbums(it) }
-            // 1.8.5: the scan at the listener's word, on a set of songs of their choosing (it needs Normalize to be worth it).
-            if (s.normalize) SongsWalkRow(SongsWalk.MEASURE)
+            // 1.8.5: the scan at the listener's word (it needs Normalize to be worth it). The walk itself is on Scans; this
+            // row says how it's getting on and leads there.
+            if (s.normalize) LinkRow(tr(R.string.measure_songs_now), value = songsWalkStatus(SongsWalk.MEASURE)) { nav.go(scansRoute(ScansGroups.loudness)) }
             // A software spatializer, so it works without Dolby Atmos or spatial-audio hardware.
             SwitchRow(tr(R.string.prism_spatial), s.spatial, info = tr(R.string.software_spatial_audio_a_wider_stage), changed = spatialChanged) { prefs.setSpatial(it) }
             if (s.spatial) SliderRow(tr(R.string.intensity), s.spatialAmount, 0.1f..1f, percent, changed = intensityChanged) { prefs.setSpatialAmount(it) }
@@ -309,11 +310,7 @@ val soundQualityIndex: List<SettingEntry> by lazy {
             SettingEntry(page, quality, tr(R.string.music_video_quality), tr(R.string.resolution_1080p_720p)),
             SettingEntry(page, sound, tr(R.string.same_loudness_for_every_song), tr(R.string.loudness_lufs_level) + " " + tr(R.string.normalize_volume) + " " + tr(R.string.normalize_loudness_lufs_loud_quiet_broadcast)),
             SettingEntry(page, sound, tr(R.string.albums_as_they_are), tr(R.string.album_mode_normalize_album_gain), needs = turnOn(tr(R.string.normalize_volume)) { it.normalize }),
-            // 1.8.5: an action, not a stored setting (found by the scan's own name too).
-            SettingEntry(
-                page, sound, tr(R.string.measure_songs_now), tr(R.string.measure_now),
-                needs = turnOn(tr(R.string.normalize_volume)) { it.normalize },
-            ),
+            // (The Sound group's "Measure songs now" is a link to Scans → Loudness, where search finds the walk itself.)
             SettingEntry(page, sound, tr(R.string.prism_spatial), tr(R.string.spatial_audio_3d_surround_atmos)),
             SettingEntry(page, sound, tr(R.string.intensity), tr(R.string.spatial_audio_width), shown = tr(R.string.prism_spatial_intensity), needs = Needs(tr(R.string.turn_on_prism_spatial_first)) { it.spatial }),
             SettingEntry(page, sound, tr(R.string.equalizer), tr(R.string.eq_bass_boost_treble_loudness_headphone)),

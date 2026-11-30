@@ -1,7 +1,7 @@
 YAMNet (sound tagging model)
 Copyright 2019 The TensorFlow Authors (Google). All rights reserved.
 
-Downloaded on request by Prism's sound analysis (Settings → Recommendations & history → Sound analysis) as the ONNX
+Downloaded on request by Prism's sound analysis (Settings → Scans → Sound analysis) as the ONNX
 conversion published at https://huggingface.co/zeropointnine/yamnet-onnx (Apache License 2.0), of Google's YAMNet
 (https://github.com/tensorflow/models/tree/master/research/audioset/yamnet, https://www.kaggle.com/models/google/yamnet).
 It is not part of the APK.

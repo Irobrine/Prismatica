@@ -66,6 +66,23 @@ enum class SongsWalk {
     fun start(context: Context) = if (this == MEASURE) MeasureService.start(context) else AnalysisService.start(context)
 }
 
+/** What a walk is doing, in words (how far it is, where it stopped, what it couldn't do), or null at rest. */
+private fun walkText(walk: SongsWalk, running: Boolean, done: Pair<Int, Int>?, couldnt: List<Pair<String, String>>?): String? = when {
+    done != null -> tr(if (running) walk.running else walk.stopped, done.first, done.second)
+    couldnt != null -> tr(walk.couldnt, songCount(couldnt.size))
+    else -> null
+}
+
+/** [SongsWalkRow]'s line, live, for a link to the walk from elsewhere (Sound & quality's link to Scans → Loudness). */
+@Composable
+internal fun songsWalkStatus(walk: SongsWalk): String? {
+    val work = walk.work(LocalContainer.current)
+    val running by work.running.collectAsState()
+    val done by work.progress.collectAsState()
+    val couldnt by work.couldnt.collectAsState()
+    return walkText(walk, running, done, couldnt)
+}
+
 /**
  * "Measure songs now" and "Analyse now": the walk at the listener's own word, on a set of songs of their choosing, one
  * song at a time ([MeasureSongs]): songs already done are left out, so a walk is only the work left.
@@ -119,14 +136,9 @@ fun SongsWalkRow(walk: SongsWalk, /** Said after the row's own line of help (wha
         // on a smart playlist does.
         if (!network) Toast.makeText(context, tr(walk.onWifi), Toast.LENGTH_LONG).show()
     }
-    val at = done
     LinkRow(
         title,
-        value = when {
-            at != null -> tr(if (running) walk.running else walk.stopped, at.first, at.second)
-            couldnt != null -> tr(walk.couldnt, songCount(couldnt.orEmpty().size))
-            else -> null
-        },
+        value = walkText(walk, running, done, couldnt),
         info = listOfNotNull(tr(walk.info), infoExtra).joinToString("\n"), action = true,
     ) {
         when {

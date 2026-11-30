@@ -1,14 +1,8 @@
 package com.prism.music
 
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import com.prism.music.data.db.toEntity
 import com.prism.music.data.local.LocalLossless
-import com.prism.music.data.model.Song
 import com.prism.music.data.model.songCount
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.AudioQuality
@@ -21,10 +15,8 @@ import com.prism.music.ui.screens.settings.SettingsMap
 import com.prism.music.ui.screens.settings.SettingsPageId
 import com.prism.music.ui.screens.settings.SettingsTags
 import com.prism.music.ui.screens.settings.SettingsTarget
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,8 +31,8 @@ import kotlin.math.abs
 /**
  * 1.8.4, Settings → Sound & quality rebuilt with the kit (plan §2.3, the ledger's Sound & quality table): the groups
  * Quality and Sound within the budgets, a control for every stored setting the ledger gives the page (worked here, and
- * the store follows), Wi-Fi and mobile quality as one row (§2.5), "Measure songs now" (1.8.5: the scan on a set of the
- * listener's songs, a tap stopping it), Reset this page, the player's Equalizer button still landing on Sound, and the
+ * the store follows), Wi-Fi and mobile quality as one row (§2.5), "Measure songs now" (a link to the walk on Scans),
+ * Reset this page, the player's Equalizer button still landing on Sound, and the
  * page drawn in light, dark, Performance mode and at large text.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -196,91 +188,32 @@ class SoundQualityPageTest : ListeningPageHarness(SettingsPageId.SOUND_QUALITY) 
     }
 
     /**
-     * 1.1.3: "Measure songs now" walks a set of the listener's songs through the whole-song scan, one at a time. A tap
-     * opens the sheet of the four sets, each with how many songs of it are left; a pick starts the walk and the sheet goes;
-     * while it runs the row says how far it is, and a tap stops it rather than opening the sheet — keeping its count, so
-     * the tap after that carries on from it instead of starting the set over.
+     * "Measure songs now" is a link here: the walk is on Scans → Loudness (ScansPageTest works it). The row says how the
+     * walk is getting on, as the walk's own row does, and a tap opens Scans at Loudness rather than the sheet of sets.
      */
-    @Test fun measureSongsWalksASetAndStops() {
-        // One of the listener's own songs, a file on the phone (its scan needs no network, so its walk is over at once): a
-        // phone's liked songs are never empty, and a test's database starts as one.
-        val own = Song("${Song.LOCAL_PREFIX}9001", "Own song")
-        runBlocking { container.db.songs().upsertAll(listOf(own.toEntity().copy(liked = true, likedAt = 1L))) }
+    @Test fun measureSongsLinksToScans() {
         show()
-        // The liked set is the database's own list, kept by a flow: let it land before the sheet counts its songs.
-        compose.waitUntil(5_000) { container.library.likedIds.value == setOf(own.id) }
-        // While a walk runs the row says how far it is (as the scan does on a smart playlist), and a tap stops it instead.
+        assertEquals(SettingsTags.ROW_LINK, typeOf(measureSongs))
         container.measureSongs.progress.value = 2 to 5
         container.measureSongs.running.value = true
         compose.waitForIdle()
         assertEquals(tr(R.string.measuring_n_of_n, 2, 5), valueOf(measureSongs))
-        tap(measureSongs)
-        assertEquals("tapping the row while it runs stops the walk", 0, sheets())
         container.measureSongs.running.value = false
         compose.waitForIdle()
-        assertEquals("a stopped walk keeps its count for the row to carry on from", tr(R.string.measure_songs_stopped_at, 2, 5), valueOf(measureSongs))
-        // And the tap after that carries on with it (the walk itself is MeasureSongsTest's; here its empty set means done).
-        tap(measureSongs)
-        assertEquals("not the sheet", 0, sheets())
-        compose.waitUntil(5_000) { valueOf(measureSongs) == "" }
-
-        tap(measureSongs)
-        assertEquals(1, sheets())
-        // The sets Prism has to hand say their counts at once; the sets with nothing left can't be picked.
-        assertEquals(songCount(0), valueOf(t(R.string.downloaded)))
-        assertEquals(songCount(0), valueOf(t(R.string.on_this_phone)))
-        assertEquals(songCount(1), valueOf(t(R.string.liked_songs)))
-        compose.onNode(rowIs(t(R.string.downloaded))).assertIsNotEnabled()
-        // The liked set is picked, and the walk starts on its one song, measured as itself.
-        tap(t(R.string.liked_songs))
-        compose.waitUntil(5_000) { sheets() == 0 }
-        // (The walk itself — one song at a time, its counts, stopping it — is MeasureSongsTest's: a song on the phone is
-        // scanned in less time than a frame here, so the row's own "x of y" is what this test works out above.)
-    }
-
-    /** A song measured with the current scan is left out of the count (and so of the walk): nothing to do is said as 0. */
-    @Test fun alreadyMeasuredSongsAreCountedOut() {
-        val id = "${Song.LOCAL_PREFIX}9002"
-        runBlocking { container.db.songs().upsertAll(listOf(Song(id, "Measured already").toEntity().copy(liked = true, likedAt = 1L))) }
-        RuntimeEnvironment.getApplication().getSharedPreferences("song_loudness_version", android.content.Context.MODE_PRIVATE)
-            .edit().putInt(id, com.prism.music.playback.MixTempo.LUFS_VERSION).commit()
-        show()
-        compose.waitUntil(5_000) { container.library.likedIds.value == setOf(id) }
-        assertEquals("measured, so it has no work left", 0, container.measureSongs.pending(listOf(id)).size)
-        tap(measureSongs)
-        assertEquals(songCount(0), valueOf(t(R.string.liked_songs)))
-        compose.onNode(rowIs(t(R.string.liked_songs))).assertIsNotEnabled()
-    }
-
-    /**
-     * A song a walk walked but couldn't measure (a stream that can't play, say) is said in the row and the sheet, with its
-     * title; it can be kept from being scanned — which takes it out of the count — or tried again, and "Scan again" puts
-     * a kept song back in the work.
-     */
-    @Test fun aSongThatCantBeMeasuredIsSaidAndCanBeKeptFromBeingScanned() {
-        val id = "${Song.LOCAL_PREFIX}9003"
-        runBlocking { container.db.songs().upsertAll(listOf(Song(id, "Own song").toEntity().copy(liked = true, likedAt = 1L))) }
-        show()
-        compose.waitUntil(5_000) { container.library.likedIds.value == setOf(id) }
-        container.measureSongs.couldnt.value = listOf(id to id)
+        assertEquals(tr(R.string.measure_songs_stopped_at, 2, 5), valueOf(measureSongs))
+        container.measureSongs.progress.value = null
+        container.measureSongs.couldnt.value = listOf("x" to "x")
         compose.waitForIdle()
-        assertEquals("the row says it couldn't measure it", tr(R.string.measure_songs_couldnt_measure, songCount(1)), valueOf(measureSongs))
+        assertEquals(tr(R.string.measure_songs_couldnt_measure, songCount(1)), valueOf(measureSongs))
+        container.measureSongs.couldnt.value = null
+        compose.waitForIdle()
+        assertEquals("at rest it says nothing", "", valueOf(measureSongs))
         tap(measureSongs)
-        assertEquals(1, sheets())
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Own song")).fetchSemanticsNodes().isNotEmpty() }
-        // Kept from being scanned: out of the work and the report, and the sheet offers to scan it again.
-        compose.onNodeWithText(tr(R.string.measure_songs_dont_scan)).performClick()
-        compose.waitUntil(5_000) { container.measureSongs.pending(listOf(id)).isEmpty() }
-        assertTrue("kept from being scanned", container.mixTempo.skipped(id))
-        assertNull(container.measureSongs.couldnt.value)
-        assertEquals("", valueOf(measureSongs))
-        compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText(tr(R.string.measure_songs_not_scanned, songCount(1)))).fetchSemanticsNodes().isNotEmpty()
-        }
-        // Let back: the work returns.
-        compose.onNodeWithText(tr(R.string.measure_songs_scan_again)).performClick()
-        compose.waitUntil(5_000) { container.measureSongs.pending(listOf(id)).size == 1 }
-        assertFalse(container.mixTempo.skipped(id))
+        assertEquals("not the walk's sheet", 0, sheets())
+        compose.waitUntil(5_000) { openedSettings() != null }
+        assertEquals(SettingsPageId.SCANS.key to t(R.string.loudness), openedSettings())
+        // And search finds the walk on Scans, not this link.
+        assertTrue(SettingsIndex.entries.none { it.page == SettingsPageId.SOUND_QUALITY && it.title == measureSongs })
     }
 
     /** eq: the Equalizer is its own screen; the row opens it and says whether it's on. */

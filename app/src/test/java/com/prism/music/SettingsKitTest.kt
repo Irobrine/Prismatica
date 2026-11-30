@@ -520,7 +520,7 @@ class SettingsKitTest {
             }
         }
         val pages = SettingsPageId.entries.map { it.title }
-        assertEquals("the 17 pages", 17, pages.size)
+        assertEquals("the 18 pages", 18, pages.size)
         // And Customize Home, a page of its own under Home & Library.
         val titles = pages + tr(R.string.customize_home)
         val cut = ArrayList<String>()

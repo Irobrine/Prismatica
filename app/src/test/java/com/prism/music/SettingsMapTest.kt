@@ -54,7 +54,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * 1.8.4, the map of Settings (plan §2.3): 17 pages in 5 groups, each one tap from the root; every key of before the
+ * 1.8.4, the map of Settings (plan §2.3): 18 pages in 5 groups, each one tap from the root; every key of before the
  * rework, every tour step and every `Routes.settings(` call site still leads to a page that exists; every line of
  * Settings' search is on a page that exists and draws it. A page's helper adds nothing here: the checks run over
  * [SettingsPageId.entries] and each page's own lists.
@@ -74,10 +74,11 @@ class SettingsMapTest {
         assertEquals(listOf("Make it yours", "Listening", "Your music", "Connections", "App"), SettingsMap.groups.map { it.first.title })
         assertEquals(listOf("Looks", "Theme & colors", "Text & icons", "Player", "Lyrics & Sing", "Home & Library", "Tabs & mini player"), names(SettingsRootGroup.MAKE_IT_YOURS))
         assertEquals(listOf("Playback", "Sound & quality", "Gestures & buttons"), names(SettingsRootGroup.LISTENING))
-        assertEquals(listOf("Downloads & data", "Recommendations & history"), names(SettingsRootGroup.YOUR_MUSIC))
+        // Scans (approved by the owner after 1.8.4): every scan Prism makes, in one place.
+        assertEquals(listOf("Downloads & data", "Scans", "Recommendations & history"), names(SettingsRootGroup.YOUR_MUSIC))
         assertEquals(listOf("Car", "Speakers, TVs & browser", "Accounts & sharing"), names(SettingsRootGroup.CONNECTIONS))
         assertEquals(listOf("Language & region", "Backup & about"), names(SettingsRootGroup.APP))
-        assertEquals(17, pages.size)
+        assertEquals(18, pages.size)
         assertEquals("every page is in a group, once", pages.toSet(), SettingsMap.groups.flatMap { it.second }.toSet())
         // Budget (plan §2.1.7): at most 7 rows a group.
         assertTrue(SettingsMap.groups.all { it.second.size <= 7 })

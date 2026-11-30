@@ -118,10 +118,7 @@ class SettingsReachTest {
         Allowed("dj_flow", Why.ELSEWHERE, "picked where DJ mode is switched on: the DJ chips in the queue", "PlayerQueue.kt" to "setDjFlow"),
         // 1.8.6: not a row but the player's own picker, opened by holding More from this artist / album.
         Allowed("more_from_count", Why.ELSEWHERE, "how many songs the player's More from this artist/album buttons add: the number picker they open when held", "MoreFromUi.kt" to "setMoreFromCount"),
-        // Duplicate hiding's detail sheet, opened by the Library's single "Duplicate songs" link row.
-        Allowed("dedup_enabled", Why.ELSEWHERE, "the global default: one switch in the duplicate settings sheet", "DedupSettingsSheet.kt" to "setDedupEnabled"),
-        Allowed("dedup_overrides", Why.ELSEWHERE, "each page's On/Off/Inherit choice in the duplicate settings sheet", "DedupSettingsSheet.kt" to "setDedupOverride"),
-        Allowed("dedup_scan_cellular", Why.ELSEWHERE, "the manual scan's data choice: one switch in the duplicate settings sheet", "DedupSettingsSheet.kt" to "setDedupScanCellular"),
+        // (dedup_enabled, dedup_overrides and dedup_scan_cellular have rows on Scans → Duplicate songs: claimed there.)
         // Prism TV's own settings pages (the phone's map leaves the TV's screens alone, plan §2.2).
         Allowed("tv_ambient_minutes", Why.TV, "TV pages: Settings on the TV", "TvSettingsPages.kt" to "setTvAmbientMinutes"),
         Allowed("tv_lyrics_scale", Why.TV, "TV pages: Settings on the TV", "TvSettingsPages.kt" to "setTvLyricsScale"),

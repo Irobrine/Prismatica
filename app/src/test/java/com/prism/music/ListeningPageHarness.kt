@@ -35,9 +35,11 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Navigator
@@ -68,6 +70,11 @@ import java.io.File
  * cut off at large text, a PNG of it).
  */
 abstract class ListeningPageHarness(private val page: SettingsPageId) {
+    protected companion object {
+        /** A settings page's destination, as MainActivity's graph has it. */
+        const val SETTINGS_ROUTE = "settings/{section}?find={find}"
+    }
+
     @get:Rule val compose = createComposeRule()
 
     private val made = lazy { AppContainer(RuntimeEnvironment.getApplication()) }
@@ -97,10 +104,19 @@ abstract class ListeningPageHarness(private val page: SettingsPageId) {
                 PrismTheme(shown, artworkColor = null) {
                     CompositionLocalProvider(LocalAppSettings provides shown, LocalFrosted provides glass) {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                            // A graph of two, so that a Link row's route has somewhere to go.
+                            // A small graph, so that a Link row's route has somewhere to go: the equalizer, another
+                            // settings page (as the app's graph names it), and the Duplicates sheet.
                             NavHost(controller, "page") {
                                 composable("page") { SettingsPageContent(page, 0.dp, onSearch = {}) }
                                 composable(Routes.EQ) { Box(Modifier.fillMaxSize()) }
+                                composable(
+                                    SETTINGS_ROUTE,
+                                    listOf(
+                                        navArgument("section") { type = NavType.StringType },
+                                        navArgument("find") { type = NavType.StringType; nullable = true; defaultValue = null },
+                                    ),
+                                ) { Box(Modifier.fillMaxSize()) }
+                                composable(Routes.DEDUP) { Box(Modifier.fillMaxSize()) }
                             }
                         }
                     }
@@ -108,6 +124,13 @@ abstract class ListeningPageHarness(private val page: SettingsPageId) {
             }
         }
         compose.waitForIdle()
+    }
+
+    /** The settings page a Link row opened, as (its key, the group it opens at); null while none is open. */
+    protected fun openedSettings(): Pair<String?, String?>? {
+        val e = navController?.currentBackStackEntry ?: return null
+        if (e.destination.route != SETTINGS_ROUTE) return null
+        return e.arguments?.getString("section") to e.arguments?.getString("find")
     }
 
     protected fun until(what: String, check: (AppSettings) -> Boolean) {

@@ -5631,6 +5631,27 @@
     <string name="full_scan_nothing_left" translatable="false">Nothing left to scan of %1$d songs</string>
     <string name="full_scan_counting" translatable="false">counting what\'s left…</string>
     <string name="full_scan_stopped_at" translatable="false">Stopped at step %1$d of %2$d, tap to carry on</string>
+    <!-- Settings → Scans: every scan Prism has, on one page. -->
+    <string name="scans_keywords" translatable="false">scan scans analyse analysis measure loudness lyrics music videos duplicates fingerprint</string>
+    <string name="scans_everything_at_once" translatable="false">Everything at once</string>
+    <string name="scans_root_background" translatable="false">Analysis in the background</string>
+    <string name="scans_root_by_hand" translatable="false">Analysis when you ask</string>
+    <string name="scans_root_dedup" translatable="false">Duplicates hidden</string>
+    <string name="scans_link_value" translatable="false">Sound analysis, loudness, lyrics, music videos and duplicates</string>
+    <string name="scans_measure_normalize_off" translatable="false">Normalize is off: turn it on in Sound &amp; quality</string>
+    <string name="scans_lyrics_info" translatable="false">Looks up lyrics for your downloads and the music files on your phone that have none yet, and keeps them with each song. Runs in the background; while it runs, a tap here stops it, and the next tap carries on.</string>
+    <string name="scans_lyrics_keywords" translatable="false">lyrics missing look up fetch download synced backfill</string>
+    <string name="scans_lyrics_running" translatable="false">Getting lyrics %1$d of %2$d</string>
+    <string name="scans_lyrics_starting" translatable="false">Looking for songs without lyrics…</string>
+    <string name="scans_lyrics_stopped" translatable="false">Stopped at %1$d of %2$d, tap to carry on</string>
+    <string name="scans_dedup_scan_info" translatable="false">Listens to your downloads and the music files on your phone to find the same recording saved more than once. Runs in the background; while it runs, a tap here stops it.</string>
+    <string name="scans_dedup_hide_info" translatable="false">Shows one version of a recording you have more than once, with the others a tap away. Each section can choose for itself under Per section.</string>
+    <string name="scans_dedup_per_section" translatable="false">Per section</string>
+    <string name="scans_dedup_per_section_none" translatable="false">Every section follows Hide duplicates</string>
+    <string name="scans_dedup_per_section_some" translatable="false">%1$d of %2$d sections set on their own</string>
+    <string name="scans_dedup_per_section_info" translatable="false">Library Songs, Library Albums, Playlists, Local files and Downloads can each hide duplicates or show every version, or follow Hide duplicates.</string>
+    <string name="scans_dedup_see" translatable="false">See duplicate songs</string>
+    <string name="scans_dedup_keywords" translatable="false">duplicates duplicate songs versions same recording dedup fingerprint</string>
     <plurals name="n_videos_short">
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>

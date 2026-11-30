@@ -17,6 +17,22 @@ import com.prism.music.ui.theme.LocalContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** What "Scan everything" is doing, in words (its step and how far), or null while no scan is under way or stopped. */
+private fun fullScanText(running: Boolean, now: com.prism.music.data.FullScan.State?): String? = when {
+    now == null -> null
+    running -> FullScanService.fullScanText(now)
+    else -> tr(R.string.full_scan_stopped_at, now.index, now.count)
+}
+
+/** [FullScanRow]'s line, live, for a link to it from elsewhere (Downloads & data's link to Scans). */
+@Composable
+internal fun fullScanStatus(): String? {
+    val scan = LocalContainer.current.fullScan
+    val running by scan.running.collectAsState()
+    val state by scan.state.collectAsState()
+    return fullScanText(running, state)
+}
+
 /**
  * "Scan everything" ([com.prism.music.data.FullScan]), with the design of "Measure songs now": a tap opens the sheet of
  * the four sets, each with how many songs it holds and the scans it would run; a pick starts the scan and the sheet goes.
@@ -39,11 +55,7 @@ fun FullScanRow() {
     val now = state
     LinkRow(
         title,
-        value = when {
-            now == null -> null
-            running -> FullScanService.fullScanText(now)
-            else -> tr(R.string.full_scan_stopped_at, now.index, now.count)
-        },
+        value = fullScanText(running, now),
         info = tr(R.string.full_scan_info), action = true,
     ) {
         when {

@@ -83,6 +83,14 @@ abstract class HomePagesHarness : ListeningPageHarness(SettingsPageId.HOME_LIBRA
                                 ) { CatalogueScreen(0.dp) }
                                 else composable(Routes.CATALOGUE) { CatalogueScreen(0.dp) }
                                 composable(ELSEWHERE) { Box(Modifier.fillMaxSize()) }
+                                // Another settings page, as the app's graph names it (a Link row to Scans, say).
+                                composable(
+                                    SETTINGS_ROUTE,
+                                    listOf(
+                                        navArgument("section") { type = NavType.StringType },
+                                        navArgument("find") { type = NavType.StringType; nullable = true; defaultValue = null },
+                                    ),
+                                ) { Box(Modifier.fillMaxSize()) }
                             }
                         }
                     }

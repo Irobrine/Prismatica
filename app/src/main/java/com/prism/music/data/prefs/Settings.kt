@@ -1614,7 +1614,7 @@ data class DedupPrefs(
 )
 
 /**
- * The sound analysis (Settings → Recommendations & history → Sound analysis), kept apart from [BehaviorPrefs]' own
+ * The sound analysis (Settings → Scans → Sound analysis), kept apart from [BehaviorPrefs]' own
  * arguments as [DedupPrefs] is.
  *
  * [background]: songs on the phone are analysed once a day by a job ([com.prism.music.analysis.AnalysisWorker]), only

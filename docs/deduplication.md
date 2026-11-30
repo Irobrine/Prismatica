@@ -43,7 +43,8 @@ pattern as the song-measuring walk. Local files and finished downloads are the i
 Collections show one expandable row per group with a tinted representative, a version count, and alternatives that
 can be confirmed, separated, merged, moved, pinned or excluded; a Compare action plays two suggested versions. Each
 of the five scopes (Library Songs, Library Albums, Playlists, Local files, Downloads) has a quick toggle in its list
-controls and a detailed On / Off / Inherit setting in Settings → Home & Library → Duplicate songs. Collection queues
+controls and a detailed On / Off / Inherit setting in Settings → Scans → Duplicate songs (Per section), beside Hide
+duplicates, the scan and its mobile data switch; Home & Library's Duplicate songs row links there. Collection queues
 carry one version per group; tapping a specific version still plays that exact file, and if a playing version becomes
 hidden the player swaps in the representative at the same position.
 

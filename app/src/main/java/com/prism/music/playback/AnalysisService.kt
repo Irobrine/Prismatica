@@ -114,8 +114,8 @@ class AnalysisService : Service() {
         )
         .build()
 
-    /** The group holding "Analyse now": Recommendations & history's Sound analysis group (the page the row is on). */
-    private fun analysisLink() = Notifications.settingsLink(SettingsPageId.RECOMMENDATIONS_HISTORY.key, tr(R.string.analysis_group))
+    /** The group holding "Analyse now": Scans' Sound analysis group (the page the row is on). */
+    private fun analysisLink() = Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.analysis_group))
 
     /** The channel the walk's notification lives in: silent, so analysing says nothing aloud. */
     private fun createChannel() {

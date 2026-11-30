@@ -20,8 +20,8 @@ enum class SettingsRootGroup(val title: String) {
 }
 
 /**
- * The map of Settings (1.8.4, plan §2.3, approved): 17 pages in 5 groups, each one tap from the root. It is fixed: a
- * new setting joins an existing page and group; a new page or root entry needs the owner's word.
+ * The map of Settings (1.8.4, plan §2.3, approved): 18 pages in 5 groups, each one tap from the root. It is fixed: a
+ * new setting joins an existing page and group; a new page or root entry needs the owner's word (Scans had it).
  *
  * A page's [title] is its root entry's name. Everything else about a page lives in its own file,
  * `<Page>Page.kt` in this folder, and nowhere else: its composable, its search lines (`…Index`), its "Reset this page"
@@ -65,6 +65,8 @@ enum class SettingsPageId(
     SOUND_QUALITY("sound_quality", SettingsRootGroup.LISTENING, tr(R.string.root_sound_quality), PrismIcons.Equalizer, tr(R.string.playback_sound)),
     GESTURES_BUTTONS("gestures_buttons", SettingsRootGroup.LISTENING, tr(R.string.root_gestures_buttons), PrismIcons.Touch, tr(R.string.controls_gestures)),
     DOWNLOADS_DATA("downloads_data", SettingsRootGroup.YOUR_MUSIC, tr(R.string.root_downloads_data), PrismIcons.DownloadCircle, tr(R.string.downloads_storage_data)),
+    // Every scan Prism makes over a set of songs, gathered from the pages whose results they feed. No old page's name.
+    SCANS("scans", SettingsRootGroup.YOUR_MUSIC, tr(R.string.full_scan_group), PrismIcons.Sync, "", tr(R.string.scans_keywords)),
     RECOMMENDATIONS_HISTORY(
         "recommendations_history", SettingsRootGroup.YOUR_MUSIC, tr(R.string.root_recommendations_history), PrismIcons.History,
         tr(R.string.recommendations_replay),
@@ -156,6 +158,10 @@ object SettingsMap {
             ("icons" to tr(R.string.home_screen_widgets)) to SettingsPageId.THEME_COLORS,
             ("library" to tr(R.string.liked_songs)) to SettingsPageId.HOME_LIBRARY,
             ("appearance" to tr(R.string.customize_this)) to SettingsPageId.LOOKS,
+            // The scans' old places: Downloads & data's Scans group (Music Videos before it), and Sound analysis.
+            ("downloads" to tr(R.string.full_scan_group)) to SettingsPageId.SCANS,
+            ("downloads" to tr(R.string.music_videos)) to SettingsPageId.SCANS,
+            ("library" to tr(R.string.analysis_group)) to SettingsPageId.SCANS,
         )
     }
 
@@ -202,6 +208,7 @@ val SettingsPageId.index: List<SettingEntry>
         SettingsPageId.SOUND_QUALITY -> soundQualityIndex
         SettingsPageId.GESTURES_BUTTONS -> gesturesButtonsIndex
         SettingsPageId.DOWNLOADS_DATA -> downloadsDataIndex
+        SettingsPageId.SCANS -> scansIndex
         SettingsPageId.RECOMMENDATIONS_HISTORY -> recommendationsHistoryIndex
         SettingsPageId.CAR -> carIndex
         SettingsPageId.SPEAKERS_TVS_BROWSER -> speakersTvsBrowserIndex
@@ -224,6 +231,7 @@ val SettingsPageId.lookKeys: List<String>
         SettingsPageId.SOUND_QUALITY -> soundQualityLookKeys
         SettingsPageId.GESTURES_BUTTONS -> gesturesButtonsLookKeys
         SettingsPageId.DOWNLOADS_DATA -> downloadsDataLookKeys
+        SettingsPageId.SCANS -> scansLookKeys
         SettingsPageId.RECOMMENDATIONS_HISTORY -> recommendationsHistoryLookKeys
         SettingsPageId.CAR -> carLookKeys
         SettingsPageId.SPEAKERS_TVS_BROWSER -> speakersTvsBrowserLookKeys
@@ -249,6 +257,7 @@ val SettingsPageId.oldGroups: Map<String, String>
         SettingsPageId.SOUND_QUALITY -> soundQualityOldGroups
         SettingsPageId.GESTURES_BUTTONS -> gesturesButtonsOldGroups
         SettingsPageId.DOWNLOADS_DATA -> downloadsDataOldGroups
+        SettingsPageId.SCANS -> scansOldGroups
         SettingsPageId.RECOMMENDATIONS_HISTORY -> recommendationsHistoryOldGroups
         SettingsPageId.CAR -> carOldGroups
         SettingsPageId.SPEAKERS_TVS_BROWSER -> speakersTvsBrowserOldGroups
@@ -270,6 +279,7 @@ fun SettingsPageId.value(s: AppSettings, dark: Boolean = true): String = when (t
     SettingsPageId.SOUND_QUALITY -> soundQualityValue(s, dark)
     SettingsPageId.GESTURES_BUTTONS -> gesturesButtonsValue(s, dark)
     SettingsPageId.DOWNLOADS_DATA -> downloadsDataValue(s, dark)
+    SettingsPageId.SCANS -> scansValue(s, dark)
     SettingsPageId.RECOMMENDATIONS_HISTORY -> recommendationsHistoryValue(s, dark)
     SettingsPageId.CAR -> carValue(s, dark)
     SettingsPageId.SPEAKERS_TVS_BROWSER -> speakersTvsBrowserValue(s, dark)
@@ -296,6 +306,7 @@ fun SettingsPageContent(page: SettingsPageId, bottomPadding: Dp, find: String? =
         SettingsPageId.SOUND_QUALITY -> SoundQualityPage(bottomPadding, find, showBack, onSearch)
         SettingsPageId.GESTURES_BUTTONS -> GesturesButtonsPage(bottomPadding, find, showBack, onSearch)
         SettingsPageId.DOWNLOADS_DATA -> DownloadsDataPage(bottomPadding, find, showBack, onSearch)
+        SettingsPageId.SCANS -> ScansPage(bottomPadding, find, showBack, onSearch)
         SettingsPageId.RECOMMENDATIONS_HISTORY -> RecommendationsHistoryPage(bottomPadding, find, showBack, onSearch)
         SettingsPageId.CAR -> CarPage(bottomPadding, find, showBack, onSearch)
         SettingsPageId.SPEAKERS_TVS_BROWSER -> SpeakersTvsBrowserPage(bottomPadding, find, showBack, onSearch)

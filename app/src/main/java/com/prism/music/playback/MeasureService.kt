@@ -117,8 +117,8 @@ class MeasureService : Service() {
         )
         .build()
 
-    /** The group holding "Measure songs now" is the Sound group, the same one the player's Equalizer button opens. */
-    private fun measureLink() = Notifications.settingsLink(SettingsPageId.SOUND_QUALITY.key, tr(R.string.sound))
+    /** The group holding "Measure songs now": Scans' Loudness group (the page the walk is on). */
+    private fun measureLink() = Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.loudness))
 
     /** The channel the walk's notification lives in: silent, so measuring says nothing aloud. */
     private fun createChannel() {

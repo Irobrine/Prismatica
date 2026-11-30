@@ -108,7 +108,7 @@ class VideoMatchService : Service() {
         )
         .build()
 
-    private fun videoMatchLink() = Notifications.settingsLink(SettingsPageId.DOWNLOADS_DATA.key, tr(R.string.full_scan_group))
+    private fun videoMatchLink() = Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.music_videos_label))
 
     /** The channel the walk's notification lives in: silent, so matching says nothing aloud. */
     private fun createChannel() {

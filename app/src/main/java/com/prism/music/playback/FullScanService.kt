@@ -101,7 +101,7 @@ class FullScanService : Service() {
         .setOnlyAlertOnce(true)
         .setShowWhen(false)
         // A tap lands on the row that started it.
-        .setContentIntent(Notifications.openIntent(this, Notifications.settingsLink(SettingsPageId.DOWNLOADS_DATA.key, tr(R.string.full_scan_group)), 6))
+        .setContentIntent(Notifications.openIntent(this, Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.scans_everything_at_once)), 6))
         .addAction(
             0, tr(R.string.stop),
             PendingIntent.getService(

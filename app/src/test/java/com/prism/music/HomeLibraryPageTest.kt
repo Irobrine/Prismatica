@@ -266,6 +266,23 @@ class HomeLibraryPageTest : HomePagesHarness() {
         assertTrue("Customize Home is showing", compose.onAllNodes(hasText(t(R.string.top_of_home))).fetchSemanticsNodes().isNotEmpty())
     }
 
+    /**
+     * "Duplicate songs" says whether duplicates are hidden and opens Scans at its Duplicate songs group, where its
+     * settings are (beside the scan that finds them); there is no sheet of its own any more.
+     */
+    @Test fun duplicateSongsLinksToScans() {
+        showAt(PAGE)
+        val dup = t(R.string.dedup_settings)
+        assertEquals(t(R.string.dedup_off), valueOf(dup))
+        tap(dup)
+        compose.waitUntil(5_000) { route() == SETTINGS_ROUTE.substringBefore('?') }
+        val args = navController!!.currentBackStackEntry!!.arguments!!
+        assertEquals(SettingsPageId.SCANS.key, args.getString("section"))
+        assertEquals(dup, args.getString("find"))
+        // Its rows are found on Scans, not here.
+        assertTrue(SettingsIndex.entries.none { it.page == SettingsPageId.HOME_LIBRARY && it.title == t(R.string.dedup_scan_cellular) })
+    }
+
     /** Search finds every row in the group it is drawn in; old links land; the look keys are the page's look settings. */
     @Test fun searchLinesAndOldLinks() {
         showAt(PAGE)

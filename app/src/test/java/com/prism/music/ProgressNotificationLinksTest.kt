@@ -17,9 +17,18 @@ class ProgressNotificationLinksTest {
         val s = source("playback/MeasureService.kt")
         assertTrue("the walk's tap must use a deep link", s.contains("Notifications.openIntent(this, measureLink(), 0)"))
         assertTrue(
-            "the option lives in Sound & quality's Sound group, as the player's Equalizer button opens it",
-            s.contains("Notifications.settingsLink(SettingsPageId.SOUND_QUALITY.key, tr(R.string.sound))"),
+            "the walk lives in Scans' Loudness group",
+            s.contains("Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.loudness))"),
         )
+    }
+
+    /** The other walks started from Scans land on their own group there. */
+    @Test fun theScansOpenTheirGroupsOnScans() {
+        for ((path, link) in listOf(
+            "playback/FullScanService.kt" to "Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.scans_everything_at_once))",
+            "playback/VideoMatchService.kt" to "Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.music_videos_label))",
+            "playback/AnalysisService.kt" to "Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.analysis_group))",
+        )) assertTrue("$path: $link", source(path).contains(link))
     }
 
     @Test fun theDuplicateScanOpensTheDuplicateSongsSheet() {
