@@ -41,7 +41,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Settings → Scans, the page the owner approved after 1.8.4's map: every scan Prism makes over a set of songs, in six
- * groups within the budgets (Scan everything, the sound analysis, loudness, missing lyrics, music videos, duplicate
+ * groups within the budgets (Scan a set of songs, the sound analysis, loudness, missing lyrics, music videos, duplicate
  * songs). The walks moved here with their rows (their tests with them, from Sound & quality, Recommendations & history
  * and Downloads & data); "Measure songs now" stays with Normalize off and leads to Sound & quality instead; the
  * duplicate settings that were a sheet of Home & Library's are rows here, and store. The window is tall so that the

@@ -35,7 +35,7 @@ data class LyricsScanSnapshot(
     val left: List<Song>,
     val total: Int,
     val skipWait: Boolean,
-    /** A Scan everything pass works over its chosen catalogue instead of the downloads and phone files. */
+    /** A Scan a set of songs pass works over its chosen catalogue instead of the downloads and phone files. */
     val songs: List<Song>? = null,
 )
 

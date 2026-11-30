@@ -46,7 +46,7 @@ internal object ScansGroups {
 internal fun scansRoute(group: String? = null): String = Routes.settings(SettingsPageId.SCANS.key, group)
 
 /**
- * Settings → Scans: every walk Prism makes over a set of songs, in one place. "Scan everything" first (it runs the others
+ * Settings → Scans: every walk Prism makes over a set of songs, in one place. "Scan a set of songs" first (it runs the others
  * one after another), then each on its own: the sound analysis with its switches, loudness for Normalize, missing lyrics,
  * music videos and duplicate songs with how they are hidden. This file is the only place for the page: its composable,
  * its lines in Settings' search ([scansIndex]), its "Reset this page" keys ([scansLookKeys]), its line on the root
@@ -94,7 +94,7 @@ fun ScansPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = true,
             ScansSoundAnalysis(backgroundChanged, chargingChanged, taggerChanged, vocalsChanged)
         }
         // Always here (the owner's choice): with Normalize off the row says so and leads to where it is turned on,
-        // rather than vanishing. "Scan everything" still only measures while Normalize is on.
+        // rather than vanishing. "Scan a set of songs" still only measures while Normalize is on.
         group(ScansGroups.loudness) {
             if (s.normalize) SongsWalkRow(SongsWalk.MEASURE)
             else LinkRow(tr(R.string.measure_songs_now), value = tr(R.string.scans_measure_normalize_off), info = tr(R.string.measure_songs_now_info)) {
@@ -289,7 +289,7 @@ fun scansValue(s: AppSettings, dark: Boolean): String = listOfNotNull(
 val scansLookKeys: List<String> = emptyList()
 
 /**
- * Old group titles → this page's groups: Downloads & data's "Scans" group held Scan everything (Everything at once now)
+ * Old group titles → this page's groups: Downloads & data's "Scans" group held Scan a set of songs (One after another now)
  * and, before that, "Music Videos" held Update music videos.
  */
 val scansOldGroups: Map<String, String> by lazy {

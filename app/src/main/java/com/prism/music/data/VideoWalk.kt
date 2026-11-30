@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * are found while scrolling or playing) and get its sound ready. A video that fails (no network, a video YouTube won't
  * serve) is counted and the walk carries on; the next press asks again.
  *
- * Only one walk runs at a time: a start (from the row, Scan everything or the daily preparation) or a resume takes the
+ * Only one walk runs at a time: a start (from the row, Scan a set of songs or the daily preparation) or a resume takes the
  * place of the walk already running, which stops looking at once. A walk may look at a few videos at a time ([start]'s
  * width): each one is mostly waiting on the network, so a walk the listener started goes faster that way, while the daily
  * one stays at one.

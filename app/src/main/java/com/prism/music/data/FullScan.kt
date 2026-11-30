@@ -22,8 +22,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 /**
- * Settings' "Scan everything": every scan Prism has, one after another, over one catalogue the listener picks (the four
- * sets "Measure songs now" lists, [MeasureScope]). Each step is the scan's own walk, started the way its own row starts
+ * Settings' "Scan a set of songs" (once "Scan everything": renamed, as the duplicate check joins only for sets of files):
+ * the scans, one after another, over one catalogue the listener picks (the four sets "Measure songs now" lists,
+ * [MeasureScope]). Each step is the scan's own walk, started the way its own row starts
  * it, and the next begins once it has ended; what a step finds already done it leaves out, as its own row would.
  *
  * The order ([Step]) is the one where each scan's results feed the next:

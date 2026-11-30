@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Keeps Settings' "Scan everything" ([FullScan]) going with Prism out of sight, the way [MeasureService] keeps a
+ * Keeps Settings' "Scan a set of songs" ([FullScan]) going with Prism out of sight, the way [MeasureService] keeps a
  * measuring walk going: one foreground service and one wake lock for the whole chain, so a step that starts with the
  * screen off isn't a service Android refuses to start from the background. Its notification says the step and that
  * step's count, with a Stop; when the scan ends, finished or stopped, the service goes with it.

@@ -49,7 +49,7 @@ object ScanRestoreCoordinator {
             val c = context.container
             val checkpoint = c.scanCheckpoints.load(kind) ?: return@withLock false
             if (checkpoint.state != ScanState.RUNNING) return@withLock false
-            // A child belongs to Scan everything. Its parent is the only thing allowed to take it up.
+            // A child belongs to Scan a set of songs. Its parent is the only thing allowed to take it up.
             if (kind != ScanCheckpointStore.FULL_SCAN && checkpoint.owner == ScanCheckpointStore.OWNER_FULL_SCAN) return@withLock false
 
             val active = when (kind) {

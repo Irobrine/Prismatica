@@ -309,8 +309,8 @@ class DownloadsDataPageTest : ListeningPageHarness(SettingsPageId.DOWNLOADS_DATA
     }
 
     /**
-     * The scans (Update music videos, Scan everything…) are on their own page; ScansPageTest works them. The link here
-     * says how far Scan everything is while it runs, and opens Scans.
+     * The scans (Update music videos, Scan a set of songs…) are on their own page; ScansPageTest works them. The link here
+     * says how far Scan a set of songs is while it runs, and opens Scans.
      */
     @Test fun theScansLinkOpensScans() {
         show()

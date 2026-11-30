@@ -597,7 +597,7 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Settings' "Scan everything": one service for the whole chain of scans, each step kept going in turn. -->
+        <!-- Settings' "Scan a set of songs": one service for the whole chain of scans, each step kept going in turn. -->
         <service
             android:name=".playback.FullScanService"
             android:exported="false"

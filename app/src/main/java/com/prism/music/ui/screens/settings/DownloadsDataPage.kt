@@ -312,7 +312,7 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
             LinkRow(tr(R.string.dd_sections_in_local_files), value = sectionsText(s.localSections), changed = sectionsChanged) { editingSections = true }
             if (editingSections) SectionsEditor(s.localSections, onFolders = { choosingFolders = true }) { editingSections = false }
             if (choosingFolders) LocalFoldersSheet { choosingFolders = false }
-            // The scans (Scan everything, music videos, lyrics…) have a page of their own; while Scan everything runs
+            // The scans (Scan a set of songs, music videos, lyrics…) have a page of their own; while Scan a set of songs runs
             // this says how far it is.
             LinkRow(tr(R.string.full_scan_group), value = fullScanStatus() ?: tr(R.string.scans_link_value)) { nav.go(scansRoute()) }
         }

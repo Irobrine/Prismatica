@@ -104,7 +104,7 @@ private fun isVideoPart(id: String) = id.startsWith(VIDEO_PICTURE) || id.startsW
 private fun partSongId(id: String) = id.substringAfter(':')
 
 /**
- * How many songs the listener's own lyrics pass ("Get missing lyrics", "Scan everything") works on at once. A song's
+ * How many songs the listener's own lyrics pass ("Get missing lyrics", "Scan a set of songs") works on at once. A song's
  * time is nearly all waiting on lyric services (several asked per song, some taking seconds to say they haven't got it),
  * so a few at once go through a big set several times as fast; more would ask the same services too much at once and get
  * turned away. The pass at launch stays at one: it runs unasked, in the background.
@@ -994,9 +994,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * its count ([stopLyrics]), so the next one carries on from where it stopped instead of starting over, as "Measure
      * songs now" does. One pass at a time: a new one takes over once the song the last one is on has been saved.
      *
-     * [songs]: the set to go through instead of the downloads and the phone's files (Settings' "Scan everything" over a
+     * [songs]: the set to go through instead of the downloads and the phone's files (Settings' "Scan a set of songs" over a
      * catalogue it picked). [service]: false when the caller keeps the pass going under its own foreground service.
-     * [retryWait]: a forced pass still leaves out songs looked up in the last few days ("Scan everything", which is run
+     * [retryWait]: a forced pass still leaves out songs looked up in the last few days ("Scan a set of songs", which is run
      * again and again over a whole set: only "Get missing lyrics" itself asks for every song again at once).
      * [owner]: FullScan owns its child's checkpoint; a standalone listener pass leaves this null.
      * [runId]: the interrupted identity a restore keeps; a new or manually resumed pass gets a fresh one when omitted.
@@ -1141,7 +1141,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     }
 
     /**
-     * The ids of [songs] a lyrics pass that waits between looks ("Scan everything"'s) would work on now: lyrics due a
+     * The ids of [songs] a lyrics pass that waits between looks ("Scan a set of songs"'s) would work on now: lyrics due a
      * look, or romanized lines still to be worked out. None while offline (there's nothing a pass could do).
      */
     suspend fun lyricsLeft(songs: List<Song>): List<String> {
@@ -1202,7 +1202,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 }
                 if (stop.get()) return
                 // A pass taken over (a Stop, or a newer pass, which waits for this one to end) stops looking at once:
-                // the launch's pass going through every download and file held "Scan everything" for a minute.
+                // the launch's pass going through every download and file held "Scan a set of songs" for a minute.
                 inOrder(songs?.distinctBy { it.id } ?: passSongs(), lookWidth) { s -> if (stop.get()) null else passItem(s, skipWait, levels) }
                     .let { it to it.size }
             }

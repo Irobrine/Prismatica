@@ -943,7 +943,7 @@ class AppContainer(val app: Application) {
         checkpoints = scanCheckpoints,
         checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.VIDEOS,
     )
-    /** Settings → Downloads & storage → "Scan everything": every scan above in turn over one catalogue. */
+    /** Settings → Downloads & storage → "Scan a set of songs": every scan above in turn over one catalogue. */
     val fullScan by lazy { com.prism.music.data.FullScan(this, scope) }
     // "Songs, not videos" → Everywhere, where a music video the player found a song for shows as that song in lists —
     // as the match lands (scrolling, playing, a playlist's pairing) or through "Update music videos".
