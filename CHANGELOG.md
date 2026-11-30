@@ -2,6 +2,42 @@
 
 What changed in each release. Older releases are described on the [Releases page](https://github.com/Yigder/Prism/releases).
 
+## 1.5.0
+
+Sound analysis and sleep scores, a Scans settings page, lyrics search, music video matching, menu editing, and backup changes.
+
+### Sound analysis and sleep scores
+
+- **Analyse now** (Settings → Your music → Scans → Sound analysis → Analyse now): pick Library, Downloaded, On this phone or Liked songs. The sheet also has Analysed with an earlier version, Try again and Don't analyse for failed songs, and Analyse again for skipped songs. A tap while it runs stops it; the next tap resumes.
+- Analysis runs in the background (on), only while charging (on), and with vocals lowering the sleep score (on). Tag genres, moods and instruments is off; turn it on in the same group, then use Review suggested tags to accept or reject tags. Analysis is used by autoplay and radios without another setting.
+- **Sleep scores** (Settings → Scans → Sound analysis → Sleep scores): songs ordered by score with a search field. Tap a row for its Sound profile; the play icon previews excerpts with Skim. The player's ⋯ menu → Stats for nerds shows the current score. Songs without analysis say so in the Sound profile.
+- **Lowest sleep score** (player's ⋯ menu → Sleep timer): a floor from 0 (off) to 90. Songs below it and songs without a score are skipped. While the timer runs, Temporarily allow every song replaces the BPM override chip.
+
+### Scans settings page
+
+- **Scans** (Settings → Your music → Scans; also Settings → Downloads & data → Files on your phone → Scans): Analyse now, Sleep scores, Measure songs now, Get missing lyrics, Update music videos, Find duplicate songs now and the duplicate settings. With Normalize off, the loudness row points to Sound & quality.
+- **Scan a set of songs** (Settings → Scans → One after another → Scan a set of songs): runs Update music videos, Get missing lyrics, Analyse now and Measure songs now in that order over the set you pick. Find duplicate songs now joins for Downloaded or On this phone when duplicates are hidden. Network steps are skipped offline; a tap stops the walk and the next tap resumes.
+- **Per section** (Settings → Scans → Duplicate songs): set Library Songs, Library Albums, Playlists, Local files and Downloads to hide duplicates, show all versions, or follow the global Hide duplicates switch (off).
+
+### Lyrics and music videos
+
+- **Lyrics search** (Search field → Lyrics chip while the field is focused): adds songs whose saved lyrics contain the words, including romaji spellings. Matches appear under From the lyrics and On this phone. The chip switches off after the search or when the field loses focus; Back clears a submitted query when the field is not focused.
+- **Get missing lyrics** (Downloads ⋯ menu, or Settings → Scans → Lyrics): runs in the background with a progress notification and Stop. The Downloads line shows songs done of songs to go, and Stop getting lyrics keeps the count so the next pass carries on. Romanized lines and local files are included.
+- **Update music videos** (Settings → Scans → Music videos): pick Library, Downloaded, On this phone or Liked songs. The row shows Matching X of Y; a tap stops it and the next tap resumes. Lists update as songs are found while scrolling or playing.
+- **Music videos** (Settings → Playback → What plays next): Play them, Songs in radios (default) or Songs everywhere. Songs everywhere shows a video as its song in search, albums, playlists, Liked songs and downloads; the Video button still opens the video.
+
+### Menus, backup and library
+
+- **Edit this menu** (player's ⋯ menu → Edit this menu, or Settings → Player → Edit this menu): drag actions and quick tiles into order, show or hide them, and switch between the YouTube and Local files tabs. Song row menus use the same choices. Back to Prism's menu resets them.
+- **Scan results in backup** (Settings → Backup & about → Backup → Back up → Scan results, on by default): keeps lyrics, sound analysis, loudness, video matches and duplicate fingerprints. Results for local files are kept only where the files still match.
+- **Downloads from your backup**: after a restore, choose which of the backed-up phone's data downloads to download here. On TV this is a Data downloads page.
+- **Library → Songs**: Hide duplicates, Shuffle and Play now sit in the same row as the songs source selector.
+
+### Under the hood
+
+- Scan walks use up to eight songs at once on a large phone, resume after a restart, and stopped work stays cancelled.
+- Timing logs, tuning marks, the CSV export and unused code added during the analysis work were removed before release.
+
 ## 1.4.2
 
 Force TV mode on any device, TV backup and restore, a 2.4 GHz switch setting, and fixes for playback holds and text fields.
