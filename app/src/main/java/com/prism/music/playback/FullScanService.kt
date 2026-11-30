@@ -91,36 +91,49 @@ class FullScanService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(state: FullScan.State?): Notification = NotificationCompat.Builder(this, CHANNEL)
-        .setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle(tr(R.string.full_scan))
-        .setContentText(state?.let { fullScanText(it) })
-        .setProgress(state?.progress?.second ?: 0, state?.progress?.first ?: 0, state?.progress == null)
-        .setOngoing(true)
-        .setSilent(true)
-        .setOnlyAlertOnce(true)
-        .setShowWhen(false)
-        // A tap lands on the row that started it.
-        .setContentIntent(Notifications.openIntent(this, Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.scans_everything_at_once)), 6))
-        .addAction(
-            0, tr(R.string.stop),
-            PendingIntent.getService(
-                this, 1, Intent(this, FullScanService::class.java).setAction(ACTION_STOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            ),
-        )
-        .build()
+    /**
+     * A keep-up's (Keep sets scanned) goes in a category of its own, so the listener can quiet or hide Prism's own scans
+     * and still see the ones they start. Asked of the scan too: a keep-up's first state is set a moment after it starts.
+     */
+    private fun notification(state: FullScan.State?): Notification {
+        val keepUp = state?.keepUp ?: applicationContext.container.fullScan.keepingUp
+        return NotificationCompat.Builder(this, if (keepUp) KEEP_UP_CHANNEL else CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(tr(if (keepUp) R.string.keep_sets_scanned else R.string.full_scan))
+            .setContentText(state?.let { fullScanText(it) })
+            .setProgress(state?.progress?.second ?: 0, state?.progress?.first ?: 0, state?.progress == null)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            // A tap lands on the row that started it.
+            .setContentIntent(Notifications.openIntent(this, Notifications.settingsLink(SettingsPageId.SCANS.key, tr(R.string.scans_everything_at_once)), 6))
+            .addAction(
+                0, tr(R.string.stop),
+                PendingIntent.getService(
+                    this, 1, Intent(this, FullScanService::class.java).setAction(ACTION_STOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+            .build()
+    }
 
     private fun createChannel() {
-        NotificationManagerCompat.from(this).createNotificationChannel(
+        val nm = NotificationManagerCompat.from(this)
+        nm.createNotificationChannel(
             NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
                 .setName(tr(R.string.full_scan)).build(),
+        )
+        nm.createNotificationChannel(
+            NotificationChannelCompat.Builder(KEEP_UP_CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
+                .setName(tr(R.string.keep_sets_scanned)).build(),
         )
     }
 
     companion object {
         const val ACTION_STOP = "com.prism.music.fullscan.STOP"
         private const val CHANNEL = "full_scan"
+        private const val KEEP_UP_CHANNEL = "keep_sets_scanned"
         private const val ID = 1006
 
         /** Starts the service that keeps a scan going; the scan itself is [FullScan]'s, started already. */
