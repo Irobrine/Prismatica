@@ -553,7 +553,9 @@ private suspend fun savedLyricHits(c: com.prism.music.AppContainer, query: Strin
     val known = (files + c.downloads.completedSongs()).filter { it.id in ids }.associateBy { it.id }.toMutableMap()
     val rest = ids.filter { it !in known }
     if (rest.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        runCatching { c.db.songs().getAll(rest) }.getOrDefault(emptyList()).forEach { known[it.id] = it.toSong() }
+        runCatching { c.db.songs().getAll(rest) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
+            .forEach { known[it.id] = it.toSong() }
     }
     // Never "sure": what was typed in lyrics mode may as well be a title, whose top card stays first.
     return matches.mapNotNull { m -> known[m.songId]?.let { com.prism.music.data.lyrics.LyricSearch.Hit(it, m.line, 0.8f - m.rank * 0.05f) } }

@@ -479,7 +479,10 @@ class Backup(private val c: AppContainer) {
         _dataOffer.value = null
         return c.scope.launch(Dispatchers.IO) {
             File(ctx.filesDir, RESTORE_DATA_DOWNLOADS).delete()
-            if (download) offered.forEach { runCatching { DataDownloads.download(c, it) } }
+            if (download) offered.forEach {
+                runCatching { DataDownloads.download(c, it) }
+                    .exceptionOrNull()?.let { e -> if (e is kotlinx.coroutines.CancellationException) throw e }
+            }
         }
     }
 

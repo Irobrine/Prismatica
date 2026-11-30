@@ -128,7 +128,7 @@ class AnalysisService : Service() {
     companion object {
         const val ACTION_STOP = "com.prism.music.analysis.STOP"
         private const val CHANNEL = "analysis"
-        private const val ID = 1003
+        private const val ID = 1008
 
         /**
          * Starts the service that keeps the walk going — the walk itself is [com.prism.music.data.MeasureSongs]',

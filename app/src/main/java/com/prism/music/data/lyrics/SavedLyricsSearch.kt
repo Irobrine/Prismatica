@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -234,6 +235,8 @@ class SavedLyricsSearch(
             var n = 0
             var found = false
             while (true) {
+                // The reads below are in runCatching, which would swallow a cancellation and go on through the queue.
+                ensureActive()
                 val d = queue.poll() ?: break
                 val k = spellKey(readingKey(), d)
                 val lines = d.lines()
@@ -245,9 +248,6 @@ class SavedLyricsSearch(
                         val unspelled = lines.indices.count { i -> Script.foreignIn(lines[i]).isNotEmpty() && s.getOrNull(i)?.let { Script.foreignIn(it).isEmpty() } != true }
                         val extra = (s.size - lines.size).coerceAtLeast(0)
                         if (unspelled == 0 || extra > 0) runCatching { store(k, s.joinToString("\n") { it.orEmpty().replace('\n', ' ') }) }
-                        else runCatching {
-                            android.util.Log.i("PrismLyricsSearch", "${d.songId}: $unspelled of ${lines.size} lines not fully spelled (no dictionary for their kanji, not romanized in the player)")
-                        }
                     }
                 }
                 d.spelled(spellings)

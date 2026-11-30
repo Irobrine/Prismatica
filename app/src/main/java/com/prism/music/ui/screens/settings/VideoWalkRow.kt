@@ -1,6 +1,7 @@
 package com.prism.music.ui.screens.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,10 @@ fun VideoWalkRow() {
         }
     }
     if (open) {
+        // The sheet's own `open` outlives a rotation, its counts don't: counted again rather than shown empty.
+        LaunchedEffect(Unit) {
+            if (sets.isEmpty()) sets = withContext(Dispatchers.IO) { VideoScope.entries.associateWith { it.videos(c) } }
+        }
         RowsSheet(title, { open = false }) {
             VideoScope.entries.forEach { set ->
                 val videos = sets[set]

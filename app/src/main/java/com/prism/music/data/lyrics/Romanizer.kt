@@ -310,15 +310,7 @@ class Romanizer(
                 for ((k, i) in online.withIndex()) {
                     val main = romanized.getOrNull(2 * k)?.takeIf { it.isNotBlank() }
                     val back = romanized.getOrNull(2 * k + 1)?.takeIf { it.isNotBlank() }
-                    if (main == null && wanted(lines[i].text).isNotEmpty()) {
-                        if (complete) android.util.Log.i(
-                            "PrismRoman",
-                            "$songId: a line wasn't spelled (${if (fromGoogle == null) "no answer from Google" else "Google left it blank"}" +
-                                "${if (japaneseSong) ", a Japanese song" else ""}): \"${lines[i].text.take(60)}\" (${wanted(lines[i].text)})",
-                        )
-                        complete = false
-                        continue
-                    }
+                    if (main == null && wanted(lines[i].text).isNotEmpty()) { complete = false; continue }
                     out[i] = Stored(t = main ?: lines[i].text, b = back ?: lines[i].backgroundLine?.text)
                 }
             }

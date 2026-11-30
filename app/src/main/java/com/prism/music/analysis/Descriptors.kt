@@ -59,7 +59,6 @@ object Descriptors {
 
     private const val N = 1024
     /** The smallest onset strength counted as a note or a hit ([onsetFrames]). */
-    /** The smallest onset strength counted as a note or a hit ([onsetFrames]). */
     internal const val MIN_ONSET = 3.0
 
     /** [SongFeatures.brightShare]: energy above this counts as bright (MIRtoolbox's brightness cut-off). */

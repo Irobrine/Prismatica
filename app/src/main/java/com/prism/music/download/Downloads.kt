@@ -962,12 +962,6 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         // Looked at again only after the lyrics' own wait ([ROMAN_TRIED]), so a pass over a set doesn't redo it every time.
         if (!readingsMissing(song)) return
         lyricTries.edit().putLong(ROMAN_TRIED + song.id, System.currentTimeMillis()).apply()
-        val saved = shownLines(runCatching { c.lyrics.savedOnly(song) }.getOrNull())
-        val why = when {
-            saved.map { it.text } != lines.map { it.text } -> "the saved lyrics (${saved.size} lines) aren't the ones shown (${lines.size} lines)"
-            else -> "a line couldn't be romanized"
-        }
-        android.util.Log.i("PrismLyrics", "readings of ${song.id} (${song.title}) not kept: $why")
     }
 
     /** Whether [song]'s romanized lines were tried lately and couldn't be kept ([prepareReadings]): they wait as lyrics do. */

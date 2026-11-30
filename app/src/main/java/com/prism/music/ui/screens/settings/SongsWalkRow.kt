@@ -124,7 +124,7 @@ fun SongsWalkRow(walk: SongsWalk, /** Said after the row's own line of help (wha
         value = if (ids.isEmpty()) emptyMap() else runCatching {
             // Chunked: a whole set walked with no network can name more songs than one statement may bind.
             ids.chunked(500).flatMap { c.db.songs().getAll(it) }.associate { it.id to it.toSong() }
-        }.getOrDefault(emptyMap())
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyMap())
     }
     fun start(pairs: List<Pair<String, String>>) {
         val network = work.network(s.mixTempoOnCellular)
@@ -172,7 +172,7 @@ fun SongsWalkRow(walk: SongsWalk, /** Said after the row's own line of help (wha
                 val ids = c.analysis.oldIds()
                 val named = c.songsByIds(ids)
                 ids.filter { it in named }
-            }.getOrDefault(emptyList()) else emptyList()
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList()) else emptyList()
         }
         RowsSheet(title, { open = false }) {
             // The last walk's songs it couldn't do: said, with a try at each again and a way to keep one from being

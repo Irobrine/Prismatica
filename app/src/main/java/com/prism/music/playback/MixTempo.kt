@@ -354,8 +354,6 @@ class MixTempo(
     private val extraLock = Any()
     /** Shared scans holding a place now (base or extra): what an extra place's heap check counts. */
     private val sharedRunning = java.util.concurrent.atomic.AtomicInteger()
-    /** The width [walkWidth] last chose, for the per-song log line. */
-    @Volatile private var lastWalkWidth = 0
 
     /**
      * Scratch copies a run that ended part-way through a scan left behind ([measure]'s are named per call, so a new run
@@ -645,37 +643,29 @@ class MixTempo(
             // so a scan the volume is waiting for isn't held behind it.
             withContext(Dispatchers.IO) { runCatching { yieldToPlaying() } }
             // Decided per song, here, and never part-way through one: the thread priority, and whether it may share.
-            val note = ScanNote(eager = eager)
-            note.priority = scanThreadPriority(eager)
-            note.freeHeap = freeHeap()
-            note.width = lastWalkWidth
-            note.two = deferToPlaying && mayScanTwice(note.freeHeap)
+            val threadPriority = scanThreadPriority(eager)
+            val two = deferToPlaying && mayScanTwice()
             // Where its audio is read from, before its place is taken (1.9): a stream's address is a network lookup (and
             // a signature solved), which used to hold a place no decode could use meanwhile.
             val located = withContext(Dispatchers.IO) {
-                withThreadPriority(note.priority) {
-                    val t = System.nanoTime()
+                withThreadPriority(threadPriority) {
                     runCatching {
                         staleScratchSwept
                         val file = File.createTempFile("mix_", ".part", context.cacheDir).also { scratch = it }
-                        locate(id, network, sourceSongId, file, note)
-                    }.also { note.locateMs = (System.nanoTime() - t) / 1_000_000 }
+                        locate(id, network, sourceSongId, file)
+                    }
                 }
             }
             located.exceptionOrNull()?.let { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "scan of $id failed: $e")
-                note.result = "failed before its place"
-                logScan(id, note)
                 failed[id] = android.os.SystemClock.elapsedRealtime()
                 return cached(id)
             }
             // Not on the phone, and no network for it now.
             val source = located.getOrNull() ?: return cached(id)
             val file = scratch!!
-            val waitFrom = System.nanoTime()
-            return withScanSlot(note.two, eager, note) {
-                note.waitMs = (System.nanoTime() - waitFrom) / 1_000_000
+            return withScanSlot(two, eager) {
                 if (done()) return@withScanSlot cached(id)
                 withContext(Dispatchers.IO) {
                     if (deferToPlaying) scanPriority.markWalkScan(true)
@@ -684,31 +674,24 @@ class MixTempo(
                         // Decoding a whole song is heavy: at background priority, so the playing song's own loading comes
                         // first; a listener's walk with nothing playing at default ([scanThreadPriority]).
                         val before = android.os.Process.getThreadPriority(android.os.Process.myTid())
-                        android.os.Process.setThreadPriority(note.priority)
+                        android.os.Process.setThreadPriority(threadPriority)
                         // Raised for a listener's walk: [ease] puts it back to background the moment music plays or loads.
-                        raised.set(note.priority < android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                        raised.set(threadPriority < android.os.Process.THREAD_PRIORITY_BACKGROUND)
                         AudioDiagnostics.log("background", "song scan of $id started (Normalize/Crossfade/DJ)")
                         // Any scan reads the sound analysis' descriptors too when the song has none yet (they come from
                         // the same decode, for a fraction of its cost); the tagger's windows only when its model is here.
                         val describe = listOfNotNull(id, sourceSongId?.takeIf { it != id }).any { analyzer?.needs(it) == true }
                         val tagger = describe && analyzer?.taggerReady() == true
                         // The key pass' spare thread runs at the scan's own priority when that's above background.
-                        val passPriority = note.priority.takeIf { it != android.os.Process.THREAD_PRIORITY_BACKGROUND }
+                        val passPriority = threadPriority.takeIf { it != android.os.Process.THREAD_PRIORITY_BACKGROUND }
                         val r = try {
-                            runCatching { BackgroundBudget.asJob(scheduled) { scan(id, source, file, describe, tagger, note, passPriority) } }
+                            runCatching { BackgroundBudget.asJob(scheduled) { scan(id, source, file, describe, tagger, passPriority) } }
                                 .onFailure { if (it !is ScansAbandoned) Log.w(TAG, "scan of $id failed: $it") }
                         } finally {
                             raised.set(false)
                             android.os.Process.setThreadPriority(before)
                             AudioDiagnostics.log("background", "song scan of $id ended after ${(System.nanoTime() - started) / 1_000_000} ms")
                         }
-                        note.result = when (r.exceptionOrNull()) {
-                            null -> "measured"
-                            is kotlinx.coroutines.CancellationException -> "stopped"
-                            is ScansAbandoned -> "gave way to the song playing"
-                            else -> "failed"
-                        }
-                        logScan(id, note)
                         // A scan the listener stopped (a second tap on the settings' "Measure songs now", or Prism going) isn't
                         // the song's failure: it's measured next time, not set aside as failed for the rest of the run.
                         (r.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { throw it }
@@ -760,12 +743,9 @@ class MixTempo(
      * heap has room ([admitted]). Every other scan, and a walk's on a phone that can't, has the slots to itself — the
      * same one-at-a-time the scans always had.
      */
-    private suspend fun <T> withScanSlot(shared: Boolean, eager: Boolean, note: ScanNote, block: suspend () -> T): T {
-        if (!shared) {
-            note.place = "alone"
-            return scanSlots.with(shared = false, block = block)
-        }
-        return admitted(eager, note) { scanSlots.with(shared = true, block = block) }
+    private suspend fun <T> withScanSlot(shared: Boolean, eager: Boolean, block: suspend () -> T): T {
+        if (!shared) return scanSlots.with(shared = false, block = block)
+        return admitted(eager) { scanSlots.with(shared = true, block = block) }
     }
 
     /**
@@ -774,30 +754,21 @@ class MixTempo(
      * beside those running ([extraFits]: looked at again each time, so a scan waits rather than risk the heap). An eager
      * scan looks every [EXTRA_POLL_MS] for either; nothing is failed for want of a place.
      */
-    private suspend fun <T> admitted(eager: Boolean, note: ScanNote, block: suspend () -> T): T {
+    private suspend fun <T> admitted(eager: Boolean, block: suspend () -> T): T {
         if (!eager) {
             basePlaces.acquire()
-            note.place = "shared"
-            return holding(basePlaces, note, block)
+            return holding(basePlaces, block)
         }
         while (true) {
-            if (basePlaces.tryAcquire()) {
-                note.place = "shared"
-                return holding(basePlaces, note, block)
-            }
+            if (basePlaces.tryAcquire()) return holding(basePlaces, block)
             // Past the two only with nothing playing or loading: four decodes beside the music could make it stutter.
             if (extraPlaces.availablePermits > 0 && !playing() && !buffering()) {
                 // The heap's check, the place and the count together: two scans looking at once could otherwise both
                 // see room for one more, before either had counted itself.
-                val free = synchronized(extraLock) {
-                    val f = freeHeap()
-                    if (extraFits(f, sharedRunning.get()) && extraPlaces.tryAcquire()) { sharedRunning.incrementAndGet(); f } else null
+                val admitted = synchronized(extraLock) {
+                    (extraFits(freeHeap(), sharedRunning.get()) && extraPlaces.tryAcquire()).also { if (it) sharedRunning.incrementAndGet() }
                 }
-                if (free != null) {
-                    note.place = "extra"
-                    note.freeHeap = free
-                    return holding(extraPlaces, note, block, counted = true)
-                }
+                if (admitted) return holding(extraPlaces, block, counted = true)
             }
             kotlinx.coroutines.delay(EXTRA_POLL_MS)
         }
@@ -805,10 +776,10 @@ class MixTempo(
 
     /** Holds [gate]'s place for [block], counted as running ([counted]: already counted when it was let in). */
     private suspend fun <T> holding(
-        gate: kotlinx.coroutines.sync.Semaphore, note: ScanNote, block: suspend () -> T, counted: Boolean = false,
+        gate: kotlinx.coroutines.sync.Semaphore, block: suspend () -> T, counted: Boolean = false,
     ): T {
         try {
-            note.running = if (counted) sharedRunning.get() else sharedRunning.incrementAndGet()
+            if (!counted) sharedRunning.incrementAndGet()
             return block()
         } finally {
             sharedRunning.decrementAndGet()
@@ -841,8 +812,6 @@ class MixTempo(
         val width = if (!mayScanTwice(free)) 1 else walkWidthOf(
             maxHeap = runtime.maxMemory(), freeHeap = free, cores = runtime.availableProcessors(), thermalStatus = thermalStatus(),
         )
-        lastWalkWidth = width
-        Log.i(SCAN_TAG, "walk width $width (free heap ${free / MB} MB of ${runtime.maxMemory() / MB} MB, ${runtime.availableProcessors()} cores)")
         return width
     }
 
@@ -871,37 +840,6 @@ class MixTempo(
         try { return block() } finally { android.os.Process.setThreadPriority(before) }
     }
 
-    /** What one song's scan did, for its line in the log ([logScan]). */
-    private class ScanNote(val eager: Boolean) {
-        var priority = android.os.Process.THREAD_PRIORITY_BACKGROUND
-        var freeHeap = 0L
-        var width = 0
-        var two = false
-        var place = "-"
-        var running = 0
-        var waitMs = 0L
-        var locateMs = 0L
-        var from = "-"
-        var downloadMs = 0L
-        var decodeMs = -1L
-        var analyseMs = -1L
-        var audioSec = 0.0
-        var result = "-"
-    }
-
-    /** One line a song ([measure]): where its time went, where its audio came from, and how it was run. */
-    private fun logScan(id: String, n: ScanNote) {
-        val perSecond = if (n.audioSec > 0 && n.decodeMs >= 0) " (%.1f ms decoding per second of audio)".format(n.decodeMs / n.audioSec) else ""
-        Log.i(
-            SCAN_TAG,
-            "$id ${n.result}: decode ${n.decodeMs} ms, analysis ${n.analyseMs} ms, ${"%.1f".format(n.audioSec)} s of audio$perSecond" +
-                ", from ${n.from} (found in ${n.locateMs} ms${if (n.downloadMs > 0) ", downloaded in ${n.downloadMs} ms" else ""})" +
-                ", waited ${n.waitMs} ms for a place (${n.place}, ${n.running} running, walk width ${n.width})" +
-                ", priority ${n.priority}${if (n.eager) " (eager walk)" else ""}" +
-                ", free heap ${n.freeHeap / MB} MB, two at once ${if (n.two) "yes" else "no"}",
-        )
-    }
-
     /** Where a form's audio is read from ([locate]). */
     private sealed class Source {
         class Phone(val uri: android.net.Uri) : Source()
@@ -912,66 +850,47 @@ class MixTempo(
      * Where [id]'s audio is: on the phone (copied into [file] when it's in a cache), else its stream's address. Null when
      * it isn't on the phone and [network] doesn't allow fetching it.
      */
-    private fun locate(id: String, network: Boolean, sourceSongId: String?, file: File, note: ScanNote): Source? {
+    private fun locate(id: String, network: Boolean, sourceSongId: String?, file: File): Source? {
         val uri = local(id, sourceSongId ?: id, file)
-        if (uri != null) {
-            note.from = "the phone"
-            return Source.Phone(uri)
-        }
+        if (uri != null) return Source.Phone(uri)
         if (!network || id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX)) return null
-        note.from = "the network"
         return Source.Stream(streams.analysisAudio(id))
     }
 
     /** The form's scan, from [source] ([locate]); [file] is the call's scratch copy. */
     private fun scan(
-        id: String, source: Source, file: File, describe: Boolean, tagger: Boolean, note: ScanNote, passPriority: Int?,
+        id: String, source: Source, file: File, describe: Boolean, tagger: Boolean, passPriority: Int?,
     ): Scan {
-        /** [decode], timed, and the audio's length noted. */
-        fun timed(decode: () -> Decoded?): () -> Decoded = {
-            val t = System.nanoTime()
-            val d = try { decode() } finally { note.decodeMs = (System.nanoTime() - t) / 1_000_000 }
-            d?.also { note.audioSec = it.count.toDouble() / it.rate } ?: throw java.io.IOException("couldn't decode its audio")
-        }
-        /** [analyse], its time after the decode noted. */
-        fun analysed(decode: () -> Decoded, onSamples: (FloatArray, Int, Int) -> Unit): Scan {
-            val t = System.nanoTime()
-            try {
-                return analyse(decode, onSamples = onSamples, describe = describe, passPriority = passPriority)
-            } finally {
-                note.analyseMs = (System.nanoTime() - t) / 1_000_000 - note.decodeMs.coerceAtLeast(0)
-            }
-        }
+        /** [decode], failing when it gives no audio. */
+        fun decoded(decode: () -> Decoded?): () -> Decoded = { decode() ?: throw java.io.IOException("couldn't decode its audio") }
+        fun analysed(decode: () -> Decoded, onSamples: (FloatArray, Int, Int) -> Unit): Scan =
+            analyse(decode, onSamples = onSamples, describe = describe, passPriority = passPriority)
         try {
             val a = when (source) {
-                is Source.Phone -> return analysed(timed { decodeAll(source.uri, describe, tagger) }, onSamples(id))
+                is Source.Phone -> return analysed(decoded { decodeAll(source.uri, describe, tagger) }, onSamples(id))
                 is Source.Stream -> source.audio
             }
             if (a.contentLength <= 0) {
                 // The stream won't say how long it is, so its bytes can't be asked for by range: fetched whole first,
                 // as every stream used to be.
                 Log.d(TAG, "downloading $id to scan it (its length is unknown)")
-                note.from = "the network (whole)"
-                val t = System.nanoTime()
                 http.newCall(Request.Builder().url(a.url).build()).execute().use { r ->
                     if (!r.isSuccessful) throw java.io.IOException("audio returned HTTP ${r.code}")
                     file.outputStream().use { out -> r.body.byteStream().copyTo(out) }
                 }
-                note.downloadMs = (System.nanoTime() - t) / 1_000_000
-                return analysed(timed { decodeAll(android.net.Uri.fromFile(file), describe, tagger) }, onSamples(id))
+                return analysed(decoded { decodeAll(android.net.Uri.fromFile(file), describe, tagger) }, onSamples(id))
             }
             // Decoded as it arrives rather than downloaded whole first (1.9): the smallest stream is what the scan
             // reads either way, and only what's needed for the first [MAX_SECONDS] is fetched at all. Its blocks are
             // fetched one ahead while the decoder works, so the network and the decoding overlap.
             Log.d(TAG, "streaming $id to scan it")
-            note.from = "the network (streamed)"
             val ranged = RangedSource(http, a.url, a.contentLength, prefetch = true)
             try {
                 // Its outline and debug copy are kept only if the stream was read whole: a failed read is the
                 // extractor's end of the song, and an outline of its first seconds would outlive the discarded
                 // figure (SongWaves.has would then stop the song being measured again).
                 val scan = analysed(
-                    timed { decodeAll(ranged, describe, tagger) },
+                    decoded { decodeAll(ranged, describe, tagger) },
                     onSamples = { pcm, count, rate -> if (ranged.failure == null) keepSamples(id, pcm, count, rate) },
                 )
                 // A read that failed is the extractor's end of the song: a figure from part of one isn't kept (it's
@@ -1169,8 +1088,6 @@ class MixTempo(
         private const val EXTRA_POLL_MS = 100L
 
         internal const val MB = 1024L * 1024
-        /** The per-song timing lines ([MixTempo.logScan]) and the walk width chosen. */
-        private const val SCAN_TAG = "PrismScan"
 
         /** `PowerManager.THERMAL_STATUS_SEVERE` (API 29): a phone this hot keeps every scan at background priority. */
         internal const val THERMAL_SEVERE = 3
@@ -1532,8 +1449,7 @@ internal object CodecLoop {
     ) {
         // One input (waiting up to [waitUs] for a buffer), then one output (likewise): the loop the scans always had.
         // A pump that kept every buffer full was tried (1.4.2) and wasn't faster against a modelled codec, so the order
-        // of calls stays as it was until the scans' own timings (the PrismScan log's decode ms per audio second) say
-        // the decode is what a scan waits on.
+        // of calls stays as it was.
         var inputDone = false
         while (true) {
             if (!inputDone) {

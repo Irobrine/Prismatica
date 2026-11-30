@@ -719,14 +719,13 @@ private fun MenuEditRow(
     a: MenuAction, shown: Boolean, tile: Boolean, canTile: Boolean, onShown: (Boolean) -> Unit, onTile: (Boolean) -> Unit,
     /** The player's only way to what it does (#345): it stays in the menu, its switch on and still. */
     stays: Boolean = false,
-    modifier: Modifier = Modifier,
     /** The grip's modifiers (a [ReorderList]'s [com.prism.music.ui.components.ReorderScope.dragHandle]); null when it can't move. */
     grip: Modifier? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val label = menuLabel(a)
     Row(
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(

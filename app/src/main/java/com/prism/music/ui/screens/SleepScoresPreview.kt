@@ -20,7 +20,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +94,6 @@ class SongPreviewState(private val context: Context, private val c: AppContainer
     private var skimWindow = SkimPlan.WINDOW_MS
     /** The listener's music was playing when this opened: it picks up again when the preview closes. */
     private var resumeMain = false
-    private var wasPlaying = false
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
@@ -127,10 +125,12 @@ class SongPreviewState(private val context: Context, private val c: AppContainer
         skimPoints = emptyList()
         positionMs = 0L
         durationMs = song.durationSec * 1000L
-        // The listener's music steps aside for the preview, and comes back when it closes.
-        wasPlaying = c.player.isPlaying.value
-        resumeMain = wasPlaying
-        if (wasPlaying) c.player.setPlaying(false)
+        // The listener's music steps aside for the preview, and comes back when it closes. Opening another song's preview
+        // keeps that: the music is already paused by the one it replaces, and must still come back.
+        if (c.player.isPlaying.value) {
+            resumeMain = true
+            c.player.setPlaying(false)
+        }
         // The main player's sources, files on the phone included.
         val p = ExoPlayer.Builder(context)
             .setMediaSourceFactory(c.sidePlayerSources(context))

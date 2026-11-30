@@ -44,12 +44,9 @@ data class SleepWeights(
      * dense master (0.6).
      */
     val normalizeTarget: Float? = -14f,
-    /** Per-factor weights; [SleepFactor.weight] for any not here. */
-    val custom: Map<SleepFactor, Float> = emptyMap(),
 ) {
     fun of(f: SleepFactor, features: SongFeatures? = null): Float = when {
         f == SleepFactor.VOCALS && !vocalsCount -> 0f
-        custom[f] != null -> custom.getValue(f)
         f == SleepFactor.ENERGY -> energy(features)
         else -> f.weight
     }
@@ -112,9 +109,6 @@ data class SleepResult(
  * hard beat, sudden crashes or a bright, busy mix still scores low, and a calm song with soft singing still scores high.
  */
 object SleepScore {
-    /** Bumped when the score is worked out differently: cached scores are worked out again. */
-    const val VERSION = 2
-
     /** A sudden loud moment this big (LU) caps the score at [CAP]: one crash is enough to wake someone. */
     const val CAP_RISE = 15f
     const val CAP = 45

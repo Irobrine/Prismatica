@@ -920,7 +920,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
     val layout = if (song.isEpisode) null else parts.menuLayout(editable.keys, local = local)
     val quick = fixedTiles + if (layout == null) listOfNotNull(downloadItem)
         else layout.tiles.mapNotNull { a -> editable[a]?.firstOrNull()?.let { com.prism.music.ui.player.asTile(it, a) } }
-    val rows = if (layout == null) episodeRows + listOfNotNull(playlistItem, tagItem, metadataItem, albumItem) + artistItems
+    val rows = if (layout == null) episodeRows + listOfNotNull(playlistItem, tagItem, metadataItem, albumItem, lyricsFileItem) + artistItems
         else episodeRows + layout.groups.flatMap { (_, actions) -> actions.flatMap { editable[it].orEmpty() } }
     val folded = layout?.more.orEmpty().flatMap { editable[it].orEmpty() }
     var moreOpen by remember { mutableStateOf(false) }

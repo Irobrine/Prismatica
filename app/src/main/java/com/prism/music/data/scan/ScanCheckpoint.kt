@@ -8,6 +8,9 @@ import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import android.util.Log
+
+private const val TAG = "PrismCheckpoint"
 
 /** Whether a scan was moving when Prism stopped. Only [RUNNING] is taken up again by itself. */
 enum class ScanState { RUNNING, STOPPED, PAUSED, DONE }
@@ -69,8 +72,10 @@ class ScanCheckpointStore(private val dir: File) {
                     Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 }
             } catch (e: IOException) {
+                // A checkpoint only saves work after a process death: one that can't be written (a full disk) costs
+                // the scan its restart point, never the scan itself, so it must not throw into the scan's coroutine.
                 runCatching { tmp.delete() }
-                throw e
+                Log.w(TAG, "couldn't write the $kind checkpoint", e)
             }
         }
     }

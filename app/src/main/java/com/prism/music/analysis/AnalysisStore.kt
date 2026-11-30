@@ -7,6 +7,7 @@ import com.prism.music.data.db.SleepVoteEntity
 import com.prism.music.data.db.SongAnalysisEntity
 import com.prism.music.data.db.SongAutoTagEntity
 import com.prism.music.data.prefs.AnalysisPrefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,10 +81,12 @@ class AnalysisStore(
         if (loaded) return@withLock
         // "Instrumental" was inferred (no voice class), not heard: it made a meaningless 99 % suggestion on nearly every
         // instrumental song. Rows written before it went are taken back once, here.
-        runCatching { dao.deleteByTag(TagVocabulary.INSTRUMENTAL) }
-        val rows = runCatching { dao.all() }.getOrDefault(emptyList())
+        // A load that's cancelled (a screen left while it read) mustn't count as loaded with nothing in it: it's read
+        // again at the next ask.
+        runCatching { dao.deleteByTag(TagVocabulary.INSTRUMENTAL) }.onFailure { if (it is CancellationException) throw it }
+        val rows = runCatching { dao.all() }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
         for (r in rows) remember(r)
-        runCatching { dao.votes() }.getOrDefault(emptyList()).forEach { votes[it.songId] = it.vote }
+        runCatching { dao.votes() }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList()).forEach { votes[it.songId] = it.vote }
         loaded = true
         refreshStats()
         refitPersonal()
@@ -312,7 +315,7 @@ class AnalysisStore(
         val examples = ArrayList<SleepPersonal.Example>()
         fun partsOf(id: String) = entries[id]?.let { SleepScore.of(it.features, scores[id], w).parts }
         for ((id, v) in votes) partsOf(id)?.let { examples += SleepPersonal.Example(it, v > 0, 1f) }
-        for (s in runCatching { dao.signals() }.getOrDefault(emptyList())) {
+        for (s in runCatching { dao.signals() }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())) {
             if (votes.containsKey(s.songId)) continue
             val parts = partsOf(s.songId) ?: continue
             if (s.sleepSkips > 0) examples += SleepPersonal.Example(parts, false, 0.5f * minOf(3, s.sleepSkips))
