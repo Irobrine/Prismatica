@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">Henüz şarkı analiz edilmedi. Yukarıdan şarkıları analiz edin, puanları burada görünsün.</string>
     <string name="sleep_normalized_note">Ses düzeyi burada daha az sayılır: Normalize her şarkıyı aynı seviyeye getirir.</string>
     <string name="sleep_factor_harshness">Pürüzlülük</string>
-    <string name="analysis_export">Uyku puanlarını dışa aktar</string>
-    <string name="analysis_export_failed">Puanlar dışa aktarılamadı.</string>
     <string name="analysis_preview">Dinle</string>
     <string name="analysis_skim">Göz at</string>
-    <string name="analysis_score_high">Yüksek</string>
-    <string name="analysis_score_low">Düşük</string>
     <string name="analysis_out_of_date">Ses analizinin önceki bir sürümüyle analiz edildi: bu puan ve bu etiketler o zamandan.</string>
     <string name="analysis_reanalyse">Yeniden analiz et</string>
     <string name="analysis_older">Önceki bir sürümle analiz edildi</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">İyi</string>
-    <string name="analysis_marks_reset">İşaretleri sıfırla</string>
-    <string name="analysis_marks_reset_title">Tüm işaretler sıfırlansın mı?</string>
-    <string name="analysis_marks_reset_info">Tüm şarkılardan Yüksek, İyi ve Düşük işaretlerini kaldırır. Puanlar değişmez.</string>
 </resources>

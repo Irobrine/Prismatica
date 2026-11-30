@@ -5939,12 +5939,8 @@
     <string name="sleep_scores_none">Nenhuma música analisada ainda. Analise músicas acima e as notas aparecem aqui.</string>
     <string name="sleep_normalized_note">O volume conta menos aqui: a normalização leva toda música ao mesmo nível.</string>
     <string name="sleep_factor_harshness">Aspereza</string>
-    <string name="analysis_export">Exportar notas de sono</string>
-    <string name="analysis_export_failed">Não foi possível exportar as notas.</string>
     <string name="analysis_preview">Ouvir</string>
     <string name="analysis_skim">Prévia</string>
-    <string name="analysis_score_high">Alto</string>
-    <string name="analysis_score_low">Baixo</string>
     <string name="analysis_out_of_date">Analisado por uma versão anterior da análise de som: esta pontuação e estas etiquetas são de antes.</string>
     <string name="analysis_reanalyse">Analisar de novo</string>
     <string name="analysis_older">Analisado com uma versão anterior</string>
@@ -5954,8 +5950,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Certo</string>
-    <string name="analysis_marks_reset">Limpar marcações</string>
-    <string name="analysis_marks_reset_title">Limpar todas as marcações?</string>
-    <string name="analysis_marks_reset_info">Remove Alto, Certo e Baixo de todas as músicas. As pontuações não mudam.</string>
 </resources>

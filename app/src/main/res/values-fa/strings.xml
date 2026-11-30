@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">هنوز آهنگی تحلیل نشده. آهنگ‌ها را در بالا تحلیل کنید تا امتیازهایشان اینجا بیاید.</string>
     <string name="sleep_normalized_note">بلندی صدا اینجا کمتر حساب می‌شود: نرمال‌سازی همه آهنگ‌ها را هم‌سطح می‌کند.</string>
     <string name="sleep_factor_harshness">زبری صدا</string>
-    <string name="analysis_export">برون‌بری امتیازهای خواب</string>
-    <string name="analysis_export_failed">امتیازها برون‌بری نشدند.</string>
     <string name="analysis_preview">شنیدن</string>
     <string name="analysis_skim">مرور سریع</string>
-    <string name="analysis_score_high">بالا</string>
-    <string name="analysis_score_low">پایین</string>
     <string name="analysis_out_of_date">با نسخهٔ قدیمی‌تر تحلیل صدا تحلیل شده است: این امتیاز و این برچسب‌ها از پیش‌اند.</string>
     <string name="analysis_reanalyse">تحلیل دوباره</string>
     <string name="analysis_older">با نسخهٔ قدیمی‌تر تحلیل شده</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">درست</string>
-    <string name="analysis_marks_reset">بازنشانی نشانه‌ها</string>
-    <string name="analysis_marks_reset_title">همهٔ نشانه‌ها بازنشانی شود؟</string>
-    <string name="analysis_marks_reset_info">بالا، درست و پایین را از همهٔ آهنگ‌ها برمی‌دارد. خود امتیازها تغییر نمی‌کنند.</string>
 </resources>

@@ -5789,12 +5789,8 @@
     <string name="sleep_scores_none">Belum ada lagu yang dianalisis. Analisis lagu di atas dan skornya muncul di sini.</string>
     <string name="sleep_normalized_note">Keras suara lebih sedikit dihitung di sini: Normalisasi membawa setiap lagu ke level yang sama.</string>
     <string name="sleep_factor_harshness">Kekasaran suara</string>
-    <string name="analysis_export">Ekspor skor tidur</string>
-    <string name="analysis_export_failed">Skor tidak bisa diekspor.</string>
     <string name="analysis_preview">Dengarkan</string>
     <string name="analysis_skim">Sekilas dengar</string>
-    <string name="analysis_score_high">Tinggi</string>
-    <string name="analysis_score_low">Rendah</string>
     <string name="analysis_out_of_date">Dianalisis oleh versi analisis suara yang lebih lama: skor dan tag ini berasal dari sebelumnya.</string>
     <string name="analysis_reanalyse">Analisis ulang</string>
     <string name="analysis_older">Dianalisis dengan versi lebih lama</string>
@@ -5804,8 +5800,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Pas</string>
-    <string name="analysis_marks_reset">Atur ulang tanda</string>
-    <string name="analysis_marks_reset_title">Atur ulang semua tanda?</string>
-    <string name="analysis_marks_reset_info">Menghapus Tinggi, Pas, dan Rendah dari semua lagu. Skornya sendiri tidak berubah.</string>
 </resources>

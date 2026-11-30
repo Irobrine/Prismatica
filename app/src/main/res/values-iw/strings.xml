@@ -5939,12 +5939,8 @@
     <string name="sleep_scores_none">אין עדיין שירים מנותחים. נתח שירים למעלה והציונים יופיעו כאן.</string>
     <string name="sleep_normalized_note">עוצמת הקול נחשבת פחות כאן: נרמול מביא כל שיר לאותה עוצמה.</string>
     <string name="sleep_factor_harshness">חספוס</string>
-    <string name="analysis_export">ייצוא ציוני שינה</string>
-    <string name="analysis_export_failed">לא ניתן היה לייצא את הציונים.</string>
     <string name="analysis_preview">האזנה</string>
     <string name="analysis_skim">דפדוף מהיר</string>
-    <string name="analysis_score_high">גבוה</string>
-    <string name="analysis_score_low">נמוך</string>
     <string name="analysis_out_of_date">נותח בגרסה קודמת של ניתוח הצליל: הציון והתגיות האלה מלפני כן.</string>
     <string name="analysis_reanalyse">לנתח שוב</string>
     <string name="analysis_older">נותח בגרסה קודמת</string>
@@ -5954,8 +5950,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">טוב</string>
-    <string name="analysis_marks_reset">איפוס סימונים</string>
-    <string name="analysis_marks_reset_title">לאפס את כל הסימונים?</string>
-    <string name="analysis_marks_reset_info">מסיר גבוה, טוב ונמוך מכל השירים. הציונים עצמם לא משתנים.</string>
 </resources>

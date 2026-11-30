@@ -6164,12 +6164,8 @@
     <string name="sleep_scores_none">لم تُحلَّل أي أغانٍ بعد. حلّل الأغاني أعلاه وستظهر درجاتها هنا.</string>
     <string name="sleep_normalized_note">يرتفع مستوى الصوت هنا أقل: التسوية تجعل كل أغنية بالمستوى نفسه.</string>
     <string name="sleep_factor_harshness">خشونة الصوت</string>
-    <string name="analysis_export">تصدير درجات النوم</string>
-    <string name="analysis_export_failed">تعذّر تصدير الدرجات.</string>
     <string name="analysis_preview">استمع</string>
     <string name="analysis_skim">تصفّح</string>
-    <string name="analysis_score_high">مرتفعة</string>
-    <string name="analysis_score_low">منخفضة</string>
     <string name="analysis_out_of_date">حُلِّل بإصدار أقدم من تحليل الصوت: هذه النتيجة وهذه الوسوم من قبل.</string>
     <string name="analysis_reanalyse">تحليل مرة أخرى</string>
     <string name="analysis_older">حُلِّل بإصدار أقدم</string>
@@ -6179,8 +6175,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">مناسبة</string>
-    <string name="analysis_marks_reset">إعادة تعيين العلامات</string>
-    <string name="analysis_marks_reset_title">إعادة تعيين كل العلامات؟</string>
-    <string name="analysis_marks_reset_info">يزيل مرتفعة ومناسبة ومنخفضة من كل الأغاني. لا تتغير النتائج نفسها.</string>
 </resources>

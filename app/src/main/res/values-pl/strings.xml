@@ -6014,12 +6014,8 @@
     <string name="sleep_scores_none">Nie przeanalizowano jeszcze żadnych utworów. Przeanalizuj utwory powyżej, a ich oceny pojawią się tutaj.</string>
     <string name="sleep_normalized_note">Głośność liczy się tu mniej: normalizacja sprowadza każdy utwór do tego samego poziomu.</string>
     <string name="sleep_factor_harshness">Chropowatość</string>
-    <string name="analysis_export">Eksportuj oceny snu</string>
-    <string name="analysis_export_failed">Nie udało się wyeksportować ocen.</string>
     <string name="analysis_preview">Posłuchaj</string>
     <string name="analysis_skim">Przegląd</string>
-    <string name="analysis_score_high">Wysoka</string>
-    <string name="analysis_score_low">Niska</string>
     <string name="analysis_out_of_date">Przeanalizowano starszą wersją analizy dźwięku: ta ocena i te tagi są sprzed niej.</string>
     <string name="analysis_reanalyse">Analizuj ponownie</string>
     <string name="analysis_older">Przeanalizowano starszą wersją</string>
@@ -6029,8 +6025,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Dobra</string>
-    <string name="analysis_marks_reset">Wyczyść oznaczenia</string>
-    <string name="analysis_marks_reset_title">Wyczyścić wszystkie oznaczenia?</string>
-    <string name="analysis_marks_reset_info">Usuwa Wysoka, Dobra i Niska ze wszystkich utworów. Same oceny się nie zmieniają.</string>
 </resources>

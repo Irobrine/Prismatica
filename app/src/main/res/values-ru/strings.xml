@@ -6014,12 +6014,8 @@
     <string name="sleep_scores_none">Треки ещё не проанализированы. Проанализируйте треки выше — оценки появятся здесь.</string>
     <string name="sleep_normalized_note">Громкость здесь значит меньше: нормализация приводит каждый трек к одному уровню.</string>
     <string name="sleep_factor_harshness">Резкость звука</string>
-    <string name="analysis_export">Экспорт оценок для сна</string>
-    <string name="analysis_export_failed">Не удалось экспортировать оценки.</string>
     <string name="analysis_preview">Прослушать</string>
     <string name="analysis_skim">Пролистать</string>
-    <string name="analysis_score_high">Высокая</string>
-    <string name="analysis_score_low">Низкая</string>
     <string name="analysis_out_of_date">Проанализировано предыдущей версией анализа звука: эта оценка и эти теги — от неё.</string>
     <string name="analysis_reanalyse">Анализировать снова</string>
     <string name="analysis_older">Проанализировано предыдущей версией</string>
@@ -6029,8 +6025,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Верная</string>
-    <string name="analysis_marks_reset">Сбросить отметки</string>
-    <string name="analysis_marks_reset_title">Сбросить все отметки?</string>
-    <string name="analysis_marks_reset_info">Снимает «Высокая», «Верная» и «Низкая» со всех песен. Сами оценки не меняются.</string>
 </resources>

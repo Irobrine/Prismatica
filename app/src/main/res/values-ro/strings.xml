@@ -5939,12 +5939,8 @@
     <string name="sleep_scores_none">Nicio melodie analizată încă. Analizează melodii mai sus și scorurile lor apar aici.</string>
     <string name="sleep_normalized_note">Volumul contează mai puțin aici: normalizarea aduce fiecare melodie la același nivel.</string>
     <string name="sleep_factor_harshness">Asprime</string>
-    <string name="analysis_export">Exportă scorurile de somn</string>
-    <string name="analysis_export_failed">Scorurile nu au putut fi exportate.</string>
     <string name="analysis_preview">Ascultă</string>
     <string name="analysis_skim">Răsfoiește</string>
-    <string name="analysis_score_high">Mare</string>
-    <string name="analysis_score_low">Mic</string>
     <string name="analysis_out_of_date">Analizat de o versiune mai veche a analizei sunetului: acest scor și aceste etichete sunt de dinainte.</string>
     <string name="analysis_reanalyse">Analizează din nou</string>
     <string name="analysis_older">Analizat cu o versiune mai veche</string>
@@ -5954,8 +5950,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Bun</string>
-    <string name="analysis_marks_reset">Șterge marcajele</string>
-    <string name="analysis_marks_reset_title">Ștergi toate marcajele?</string>
-    <string name="analysis_marks_reset_info">Elimină Mare, Bun și Mic de pe toate melodiile. Scorurile nu se schimbă.</string>
 </resources>

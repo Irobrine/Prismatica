@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">Inga låtar analyserade än. Analysera låtar ovan så visas deras poäng här.</string>
     <string name="sleep_normalized_note">Volymen väger lättare här: Normalisera lägger varje låt på samma nivå.</string>
     <string name="sleep_factor_harshness">Råhet</string>
-    <string name="analysis_export">Exportera sömnpoäng</string>
-    <string name="analysis_export_failed">Kunde inte exportera poängen.</string>
     <string name="analysis_preview">Lyssna</string>
     <string name="analysis_skim">Skumma</string>
-    <string name="analysis_score_high">Hög</string>
-    <string name="analysis_score_low">Låg</string>
     <string name="analysis_out_of_date">Analyserad av en tidigare version av ljudanalysen: poängen och taggarna är från då.</string>
     <string name="analysis_reanalyse">Analysera igen</string>
     <string name="analysis_older">Analyserad med en tidigare version</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Bra</string>
-    <string name="analysis_marks_reset">Rensa markeringar</string>
-    <string name="analysis_marks_reset_title">Rensa alla markeringar?</string>
-    <string name="analysis_marks_reset_info">Tar bort Hög, Bra och Låg från alla låtar. Själva poängen ändras inte.</string>
 </resources>

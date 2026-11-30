@@ -3,7 +3,6 @@ package com.prism.music.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +20,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -30,25 +28,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
 import com.prism.music.analysis.SleepResult
 import com.prism.music.data.model.Song
-import com.prism.music.data.ScoreMark
 import com.prism.music.data.songsByIds
 import com.prism.music.tr
 import com.prism.music.ui.components.Artwork
-import com.prism.music.ui.components.PrismTextButton
 import com.prism.music.ui.components.SoundProfileSheet
 import com.prism.music.ui.components.SubPage
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.LocalUi
 import com.prism.music.ui.theme.PrismIcons
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A song's score as this screen lists it, with what it's made of (the same figures the Sound profile explains). */
@@ -64,34 +58,12 @@ private class Scored(val song: Song, val score: Int, val result: SleepResult)
 @Composable
 fun SleepScoresScreen(bottomPadding: Dp) {
     val c = LocalContainer.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     // A preview of its own: the queue isn't touched, the main player steps aside while it plays.
     val preview = rememberSongPreview()
-    // The listener's own verdict while tuning: "High"/"Good"/"Low" per row, exported with the scores, never used by them.
-    val marks by c.scoreMarks.marks.collectAsState()
     val changes by c.analysis.changes.collectAsState()
     var shown by remember { mutableStateOf<Song?>(null) }
-    // Asked before every mark goes (after a change to the weights, a batch of marks is about the old scores).
-    var resetting by remember { mutableStateOf(false) }
     // Filters the list in place: every word typed has to turn up in the title or the artists, as the library's search.
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    // Every analysed song as CSV, for tuning the score on a real library: scores, each factor and its weight, and the
-    // figures behind them. Shared, never uploaded.
-    fun export() = scope.launch {
-        runCatching {
-            val text = withContext(Dispatchers.IO) { com.prism.music.analysis.SleepScoresExport.csv(c) }
-            val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
-            val file = java.io.File(dir, "sleep-scores.csv").apply { writeText(text) }
-            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.share", file)
-            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/csv")
-                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            context.startActivity(android.content.Intent.createChooser(send, tr(R.string.analysis_export)))
-        }.onFailure {
-            android.widget.Toast.makeText(context, tr(R.string.analysis_export_failed), android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
     val rows by produceState(emptyList<Scored>(), changes) {
         value = withContext(Dispatchers.IO) {
             c.analysis.load()
@@ -104,13 +76,6 @@ fun SleepScoresScreen(bottomPadding: Dp) {
             }.sortedWith(compareByDescending<Scored> { it.score }.thenBy { it.song.title.lowercase() })
         }
     }
-    if (resetting) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { resetting = false },
-        title = { Text(tr(R.string.analysis_marks_reset_title)) },
-        text = { Text(tr(R.string.analysis_marks_reset_info)) },
-        confirmButton = { PrismTextButton({ resetting = false; c.scoreMarks.clear() }) { Text(tr(R.string.reset)) } },
-        dismissButton = { PrismTextButton({ resetting = false }) { Text(tr(R.string.cancel)) } },
-    )
     val shownRows = remember(rows, query) {
         val words = libraryWords(query)
         if (words.isEmpty()) rows
@@ -121,24 +86,17 @@ fun SleepScoresScreen(bottomPadding: Dp) {
             // Room under the list for the preview bar, so the last row can still be reached while it's up.
             tr(R.string.sleep_scores), bottomPadding + if (preview.song != null) 150.dp else 0.dp,
             subtitle = tr(R.string.sleep_scores_info),
-            // One action up there: the bar has no room for two beside a long title. Reset marks is by the search below.
-            actions = { PrismTextButton(onClick = { export() }) { Text(tr(R.string.analysis_export)) } },
         ) {
             if (rows.isEmpty()) item("none") {
                 Text(
                     tr(R.string.sleep_scores_none), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
-            } else item("tools") {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    com.prism.music.ui.components.SearchField(
-                        query, tr(R.string.search_in, tr(R.string.sleep_scores)), { query = it }, Modifier.weight(1f),
-                    )
-                    if (marks.isNotEmpty()) PrismTextButton(onClick = { resetting = true }) { Text(tr(R.string.analysis_marks_reset)) }
-                }
+            } else item("search") {
+                com.prism.music.ui.components.SearchField(
+                    query, tr(R.string.search_in, tr(R.string.sleep_scores)), { query = it },
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                )
             }
             if (rows.isNotEmpty() && shownRows.isEmpty()) item("no-matches") {
                 Text(
@@ -147,10 +105,7 @@ fun SleepScoresScreen(bottomPadding: Dp) {
                 )
             }
             items(shownRows, key = { it.song.id }) { r ->
-                ScoredRow(
-                    r, onPreview = { preview.open(r.song) }, onClick = { shown = r.song },
-                    mark = marks[r.song.id], onMark = { c.scoreMarks.toggle(r.song.id, it) },
-                )
+                ScoredRow(r, onPreview = { preview.open(r.song) }, onClick = { shown = r.song })
             }
         }
         // The preview sits over the list's end: score and sound side by side, its own controls under it.
@@ -168,8 +123,6 @@ private fun ScoredRow(
     r: Scored,
     onPreview: () -> Unit,
     onClick: () -> Unit,
-    mark: ScoreMark? = null,
-    onMark: (ScoreMark) -> Unit = {},
 ) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -190,12 +143,6 @@ private fun ScoredRow(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            // Tuning aids: say the score is wrong in one direction. They only reach the export.
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MarkPill(tr(R.string.analysis_score_high), mark == ScoreMark.HIGH) { onMark(ScoreMark.HIGH) }
-                MarkPill(tr(R.string.analysis_score_good), mark == ScoreMark.GOOD) { onMark(ScoreMark.GOOD) }
-                MarkPill(tr(R.string.analysis_score_low), mark == ScoreMark.LOW) { onMark(ScoreMark.LOW) }
-            }
         }
         // Hear it without leaving the list: the queue is untouched, and a tap on the row still opens the score's reasons.
         IconButton(onPreview) {
@@ -208,19 +155,6 @@ private fun ScoredRow(
             Spacer(Modifier.size(4.dp))
             ScoreBar(r.score)
         }
-    }
-}
-
-/** A small pill for a tuning mark ("High" / "Low"), filled when it's the one set. Debug only: it reaches the export. */
-@Composable
-private fun MarkPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-    Box(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = fg, modifier = Modifier.padding(vertical = 2.dp), maxLines = 1)
     }
 }
 

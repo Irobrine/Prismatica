@@ -5789,12 +5789,8 @@
     <string name="sleep_scores_none">아직 분석된 곡이 없습니다. 위에서 곡을 분석하면 점수가 여기에 표시됩니다.</string>
     <string name="sleep_normalized_note">여기서는 음량 비중이 낮습니다. 노멀라이즈가 모든 곡을 같은 음량으로 맞추기 때문입니다.</string>
     <string name="sleep_factor_harshness">소리의 거친 정도</string>
-    <string name="analysis_export">수면 점수 내보내기</string>
-    <string name="analysis_export_failed">점수를 내보낼 수 없습니다.</string>
     <string name="analysis_preview">미리 듣기</string>
     <string name="analysis_skim">훑어 듣기</string>
-    <string name="analysis_score_high">높음</string>
-    <string name="analysis_score_low">낮음</string>
     <string name="analysis_out_of_date">사운드 분석의 이전 버전으로 분석되었습니다. 이 점수와 태그는 그때의 것입니다.</string>
     <string name="analysis_reanalyse">다시 분석</string>
     <string name="analysis_older">이전 버전으로 분석됨</string>
@@ -5804,8 +5800,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">적절</string>
-    <string name="analysis_marks_reset">표시 초기화</string>
-    <string name="analysis_marks_reset_title">모든 표시를 초기화할까요?</string>
-    <string name="analysis_marks_reset_info">모든 곡에서 높음, 적절, 낮음 표시를 지웁니다. 점수 자체는 바뀌지 않습니다.</string>
 </resources>

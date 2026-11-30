@@ -206,15 +206,9 @@ a download, the stream cache or the stream, resolved as a play) at the level Nor
 listener's music and picking it up again when the bar closes — the queue is untouched. The bar has play/pause, a slider
 over the whole song and **Skim**, which plays eight seconds at four points across it (near the start, a third, two
 thirds and near the end), so a score can be checked against what the song does without hearing all of it.
-Each row also has **High** / **Good** / **Low** marks (the score is too high / about right / too low), for tuning only: they change nothing about the score, the timer or
-radio — they are a `scoreMark` column and a `marked-high`/`marked-good`/`marked-low` flag in the export, so a batch of wrong scores can be
-collected and shared. **Reset marks** (beside the list's search, after a confirmation) takes every mark off, for a fresh round after
-the weights change. (The listener's votes, by contrast, do move scores.)
-Sleep scores' "Export sleep scores" writes the marked songs (every analysed song while none is marked) as CSV (score, base, completeness,
-every factor's calmness and weight, the figures behind them, tags, the catalog's genre beside the audio's (with a
-`genre-mismatch` flag — a metal track filed as classical stays out of the score, but is worth seeing), and flags for
-sounds that look energetic but score calm), handed to the share sheet — the data for tuning the weights on a real
-library.
+The list has a search (title and artists, as the library's). The High / Good / Low tuning marks, their reset and the CSV
+export were taken out once two rounds of marks had been worked through (the calibration notes below); the listener's
+votes are what moves a single song's score.
 
 ## 7. Validation
 
@@ -306,5 +300,5 @@ An export of ~270 songs with 24 High/Low marks showed four systematic errors; ea
   fragile to score by. The scan's own bands start at 80 Hz, so its onset curve hardly hears the kick at all.
 - The export has a `v` column: the descriptors version each song was analysed with.
 
-`SleepCalibrationTest` (opt-in, `SLEEP_CSV` = an export) re-scores an export with the current code and prints how the
+`SleepCalibrationTest` (opt-in, `SLEEP_CSV` = a CSV the old export wrote) re-scores an export with the current code and prints how the
 marked songs move; the file stays on the listener's machine.

@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">এখনও কোনো গান বিশ্লেষিত হয়নি। উপরে গান বিশ্লেষণ করুন, স্কোর এখানে দেখাবে।</string>
     <string name="sleep_normalized_note">এখানে আওয়াজের মাত্রা কম ধরা হয়: নরমালাইজ প্রতিটি গানকে একই মাত্রায় আনে।</string>
     <string name="sleep_factor_harshness">শব্দের কর্কশতা</string>
-    <string name="analysis_export">ঘুমের স্কোর রপ্তানি করুন</string>
-    <string name="analysis_export_failed">স্কোর রপ্তানি করা গেল না।</string>
     <string name="analysis_preview">শুনুন</string>
     <string name="analysis_skim">ঝলক দেখুন</string>
-    <string name="analysis_score_high">বেশি</string>
-    <string name="analysis_score_low">কম</string>
     <string name="analysis_out_of_date">সাউন্ড বিশ্লেষণের আগের সংস্করণে বিশ্লেষিত: এই স্কোর ও ট্যাগগুলো আগের।</string>
     <string name="analysis_reanalyse">আবার বিশ্লেষণ করুন</string>
     <string name="analysis_older">আগের সংস্করণে বিশ্লেষিত</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">ঠিক</string>
-    <string name="analysis_marks_reset">চিহ্ন রিসেট করুন</string>
-    <string name="analysis_marks_reset_title">সব চিহ্ন রিসেট করবেন?</string>
-    <string name="analysis_marks_reset_info">সব গান থেকে বেশি, ঠিক ও কম সরিয়ে দেয়। স্কোর নিজে বদলায় না।</string>
 </resources>

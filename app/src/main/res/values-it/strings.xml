@@ -5939,12 +5939,8 @@
     <string name="sleep_scores_none">Nessun brano analizzato. Analizza dei brani qui sopra e i punteggi compariranno qui.</string>
     <string name="sleep_normalized_note">Il volume conta meno qui: la normalizzazione porta ogni brano allo stesso livello.</string>
     <string name="sleep_factor_harshness">Asprezza</string>
-    <string name="analysis_export">Esporta i punteggi sonno</string>
-    <string name="analysis_export_failed">Impossibile esportare i punteggi.</string>
     <string name="analysis_preview">Ascolta</string>
     <string name="analysis_skim">Scorri in anteprima</string>
-    <string name="analysis_score_high">Alto</string>
-    <string name="analysis_score_low">Basso</string>
     <string name="analysis_out_of_date">Analizzato da una versione precedente dell\'analisi del suono: questo punteggio e questi tag sono di prima.</string>
     <string name="analysis_reanalyse">Analizza di nuovo</string>
     <string name="analysis_older">Analizzato con una versione precedente</string>
@@ -5954,8 +5950,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Giusto</string>
-    <string name="analysis_marks_reset">Azzera segni</string>
-    <string name="analysis_marks_reset_title">Azzerare tutti i segni?</string>
-    <string name="analysis_marks_reset_info">Toglie Alto, Giusto e Basso da tutti i brani. I punteggi non cambiano.</string>
 </resources>

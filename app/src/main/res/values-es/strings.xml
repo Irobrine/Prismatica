@@ -5939,12 +5939,8 @@
     <string name="sleep_scores_none">Aún no hay canciones analizadas. Analiza canciones arriba y sus puntuaciones aparecerán aquí.</string>
     <string name="sleep_normalized_note">El volumen cuenta menos aquí: la normalización lleva cada canción al mismo nivel.</string>
     <string name="sleep_factor_harshness">Aspereza</string>
-    <string name="analysis_export">Exportar puntuaciones de sueño</string>
-    <string name="analysis_export_failed">No se pudieron exportar las puntuaciones.</string>
     <string name="analysis_preview">Escuchar</string>
     <string name="analysis_skim">Muestrear</string>
-    <string name="analysis_score_high">Alto</string>
-    <string name="analysis_score_low">Bajo</string>
     <string name="analysis_out_of_date">Analizado por una versión anterior del análisis de sonido: esta puntuación y estas etiquetas son de antes.</string>
     <string name="analysis_reanalyse">Analizar de nuevo</string>
     <string name="analysis_older">Analizado con una versión anterior</string>
@@ -5954,8 +5950,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Bien</string>
-    <string name="analysis_marks_reset">Borrar marcas</string>
-    <string name="analysis_marks_reset_title">¿Borrar todas las marcas?</string>
-    <string name="analysis_marks_reset_info">Quita Alto, Bien y Bajo de todas las canciones. Las puntuaciones no cambian.</string>
 </resources>

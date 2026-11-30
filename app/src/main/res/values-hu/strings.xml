@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">Még nincs elemzett dal. Elemezz dalokat fent, és a pontszámaik itt jelennek meg.</string>
     <string name="sleep_normalized_note">A hangerő itt kevesebbet számít: a normalizálás minden dalt ugyanarra a szintre hoz.</string>
     <string name="sleep_factor_harshness">Érdes hangzás</string>
-    <string name="analysis_export">Alvási pontszámok exportálása</string>
-    <string name="analysis_export_failed">Nem sikerült exportálni a pontszámokat.</string>
     <string name="analysis_preview">Meghallgatás</string>
     <string name="analysis_skim">Átpörgetés</string>
-    <string name="analysis_score_high">Magas</string>
-    <string name="analysis_score_low">Alacsony</string>
     <string name="analysis_out_of_date">A hanganalízis egy korábbi verziója elemezte: ez a pontszám és ezek a címkék korábbról valók.</string>
     <string name="analysis_reanalyse">Újraelemzés</string>
     <string name="analysis_older">Korábbi verzióval elemezve</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Jó</string>
-    <string name="analysis_marks_reset">Jelölések törlése</string>
-    <string name="analysis_marks_reset_title">Törlöd az összes jelölést?</string>
-    <string name="analysis_marks_reset_info">Eltávolítja a Magas, Jó és Alacsony jelölést minden dalról. A pontszámok nem változnak.</string>
 </resources>

@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">Nog geen nummers geanalyseerd. Analyseer hierboven nummers en hun scores verschijnen hier.</string>
     <string name="sleep_normalized_note">Volume telt hier minder: Normaliseren brengt elk nummer op hetzelfde niveau.</string>
     <string name="sleep_factor_harshness">Ruwheid</string>
-    <string name="analysis_export">Slaapscores exporteren</string>
-    <string name="analysis_export_failed">Kon de scores niet exporteren.</string>
     <string name="analysis_preview">Beluisteren</string>
     <string name="analysis_skim">Doorbladeren</string>
-    <string name="analysis_score_high">Hoog</string>
-    <string name="analysis_score_low">Laag</string>
     <string name="analysis_out_of_date">Geanalyseerd door een eerdere versie van de klankanalyse: deze score en tags zijn van daarvoor.</string>
     <string name="analysis_reanalyse">Opnieuw analyseren</string>
     <string name="analysis_older">Geanalyseerd met een eerdere versie</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Goed</string>
-    <string name="analysis_marks_reset">Markeringen wissen</string>
-    <string name="analysis_marks_reset_title">Alle markeringen wissen?</string>
-    <string name="analysis_marks_reset_info">Haalt Hoog, Goed en Laag van elk nummer. De scores zelf veranderen niet.</string>
 </resources>

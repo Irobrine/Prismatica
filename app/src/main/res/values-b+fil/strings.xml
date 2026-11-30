@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">Wala pang nasusuring kanta. Suriin ang mga kanta sa itaas at lalabas ang mga score dito.</string>
     <string name="sleep_normalized_note">Mas mababa ang bigat ng lakas ng tunog dito: pinapantay ng Normalize ang lahat ng kanta.</string>
     <string name="sleep_factor_harshness">Pagkasagatal ng tunog</string>
-    <string name="analysis_export">I-export ang mga sleep score</string>
-    <string name="analysis_export_failed">Hindi ma-export ang mga score.</string>
     <string name="analysis_preview">Pakinggan</string>
     <string name="analysis_skim">Silipin</string>
-    <string name="analysis_score_high">Mataas</string>
-    <string name="analysis_score_low">Mababa</string>
     <string name="analysis_out_of_date">Sinuri ng mas lumang bersyon ng pagsusuri ng tunog: ang score at mga tag na ito ay mula noon.</string>
     <string name="analysis_reanalyse">Suriin muli</string>
     <string name="analysis_older">Sinuri gamit ang mas lumang bersyon</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Tama</string>
-    <string name="analysis_marks_reset">I-reset ang mga marka</string>
-    <string name="analysis_marks_reset_title">I-reset ang lahat ng marka?</string>
-    <string name="analysis_marks_reset_info">Tinatanggal ang Mataas, Tama at Mababa sa lahat ng kanta. Hindi nagbabago ang mga score mismo.</string>
 </resources>

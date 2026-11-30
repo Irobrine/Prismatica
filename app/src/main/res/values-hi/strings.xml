@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">अभी कोई गाना विश्लेषित नहीं हुआ। ऊपर गाने विश्लेषित करें, उनके स्कोर यहाँ दिखेंगे।</string>
     <string name="sleep_normalized_note">यहाँ आवाज़ की तीव्रता कम गिनी जाती है: सामान्यीकरण हर गाने को एक ही स्तर पर लाता है।</string>
     <string name="sleep_factor_harshness">आवाज़ की कर्कशता</string>
-    <string name="analysis_export">नींद स्कोर निर्यात करें</string>
-    <string name="analysis_export_failed">स्कोर निर्यात नहीं हो सके।</string>
     <string name="analysis_preview">सुनें</string>
     <string name="analysis_skim">झलक देखें</string>
-    <string name="analysis_score_high">ज़्यादा</string>
-    <string name="analysis_score_low">कम</string>
     <string name="analysis_out_of_date">ध्वनि विश्लेषण के पुराने संस्करण से विश्लेषित: यह स्कोर और ये टैग पहले के हैं।</string>
     <string name="analysis_reanalyse">फिर से विश्लेषण करें</string>
     <string name="analysis_older">पुराने संस्करण से विश्लेषित</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">सही</string>
-    <string name="analysis_marks_reset">निशान रीसेट करें</string>
-    <string name="analysis_marks_reset_title">सभी निशान रीसेट करें?</string>
-    <string name="analysis_marks_reset_info">सभी गानों से ज़्यादा, सही और कम हटा देता है। स्कोर खुद नहीं बदलते।</string>
 </resources>

@@ -5789,12 +5789,8 @@
     <string name="sleep_scores_none">还没有分析任何歌曲。在上方分析歌曲后，评分会显示在这里。</string>
     <string name="sleep_normalized_note">这里的响度占比更低：响度归一化会把每首歌带到同一音量。</string>
     <string name="sleep_factor_harshness">声音的粗糙度</string>
-    <string name="analysis_export">导出睡眠评分</string>
-    <string name="analysis_export_failed">无法导出评分。</string>
     <string name="analysis_preview">试听</string>
     <string name="analysis_skim">快速浏览</string>
-    <string name="analysis_score_high">高</string>
-    <string name="analysis_score_low">低</string>
     <string name="analysis_out_of_date">由较早版本的声音分析完成：此评分和这些标签来自那时。</string>
     <string name="analysis_reanalyse">重新分析</string>
     <string name="analysis_older">由较早版本分析</string>
@@ -5804,8 +5800,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">合适</string>
-    <string name="analysis_marks_reset">重置标记</string>
-    <string name="analysis_marks_reset_title">重置所有标记？</string>
-    <string name="analysis_marks_reset_info">清除所有歌曲上的“高”“合适”“低”。评分本身不会改变。</string>
 </resources>

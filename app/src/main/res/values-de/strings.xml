@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">Noch keine Songs analysiert. Analysiere oben Songs, dann erscheinen ihre Werte hier.</string>
     <string name="sleep_normalized_note">Die Lautstärke zählt hier weniger: „Normalisieren“ bringt jeden Song auf dasselbe Niveau.</string>
     <string name="sleep_factor_harshness">Rauheit</string>
-    <string name="analysis_export">Schlafwerte exportieren</string>
-    <string name="analysis_export_failed">Die Werte konnten nicht exportiert werden.</string>
     <string name="analysis_preview">Anhören</string>
     <string name="analysis_skim">Durchhören</string>
-    <string name="analysis_score_high">Hoch</string>
-    <string name="analysis_score_low">Niedrig</string>
     <string name="analysis_out_of_date">Von einer früheren Version der Klanganalyse analysiert: dieser Wert und diese Tags stammen von davor.</string>
     <string name="analysis_reanalyse">Erneut analysieren</string>
     <string name="analysis_older">Mit einer früheren Version analysiert</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Gut</string>
-    <string name="analysis_marks_reset">Markierungen zurücksetzen</string>
-    <string name="analysis_marks_reset_title">Alle Markierungen zurücksetzen?</string>
-    <string name="analysis_marks_reset_info">Entfernt Hoch, Gut und Niedrig von allen Songs. Die Werte selbst ändern sich nicht.</string>
 </resources>

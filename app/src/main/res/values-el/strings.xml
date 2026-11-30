@@ -5864,12 +5864,8 @@
     <string name="sleep_scores_none">Κανένα τραγούδι αναλυμένο ακόμη. Ανάλυσε τραγούδια παραπάνω και οι βαθμολογίες θα εμφανιστούν εδώ.</string>
     <string name="sleep_normalized_note">Η ένταση μετράει λιγότερο εδώ: η κανονικοποίηση φέρνει κάθε τραγούδι στο ίδιο επίπεδο.</string>
     <string name="sleep_factor_harshness">Τραχύτητα</string>
-    <string name="analysis_export">Εξαγωγή βαθμολογιών ύπνου</string>
-    <string name="analysis_export_failed">Δεν ήταν δυνατή η εξαγωγή των βαθμολογιών.</string>
     <string name="analysis_preview">Ακρόαση</string>
     <string name="analysis_skim">Γρήγορη περιήγηση</string>
-    <string name="analysis_score_high">Υψηλό</string>
-    <string name="analysis_score_low">Χαμηλό</string>
     <string name="analysis_out_of_date">Αναλύθηκε από παλαιότερη έκδοση της ανάλυσης ήχου: αυτό το σκορ και αυτές οι ετικέτες είναι από πριν.</string>
     <string name="analysis_reanalyse">Ανάλυση ξανά</string>
     <string name="analysis_older">Αναλύθηκε με παλαιότερη έκδοση</string>
@@ -5879,8 +5875,4 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
-    <string name="analysis_score_good">Σωστό</string>
-    <string name="analysis_marks_reset">Διαγραφή σημάνσεων</string>
-    <string name="analysis_marks_reset_title">Διαγραφή όλων των σημάνσεων;</string>
-    <string name="analysis_marks_reset_info">Αφαιρεί τα Υψηλό, Σωστό και Χαμηλό από όλα τα τραγούδια. Οι βαθμολογίες δεν αλλάζουν.</string>
 </resources>
