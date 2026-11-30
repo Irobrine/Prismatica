@@ -5613,8 +5613,11 @@
     <string name="prepare_video" translatable="false">Prepare this video</string>
     <string name="video_ready" translatable="false">Ready to play</string>
     <string name="update_music_videos" translatable="false">Update music videos</string>
-    <string name="update_music_videos_info" translatable="false">Finds the song of each music video in the set you pick, shows it in its place in playlists and the library with Music videos set to Songs everywhere, and saves its stream address so taps start at once; songs already on the phone aren\'t fetched again. Lists also update by themselves as songs are found while you scroll or play. Runs in the background, one video at a time; while it runs, a tap here stops it. No sound is downloaded.</string>
+    <string name="update_music_videos_info" translatable="false">Finds the song of each music video in the set you pick, shows it in its place in playlists and the library with Music videos set to Songs everywhere, and saves its stream address so taps start at once; songs already on the phone aren\'t fetched again. Lists also update by themselves as songs are found while you scroll or play. Runs in the background, one video at a time; while it runs, a tap here stops it. No sound is downloaded, unless Also download each music video\'s song is on.</string>
     <string name="update_music_videos_keywords" translatable="false">music videos song match lists covers replace update prepare ready ahead now</string>
+    <string name="download_video_songs" translatable="false">Also download each music video\'s song</string>
+    <string name="download_video_songs_info" translatable="false">When a music video is downloaded, its song is downloaded too, so it\'s offline when it plays as a song (in radios, or everywhere with Songs everywhere). Update music videos also gets the songs of videos already downloaded. Songs you deleted yourself aren\'t downloaded again, and deleting the video keeps its song.</string>
+    <string name="download_video_songs_keywords" translatable="false">music videos song download offline also audio track radios songs everywhere</string>
     <string name="matching_videos_n_of_n" translatable="false">Matching %1$d of %2$d</string>
     <string name="videos_stopped_at" translatable="false">Stopped at %1$d of %2$d, tap to carry on</string>
     <string name="counting_videos" translatable="false">Counting music videos…</string>

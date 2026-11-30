@@ -77,6 +77,8 @@ fun ScansPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = true,
     val chargingChanged = reset.add(tr(R.string.analysis_charging), an.charging, dAn.charging, onOff) { prefs.setAnalysisCharging(it); AnalysisSchedule.later(c, context) }
     val taggerChanged = reset.add(tr(R.string.analysis_tagger), an.tagger, dAn.tagger, onOff) { prefs.setAnalysisTagger(it) }
     val vocalsChanged = reset.add(tr(R.string.analysis_vocals_count), an.vocalsCount, dAn.vocalsCount, onOff) { prefs.setSleepVocalsCount(it) }
+    // Music videos: their songs don't come down with them.
+    val videoSongsChanged = reset.add(tr(R.string.download_video_songs), s.behavior.downloadVideoSongs, d.behavior.downloadVideoSongs, onOff) { prefs.setDownloadVideoSongs(it) }
     // Duplicates: hidden nowhere as Prism comes, every section following that, and the scan on Wi-Fi only.
     val hideChanged = reset.add(tr(R.string.dedup_hide), dedup.enabled, d.behavior.dedup.enabled, onOff) { prefs.setDedupEnabled(it) }
     val perSectionChanged = reset.add(tr(R.string.scans_dedup_per_section), overrides.size, 0, ::perSectionText) {
@@ -108,6 +110,10 @@ fun ScansPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = true,
         // whole set at once, over the catalogue picked from the sheet. Lists also update by themselves as songs are found.
         group(ScansGroups.videos) {
             VideoWalkRow()
+            // Downloads, but here: "Update music videos" is what fetches the songs of the videos already downloaded.
+            SwitchRow(tr(R.string.download_video_songs), s.behavior.downloadVideoSongs, info = tr(R.string.download_video_songs_info), changed = videoSongsChanged) {
+                prefs.setDownloadVideoSongs(it)
+            }
         }
         group(ScansGroups.duplicates) {
             ScansDuplicates(hideChanged, perSectionChanged, cellularChanged)
@@ -318,6 +324,7 @@ val scansIndex: List<SettingEntry> by lazy {
         SettingEntry(page, g.loudness, tr(R.string.measure_songs_now), tr(R.string.measure_now) + " " + tr(R.string.normalize_volume)),
         SettingEntry(page, g.lyrics, tr(R.string.get_missing_lyrics), tr(R.string.scans_lyrics_keywords)),
         SettingEntry(page, g.videos, tr(R.string.update_music_videos), tr(R.string.update_music_videos_keywords)),
+        SettingEntry(page, g.videos, tr(R.string.download_video_songs), tr(R.string.download_video_songs_keywords)),
         SettingEntry(page, g.duplicates, tr(R.string.dedup_scan_now), dedupWords),
         SettingEntry(page, g.duplicates, tr(R.string.dedup_hide), dedupWords + " " + tr(R.string.dedup_global_default)),
         SettingEntry(page, g.duplicates, tr(R.string.scans_dedup_per_section), dedupWords + " " + tr(R.string.dedup_inherit)),

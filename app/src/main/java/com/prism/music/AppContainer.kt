@@ -933,6 +933,8 @@ class AppContainer(val app: Application) {
             if (song != null) {
                 videoListSongs.put(video.id, song)
                 if (player.songsEverywhere()) downloads.videoPlaysAs(video.id, song.id)
+                // "Also download each music video's song": a video downloaded as itself gets its song too (when on).
+                downloads.alsoDownloadSong(video, song)
             }
             val id = song?.id ?: video.id
             // Downloaded, a file on the phone, or a whole cached song: the player reads it from the phone, so there's no

@@ -149,6 +149,15 @@ internal object PassWorkers {
 internal fun downloadsAsSong(song: Song, s: com.prism.music.data.prefs.AppSettings): Boolean =
     song.isVideo && !song.isUpload && !song.isLive && !song.isEpisode && s.radioSongsOnly && s.songsEverywhere
 
+/**
+ * "Also download each music video's song" (Settings → Scans → Music videos): whether a music video's song is queued for
+ * download. Only for a video downloaded (or being downloaded) as itself — one kept as its song's stand-in already is the
+ * song — and only while the song has no download of any kind: one here, waiting or failed is left as it is (Failed
+ * downloads tries a failed one again). A song the listener deleted, or marked to skip in lists' downloads, stays away.
+ */
+internal fun alsoGetSong(on: Boolean, videoKeptAsItself: Boolean, songState: Int?, removedByYou: Boolean, skipped: Boolean): Boolean =
+    on && videoKeptAsItself && songState == null && !removedByYou && !skipped
+
 @OptIn(UnstableApi::class)
 class DownloadRepository(private val context: Context, private val c: AppContainer, scope: CoroutineScope) {
 
@@ -183,6 +192,28 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         _standIns.value = _standIns.value + (videoId to songId)
         standInPrefs.edit().putString(videoId, songId).apply()
         publish()
+    }
+
+    /**
+     * Downloads the listener deleted themselves, by id, until they download that song again: "Also download each music
+     * video's song" doesn't fetch them back. Kept apart from [KeptPlaylists]' notes, which only last while a playlist is
+     * kept, and in the Downloads part of backups.
+     */
+    private val removedPrefs = context.getSharedPreferences("download_removed_by_you", Context.MODE_PRIVATE)
+
+    private fun noteRemovedByYou(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val e = removedPrefs.edit()
+        ids.forEach { e.putBoolean(it, true) }
+        e.apply()
+    }
+
+    private fun forgetRemoved(ids: Collection<String>) {
+        val had = ids.filter(removedPrefs::contains)
+        if (had.isEmpty()) return
+        val e = removedPrefs.edit()
+        had.forEach(e::remove)
+        e.apply()
     }
 
     /** The id a download is kept under: a music video downloaded as its song is kept under the song's. */
@@ -738,10 +769,18 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     /** True when this song is only here as a lossless file on the phone (not downloaded by Prism). */
     fun isLosslessOnly(id: String) = id in _lossless.value && id !in _media.value
 
-    fun download(song: Song, asIs: Boolean = false, priority: Int = DownloadPriority.REST) {
+    /**
+     * [auto]: asked for by "Also download each music video's song", not by anyone choosing this song, so a song deleted
+     * before isn't counted as wanted again (every other caller is, as kept playlists have always counted them).
+     */
+    fun download(song: Song, asIs: Boolean = false, priority: Int = DownloadPriority.REST, auto: Boolean = false) {
         // A file on the phone is already offline. (Episodes from a feed don't download yet.)
         if (song.isLocal || song.isRss) return
-        c.keptPlaylists.forgive(setOf(song.id, keptAs(song.id)) + _standIns.value.filterValues { it == song.id }.keys)
+        if (!auto) {
+            val wanted = setOf(song.id, keptAs(song.id)) + _standIns.value.filterValues { it == song.id }.keys
+            c.keptPlaylists.forgive(wanted)
+            forgetRemoved(wanted)
+        }
         // A lossless file that was taken out of Downloads just comes back.
         if (c.losslessSync.unhide(song.id)) return
         // (A music video already downloaded as its song counts as downloaded.)
@@ -764,7 +803,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     com.prism.music.playback.AudioDiagnostics.log("download", "${song.id} is a music video: downloading its song ${audio.id} instead")
                     standIn(song.id, audio.id)
                 }
-                download(audio ?: song, asIs = true, priority = priority)
+                download(audio ?: song, asIs = true, priority = priority, auto = auto)
             }
             return
         }
@@ -784,6 +823,30 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         add(request, priority)
         // Downloads show their progress in a notification: the first one the listener starts asks, if nothing has.
         if (appOnScreen()) c.askNotifications()
+        // A music video downloading with its own sound: its song too, once it's found, with the switch on.
+        if (song.isVideo && !song.isUpload && !song.isLive && !song.isEpisode && c.settings.current.behavior.downloadVideoSongs) {
+            c.scope.launch { c.player.songFor(song)?.let { alsoDownloadSong(song, it, requested = true) } }
+        }
+    }
+
+    /**
+     * "Also download each music video's song": queues [song], the song found for [video], when the video is downloaded as
+     * itself ([requested]: it was just asked for, so it is only queued yet) and [alsoGetSong] agrees. Its place in the
+     * queue is any download's, behind what's playing. Nothing links the two: deleting the video keeps the song.
+     */
+    fun alsoDownloadSong(video: Song, song: Song, requested: Boolean = false) {
+        if (song.id == video.id || song.isLocal || song.isRss) return
+        val asItself = requested || _media.value[video.id]?.state == Download.STATE_COMPLETED
+        val go = alsoGetSong(
+            on = c.settings.current.behavior.downloadVideoSongs,
+            videoKeptAsItself = asItself,
+            songState = _downloads.value[keptAs(song.id)]?.state,
+            removedByYou = removedPrefs.contains(song.id),
+            skipped = song.id in c.downloadSkips.ids.value,
+        )
+        if (!go) return
+        com.prism.music.playback.AudioDiagnostics.log("download", "${video.id} is downloaded as a music video: downloading its song ${song.id} too")
+        download(song, asIs = true, auto = true)
     }
 
     /** A list's download: everything on it, but for the songs marked to skip (#221). */
@@ -863,6 +926,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     fun remove(asked: String, byListener: Boolean = true) {
         // A video row's download is its song's (#315).
         val id = keptAs(asked)
+        // Before a lossless file's hiding: downloading it again would just show it again.
+        if (byListener) noteRemovedByYou(setOf(asked, id))
         if (isLosslessOnly(id)) { c.losslessSync.hide(listOf(id)); return }
         if (byListener) c.keptPlaylists.noteDeleted(setOf(asked, id))
         DownloadService.sendRemoveDownload(context, PrismDownloadService::class.java, id, false)
@@ -874,6 +939,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     fun removeMany(asked: Collection<String>) {
         val ids = asked.map(::keptAs).distinct()
         c.keptPlaylists.noteDeleted(asked.toSet() + ids)
+        noteRemovedByYou(asked.toSet() + ids)
         c.losslessSync.hide(ids.filter(::isLosslessOnly))
         ids.forEach { manager.removeDownload(it); removeVideo(it) }
         c.scope.launch(Dispatchers.IO) { ids.forEach { c.db.songs().setSmart(it, false) }; refreshSmartIds() }

@@ -696,6 +696,8 @@ class Backup(private val c: AppContainer) {
                 "lossless_links", "lossless_misses", "lossless_hidden", "lossless_alac",
                 // 1.8.2: songs skipped in lists' downloads (#221), when kept playlists were last read (#298).
                 "download_skips", "kept_playlists",
+                // Downloads the listener deleted, which "Also download each music video's song" leaves deleted.
+                "download_removed_by_you",
                 // 1.9: which instrumental each song's Sing plays (the original backing, made here, or the listener's).
                 "sing_instrumental",
             ).forEach { put(it, BackupPart.DOWNLOADS) }
