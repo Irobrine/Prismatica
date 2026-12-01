@@ -75,17 +75,17 @@ internal sealed class MainForm : Form
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Prismatica Bridge";
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
+        // Resizable and maximizable: the card and its sliders stretch with the window; it never gets smaller than what
+        // the content needs (set once laid out, OnLoad), and keeps its size between runs.
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(16);
         Font = SystemFonts.MessageBoxFont ?? Font;
         Icon = AppIcon.Create();
 
-        var layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, MinimumSize = new Size(480, 0) };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var layout = _layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, MinimumSize = new Size(480, 0), AutoScroll = true };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         layout.Controls.Add(BuildNowPlayingCard());
         layout.Controls.Add(_phone);
         layout.Controls.Add(_bluetooth);
@@ -331,6 +331,71 @@ internal sealed class MainForm : Form
         Theme.ApplyMenu(_menu, _palette);
         ShowNowPlaying(force: true);
         Invalidate(true);
+    }
+
+    private TableLayoutPanel _layout = null!;
+    private bool _sized;
+
+    /// <summary>
+    /// First shown: the window takes the content's own size, which is also its smallest; then the size it had last time
+    /// (stored in 96-DPI units, so it follows a change of scaling), and maximized if it was.
+    /// </summary>
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        if (_sized) return;
+        _sized = true;
+        var content = _layout.GetPreferredSize(Size.Empty);
+        ClientSize = new Size(content.Width + Padding.Horizontal, content.Height + Padding.Vertical);
+        MinimumSize = Size;
+        var s = _app.Settings;
+        if (s.WindowWidth is int w && s.WindowHeight is int h)
+        {
+            var wanted = new Size(Scale96(w), Scale96(h));
+            var area = Screen.FromControl(this).WorkingArea;
+            Size = new Size(Math.Clamp(wanted.Width, MinimumSize.Width, Math.Max(MinimumSize.Width, area.Width)),
+                Math.Clamp(wanted.Height, MinimumSize.Height, Math.Max(MinimumSize.Height, area.Height)));
+            CenterToScreen();
+        }
+        if (s.WindowMaximized) WindowState = FormWindowState.Maximized;
+    }
+
+    private int Scale96(int v) => (int)Math.Round(v * DeviceDpi / 96.0);
+    private int Unscale96(int v) => (int)Math.Round(v * 96.0 / DeviceDpi);
+
+    /// <summary>Remembers the window's size (its normal one when maximized) and whether it's maximized; saved shortly after.</summary>
+    private void RememberSize()
+    {
+        if (!_sized || WindowState == FormWindowState.Minimized) return;
+        var normal = WindowState == FormWindowState.Normal ? Size : RestoreBounds.Size;
+        var s = _app.Settings;
+        int w = Unscale96(normal.Width), h = Unscale96(normal.Height);
+        bool max = WindowState == FormWindowState.Maximized;
+        if (s.WindowWidth == w && s.WindowHeight == h && s.WindowMaximized == max) return;
+        s.WindowWidth = w;
+        s.WindowHeight = h;
+        s.WindowMaximized = max;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        RememberSize();
+    }
+
+    private FormWindowState _lastState = FormWindowState.Normal;
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        // Maximize and restore don't end a resize drag: noted here.
+        if (WindowState != _lastState)
+        {
+            _lastState = WindowState;
+            RememberSize();
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)

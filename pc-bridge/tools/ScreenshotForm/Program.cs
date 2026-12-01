@@ -44,6 +44,8 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag)[]
         "Somebody & The Band With An Extremely Long Name", "",
         NowPlayingFlags.Shuffle | NowPlayingFlags.HasPrevious, RepeatMode.One, 4_000_000, 3_725_000), null),
     ("dragging", playing, 0.7),
+    // The window resized bigger than it opens (it's resizable): the card and its sliders stretch.
+    ("wide", playing, null),
 };
 
 int failures = 0;
@@ -80,6 +82,8 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, bool dark)
     };
     form.Show();
     for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
+    if (scene == "wide") form.Size = new Size(form.Width * 17 / 10, form.Height * 13 / 10);
+    for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
     form.RefreshStatus();
     if (drag is { } fraction)
     {
