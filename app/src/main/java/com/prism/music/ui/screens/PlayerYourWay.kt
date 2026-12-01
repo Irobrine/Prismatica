@@ -406,6 +406,7 @@ fun buttonIcon(b: PlayerButton): ImageVector = when (b) {
     PlayerButton.SNOOZE -> PrismIcons.Timer
     PlayerButton.MORE_FROM_ARTIST -> PrismIcons.Person
     PlayerButton.MORE_FROM_ALBUM -> PrismIcons.Album
+    PlayerButton.PC -> PrismIcons.Laptop
 }
 
 internal fun sessionIcon(b: SessionButton): ImageVector = when (b) {

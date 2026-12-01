@@ -1202,6 +1202,29 @@ private fun PlayerButtonGlyph(
         PlayerButton.ADD_TO_PLAYLIST -> BottomGlyph(PrismIcons.PlaylistAdd, tr(R.string.add_to_playlist), false, { onButton(b) }, width)
         PlayerButton.SHARE -> BottomGlyph(PrismIcons.Share, tr(R.string.share), false, { onButton(b) }, width, enabled = !s.isLocal)
         PlayerButton.EQUALIZER -> BottomGlyph(PrismIcons.Equalizer, tr(R.string.equalizer), false, { onButton(b) }, width)
+        // Play on a PC: a tap turns it on or off (the settings first when no PC is picked yet); held, its settings.
+        PlayerButton.PC -> {
+            val settings = com.prism.music.ui.theme.LocalAppSettings.current
+            val bridge = settings.sound.pcBridge
+            val state by c.pcBridge.link.state.collectAsState()
+            val pcName = (state as? com.prism.music.bridge.BridgeLink.State.Connected)?.pcName ?: bridge.name
+            // Android 12+ asks for Bluetooth the first time (as the settings page and the output picker do).
+            val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+                if (ok) c.settings.setPcBridgeOn(true)
+            }
+            BottomGlyph(
+                PrismIcons.Laptop, if (bridge.on) tr(R.string.pc_bridge_connected, pcName) else tr(R.string.play_on_a_pc), bridge.on,
+                {
+                    when {
+                        bridge.on -> c.settings.setPcBridgeOn(false)
+                        bridge.address.isBlank() -> onButton(b)
+                        !c.pcBridge.permitted() -> ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                        else -> c.settings.setPcBridgeOn(true)
+                    }
+                },
+                width, onLongClick = { onButton(b) }, longPressLabel = tr(R.string.speakers_tvs_browser),
+            )
+        }
     }
 }
 

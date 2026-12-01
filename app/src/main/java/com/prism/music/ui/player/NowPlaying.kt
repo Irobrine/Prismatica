@@ -768,6 +768,8 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                 toggleSing(c) { showSing = true }
             }
             com.prism.music.data.prefs.PlayerButton.EQUALIZER -> { onCollapse(); nav.go(Routes.settings(com.prism.music.ui.screens.settings.SettingsPageId.SOUND_QUALITY.key, com.prism.music.tr(com.prism.music.R.string.sound))) }
+            // Play on a PC held (or tapped before a PC is picked): its group in Speakers, TVs & browser.
+            com.prism.music.data.prefs.PlayerButton.PC -> { onCollapse(); nav.go(Routes.settings(com.prism.music.ui.screens.settings.SettingsPageId.SPEAKERS_TVS_BROWSER.key, com.prism.music.tr(com.prism.music.R.string.pc_audio))) }
             else -> {}
         }
     }

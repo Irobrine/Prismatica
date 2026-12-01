@@ -1195,7 +1195,9 @@ enum class PlayerButton(val label: String) {
     /** 1.8.5: keeps the song playing out of automatic queues for a while; a tap snoozes it or lets it back in. */
     SNOOZE(tr(R.string.snooze)),
     /** 1.8.6: shuffle songs of the playing artist (or album) right after it; held, how many of them. */
-    MORE_FROM_ARTIST(tr(R.string.more_from_this_artist)), MORE_FROM_ALBUM(tr(R.string.more_from_this_album));
+    MORE_FROM_ARTIST(tr(R.string.more_from_this_artist)), MORE_FROM_ALBUM(tr(R.string.more_from_this_album)),
+    /** Play on a PC on or off (docs/pc-bridge.md); held, its settings. */
+    PC(tr(R.string.play_on_a_pc));
 
     companion object {
         /** As 1.7 had it: lyrics, the music video and the queue. */
