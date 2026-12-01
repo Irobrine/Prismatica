@@ -125,9 +125,19 @@ class WebRemote(private val app: Application, private val c: AppContainer) : Rem
 
     private fun bump() = synchronized(lock) { version++; lock.notifyAll() }
 
-    override fun awaitChange(seen: Long, timeoutMs: Long): Long = synchronized(lock) {
-        if (version == seen && timeoutMs > 0) lock.wait(timeoutMs)
-        version
+    /** The volume in the last state made ([Int.MIN_VALUE]: none made yet). */
+    @Volatile private var sentVolume = Int.MIN_VALUE
+
+    override fun awaitChange(seen: Long, timeoutMs: Long): Long {
+        synchronized(lock) {
+            if (version != seen || timeoutMs <= 0) return version
+            lock.wait(timeoutMs)
+            if (version != seen) return version
+        }
+        // Nothing moved while waiting. The phone's volume buttons are the one change no flow above tells of (the page
+        // only gets a state when something changed), so the volume is looked at here, without the main thread.
+        if (sentVolume != Int.MIN_VALUE && volume() != sentVolume) bump()
+        return synchronized(lock) { version }
     }
 
     // ------------------------------------------------------------ What the page sees
@@ -164,7 +174,7 @@ class WebRemote(private val app: Application, private val c: AppContainer) : Rem
             shuffle = pc.shuffle.value,
             smart = c.queue.smartShuffle.value,
             repeat = pc.repeatMode.value,
-            volume = volume(),
+            volume = volume().also { sentVolume = it },
             output = cast?.renderer?.name ?: tr(R.string.this_phone_2),
             source = c.queue.source.value.title,
             lyricShift = pc.lyricShift.value,

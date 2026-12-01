@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
@@ -88,6 +89,8 @@ class Together(private val app: Application, private val c: AppContainer) {
 
     @Volatile private var server: ServerSocket? = null
     private val guests = CopyOnWriteArrayList<GuestLink>()
+    /** How many are in ([guests]), for the state loop to sleep on while nobody is; changed with [guests], under its lock. */
+    private val guestCount = MutableStateFlow(0)
     private var registration: NsdManager.RegistrationListener? = null
     private val hostJobs = CopyOnWriteArrayList<Job>()
     @Volatile private var code = ""
@@ -148,7 +151,7 @@ class Together(private val app: Application, private val c: AppContainer) {
             }
         }
         val g = GuestLink(link, hello.name.trim().take(32).ifBlank { tr(R.string.a_guest) })
-        guests += g
+        synchronized(guestCount) { guests += g; guestCount.value = guests.size }
         link.send(Msg.Welcome(myName))
         updateHosting()
         _events.tryEmit(tr(R.string.joined, g.name))
@@ -164,7 +167,7 @@ class Together(private val app: Application, private val c: AppContainer) {
                 }
             }
         } finally {
-            guests.remove(g)
+            synchronized(guestCount) { guests.remove(g); guestCount.value = guests.size }
             link.close()
             if (_state.value is TogetherState.Hosting) {
                 updateHosting()
@@ -194,7 +197,11 @@ class Together(private val app: Application, private val c: AppContainer) {
         }
     }
 
-    /** Sends the state whenever playback changes, and every few seconds anyway (seeks show up as jumps). */
+    /**
+     * Sends the state whenever playback changes, and every few seconds anyway (seeks show up as jumps). With nobody in
+     * it sleeps until someone joins (the join sends them the state at once): there's no one to send to, and looking at
+     * the player twice a second kept the phone awake for a session nobody had joined.
+     */
     private suspend fun watchPlayer() = coroutineScope {
         val pc = c.player
         launch {
@@ -205,6 +212,12 @@ class Together(private val app: Application, private val c: AppContainer) {
         var lastPos = -1L
         var lastAt = 0L
         while (isActive && _state.value is TogetherState.Hosting) {
+            if (guestCount.value == 0) {
+                guestCount.first { it > 0 }
+                // Where the playhead was before the wait says nothing now: start counting again.
+                lastPos = -1L
+                last = SystemClock.elapsedRealtime()
+            }
             delay(500)
             val (pos, playing) = withContext(Dispatchers.Main) { pc.position to pc.playWhenReady }
             val now = SystemClock.elapsedRealtime()
@@ -264,7 +277,7 @@ class Together(private val app: Application, private val c: AppContainer) {
     private fun stopHosting(reason: String) {
         val bye = Msg.Bye(reason)
         val leaving = guests.toList()
-        guests.clear()
+        synchronized(guestCount) { guests.clear(); guestCount.value = 0 }
         scope.launch { leaving.forEach { it.link.send(bye); it.link.close() } }
         registration?.let { l -> runCatching { nsd?.unregisterService(l) } }
         registration = null

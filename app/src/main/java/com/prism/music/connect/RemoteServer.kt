@@ -170,6 +170,10 @@ class RemoteServer(
     port: Int = PORT,
     /** Wrong codes wait this long before the answer. */
     private val wrongDelayMs: Long = 700,
+    /** How long a live stream waits for a change before looking again ([RemoteApi.awaitChange]'s timeout). */
+    private val checkMs: Long = CHECK_MS,
+    /** A quiet live stream gets a comment line this often, so the connection stays open and a gone browser is noticed. */
+    private val pingMs: Long = PING_MS,
 ) {
     private val http = HttpServer("prism-remote", port, maxBody = 16 * 1024, handler = ::handle)
     private val streams = AtomicInteger()
@@ -262,7 +266,12 @@ class RemoteServer(
         }
     }
 
-    /** Server-sent events: the state now, then whenever it changes (and every few seconds regardless). */
+    /**
+     * Server-sent events: the state now, then whenever it changes. Nothing changing sends no state (making one asks the
+     * main thread for the whole queue, which kept the phone busy every few seconds for nothing): the page moves the
+     * playhead on by itself, and only a comment line, which the browser ignores, goes now and then to keep the
+     * connection open and to find out when the browser has gone.
+     */
     private fun events(res: HttpResponse) {
         if (streams.incrementAndGet() > MAX_STREAMS) {
             streams.decrementAndGet()
@@ -273,13 +282,23 @@ class RemoteServer(
             val out = res.start(200, security + mapOf("Content-Type" to "text/event-stream; charset=utf-8", "X-Accel-Buffering" to "no"), null)
             out.write("retry: 3000\n\n".toByteArray())
             var seen = -1L
+            var wroteAt = System.nanoTime()
             while (true) {
-                val now = api.awaitChange(seen, if (seen < 0) 0 else HEARTBEAT_MS)
+                val now = api.awaitChange(seen, if (seen < 0) 0 else checkMs)
+                if (now == seen) {
+                    if (System.nanoTime() - wroteAt >= pingMs * 1_000_000L) {
+                        out.write(PING)
+                        out.flush()
+                        wroteAt = System.nanoTime()
+                    }
+                    continue
+                }
                 // Changes come in bursts (a skip changes the song, the queue and the playhead): one message for them.
-                if (now != seen && seen >= 0) Thread.sleep(80)
+                if (seen >= 0) Thread.sleep(80)
                 seen = maxOf(now, api.awaitChange(-2, 0))
                 out.write(("event: state\ndata: " + api.state().replace("\n", "") + "\n\n").toByteArray())
                 out.flush()
+                wroteAt = System.nanoTime()
             }
         } finally {
             streams.decrementAndGet()
@@ -306,7 +325,10 @@ class RemoteServer(
         const val COOKIE = "prism_remote"
         const val VERSION = 1
         private const val MAX_STREAMS = 6
-        private const val HEARTBEAT_MS = 5_000L
+        private const val CHECK_MS = 5_000L
+        private const val PING_MS = 20_000L
+        /** An SSE comment: keeps the stream open, and the page never sees it. */
+        private val PING = ": ping\n\n".toByteArray()
 
         /** A JSON string literal. */
         fun q(s: String): String = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive(s))

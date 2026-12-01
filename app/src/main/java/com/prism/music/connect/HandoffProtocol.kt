@@ -304,6 +304,14 @@ class HLink(private val socket: Socket) : Closeable {
         runCatching { writer.write(line); writer.write("\n"); writer.flush() }.isSuccess
     }
 
+    /**
+     * A blank line: only shows the connection is still there (it keeps the other side's read from timing out). [read]
+     * skips blank lines, sealed or not, and has since 1.7, so every Prism, older ones too, takes it as nothing.
+     */
+    fun ping(): Boolean = synchronized(writer) {
+        runCatching { writer.write("\n"); writer.flush() }.isSuccess
+    }
+
     /** The next message it understands; null once the connection's gone (or the wait ran out, or a sealed line failed). */
     fun read(): HMsg? {
         while (true) {

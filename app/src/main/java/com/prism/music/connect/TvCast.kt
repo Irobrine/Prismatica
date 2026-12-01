@@ -64,6 +64,8 @@ internal class TvCast(
     private var closed = false
     private var soon: Job? = null
     private var keepalive: Job? = null
+    /** When a whole state last went to the TV. */
+    private var sentAt = SystemClock.elapsedRealtime()
     private val out = Executors.newSingleThreadExecutor { r -> Thread(r, "tv-cast-out").apply { isDaemon = true } }
 
     /** The first state sent (with the connection), so what comes next counts on from it. */
@@ -84,8 +86,16 @@ internal class TvCast(
             }
             scope.launch { if (!closed) lost(tr(R.string.lost_the_connection_to, renderer.name)) }
         }, "tv-cast-in").apply { isDaemon = true; start() }
-        // A word every few seconds, so a quiet connection still shows it's there (and the TV's catches a lost one).
-        keepalive = scope.launch { while (isActive && !closed) { delay(KEEPALIVE_MS); send() } }
+        // A word every few seconds, so a quiet connection still shows it's there (and the TV's catches a lost one). Every
+        // change already goes out as it happens, so it's a blank line, which costs nothing to make; only now and then is
+        // it the whole state again, as a safety net. (Making that state walks the queue on the main thread: every few
+        // seconds, for the whole time the TV played, it kept the phone busy for nothing.)
+        keepalive = scope.launch {
+            while (isActive && !closed) {
+                delay(KEEPALIVE_MS)
+                if (SystemClock.elapsedRealtime() - sentAt >= REFRESH_MS) send() else ping()
+            }
+        }
     }
 
     /** Playing along is over ([back]: the music comes back to the phone). */
@@ -162,12 +172,18 @@ internal class TvCast(
         if (seekTo >= 0 || song != sentSong) syncSeq = seq
         sentSong = song
         if (local != (b.state.index < 0)) { local = b.state.index < 0; changed() }
+        sentAt = SystemClock.elapsedRealtime()
         post(HMsg.FollowNow(b.state))
     }
 
     private fun post(m: HMsg) {
         if (closed && m !is HMsg.FollowEnd) return
         runCatching { out.execute { link.send(m) } }
+    }
+
+    private fun ping() {
+        if (closed) return
+        runCatching { out.execute { link.ping() } }
     }
 
     // ------------------------------------------------------------ What the TV says
@@ -226,7 +242,10 @@ internal class TvCast(
 
     companion object {
         private const val TAG = "PrismTvCast"
+        /** Well inside the TV's 20 s wait for a line ([HandoffPeer.serve]), which older TVs have too. */
         private const val KEEPALIVE_MS = 3_000L
+        /** The whole state again, though nothing changed, this often at most. */
+        private const val REFRESH_MS = 30_000L
 
         /**
          * What's playing on [p] as the TV is sent it ([TvSync.window]): only what can play there (YouTube songs); a
