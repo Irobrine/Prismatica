@@ -44,6 +44,8 @@ class MeasureService : Service() {
     @Volatile private var stopRunId: String? = null
     /** Keeps the processor awake while the walk runs: a service alone doesn't, and a locked phone would sleep on it. */
     private var wake: android.os.PowerManager.WakeLock? = null
+    /** When [wake] was last taken (elapsed realtime): see [keepAwake]. */
+    private var wakeAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -53,7 +55,8 @@ class MeasureService : Service() {
         createChannel()
         wake = getSystemService(android.os.PowerManager::class.java)
             ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "prism:measure")
-            ?.apply { setReferenceCounted(false); runCatching { acquire() } }
+            ?.apply { setReferenceCounted(false) }
+        keepAwake()
         // Within the seconds Android allows: said from the first moment, its count once the walk has one.
         startForeground(ID, notification(c.measureSongs.progress.value))
         scope.launch {
@@ -74,6 +77,7 @@ class MeasureService : Service() {
                             stopSelf()
                             return@collect
                         }
+                        keepAwake()
                         NotificationManagerCompat.from(this@MeasureService).notify(ID, notification(progress))
                     }
             }
@@ -88,6 +92,17 @@ class MeasureService : Service() {
             scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.MEASURE, stopRunId) }
         }
         return START_STICKY
+    }
+
+    /**
+     * The wake lock is taken for [WAKE_MS] at a time and taken again as the walk reports progress, so a long walk keeps
+     * it while one that has stopped moving (or a service left behind) can't keep the phone awake for good.
+     */
+    private fun keepAwake() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (wakeAt != 0L && now - wakeAt < WAKE_RENEW_MS) return
+        wakeAt = now
+        wake?.let { runCatching { it.acquire(WAKE_MS) } }
     }
 
     override fun onDestroy() {
@@ -148,3 +163,7 @@ class MeasureService : Service() {
         private const val TAG = "PrismMeasure"
     }
 }
+
+/** How long the scan's wake lock lasts without progress, and how often progress renews it. */
+private const val WAKE_MS = 10 * 60_000L
+private const val WAKE_RENEW_MS = 60_000L

@@ -22,6 +22,8 @@ object MainThreadWatch {
     @Volatile private var what: String = ""
     private val samples = ArrayList<String>(4)
     private var sampler: Thread? = null
+    /** The sampler is parked between messages; the printer wakes it when one starts. */
+    @Volatile private var idle = false
 
     /** Also logged to logcat (tag PrismStall) when [toLogcat], for looking at a test build without the log file. */
     @Volatile var toLogcat = false
@@ -31,6 +33,7 @@ object MainThreadWatch {
             what = s
             message++
             startedAt = SystemClock.uptimeMillis()
+            if (idle) sampler?.let { java.util.concurrent.locks.LockSupport.unpark(it) }
         } else {
             val took = SystemClock.uptimeMillis() - startedAt
             startedAt = 0L
@@ -58,7 +61,14 @@ object MainThreadWatch {
             if (!on) { java.util.concurrent.locks.LockSupport.park(this); continue }
             val start = startedAt
             val id = message
-            if (start == 0L) { Thread.sleep(16); continue }
+            // Between messages: asleep until the next one starts (it used to look 60 times a second). [idle] is set
+            // before the second look, so a message starting in between either is seen here or unparks the thread.
+            if (start == 0L) {
+                idle = true
+                if (startedAt == 0L && on) java.util.concurrent.locks.LockSupport.park(this)
+                idle = false
+                continue
+            }
             if (id != sampledMessage) { sampledMessage = id; taken = 0; nextAt = start + FIRST_SAMPLE_MS }
             val now = SystemClock.uptimeMillis()
             if (taken < 4 && now >= nextAt) {

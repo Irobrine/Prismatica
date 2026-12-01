@@ -44,6 +44,7 @@ object AudioDiagnostics {
         } else {
             log("stop", "diagnostics switched off")
             enabled = false
+            writer.execute { closeOut() }
         }
     }
 
@@ -57,16 +58,35 @@ object AudioDiagnostics {
         writer.execute { append(line) }
     }
 
+    // The log stays open while lines come in, and its size is counted rather than asked of the file each time: opening,
+    // measuring and closing it for every line kept the storage busy while diagnostics ran. Only [writer]'s one thread
+    // touches these.
+    private var logOut: java.io.Writer? = null
+    private var outBytes = 0L
+
     private fun append(line: String) {
         val f = file ?: return
         runCatching {
+            val w = logOut ?: java.io.FileOutputStream(f, true).bufferedWriter(Charsets.UTF_8).also { logOut = it; outBytes = f.length() }
             // Kept to the last ~1.5 MB: the older half goes once it's full.
-            if (f.length() > MAX_BYTES) {
+            if (outBytes > MAX_BYTES) {
+                closeOut()
                 val keep = f.readText().takeLast((MAX_BYTES / 2).toInt())
                 f.writeText("… (older lines dropped)\n" + keep.substringAfter('\n'))
+                append(line)
+                return
             }
-            f.appendText(line)
-        }
+            w.write(line)
+            outBytes += line.toByteArray().size
+            // Written out once the queue has caught up, so a burst of lines is one write.
+            if (writer.queue.isEmpty()) w.flush()
+        }.onFailure { closeOut() }
+    }
+
+    /** Writes out what's buffered and lets go of the file (before it's read whole, trimmed or deleted). */
+    private fun closeOut() {
+        runCatching { logOut?.close() }
+        logOut = null
     }
 
     // ------------------------------------------------------------------ Prism's own audio processing
@@ -137,7 +157,7 @@ object AudioDiagnostics {
         val out = File(context.cacheDir, "share").apply { mkdirs() }
             .resolve("prism-playback-diagnostics-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.txt")
         // What's still queued is written first.
-        runCatching { writer.submit {}.get(2, TimeUnit.SECONDS) }
+        runCatching { writer.submit { closeOut() }.get(2, TimeUnit.SECONDS) }
         val logcat = runCatching {
             val p = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "4000", "--pid=${android.os.Process.myPid()}").redirectErrorStream(true).start()
             p.inputStream.bufferedReader().use { it.readText() }.also { p.waitFor(5, TimeUnit.SECONDS) }
@@ -177,7 +197,7 @@ object AudioDiagnostics {
 
     /** Clears the log (it starts again with a fresh header if diagnostics are on). */
     fun clear(header: () -> String) {
-        runCatching { writer.submit { file?.delete() }.get(2, TimeUnit.SECONDS) }
+        runCatching { writer.submit { closeOut(); file?.delete() }.get(2, TimeUnit.SECONDS) }
         if (enabled) log("start", header())
     }
 

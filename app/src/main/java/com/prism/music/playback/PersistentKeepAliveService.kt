@@ -8,8 +8,13 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
 import com.prism.music.container
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * Persistent media controls (1.8.5): keeps Prism's process up after its task is swiped away, the way Tasker does.
@@ -21,19 +26,38 @@ import kotlinx.coroutines.runBlocking
  */
 class PersistentKeepAliveService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
+    private var scope: CoroutineScope? = null
+
+    /** Whether the persistent controls are on, as last read from the settings (main thread only). */
+    private var controlsOn = false
     private val check = object : Runnable {
         override fun run() {
             ensurePlaying()
-            handler.postDelayed(this, EVERY_MS)
+            // Only while the controls are on: with them off there's nothing to keep up, and the check used to wake the
+            // phone every five seconds anyway. Turning them on starts it again (below).
+            if (controlsOn) handler.postDelayed(this, EVERY_MS)
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.i("PrismControl", "keep-alive: accessibility service connected")
-        ensurePlaying()
-        handler.removeCallbacks(check)
-        handler.postDelayed(check, EVERY_MS)
+        scope?.cancel()
+        // The setting is followed rather than read on every check. The app's container (and its settings) is first
+        // made off the main thread: it may be the first thing this process does.
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { s ->
+            s.launch {
+                runCatching {
+                    applicationContext.container.settings.flow.map { it.persistent.controls }.distinctUntilChanged().collect { on ->
+                        handler.post {
+                            controlsOn = on
+                            handler.removeCallbacks(check)
+                            if (on) check.run()
+                        }
+                    }
+                }.onFailure { if (it !is kotlinx.coroutines.CancellationException) Log.w("PrismControl", "keep-alive: couldn't read the settings: $it") }
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -42,25 +66,21 @@ class PersistentKeepAliveService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(check)
+        scope?.cancel()
+        scope = null
         Log.i("PrismControl", "keep-alive: accessibility service stopped")
         super.onDestroy()
     }
 
     /** Starts the playback service (and with it the persistent controls) when they're on and it isn't running. */
     private fun ensurePlaying() {
+        if (!controlsOn || PlaybackServices.running != null) return
         val app = applicationContext
-        if (PlaybackServices.running != null) return
-        Thread {
-            val on = runCatching {
-                runBlocking { app.container.settings.flow.first().persistent.controls }
-            }.getOrDefault(false)
-            if (!on || PlaybackServices.running != null) return@Thread
-            val intent = Intent(app, PlaybackServices.target(app))
-            runCatching { ContextCompat.startForegroundService(app, intent) }
-                .recoverCatching { app.startService(intent) }
-                .onSuccess { Log.i("PrismControl", "keep-alive: the playback service was started") }
-                .onFailure { Log.w("PrismControl", "keep-alive: couldn't start the playback service: $it") }
-        }.start()
+        val intent = Intent(app, PlaybackServices.target(app))
+        runCatching { ContextCompat.startForegroundService(app, intent) }
+            .recoverCatching { app.startService(intent) }
+            .onSuccess { Log.i("PrismControl", "keep-alive: the playback service was started") }
+            .onFailure { Log.w("PrismControl", "keep-alive: couldn't start the playback service: $it") }
     }
 
     companion object {

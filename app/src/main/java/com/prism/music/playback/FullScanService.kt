@@ -40,6 +40,8 @@ class FullScanService : Service() {
     @Volatile private var stopRequested = false
     @Volatile private var stopRunId: String? = null
     private var wake: android.os.PowerManager.WakeLock? = null
+    /** When [wake] was last taken (elapsed realtime): see [keepAwake]. */
+    private var wakeAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -49,7 +51,8 @@ class FullScanService : Service() {
         createChannel()
         wake = getSystemService(android.os.PowerManager::class.java)
             ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "prism:fullscan")
-            ?.apply { setReferenceCounted(false); runCatching { acquire() } }
+            ?.apply { setReferenceCounted(false) }
+        keepAwake()
         startForeground(ID, notification(c.fullScan.state.value))
         scope.launch {
             if (!ScanRestoreCoordinator.restoreKind(applicationContext, ScanCheckpointStore.FULL_SCAN, startService = false)) {
@@ -68,6 +71,7 @@ class FullScanService : Service() {
                             stopSelf()
                             return@collect
                         }
+                        keepAwake()
                         NotificationManagerCompat.from(this@FullScanService).notify(ID, notification(state))
                     }
             }
@@ -81,6 +85,17 @@ class FullScanService : Service() {
             scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.FULL_SCAN, stopRunId) }
         }
         return START_STICKY
+    }
+
+    /**
+     * The wake lock is taken for [WAKE_MS] at a time and taken again as the walk reports progress, so a long walk keeps
+     * it while one that has stopped moving (or a service left behind) can't keep the phone awake for good.
+     */
+    private fun keepAwake() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (wakeAt != 0L && now - wakeAt < WAKE_RENEW_MS) return
+        wakeAt = now
+        wake?.let { runCatching { it.acquire(WAKE_MS) } }
     }
 
     override fun onDestroy() {
@@ -160,3 +175,7 @@ class FullScanService : Service() {
         }
     }
 }
+
+/** How long the scan's wake lock lasts without progress, and how often progress renews it. */
+private const val WAKE_MS = 10 * 60_000L
+private const val WAKE_RENEW_MS = 60_000L

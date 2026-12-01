@@ -122,8 +122,21 @@ class MixEngine(
     private var handoverMs = 0L
     private var loop: Job? = null
 
+    /**
+     * Wakes the loop while it waits for something to do: the player started playing, or [poke]d (crossfade may have
+     * been turned on). With crossfade off or nothing playing it used to look every second or half second regardless.
+     */
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private val wakeOnPlay = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) wake.trySend(Unit) }
+    }
+
+    /** Something [mixMs] reads has changed (a setting, DJ mode, casting): a loop waiting for crossfade looks again now. */
+    fun poke() { wake.trySend(Unit) }
+
     fun start() {
         if (loop?.isActive == true) return
+        main.addListener(wakeOnPlay)
         loop = scope.launch {
             while (isActive) {
                 val wait = runCatching { tick() }.getOrElse { e ->
@@ -132,13 +145,19 @@ class MixEngine(
                     abort("error", MixWhy.GLITCH)
                     500L
                 }
-                delay(wait)
+                when (wait) {
+                    // Looked at again all the same after a while, in case a change came without a poke.
+                    UNTIL_ON -> kotlinx.coroutines.withTimeoutOrNull(OFF_LOOK_MS) { wake.receive() }
+                    UNTIL_PLAYING -> if (!main.isPlaying) kotlinx.coroutines.withTimeoutOrNull(PAUSED_LOOK_MS) { wake.receive() }
+                    else -> delay(wait)
+                }
             }
         }
     }
 
     fun release() {
         loop?.cancel()
+        main.removeListener(wakeOnPlay)
         abort("released", null)
     }
 
@@ -190,7 +209,7 @@ class MixEngine(
             if (phase != Phase.IDLE) abort("Mix turned off", null)
             state.mark.value = null
             state.into.value = null
-            return 1000
+            return UNTIL_ON
         }
         return when (phase) {
             Phase.IDLE -> idle(length)
@@ -205,7 +224,7 @@ class MixEngine(
     private fun idle(chosen: Long): Long {
         // With Auto, plans are made as early as the longest blend could need.
         val length = if (auto()) AUTO_MAX_MS else chosen
-        if (!main.isPlaying) return 500
+        if (!main.isPlaying) return UNTIL_PLAYING
         val item = main.currentMediaItem ?: return 500
         // How the song playing came in is only its own: another song (skipped to, or the next without a blend) has none.
         if (state.into.value?.let { it.songId != item.mediaId } == true) state.into.value = null
@@ -831,6 +850,11 @@ class MixEngine(
 
     companion object {
         private const val TAG = "PrismMix"
+        /** [tick]'s answers for "wait for crossfade to be on" and "wait for the player to play" (see [start]). */
+        private const val UNTIL_ON = -1L
+        private const val UNTIL_PLAYING = -2L
+        private const val OFF_LOOK_MS = 30_000L
+        private const val PAUSED_LOOK_MS = 30_000L
         /** How far back a reading may be from the furthest seen before it counts as the song going back (readings lag). */
         private const val WENT_BACK_SLACK_MS = 1_000L
         /** The longest [idle] waits between looks: a song started over may have played this far on by the next one. */

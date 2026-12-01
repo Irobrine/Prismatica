@@ -1,6 +1,7 @@
 package com.prism.music.playback
 
 import com.prism.music.R
+import com.prism.music.container
 import com.prism.music.tr
 import android.content.Context
 import android.util.Log
@@ -11,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -64,7 +66,9 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
 
     fun signIn(token: String) {
         prefs.edit().putString("token", runCatching { box.seal(token) }.getOrDefault(token)).apply()
+        idle = false
         reconnect()
+        if (enabled && pending == null) goIdleLater()
     }
 
     fun signOut() {
@@ -81,6 +85,20 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
     private var sequence: Int? = null
     private var ready = false
     private var retries = 0
+    private var retryJob: Job? = null
+
+    /**
+     * With nothing playing for [IDLE_MS] the gateway is let go ([idle]): its heartbeat kept the radio waking every
+     * forty seconds for a status that says nothing. The next song connects again and its status is sent once ready.
+     */
+    @Volatile private var idle = false
+    private var idleJob: Job? = null
+
+    /** Whether the phone is online (the app's [com.prism.music.data.NetworkState]); null where there's no app to ask. */
+    private val appContext = context.applicationContext
+    private val online: StateFlow<Boolean>? by lazy {
+        runCatching { appContext.container.network.online }.getOrNull()
+    }
 
     /** What's playing: the last [show]n song and its timing, sent again after a reconnect. */
     private var pending: JsonObject? = null
@@ -90,7 +108,25 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
         if (on == enabled) return
         enabled = on
         lastKey = null
-        if (on) reconnect() else stop()
+        idle = false
+        idleJob?.cancel()
+        retryJob?.cancel()
+        if (on) {
+            reconnect()
+            if (pending == null) goIdleLater()
+        } else stop()
+    }
+
+    /** Lets the gateway go after [IDLE_MS] if nothing has started playing by then. */
+    private fun goIdleLater() {
+        idleJob?.cancel()
+        idleJob = scope.launch {
+            delay(IDLE_MS)
+            if (!enabled || pending != null || idle) return@launch
+            idle = true
+            retryJob?.cancel()
+            stop()
+        }
     }
 
     /** The playing song ([positionMs] into [durationMs]); null, or paused, clears the status. */
@@ -104,6 +140,12 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
         lastKey = key
         lastStart = start
         pending = if (key.isEmpty()) null else activity(song!!, positionMs, durationMs)
+        if (pending == null) goIdleLater()
+        else {
+            idleJob?.cancel()
+            // Let go while nothing played: connect again; the status goes once Discord says it's ready.
+            if (idle) { idle = false; reconnect(); return }
+        }
         if (ready) sendPresence()
     }
 
@@ -199,6 +241,8 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
     }
 
     private fun reconnect() {
+        // A backoff retry still waiting would drop the connection made here to make another.
+        retryJob?.cancel()
         stop()
         val token = storedToken()
         if (!enabled || token.isNullOrBlank()) return
@@ -275,13 +319,23 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
         const val APP_ID = "1562457091980132382"
         /** The Keystore key that seals the Discord token (this account's alone). */
         private const val DISCORD_KEY = "prism_discord_token"
+        /** How long nothing plays before the gateway is let go. */
+        private const val IDLE_MS = 5 * 60_000L
     }
 
-    /** Back off (5 s, 10 s … up to 5 min) and connect again, while presence is on. */
+    /**
+     * Back off (5 s, 10 s … up to 5 min) and connect again, while presence is on and the gateway isn't let go for
+     * nothing playing. Offline, it waits for the network first instead of failing on a timer.
+     */
     private fun retry() {
-        if (!enabled) return
+        if (!enabled || idle) return
         val wait = (5_000L shl retries.coerceAtMost(6)).coerceAtMost(300_000L)
         retries++
-        scope.launch { delay(wait); if (enabled) reconnect() }
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            online?.first { it }
+            delay(wait)
+            if (enabled && !idle) reconnect()
+        }
     }
 }

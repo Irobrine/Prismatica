@@ -71,6 +71,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -317,6 +319,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
+            // Wi-Fi kept awake too to start with; once the songs playing now and next are known to be on the phone,
+            // only the processor ([applyWakeMode]).
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -502,17 +506,14 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 // An episode's place is saved every few seconds while it plays.
                 if (++tick % 5 == 0 && player.isPlaying) saveEpisodePosition()
                 // The persistent card can be swiped away too, and some phones leave no trace of that (no delete intent
-                // at all): put it back a moment later. Only while the screen is on, which is when it can be dismissed.
-                if (tick % 2 == 0 && ::sessionPlayer.isInitialized && sessionPlayer.placeholder && screenOn()) triggerNotificationUpdate()
+                // at all): put it back a moment later. Only while the screen is on, which is when it can be dismissed,
+                // and only once it's really gone (posting it again every two seconds kept the phone redrawing it).
+                if (tick % 2 == 0 && ::sessionPlayer.isInitialized && sessionPlayer.placeholder && screenOn() && !cardPosted()) triggerNotificationUpdate()
                 // A paused song has no card on phones that hide a paused session (OriginOS). Once Prism is out of sight
                 // (the card swiped away, the app closed, the screen locked), the persistent controls take its place. Not
                 // while the song only waits to be heard or for its Bluetooth output to come back: it's about to play on
                 // by itself, so it keeps its own card (and the card's silent track doesn't take the audio focus).
-                if (::sessionPlayer.isInitialized && !sessionPlayer.placeholder &&
-                    c.settings.current.persistent.controls && player.mediaItemCount > 0 &&
-                    player.playbackState == Player.STATE_READY && !player.playWhenReady && !uiInFront() &&
-                    !waitingToPlayOn()
-                ) {
+                if (pausedAway()) {
                     if (++pausedAwayTicks >= 2) { pausedAwayTicks = 0; showPersistentControls() }
                 } else pausedAwayTicks = 0
                 // Widgets' progress bars move on every 15 s (more often would cost battery for little); with the screen
@@ -533,8 +534,54 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                     ).joinToString(" · ").ifEmpty { "None" },
                     audioSessionId = player.audioSessionId,
                 )
+                // Nothing above has anything to do (paused out of sight, say): asleep until the player, the screen or
+                // Prism's screens change, instead of waking the phone every second for nothing. Looked at again now
+                // and then all the same, for a change that comes without any of those.
+                tickWake.tryReceive()
+                if (!tickWanted()) withTimeoutOrNull(TICK_IDLE_LOOK_MS) { tickWake.receive() }
             }
         }
+        // The tick wakes for the things its steps follow that the player doesn't report.
+        screenIsOn.value = screenOn()
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, screenReceiver,
+                android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) },
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+        scope.launch {
+            kotlinx.coroutines.flow.combine(c.visible, screenIsOn, c.settings.flow.map { it.persistent.controls }) { _, _, _ -> Unit }
+                .collect { tickWake.trySend(Unit) }
+        }
+        // A music video nobody can see (none of Prism's screens showing, picture-in-picture counting as one, or the
+        // screen off) plays on as its sound: its picture is neither fetched nor decoded until it can be seen again
+        // ([applyLiveVideo]).
+        scope.launch {
+            kotlinx.coroutines.flow.combine(c.visible, screenIsOn) { visible, on -> !visible || !on }
+                .distinctUntilChanged()
+                .collectLatest { unseen ->
+                    // Only after a moment out of sight: turning the phone, or going from one of Prism's screens to
+                    // another, hides it for an instant, and the picture would only have to load again.
+                    if (unseen) delay(VIDEO_UNSEEN_AFTER_MS)
+                    if (videoUnseen == unseen) return@collectLatest
+                    videoUnseen = unseen
+                    applyLiveVideo()
+                    // A video that started out of sight hasn't shown it has a picture: the watchdog looks now.
+                    if (!unseen) player.currentMediaItem?.let { item ->
+                        if (item.videoModeId != null && videoSeenFine != videoKey(item) && videoWatchdog?.isActive != true) watchVideo(item.mediaId)
+                    }
+                }
+        }
+        // The player keeps Wi-Fi awake only while the music may need it ([applyWakeMode]): casting, Listen together
+        // and downloads change that without the player hearing of it.
+        scope.launch {
+            c.downloadState.map { all -> all.values.any { it.state == androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING || it.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED || it.state == androidx.media3.exoplayer.offline.Download.STATE_RESTARTING } }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
+                .collect { downloadsActive = it; applyWakeMode() }
+        }
+        scope.launch { c.together.state.map { it !is com.prism.music.playback.together.TogetherState.Idle }.distinctUntilChanged().collect { applyWakeMode() } }
         mix = MixEngine(
             main = player,
             scope = scope,
@@ -563,6 +610,15 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             curve = { c.settings.current.sound.crossfadeCurve },
             state = c.mixState,
         ).also { it.start() }
+        // Crossfade waits asleep while it's off or nothing plays: what turns it on (the setting, DJ mode, casting
+        // ending) wakes it. Casting also changes whether Wi-Fi is kept awake ([applyWakeMode]).
+        scope.launch {
+            kotlinx.coroutines.flow.combine(c.settings.flow.map { it.mix to it.mixSeconds }.distinctUntilChanged(), c.dj.on, c.cast.state) { _, _, _ -> Unit }
+                .collect {
+                    mix.poke()
+                    applyWakeMode()
+                }
+        }
         // Prism Connect: the speaker or TV being cast to plays what this player plays, and its volume is the session's.
         sessionPlayer.remote = object : LyricsOverlayPlayer.Remote {
             override val volume: Int? get() = if (c.cast.casting) c.cast.volume else null
@@ -787,6 +843,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenReceiver) }
         silentKeepAlive.stop()
         lockScreen.stop()
         if (PlaybackServices.running == this::class.java) PlaybackServices.running = null
@@ -1124,6 +1181,93 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /** Consecutive ticks in which a paused song has been out of Prism's sight (see the service's tick). */
     private var pausedAwayTicks = 0
 
+    /** Wakes the service's once-a-second tick while it sleeps for want of anything to do ([tickWanted]). */
+    private val tickWake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /** Whether the screen is on, as the phone last said ([screenReceiver]). */
+    private val screenIsOn = kotlinx.coroutines.flow.MutableStateFlow(true)
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            screenIsOn.value = intent.action != Intent.ACTION_SCREEN_OFF
+        }
+    }
+
+    /** Whether the player is playing, for a wait that only counts time played ([loadExtras]'s history wait). */
+    private val playingNow = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** A paused song out of Prism's sight, which the persistent controls take the place of (see the service's tick). */
+    private fun pausedAway(): Boolean = ::sessionPlayer.isInitialized && !sessionPlayer.placeholder &&
+        c.settings.current.persistent.controls && player.mediaItemCount > 0 &&
+        player.playbackState == Player.STATE_READY && !player.playWhenReady && !uiInFront() &&
+        !waitingToPlayOn()
+
+    /** Whether any of the tick's steps has something to do: while none has, it sleeps. */
+    private fun tickWanted(): Boolean =
+        player.isPlaying ||
+            (guardAttached && (playbackGuard.holding != null || playbackGuard.switchedNow)) ||
+            (::sessionPlayer.isInitialized && sessionPlayer.placeholder && screenOn()) ||
+            pausedAway() ||
+            (widgetsBehind && screenOn()) ||
+            // Nerd stats say how far ahead it's loaded, which goes on while paused, on a screen that may be showing.
+            (uiInFront() && player.mediaItemCount > 0)
+
+    /** Whether the media notification (the persistent card, while it's up) is posted; not knowing counts as no. */
+    private fun cardPosted(): Boolean = runCatching {
+        getSystemService(android.app.NotificationManager::class.java)?.activeNotifications
+            ?.any { it.id == DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID }
+    }.getOrNull() ?: false
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        if (events.containsAny(
+                Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+            )
+        ) applyWakeMode()
+        // Anything the player does may give the sleeping tick something to do.
+        tickWake.trySend(Unit)
+    }
+
+    /** The player's wake mode as last set ([applyWakeMode]); the player is built keeping Wi-Fi awake. */
+    private var wakeMode = C.WAKE_MODE_NETWORK
+    /** A download is under way or waiting (Download ahead's among them). */
+    private var downloadsActive = false
+
+    /**
+     * Keeps Wi-Fi awake beside the processor only while the music may need the network ([playbackWakeMode]): the Wi-Fi
+     * lock was held through a whole evening of downloaded songs.
+     */
+    private fun applyWakeMode() {
+        if (!::player.isInitialized) return
+        val current = player.currentMediaItem
+        val nextIndex = player.nextMediaItemIndex
+        val next = if (nextIndex == C.INDEX_UNSET || nextIndex >= player.mediaItemCount) null else player.getMediaItemAt(nextIndex)
+        val mode = playbackWakeMode(
+            currentOffline = current != null && playsOffline(current),
+            nextOffline = next?.let(::playsOffline),
+            casting = c.castingNow,
+            together = togetherNow(),
+            downloading = downloadsActive,
+        )
+        if (mode == wakeMode) return
+        wakeMode = mode
+        player.setWakeMode(mode)
+    }
+
+    /** Whether [item] plays from what's on the phone: a local file, a download, or a song wholly in the song cache. */
+    private fun playsOffline(item: MediaItem): Boolean {
+        // A video's picture and a live stream come from the network.
+        if (item.videoModeId != null) return false
+        val song = item.toSong() ?: return false
+        if (song.isLive) return false
+        return runCatching { c.availableOffline(song.id) }.getOrDefault(false)
+    }
+
+    /** Nobody can see a video now: no Prism screen showing (picture-in-picture counts as showing) or the screen off. */
+    private var videoUnseen = false
+    /** The video ([videoKey]) the watchdog last found playing with its picture. */
+    private var videoSeenFine: String? = null
+    private fun videoKey(item: MediaItem) = item.mediaId + "|" + item.videoModeId
+
     /** Whether the listener swiped the notification away and nothing has played since. */
     private fun notificationClosed() = getSharedPreferences("playback_service", MODE_PRIVATE).getBoolean("notification_closed", false)
 
@@ -1230,6 +1374,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        playingNow.value = isPlaying
         if (isPlaying) setNotificationClosed(false)
         PlayTileService.update(this)
         val now = SystemClock.elapsedRealtime()
@@ -2044,7 +2189,14 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 // #263: with "Same for your YouTube Music history" on, the account hears of the play once it counts here
                 // too (this job is cancelled by the next song, so a song skipped first isn't sent). Off: at once, as before.
                 val after = com.prism.music.data.PlayCount.accountAfterMs(c.settings.current.behavior)
-                if (after > 0) while (trackedSong?.id == song.id && heardMs() < after) delay(500)
+                // Paused, nothing adds up: it waits for the music to play again rather than looking twice a second,
+                // and while playing it sleeps until the time is up.
+                if (after > 0) while (trackedSong?.id == song.id) {
+                    val left = after - heardMs()
+                    if (left <= 0) break
+                    if (!playingNow.value) withTimeoutOrNull(HISTORY_PAUSED_LOOK_MS) { playingNow.first { it } }
+                    else delay(left.coerceIn(100, HISTORY_PAUSED_LOOK_MS))
+                }
                 // #296: nothing goes to the account's history while history is paused.
                 if (com.prism.music.data.HistoryPause.paused(c.settings.current.behavior)) AudioDiagnostics.log("history", "${song.id}: not sent: history is paused in Prism")
                 if (trackedSong?.id == song.id && !com.prism.music.data.HistoryPause.paused(c.settings.current.behavior)) {
@@ -2631,8 +2783,11 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 waited += VIDEO_WATCH_STEP_MS
                 val cur = player.currentMediaItem
                 if (cur?.mediaId != songId || cur.videoModeId == null) return@launch
+                // Nobody can see it, so its picture is off ([videoUnseen]) and there's none to find: it's looked at again
+                // once it can be seen.
+                if (videoUnseen) return@launch
                 when (videoWatchVerdict(player.videoSize.width > 0, player.playbackState == Player.STATE_BUFFERING, waited)) {
-                    VideoWatch.FINE -> return@launch
+                    VideoWatch.FINE -> { videoSeenFine = videoKey(cur); return@launch }
                     VideoWatch.WAIT -> Unit
                     VideoWatch.GIVE_UP -> { revertVideo(songId); return@launch }
                 }
@@ -2642,11 +2797,14 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     /**
      * A live stream's HLS variants carry video and audio together, so in audio mode its video track is turned off
-     * (nothing to decode, and the player can take a lighter variant); other items leave video on for music videos.
+     * (nothing to decode, and the player can take a lighter variant); other items leave video on for music videos,
+     * except while nobody can see them ([videoUnseen]): then a music video plays on as its sound alone. One decision
+     * for both, so neither turns the picture back on while the other wants it off.
      */
     private fun applyLiveVideo() {
         val item = player.currentMediaItem
-        val off = item != null && item.toSong()?.isLive == true && item.videoModeId == null
+        val liveAudio = item != null && item.toSong()?.isLive == true && item.videoModeId == null
+        val off = liveAudio || videoUnseen
         val params = player.trackSelectionParameters
         if ((C.TRACK_TYPE_VIDEO in params.disabledTrackTypes) != off) {
             player.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, off).build()
@@ -4273,6 +4431,22 @@ private const val AUTOPLAY_WAIT_MS = 15_000L
 private const val QUICK_PICKS_REFRESH_EVERY_MS = 30 * 60_000L
 /** How often its Shuffle Library songs brings the library and its playlists up to date behind the music. */
 private const val LIBRARY_REFRESH_EVERY_MS = 10 * 60_000L
+/** How often the service's tick looks anyway while it sleeps with nothing to do. */
+private const val TICK_IDLE_LOOK_MS = 30_000L
+/** How long a video is out of sight before its picture is turned off (a rotation hides it only for an instant). */
+private const val VIDEO_UNSEEN_AFTER_MS = 3_000L
+/** While paused, how often the account-history wait looks anyway; and the longest it sleeps at once while playing. */
+private const val HISTORY_PAUSED_LOOK_MS = 60_000L
+
+/**
+ * The player's wake mode: the processor and Wi-Fi kept awake ([C.WAKE_MODE_NETWORK]), or only the processor
+ * ([C.WAKE_MODE_LOCAL]). Only the processor when the song playing ([currentOffline]) and the one after it ([nextOffline],
+ * null when there's none) both play from the phone, and nothing else needs the network meanwhile: casting and Listen
+ * together talk to other devices, and a download (Download ahead's too) fetches while the music plays. When in doubt,
+ * the network.
+ */
+internal fun playbackWakeMode(currentOffline: Boolean, nextOffline: Boolean?, casting: Boolean, together: Boolean, downloading: Boolean): Int =
+    if (currentOffline && nextOffline != false && !casting && !together && !downloading) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK
 
 /**
  * Whether [error] is the audio decoder failing or going away rather than the song's bytes: Android releases a background

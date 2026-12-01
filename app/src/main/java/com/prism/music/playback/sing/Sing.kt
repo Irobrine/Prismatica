@@ -257,6 +257,14 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
                 while (onNow || busy) {
                     delay(500)
                     val p = c.player.player ?: continue
+                    // Paused, nothing can be stuck (the count starts again, as it did): asleep until play is pressed
+                    // instead of looking twice a second. Looked at again now and then all the same, in case the player
+                    // is let go and made anew meanwhile (this one would never say it plays).
+                    if (!p.playWhenReady) {
+                        watching.reset()
+                        kotlinx.coroutines.withTimeoutOrNull(PAUSED_LOOK_MS) { untilPlayWhenReady(p) }
+                        continue
+                    }
                     // Counted while a song is being worked on (Sing's sound processing never holds the player): loading, or
                     // stopped on an error (a decoder it couldn't have, say, while Sing had it). Other errors are the service's.
                     val stuck = SingWatch.counts(busy, p.playWhenReady, p.playbackState, p.playerError != null)
@@ -267,6 +275,22 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
                 }
                 watching.reset()
             }
+        }
+    }
+
+    /** Returns once [p] is set to play. On the main thread. */
+    private suspend fun untilPlayWhenReady(p: androidx.media3.exoplayer.ExoPlayer) {
+        if (p.playWhenReady) return
+        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+            val listener = object : androidx.media3.common.Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (!playWhenReady) return
+                    p.removeListener(this)
+                    if (cont.isActive) cont.resumeWith(Result.success(Unit))
+                }
+            }
+            p.addListener(listener)
+            cont.invokeOnCancellation { main.launch { p.removeListener(listener) } }
         }
     }
 
@@ -454,6 +478,8 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
     companion object {
         /** How long the song in hand is still finished after Sing is switched off (leaving the TV's Sing page, say). */
         private const val GRACE_NS = 90_000_000_000L
+        /** While paused, how often the watchdog looks at the player anyway (see [watchPlayer]). */
+        private const val PAUSED_LOOK_MS = 30_000L
         /** Less into a song than this (or less left of it), it's simply separated from its start. */
         private const val FROM_START_MS = 15_000L
 
