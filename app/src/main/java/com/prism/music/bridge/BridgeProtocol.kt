@@ -24,6 +24,8 @@ object BridgeProtocol {
     const val PING = 0x04
     const val PONG = 0x05
     const val OUTPUT = 0x06
+    /** Phone → PC: a line for Prismatica Bridge's log (the phone's view of the link; some phones keep no app logs). */
+    const val LOG = 0x07
     const val STREAM_OPEN = 0x10
     const val STREAM_AUDIO = 0x11
     const val STREAM_PLAY = 0x12
@@ -34,6 +36,7 @@ object BridgeProtocol {
     const val STATUS = 0x20
 
     const val CODEC_FLAC = 1
+    const val CODEC_OPUS = 2
 
     const val BYE_NORMAL = 0
     const val BYE_USER = 1
@@ -125,6 +128,15 @@ internal class MessageWriter(initial: Int = 256) {
     }
     fun u64(v: Long): MessageWriter { u32(v.toInt()); return u32((v ushr 32).toInt()) }
     fun f32(v: Float): MessageWriter = u32(java.lang.Float.floatToRawIntBits(v))
+
+    /** Rewrites a u32 written earlier at [at] (a count known only once the rest is written). */
+    fun patchU32(at: Int, v: Int) {
+        bytes[at] = v.toByte(); bytes[at + 1] = (v ushr 8).toByte(); bytes[at + 2] = (v ushr 16).toByte(); bytes[at + 3] = (v ushr 24).toByte()
+    }
+
+    fun patchU16(at: Int, v: Int) {
+        bytes[at] = v.toByte(); bytes[at + 1] = (v ushr 8).toByte()
+    }
     fun bytes(b: ByteArray, from: Int = 0, count: Int = b.size - from): MessageWriter {
         room(count)
         System.arraycopy(b, from, bytes, size, count)

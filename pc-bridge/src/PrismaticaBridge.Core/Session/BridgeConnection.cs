@@ -1,4 +1,3 @@
-using PrismaticaBridge.Core.Flac;
 using PrismaticaBridge.Core.Protocol;
 using PrismaticaBridge.Core.Streams;
 
@@ -17,18 +16,17 @@ internal enum ConnectionPhase
 /// <summary>A stream of the active connection.</summary>
 internal sealed class ActiveStream
 {
-    public ActiveStream(StreamBuffer buffer, uint channelMask)
+    public ActiveStream(StreamBuffer buffer, uint channelMask, IStreamDecoder decoder)
     {
         Buffer = buffer;
         ChannelMask = channelMask;
+        Decoder = decoder;
     }
 
     public StreamBuffer Buffer { get; }
     public uint ChannelMask { get; }
-    public FlacFrameDecoder Decoder { get; } = new();
+    public IStreamDecoder Decoder { get; }
     public IStreamOutput? Output { get; set; }
-    public float[] Scratch { get; set; } = Array.Empty<float>();
-    public bool WarnedSampleNumber { get; set; }
 }
 
 /// <summary>

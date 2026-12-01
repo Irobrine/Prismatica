@@ -188,6 +188,9 @@ public sealed class BridgeServer : IDisposable
             case PingMessage ping:
                 conn.Send(new PongMessage(ping.Token));
                 break;
+            case LogMessage line:
+                _log.Info($"connection #{conn.Id}: phone: {line.Text}");
+                break;
             case ByeMessage bye:
                 _log.Info($"connection #{conn.Id}: phone sent BYE {(int)bye.Reason} \"{bye.Message}\"");
                 return false;
@@ -200,7 +203,7 @@ public sealed class BridgeServer : IDisposable
             case StreamPlayMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Play()); break;
             case StreamPauseMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Pause()); break;
             case StreamGainMessage m: WithStream(conn, m.StreamId, s => s.Buffer.SetGain(m.Gain)); break;
-            case StreamDrainMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Drain()); break;
+            case StreamDrainMessage m: WithStream(conn, m.StreamId, Drain); break;
             case StreamCloseMessage m: CloseStream(conn, m.StreamId); break;
             case UnknownMessage:
                 break;
@@ -262,23 +265,50 @@ public sealed class BridgeServer : IDisposable
 
     private void OpenStream(BridgeConnection conn, StreamOpenMessage m)
     {
-        if (m.Codec != StreamCodec.Flac) throw new ProtocolException($"stream {m.StreamId}: unsupported codec {(byte)m.Codec}");
-        if (m.Channels is < 1 or > 8) throw new ProtocolException($"stream {m.StreamId}: {m.Channels} channels");
-        if (m.BitsPerSample is not (16 or 24)) throw new ProtocolException($"stream {m.StreamId}: {m.BitsPerSample} bits per sample");
-        if (m.SampleRate is < 1 or > 655350) throw new ProtocolException($"stream {m.StreamId}: sample rate {m.SampleRate}");
+        string format;
+        int bitsPerSample;
+        switch (m.Codec)
+        {
+            case StreamCodec.Flac:
+                if (m.Channels is < 1 or > 8) throw new ProtocolException($"stream {m.StreamId}: {m.Channels} channels");
+                if (m.BitsPerSample is not (16 or 24)) throw new ProtocolException($"stream {m.StreamId}: {m.BitsPerSample} bits per sample");
+                if (m.SampleRate is < 1 or > 655350) throw new ProtocolException($"stream {m.StreamId}: sample rate {m.SampleRate}");
+                bitsPerSample = m.BitsPerSample;
+                format = $"FLAC {m.BitsPerSample}-bit {m.SampleRate} Hz";
+                break;
+            case StreamCodec.Opus:
+                if (m.SampleRate != OpusStreamDecoder.SampleRate)
+                    throw new ProtocolException($"stream {m.StreamId}: Opus at {m.SampleRate} Hz (only {OpusStreamDecoder.SampleRate})");
+                if (m.Channels is < 1 or > 2) throw new ProtocolException($"stream {m.StreamId}: Opus with {m.Channels} channels");
+                bitsPerSample = 16; // decoded to float; the field is 16 by the doc and not used
+                format = $"Opus {m.SampleRate} Hz, pre-skip {m.PreSkip}";
+                break;
+            default:
+                throw new ProtocolException($"stream {m.StreamId}: unsupported codec {(byte)m.Codec}");
+        }
 
-        var buffer = new StreamBuffer(m.StreamId, (int)m.SampleRate, m.Channels, m.BitsPerSample, m.StartThresholdMs,
-            m.InitialGain, _options.MaxBufferSeconds);
+        var buffer = new StreamBuffer(m.StreamId, (int)m.SampleRate, m.Channels, bitsPerSample, m.StartThresholdMs,
+            m.InitialGain, _options.MaxBufferSeconds, () => _clock.NowMs, m.Codec);
         uint mask = ChannelMasks.Resolve(m.ChannelMask, m.Channels);
-        var stream = new ActiveStream(buffer, mask);
+        IStreamDecoder decoder = m.Codec == StreamCodec.Opus
+            ? new OpusStreamDecoder(m.StreamId, m.Channels, m.PreSkip)
+            : new FlacStreamDecoder(message => _log.Warn(message));
+        var stream = new ActiveStream(buffer, mask, decoder);
         lock (conn.StreamsLock)
         {
-            if (conn.StreamsDiscarded) return;
-            if (conn.Streams.ContainsKey(m.StreamId)) throw new ProtocolException($"stream id {m.StreamId} is already open");
-            if (conn.Streams.Count >= _options.MaxStreams) throw new ProtocolException($"more than {_options.MaxStreams} streams");
+            string? refused = conn.StreamsDiscarded ? ""
+                : conn.Streams.ContainsKey(m.StreamId) ? $"stream id {m.StreamId} is already open"
+                : conn.Streams.Count >= _options.MaxStreams ? $"more than {_options.MaxStreams} streams"
+                : null;
+            if (refused is not null)
+            {
+                decoder.Dispose();
+                if (refused.Length == 0) return;
+                throw new ProtocolException(refused);
+            }
             conn.Streams.Add(m.StreamId, stream);
         }
-        _log.Info($"connection #{conn.Id}: stream {m.StreamId} opened: FLAC {m.BitsPerSample}-bit {m.SampleRate} Hz, " +
+        _log.Info($"connection #{conn.Id}: stream {m.StreamId} opened: {format}, " +
                   $"{m.Channels} ch (mask 0x{mask:x}), threshold {m.StartThresholdMs} ms, gain {m.InitialGain}");
 
         IStreamOutput? output = null;
@@ -303,26 +333,13 @@ public sealed class BridgeServer : IDisposable
             _log.Warn($"connection #{conn.Id}: audio for unknown stream {m.StreamId} ignored");
             return;
         }
-        var buffer = s.Buffer;
-        int length = s.Decoder.Decode(m.Frame.Span, out var header);
-        if (length != m.Frame.Length)
-            throw new ProtocolException($"stream {m.StreamId}: payload holds {m.Frame.Length} bytes but the FLAC frame is {length}");
-        if (header.Channels != buffer.Channels || header.SampleRate != buffer.SampleRate || header.BitsPerSample != buffer.BitsPerSample)
-            throw new ProtocolException($"stream {m.StreamId}: frame is {header.BitsPerSample}-bit {header.SampleRate} Hz {header.Channels} ch, " +
-                                        $"stream was opened as {buffer.BitsPerSample}-bit {buffer.SampleRate} Hz {buffer.Channels} ch");
-        if (header.BlockSize != m.FrameCount)
-            throw new ProtocolException($"stream {m.StreamId}: message says {m.FrameCount} frames, FLAC frame has {header.BlockSize}");
-        if (header.VariableBlockSize && header.CodedNumber != m.FirstFrame && !s.WarnedSampleNumber)
-        {
-            s.WarnedSampleNumber = true;
-            _log.Warn($"stream {m.StreamId}: FLAC sample number {header.CodedNumber} differs from first frame {m.FirstFrame} (using the latter)");
-        }
-        var samples = s.Decoder.Samples;
-        if (s.Scratch.Length < samples.Length) s.Scratch = new float[samples.Length];
-        var floats = s.Scratch.AsSpan(0, samples.Length);
-        FlacFrameDecoder.ToFloat(samples, header.BitsPerSample, floats);
-        if (m.FirstFrame > long.MaxValue) throw new ProtocolException("first frame out of range");
-        buffer.Append((long)m.FirstFrame, floats);
+        s.Decoder.Decode(m, s.Buffer);
+    }
+
+    private static void Drain(ActiveStream s)
+    {
+        s.Decoder.Drain();
+        s.Buffer.Drain();
     }
 
     private void WithStream(BridgeConnection conn, uint id, Action<ActiveStream> action)
@@ -360,6 +377,7 @@ public sealed class BridgeServer : IDisposable
     {
         s.Buffer.Close();
         SafeDispose(s.Output);
+        SafeDispose(s.Decoder);
     }
 
     private void DiscardStreams(BridgeConnection conn)

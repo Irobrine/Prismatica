@@ -14,6 +14,7 @@ public class ProtocolTests
         yield return new object[] { new PongMessage(42) };
         yield return new object[] { new OutputMessage("Speakers (Realtek)", 48000, 2, 32) };
         yield return new object[] { new StreamOpenMessage(7, StreamCodec.Flac, 44100, 2, 16, 3, 1000, 0.5f) };
+        yield return new object[] { new StreamOpenMessage(8, StreamCodec.Opus, 48000, 2, 16, 0, 1000, 1f, 312) };
         yield return new object[] { new StreamPlayMessage(1) };
         yield return new object[] { new StreamPauseMessage(2) };
         yield return new object[] { new StreamGainMessage(3, 0.25f) };
@@ -47,6 +48,56 @@ public class ProtocolTests
         var m = Assert.IsType<StreamAudioMessage>(new MessageReader(new MemoryStream(bytes)).Read());
         Assert.Equal(frame, m.Frame.ToArray());
         Assert.Equal(4096u, m.FrameCount);
+    }
+
+    [Fact]
+    public void StreamOpen_PreSkip_OnlyForOpus_AndTrailingBytesIgnored()
+    {
+        var flac = MessageCodec.Encode(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 1000, 1f, 312));
+        Assert.Equal(5 + 23, flac.Length); // no pre-skip for FLAC
+        var opus = MessageCodec.Encode(new StreamOpenMessage(1, StreamCodec.Opus, 48000, 2, 16, 0, 1000, 1f, 312));
+        Assert.Equal(5 + 27, opus.Length);
+        Assert.Equal(312u, BinaryPrimitives.ReadUInt32LittleEndian(opus.AsSpan(5 + 23)));
+
+        // A later version's extra fields, after either layout, are ignored.
+        var flacMore = MessageCodec.Decode((byte)MessageType.StreamOpen, flac[5..].Concat(new byte[] { 9, 9, 9, 9, 9 }).ToArray());
+        Assert.Equal(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 1000, 1f), flacMore);
+        var opusMore = MessageCodec.Decode((byte)MessageType.StreamOpen, opus[5..].Concat(new byte[] { 9, 9, 9 }).ToArray());
+        Assert.Equal(new StreamOpenMessage(1, StreamCodec.Opus, 48000, 2, 16, 0, 1000, 1f, 312), opusMore);
+        // An Opus STREAM_OPEN without its pre-skip is truncated.
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode((byte)MessageType.StreamOpen, opus[5..^4]));
+    }
+
+    [Fact]
+    public void OpusPayload_RoundTrip_AndLayout()
+    {
+        var packets = new ReadOnlyMemory<byte>[] { new byte[] { 1, 2, 3 }, new byte[OpusPayload.MaxPacketBytes], new byte[] { 7 } };
+        var payload = OpusPayload.Encode(packets);
+        Assert.Equal(2 + 2 + 3 + 2 + OpusPayload.MaxPacketBytes + 2 + 1, payload.Length);
+        Assert.Equal(3, BinaryPrimitives.ReadUInt16LittleEndian(payload));
+        Assert.Equal(3, BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(2)));
+        var bytes = MessageCodec.Encode(new StreamAudioMessage(4, 960, 1920, payload));
+        var m = Assert.IsType<StreamAudioMessage>(new MessageReader(new MemoryStream(bytes)).Read());
+        Assert.Equal(960UL, m.FirstFrame);
+        Assert.Equal(1920u, m.FrameCount);
+        var back = OpusPayload.Parse(m.Frame);
+        Assert.Equal(packets.Length, back.Count);
+        for (int i = 0; i < packets.Length; i++) Assert.Equal(packets[i].ToArray(), back[i].ToArray());
+        Assert.Empty(OpusPayload.Parse(new byte[] { 0, 0 }));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { })]                        // no packet count
+    [InlineData(new byte[] { 1 })]                      // half a count
+    [InlineData(new byte[] { 1, 0, 0, 0 })]             // a packet of 0 bytes
+    [InlineData(new byte[] { 1, 0, 2, 0, 5 })]          // truncated packet
+    [InlineData(new byte[] { 1, 0, 1, 0, 5, 6 })]       // a byte after the last packet
+    [InlineData(new byte[] { 2, 0, 1, 0, 5 })]          // fewer packets than announced
+    [InlineData(new byte[] { 0, 0, 9 })]                // no packets, but bytes
+    [InlineData(new byte[] { 1, 0, 0x00, 0x10, 5, 5 })] // 4096 bytes: more than 1275 × 3
+    public void OpusPayload_Malformed_Throws(byte[] payload)
+    {
+        Assert.Throws<ProtocolException>(() => OpusPayload.Parse(payload));
     }
 
     [Fact]

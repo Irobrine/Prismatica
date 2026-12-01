@@ -97,6 +97,7 @@ fun SpeakersTvsBrowserPage(bottomPadding: Dp, find: String? = null, showBack: Bo
     val handoffChanged = reset.add(tr(R.string.available_for_handoff), s.handoffAvailable, d.handoffAvailable, onOff) { c.settings.setHandoffAvailable(it) }
     val forceTvChanged = reset.add(tr(R.string.force_tv_mode), s.tv.forceTv, d.tv.forceTv, onOff) { c.settings.setForceTv(it) }
     val pcChanged = reset.add(tr(R.string.play_on_a_pc), s.sound.pcBridge.on, d.sound.pcBridge.on, onOff) { c.settings.setPcBridgeOn(it) }
+    val qualityChanged = reset.add(tr(R.string.pc_bridge_quality), s.sound.pcBridge.kbps, d.sound.pcBridge.kbps, ::pcBridgeQuality) { c.settings.setPcBridgeKbps(it) }
     // Held by the page, not by its group: the list is lazy, and sharing mustn't stop because a card scrolled away.
     val tv = rememberTvShare()
 
@@ -116,7 +117,7 @@ fun SpeakersTvsBrowserPage(bottomPadding: Dp, find: String? = null, showBack: Bo
             val paired by c.handoff.pairedDevices.collectAsState()
             if (shown != null || paired.isNotEmpty()) PairedDevicesRow(shown, paired) { c.handoff.forget(it) }
         }
-        group(tr(R.string.pc_audio)) { PcBridgeRows(pcChanged) }
+        group(tr(R.string.pc_audio)) { PcBridgeRows(pcChanged, qualityChanged) }
     }
 }
 
@@ -328,7 +329,7 @@ private fun PairedDevicesRow(shown: ShownCode?, paired: List<Pair<String, String
  * for the Bluetooth permission the first time either is used.
  */
 @Composable
-private fun PcBridgeRows(changed: Boolean) {
+private fun PcBridgeRows(changed: Boolean, qualityChanged: Boolean) {
     val c = LocalContainer.current
     val s = LocalAppSettings.current
     val context = LocalContext.current
@@ -360,6 +361,11 @@ private fun PcBridgeRows(changed: Boolean) {
         else withPermission { if (pc.address.isBlank()) picking = true else c.settings.setPcBridgeOn(true) }
     }
     PickRow(tr(R.string.pc_bridge_pc), pcName.ifBlank { tr(R.string.pc_bridge_pick) }) { withPermission { picking = true } }
+    PickListRow(
+        tr(R.string.pc_bridge_quality), com.prism.music.bridge.OpusStreamEncoder.CHOICES, pc.kbps, ::pcBridgeQuality,
+        info = tr(R.string.pc_bridge_quality_info), changed = qualityChanged,
+        detail = { if (it == 0) tr(R.string.pc_bridge_lossless_detail) else tr(R.string.pc_bridge_opus_detail) },
+    ) { c.settings.setPcBridgeKbps(it) }
     val connected = state is com.prism.music.bridge.BridgeLink.State.Connected
     if (pc.on && pc.address.isNotBlank() && !connected) {
         LinkRow(tr(R.string.pc_bridge_connect_now), action = true) { withPermission { bridge.connectNow() } }
@@ -386,6 +392,9 @@ private fun PcBridgeRows(changed: Boolean) {
     }
 }
 
+/** A quality as the row says it: lossless, or Opus at its rate. */
+internal fun pcBridgeQuality(kbps: Int): String = if (kbps == 0) tr(R.string.pc_bridge_lossless) else tr(R.string.pc_bridge_opus, kbps)
+
 /** The switch's line: how the connection to the PC is going, and what plays while connected. */
 internal fun pcBridgeStatus(
     state: com.prism.music.bridge.BridgeLink.State,
@@ -404,6 +413,9 @@ internal fun pcBridgeStatus(
         is com.prism.music.bridge.BridgeLink.State.Connected -> {
             val on = tr(R.string.pc_bridge_connected, state.pcName)
             if (stats == null || stats.sampleRate <= 0) on
+            else if (stats.opusKbps > 0) on + " · " + tr(
+                R.string.pc_bridge_stream_opus, stats.opusKbps, java.text.DecimalFormat("0.0").format(stats.bufferedMs / 1000.0),
+            )
             else on + " · " + tr(
                 R.string.pc_bridge_stream, stats.bits,
                 java.text.DecimalFormat("0.#").format(stats.sampleRate / 1000.0),
@@ -504,6 +516,7 @@ val speakersTvsBrowserIndex: List<SettingEntry> by lazy {
         listOf(
             SettingEntry(page, pcGroup, tr(R.string.play_on_a_pc), tr(R.string.pc_bridge_keywords)),
             SettingEntry(page, pcGroup, tr(R.string.pc_bridge_pc), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_bridge_quality), tr(R.string.pc_bridge_keywords)),
             SettingEntry(page, pcGroup, tr(R.string.pc_bridge_connect_now), tr(R.string.pc_bridge_keywords), needs = pcBridge),
             // In the PC row's sheet.
             SettingEntry(page, pcGroup, tr(R.string.pc_bridge_pair_new), tr(R.string.pc_bridge_keywords)),

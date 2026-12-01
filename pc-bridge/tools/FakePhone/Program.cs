@@ -2,16 +2,20 @@
 //
 //   dotnet run --project tools/FakePhone -- [--host 127.0.0.1] [--port 47820] [--seconds 4] [--rate 44100]
 //                                           [--bits 16] [--channels 2] [--level -30] [--wav file.wav]
-//                                           [--capture DIR]
+//                                           [--capture DIR] [--opus [kbps]]
 //
 // It makes a quiet test tone (default -30 dBFS, 4 s) or reads a 16/24-bit PCM WAV, encodes it with ffmpeg (fixed block
 // size), rewrites every frame to blocking strategy 1 with the sample number in the header (as the phone sends), then:
 // HELLO, STREAM_OPEN, ~1.5 s of audio, PLAY, the rest paced against the PC's STATUS, DRAIN, waits for ENDED,
 // STREAM_CLOSE, BYE. With --capture it also writes session.bin and expected-1.pcm for CaptureReplayTest.
+// With --opus it sends an Opus stream instead (default 256 kbit/s; 48 kHz 16-bit source only, 20 ms packets, five per
+// message, frame counts as docs/pc-bridge.md "Opus streams" says); no ffmpeg needed.
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Sockets;
+using Concentus;
+using Concentus.Enums;
 using PrismaticaBridge.Core.Flac;
 using PrismaticaBridge.Core.Protocol;
 
@@ -21,11 +25,18 @@ double seconds = 4;
 int rate = 44100, bits = 16, channels = 2;
 double levelDb = -30;
 string? wavPath = null, captureDir = null;
+int opusKbps = 0; // 0 = FLAC
 for (int i = 0; i < args.Length; i++)
 {
     string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
     switch (args[i])
     {
+        case "--opus":
+            opusKbps = 256;
+            if (i + 1 < args.Length && int.TryParse(args[i + 1], out int kbps)) { opusKbps = kbps; i++; }
+            if (opusKbps is < 6 or > 510) { Console.Error.WriteLine("--opus: 6 to 510 kbit/s"); return 2; }
+            rate = 48000;
+            break;
         case "--host": host = Next(); break;
         case "--port": port = int.Parse(Next()); break;
         case "--seconds": seconds = Math.Min(30, double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture)); break;
@@ -68,24 +79,66 @@ try
         Log($"test tone: {bits}-bit {rate} Hz {channels} ch, {seconds:0.##} s at {levelDb:0.#} dBFS");
     }
 
-    string wav = Path.Combine(work, "in.wav"), flac = Path.Combine(work, "out.flac");
-    WriteWav(wav, rate, channels, bits, source);
-    var ff = Process.Start(new ProcessStartInfo("ffmpeg", $"-hide_banner -loglevel error -y -i \"{wav}\" -c:a flac -compression_level 5 -frame_size 4096 \"{flac}\"")
-    { UseShellExecute = false, RedirectStandardError = true })!;
-    string ffErr = ff.StandardError.ReadToEnd();
-    ff.WaitForExit();
-    if (ff.ExitCode != 0) { Console.Error.WriteLine("ffmpeg failed: " + ffErr); return 1; }
-
-    byte[] file = File.ReadAllBytes(flac);
-    var slices = FlacFile.SplitFrames(file, out var info);
+    // The STREAM_AUDIO messages: first frame, frame count, codec payload.
     var frames = new List<(ulong first, int count, byte[] frame)>();
-    foreach (var s in slices)
+    uint preSkip = 0;
+    if (opusKbps > 0)
     {
-        var v = FlacFile.ToVariableBlockSize(file.AsSpan(s.Offset, s.Length), s.FirstSample, info.SampleRate, info.BitsPerSample);
-        frames.Add((s.FirstSample, s.Header.BlockSize, v));
+        if (rate != 48000 || bits != 16 || channels is < 1 or > 2)
+        {
+            Console.Error.WriteLine($"--opus needs 48 kHz 16-bit mono or stereo, not {bits}-bit {rate} Hz {channels} ch");
+            return 2;
+        }
+        const int packetFrames = 960, packetsPerMessage = 5;
+        OpusCodecFactory.AttemptToUseNativeLibrary = false;
+        using var enc = OpusCodecFactory.CreateEncoder(rate, channels, OpusApplication.OPUS_APPLICATION_AUDIO);
+        enc.Bitrate = opusKbps * 1000;
+        enc.UseVBR = false;
+        preSkip = (uint)enc.Lookahead;
+        int sourceFrames = source.Length / channels;
+        int packets = (int)((sourceFrames + preSkip + packetFrames - 1) / packetFrames); // the last one padded with silence
+        var pcm = new float[packets * packetFrames * channels];
+        for (int k = 0; k < source.Length; k++) pcm[k] = source[k] / 32768f;
+        // The stream's frames after n packets: what they decode to past the pre-skip, never the last packet's padding.
+        long FramesAfter(int n) => Math.Clamp((long)n * packetFrames - preSkip, 0, sourceFrames);
+        var buf = new byte[OpusPayload.MaxPacketBytes];
+        long bytes = 0;
+        for (int p0 = 0; p0 < packets; p0 += packetsPerMessage)
+        {
+            int n = Math.Min(packetsPerMessage, packets - p0);
+            var list = new List<ReadOnlyMemory<byte>>();
+            for (int p = p0; p < p0 + n; p++)
+            {
+                int len = enc.Encode(pcm.AsSpan(p * packetFrames * channels, packetFrames * channels), packetFrames, buf, buf.Length);
+                if (len <= 0) { Console.Error.WriteLine($"Opus encoder failed: {len}"); return 1; }
+                list.Add(buf[..len]);
+                bytes += len;
+            }
+            long first = FramesAfter(p0), after = FramesAfter(p0 + n);
+            frames.Add(((ulong)first, (int)(after - first), OpusPayload.Encode(list)));
+        }
+        Log($"encoded {packets} Opus packets ({frames.Count} messages), {bytes} bytes ({bytes * 8.0 / (sourceFrames / (double)rate) / 1000:0} kbit/s), pre-skip {preSkip}");
+    }
+    else
+    {
+        string wav = Path.Combine(work, "in.wav"), flac = Path.Combine(work, "out.flac");
+        WriteWav(wav, rate, channels, bits, source);
+        var ff = Process.Start(new ProcessStartInfo("ffmpeg", $"-hide_banner -loglevel error -y -i \"{wav}\" -c:a flac -compression_level 5 -frame_size 4096 \"{flac}\"")
+        { UseShellExecute = false, RedirectStandardError = true })!;
+        string ffErr = ff.StandardError.ReadToEnd();
+        ff.WaitForExit();
+        if (ff.ExitCode != 0) { Console.Error.WriteLine("ffmpeg failed: " + ffErr); return 1; }
+
+        byte[] file = File.ReadAllBytes(flac);
+        var slices = FlacFile.SplitFrames(file, out var info);
+        foreach (var s in slices)
+        {
+            var v = FlacFile.ToVariableBlockSize(file.AsSpan(s.Offset, s.Length), s.FirstSample, info.SampleRate, info.BitsPerSample);
+            frames.Add((s.FirstSample, s.Header.BlockSize, v));
+        }
+        Log($"encoded {frames.Count} FLAC frames, {file.Length} bytes ({file.Length * 8.0 / (frames.Sum(f => (long)f.count) / (double)rate) / 1000:0} kbit/s)");
     }
     long totalFrames = frames.Sum(f => (long)f.count);
-    Log($"encoded {frames.Count} FLAC frames, {file.Length} bytes ({file.Length * 8.0 / (totalFrames / (double)rate) / 1000:0} kbit/s)");
 
     // ---- Connect ----
     using var client = new TcpClient();
@@ -137,8 +190,16 @@ try
     Expect(m => m is OutputMessage, "OUTPUT");
 
     const uint id = 1;
-    Send(new StreamOpenMessage(id, StreamCodec.Flac, (uint)rate, (byte)channels, (byte)bits, 0, 1000, 1f));
-    Log($"-> STREAM_OPEN {id}: FLAC {bits}-bit {rate} Hz {channels} ch, threshold 1000 ms");
+    if (opusKbps > 0)
+    {
+        Send(new StreamOpenMessage(id, StreamCodec.Opus, (uint)rate, (byte)channels, 16, 0, 1000, 1f, preSkip));
+        Log($"-> STREAM_OPEN {id}: Opus {opusKbps} kbit/s {rate} Hz {channels} ch, pre-skip {preSkip}, threshold 1000 ms");
+    }
+    else
+    {
+        Send(new StreamOpenMessage(id, StreamCodec.Flac, (uint)rate, (byte)channels, (byte)bits, 0, 1000, 1f));
+        Log($"-> STREAM_OPEN {id}: FLAC {bits}-bit {rate} Hz {channels} ch, threshold 1000 ms");
+    }
 
     int next = 0;
     ulong played = 0, received = 0;
@@ -186,7 +247,8 @@ try
         }
     }
 
-    // About 1.5 s before PLAY (over the 1 s threshold), then keep within the PC's window.
+    // About 1.5 s before PLAY (over the 1 s threshold), then up to the PC's window ahead: sent in a burst, the arrival
+    // rate isn't known (or reads as slow once the burst is over), so the PC waits for four thresholds or the drain.
     SendAudioUntil((long)(1.5 * rate));
     Log($"-> STREAM_AUDIO x{next} ({frames[next - 1].first + (ulong)frames[next - 1].count} frames)");
     Send(new StreamPlayMessage(id));
@@ -195,7 +257,7 @@ try
     var playStart = sw.ElapsedMilliseconds;
     while (next < frames.Count)
     {
-        SendAudioUntil(Math.Min(window, (long)(2.0 * rate)));
+        SendAudioUntil(window);
         Pump(50);
         if (sw.ElapsedMilliseconds - playStart > 60000) throw new TimeoutException("stream never consumed its audio");
     }

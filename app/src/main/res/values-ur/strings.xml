@@ -5909,4 +5909,11 @@
     <string name="pc_bridge_update">PC پر Prismatica Bridge اپ ڈیٹ کریں</string>
     <string name="pc_bridge_keywords">کمپیوٹر پی سی pc windows لیپ ٹاپ laptop ڈیسک ٹاپ bluetooth بلوٹوتھ لاس لیس lossless flac اسپیکر ایئربڈز ہیڈفون bridge اسٹریم stream</string>
     <string name="root_pc_bridge_on">PC پر چل رہا ہے</string>
+    <string name="pc_bridge_quality">کوالٹی</string>
+    <string name="pc_bridge_quality_info">لاس لیس آواز کو بالکل ویسے ہی FLAC کے طور پر بھیجتا ہے جیسے وہ چل رہی ہو، جس کے لیے Bluetooth پر تقریباً 0.5 سے 1 Mbit/s درکار ہیں (اونچی موسیقی کے لیے زیادہ)۔ اگر PC پر آواز اٹکے تو 256 kbit/s پر Opus سست کنکشن میں بھی سما جاتا ہے اور زیادہ تر کانوں کو ایک جیسا لگتا ہے؛ YouTube Music خود بھی تقریباً اسی شرح پر اسٹریم کرتا ہے۔ تبدیلی اگلے گانے، اسکپ یا سیک سے لاگو ہوتی ہے۔</string>
+    <string name="pc_bridge_lossless">لاس لیس (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">بٹ بہ بٹ، اچھا کنکشن درکار</string>
+    <string name="pc_bridge_opus">Opus، %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">کمپریسڈ، سست کنکشن کے لیے</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s، %2$s سیکنڈ بفر</string>
 </resources>

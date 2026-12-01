@@ -5909,4 +5909,11 @@
     <string name="pc_bridge_update">Uppdatera Prismatica Bridge på datorn</string>
     <string name="pc_bridge_keywords">dator pc windows laptop bärbar stationär bluetooth förlustfri lossless flac högtalare hörlurar lurar bridge strömma stream</string>
     <string name="root_pc_bridge_on">Spelas på en PC</string>
+    <string name="pc_bridge_quality">Kvalitet</string>
+    <string name="pc_bridge_quality_info">Förlustfri skickar ljudet exakt som det spelas, som FLAC, vilket kräver ungefär 0,5 till 1 Mbit/s över Bluetooth (mer för högljudd musik). Om datorn hackar ryms Opus på 256 kbit/s i en långsam anslutning och låter likadant för de flesta öron; YouTube Music strömmar själv ungefär i den takten. En ändring gäller från nästa låt, hopp eller spolning.</string>
+    <string name="pc_bridge_lossless">Förlustfri (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bit för bit, kräver en bra anslutning</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Komprimerat, ryms i en långsam anslutning</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s buffrat</string>
 </resources>

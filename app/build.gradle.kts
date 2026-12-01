@@ -257,6 +257,8 @@ dependencies {
     // Sing's vocal separation (Spleeter) runs on ONNX Runtime (MIT). Its native libraries (13+ MB per CPU type) aren't
     // packed into the APK (see packaging below): they're downloaded with Sing's model on first use (ModelStore).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
+    // Play on a PC's low bitrate mode: Opus, encoded in pure Java (Concentus, a port of libopus; BSD-3-Clause).
+    implementation("io.github.jaredmdobson:concentus:1.0.2")
     // Blend: QR codes made and read (ZXing core, Apache-2.0), the camera for scanning one (CameraX, Apache-2.0).
     implementation("com.google.zxing:core:3.5.3")
     val camerax = "1.4.2"

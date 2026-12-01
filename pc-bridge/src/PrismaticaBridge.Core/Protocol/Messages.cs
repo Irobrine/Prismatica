@@ -9,6 +9,8 @@ public enum MessageType : byte
     Ping = 0x04,
     Pong = 0x05,
     Output = 0x06,
+    /// <summary>Phone → PC: a line for the PC's log (the phone's own view of the link), docs/pc-bridge.md.</summary>
+    Log = 0x07,
     StreamOpen = 0x10,
     StreamAudio = 0x11,
     StreamPlay = 0x12,
@@ -43,6 +45,8 @@ public enum StreamState : byte
 public enum StreamCodec : byte
 {
     Flac = 1,
+    /// <summary>Opus at 48 kHz, 1–2 channels (docs/pc-bridge.md, "Opus streams (low bitrate)").</summary>
+    Opus = 2,
 }
 
 public static class ProtocolConstants
@@ -85,6 +89,11 @@ public sealed record PingMessage(ulong Token) : BridgeMessage
     public override MessageType Type => MessageType.Ping;
 }
 
+public sealed record LogMessage(string Text) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Log;
+}
+
 public sealed record PongMessage(ulong Token) : BridgeMessage
 {
     public override MessageType Type => MessageType.Pong;
@@ -103,12 +112,17 @@ public sealed record StreamOpenMessage(
     byte BitsPerSample,
     uint ChannelMask,
     uint StartThresholdMs,
-    float InitialGain) : BridgeMessage
+    float InitialGain,
+    /// <summary>Opus only: decoded frames to drop at the stream's start (the encoder's look-ahead). Not sent for FLAC.</summary>
+    uint PreSkip = 0) : BridgeMessage
 {
     public override MessageType Type => MessageType.StreamOpen;
 }
 
-/// <summary>STREAM_AUDIO: exactly one FLAC frame in <see cref="Frame"/>.</summary>
+/// <summary>
+/// STREAM_AUDIO: after the stream id, first frame and frame count, the codec's payload in <see cref="Frame"/>: exactly
+/// one FLAC frame, or for Opus the packet list (<see cref="OpusPayload"/>).
+/// </summary>
 public sealed record StreamAudioMessage(uint StreamId, ulong FirstFrame, uint FrameCount, ReadOnlyMemory<byte> Frame) : BridgeMessage
 {
     public override MessageType Type => MessageType.StreamAudio;

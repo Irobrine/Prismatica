@@ -5909,4 +5909,11 @@
     <string name="pc_bridge_update">पीसी पर Prismatica Bridge अपडेट करें</string>
     <string name="pc_bridge_keywords">कंप्यूटर पीसी pc windows लैपटॉप laptop डेस्कटॉप bluetooth ब्लूटूथ लॉसलेस lossless flac स्पीकर ईयरबड हेडफ़ोन bridge स्ट्रीम stream</string>
     <string name="root_pc_bridge_on">पीसी पर चल रहा है</string>
+    <string name="pc_bridge_quality">क्वालिटी</string>
+    <string name="pc_bridge_quality_info">लॉसलेस आवाज़ को ठीक वैसे ही भेजता है जैसे वह चलती है, FLAC के रूप में, जिसके लिए Bluetooth पर लगभग 0.5 से 1 Mbit/s चाहिए (तेज़ संगीत के लिए ज़्यादा)। अगर पीसी पर आवाज़ अटकती है, तो 256 kbit/s पर Opus धीमे कनेक्शन में भी चल जाता है और ज़्यादातर कानों को एक जैसा लगता है; YouTube Music खुद भी लगभग इसी दर पर स्ट्रीम करता है। बदलाव अगले गाने, स्किप या सीक से लागू होता है।</string>
+    <string name="pc_bridge_lossless">लॉसलेस (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">बिट-दर-बिट, अच्छा कनेक्शन चाहिए</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">कंप्रेस्ड, धीमे कनेक्शन के लिए</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s सेकंड बफ़र</string>
 </resources>

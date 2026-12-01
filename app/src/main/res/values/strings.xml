@@ -6002,4 +6002,13 @@
     <string name="pc_bridge_update">Update Prismatica Bridge on the PC</string>
     <string name="pc_bridge_keywords">computer windows laptop desktop bluetooth lossless flac speakers earbuds headphones bridge stream</string>
     <string name="root_pc_bridge_on">Playing on a PC</string>
+    <string name="pc_bridge_quality">Quality</string>
+    <string name="pc_bridge_quality_info">Lossless sends the sound exactly as it plays, as FLAC, which needs about 0.5 to 1 Mbit/s of Bluetooth (more for loud music). If the PC stutters, Opus at 256 kbit/s fits a slow link and sounds the same to most ears; YouTube Music itself streams at about that rate. A change applies from the next song, skip or seek.</string>
+    <string name="pc_bridge_lossless">Lossless (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bit for bit, needs a good link</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Compressed, fits a slow link</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s buffered</string>
+    <string name="license_concentus" translatable="false">Concentus (Opus)</string>
+    <string name="license_concentus_by" translatable="false">Logan Stromberg, Xiph.Org Foundation and others</string>
 </resources>

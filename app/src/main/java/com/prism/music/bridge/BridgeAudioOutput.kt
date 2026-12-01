@@ -31,7 +31,7 @@ class BridgeOutputProvider(context: Context, private val bridge: PcBridge) :
             val format = BridgeAudioOutput.Format.of(config) ?: return super.getAudioOutput(config)
             // Connected: to the PC. The link just gone (the bridge hasn't switched back yet): parked, not the phone's
             // speaker (with Android's equalizer on top of the bridge's) for a moment before it pauses.
-            return BridgeAudioOutput.open(bridge.link, config, format) ?: BridgeAudioOutput.parked(bridge.link, config, format)
+            return BridgeAudioOutput.open(bridge.link, config, format, bridge.opusKbps) ?: BridgeAudioOutput.parked(bridge.link, config, format)
         }
         return super.getAudioOutput(config)
     }
@@ -113,6 +113,9 @@ class BridgeAudioOutput internal constructor(
         stream.lock.withLock {
             frames = stream.pcPlayed
             underruns = stream.pcUnderruns
+            // Played to the end on the PC: all of it, exactly (an Opus stream's frames, counted at 48 kHz and brought
+            // back to the song's rate, can come out a frame short, and the player would wait for that frame forever).
+            if (stream.pcState == BridgeProtocol.STATE_ENDED) frames = stream.acceptedFrames
             // Between the PC's reports (every 100 ms) the position moves on in real time, but no further than the PC
             // had, and not at all once its reports stop coming (a link going down keeps the last place confirmed).
             val age = now - stream.statusAt
@@ -174,8 +177,8 @@ class BridgeAudioOutput internal constructor(
         const val START_THRESHOLD_MS = 1_000
 
         /** An output to the PC for [config] in [format], or null when not connected. */
-        fun open(link: BridgeLink, config: AudioOutputProvider.OutputConfig, format: Format): BridgeAudioOutput? {
-            val stream = link.openStream(config.sampleRate, format.channels, format.bits, waveMask(config.channelMask), START_THRESHOLD_MS, 1f) ?: return null
+        fun open(link: BridgeLink, config: AudioOutputProvider.OutputConfig, format: Format, opusKbps: Int = 0): BridgeAudioOutput? {
+            val stream = link.openStream(config.sampleRate, format.channels, format.bits, waveMask(config.channelMask), START_THRESHOLD_MS, 1f, opusKbps) ?: return null
             return BridgeAudioOutput(stream, config, format.frameBytes)
         }
 

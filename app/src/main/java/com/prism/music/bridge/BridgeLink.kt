@@ -43,6 +43,8 @@ class BridgeLink(
         val bits: Int,
         val sampleRate: Int,
         val channels: Int,
+        /** The low bitrate mode's rate when it's Opus, 0 for FLAC. */
+        val opusKbps: Int,
         /** How much the PC has buffered of it. */
         val bufferedMs: Long,
         val underruns: Long,
@@ -124,9 +126,12 @@ class BridgeLink(
     fun parkedStream(sampleRate: Int, channels: Int, bits: Int): LinkStream =
         LinkStream(this, -1, sampleRate, channels, bits, 0, 1f) {}.also { it.dead = true }
 
-    /** Opens a stream at this format, or null when not connected. Any thread (the playback threads). */
-    fun openStream(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float): LinkStream? =
-        lock.withLock { session?.takeIf { it.greeted && it.alive }?.open(sampleRate, channels, bits, waveMask, startThresholdMs, gain) }
+    /**
+     * Opens a stream at this format, or null when not connected. Any thread (the playback threads). [opusKbps]: the low
+     * bitrate mode's rate (Opus), 0 for lossless (FLAC); more than 2 channels are always FLAC.
+     */
+    fun openStream(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, opusKbps: Int = 0): LinkStream? =
+        lock.withLock { session?.takeIf { it.greeted && it.alive }?.open(sampleRate, channels, bits, waveMask, startThresholdMs, gain, opusKbps) }
 
     private fun supervise(gen: Int, to: BridgeConnector) {
         var attempt = 1
@@ -206,6 +211,9 @@ class BridgeLink(
         @Volatile private var lastReceived = System.nanoTime()
         private var byeToSend: ByteArray? = null
         private var sentBytes = 0L
+        /** Time the writer spent in the socket's write (blocked by the link) and in FLAC, for the stats line. */
+        private var writeNs = 0L
+        private var encodeNs = 0L
         private var pcName = ""
         private var output: BridgeProtocol.Output? = null
         private var pcMaxAheadMs = DEFAULT_AHEAD_MS
@@ -217,6 +225,7 @@ class BridgeLink(
             // ([ended]), woken once a second or at the end, not by every bit of audio.
             var lastStats = System.nanoTime()
             var lastSent = 0L
+            var line = StatsLine(lastStats, 0, 0, 0, 0, emptyMap())
             lock.withLock {
                 while (alive) {
                     ended.awaitNanos(1_000_000_000)
@@ -231,6 +240,7 @@ class BridgeLink(
                         lastStats = now
                         _stats.value = if (streams.isEmpty()) null else statsLocked(kbps)
                     }
+                    if (greeted && now - line.at >= STATS_LINE_NS) line = statsLine(line, now)
                 }
             }
             runCatching { transport.close() }
@@ -244,6 +254,35 @@ class BridgeLink(
             return end ?: End(BridgeProtocol.BYE_NORMAL, "connection closed")
         }
 
+        private inner class StatsLine(val at: Long, val sent: Long, val write: Long, val encode: Long, val underruns: Long, val accepted: Map<Int, Long>)
+
+        /**
+         * Every 10 s while streaming, a line in logcat (PrismBridge): what was sent, how much of the time the writer was
+         * blocked in the socket (near 100 %: the link is what holds it up) or encoding, how fast the players handed audio
+         * over against real time, what the PC has buffered and its underruns. Under [lock].
+         */
+        private fun statsLine(was: StatsLine, now: Long): StatsLine {
+            val accepted = streams.mapValues { it.value.acceptedFrames }
+            val underruns = streams.values.sumOf { it.pcUnderruns }
+            val next = StatsLine(now, sentBytes, writeNs, encodeNs, underruns, accepted)
+            if (streams.isEmpty()) return next
+            val span = (now - was.at).coerceAtLeast(1)
+            val kbps = (sentBytes - was.sent) * 8_000_000L / span
+            val blocked = (writeNs - was.write) * 100 / span
+            val encoding = (encodeNs - was.encode) * 100 / span
+            val parts = streams.values.joinToString("; ") { s ->
+                val handed = (s.acceptedFrames - (was.accepted[s.id] ?: s.acceptedFrames)) * 1_000_000_000.0 / s.sampleRate / span
+                "stream ${s.id} handed ${"%.2f".format(handed)}x real time, PC ${"%.1f".format((s.pcReceived - s.pcPlayed).coerceAtLeast(0) / s.sampleRate.toDouble())} s buffered, " +
+                    "state ${s.pcState}, ${(s.acceptedFrames - s.pcPlayed) / (s.sampleRate / 1000)} ms ahead"
+            }
+            val text = "stats: sent $kbps kbit/s, writes blocked $blocked% / encoding $encoding% of the time, ${underruns - was.underruns} new underruns; $parts"
+            android.util.Log.i("PrismBridge", text)
+            // Also into the PC's log: some phones (vivo's) keep no app logs at all.
+            controls.add(MessageWriter(text.length + 16).begin(BridgeProtocol.LOG).str(text).finish().toArray())
+            wake.signalAll()
+            return next
+        }
+
         private fun statsLocked(kbps: Int): Stats {
             val main = streams.values.lastOrNull { !it.closed && it.pcState == BridgeProtocol.STATE_PLAYING } ?: streams.values.lastOrNull { !it.closed }
             return Stats(
@@ -251,6 +290,7 @@ class BridgeLink(
                 bits = main?.bits ?: 0,
                 sampleRate = main?.sampleRate ?: 0,
                 channels = main?.channels ?: 0,
+                opusKbps = main?.opusKbpsUsed ?: 0,
                 bufferedMs = main?.let { (it.pcReceived - it.pcPlayed).coerceAtLeast(0) * 1000 / it.sampleRate } ?: 0,
                 underruns = streams.values.sumOf { it.pcUnderruns },
                 kbps = kbps,
@@ -279,17 +319,19 @@ class BridgeLink(
             ended.signalAll()
         }
 
-        fun open(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float): LinkStream {
+        fun open(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, opusKbps: Int): LinkStream {
             val id = nextId++
             val ahead = minOf(DEFAULT_AHEAD_MS, pcMaxAheadMs)
-            val s = LinkStream(this@BridgeLink, id, sampleRate, channels, bits, (sampleRate * ahead / 1000).toInt(), gain) { wake.signalAll() }
+            val s = LinkStream(this@BridgeLink, id, sampleRate, channels, bits, (sampleRate * ahead / 1000).toInt(), gain, opusKbps) { wake.signalAll() }
             streams[id] = s
+            val e = s.encoder
+            val wireBits = if (e.codec == BridgeProtocol.CODEC_OPUS) 16 else bits
             controls.add(
-                MessageWriter().begin(BridgeProtocol.STREAM_OPEN).u32(id).u8(BridgeProtocol.CODEC_FLAC).u32(sampleRate)
-                    .u8(channels).u8(bits).u32(waveMask).u32(startThresholdMs).f32(gain).finish().toArray(),
+                MessageWriter().begin(BridgeProtocol.STREAM_OPEN).u32(id).u8(e.codec).u32(e.wireRate)
+                    .u8(channels).u8(wireBits).u32(waveMask).u32(startThresholdMs).f32(gain).also { e.openExtra(it) }.finish().toArray(),
             )
             wake.signalAll()
-            log("stream $id: $bits-bit $sampleRate Hz, $channels ch")
+            log(if (e.codec == BridgeProtocol.CODEC_OPUS) "stream $id: Opus $opusKbps kbit/s from $sampleRate Hz, $channels ch" else "stream $id: FLAC $bits-bit $sampleRate Hz, $channels ch")
             return s
         }
 
@@ -356,7 +398,6 @@ class BridgeLink(
         private fun writeLoop() {
             val out = transport.output
             val msg = MessageWriter(64 * 1024)
-            val flac = FlacSink()
             var samples = IntArray(FlacEncoder.DEFAULT_BLOCK * 2)
             var lastPing = 0L
             try {
@@ -367,7 +408,7 @@ class BridgeLink(
                     var control: ByteArray? = null
                     var job: LinkStream? = null
                     var jobFrames = 0
-                    var jobFirst = 0L
+                    var jobLast = false
                     var bye: ByteArray? = null
                     lock.withLock {
                         while (true) {
@@ -384,8 +425,10 @@ class BridgeLink(
                                 job = streams.values.filter { it.hasAudioToSend(System.nanoTime()) }.minByOrNull { it.ahead }
                                 job?.let { s ->
                                     if (samples.size < FlacEncoder.DEFAULT_BLOCK * s.channels) samples = IntArray(FlacEncoder.DEFAULT_BLOCK * s.channels)
-                                    jobFirst = s.sentFrames
                                     jobFrames = s.takeBlock(samples, FlacEncoder.DEFAULT_BLOCK)
+                                    // The stream's end: whatever the encoder holds goes with it, then DRAIN.
+                                    jobLast = s.drainRequested && s.sentFrames == s.acceptedFrames
+                                    if (jobLast) s.flushed = true
                                 }
                                 if (job != null) break
                             }
@@ -415,11 +458,16 @@ class BridgeLink(
                         lock.withLock { sentBytes += it.size }
                     }
                     job?.let { s ->
-                        flac.reset()
-                        s.encoder.encodeFrame(samples, 0, jobFrames, jobFirst, flac)
-                        msg.begin(BridgeProtocol.STREAM_AUDIO).u32(s.id).u64(jobFirst).u32(jobFrames).bytes(flac.bytes, 0, flac.size).finish()
-                        out.write(msg.bytes, 0, msg.size)
-                        lock.withLock { sentBytes += msg.size }
+                        val t0 = System.nanoTime()
+                        val any = s.encoder.encode(s.id, samples, jobFrames, jobLast, msg)
+                        val t1 = System.nanoTime()
+                        if (any) out.write(msg.bytes, 0, msg.size)
+                        val t2 = System.nanoTime()
+                        lock.withLock {
+                            if (any) sentBytes += msg.size
+                            encodeNs += t1 - t0
+                            writeNs += t2 - t1
+                        }
                     }
                     out.flush()
                 }
@@ -438,6 +486,7 @@ class BridgeLink(
         private const val TIMEOUT_NS = 15_000_000_000L
         private const val PING_NS = 4_000_000_000L
         private const val PING_STREAMING_NS = 1_000_000_000L
+        private const val STATS_LINE_NS = 10_000_000_000L
         /** Audio short of a whole FLAC block goes once nothing new has come for this long. */
         internal const val PARTIAL_NS = 100_000_000L
     }
@@ -459,9 +508,15 @@ class LinkStream internal constructor(
     /** At most this many frames sent ahead of what the PC has played. */
     val maxAheadFrames: Int,
     gain: Float,
+    /** The low bitrate mode's rate (Opus), 0 for lossless (FLAC). */
+    private val opusKbps: Int = 0,
     private val signal: () -> Unit,
 ) {
-    internal val encoder = FlacEncoder(sampleRate, channels, bits)
+    internal val encoder: StreamEncoder = StreamEncoder.of(sampleRate, channels, bits, opusKbps)
+    /** Opus' rate when this stream is Opus (more than 2 channels stay FLAC), else 0. */
+    val opusKbpsUsed: Int get() = if (encoder.codec == BridgeProtocol.CODEC_OPUS) opusKbps else 0
+    /** The PC counts frames at the wire's rate (48 kHz for Opus); here everything is at the source's. */
+    private val wireRate = encoder.wireRate
     private val capacity = maxAheadFrames + FlacEncoder.DEFAULT_BLOCK
     // 16-bit audio (all of it, as Prismatica plays today) is kept as shorts: half the memory.
     private val ring16 = if (bits == 16) ShortArray(capacity * channels) else null
@@ -491,6 +546,9 @@ class LinkStream internal constructor(
     internal var closeSent = false; private set
     private var drainAsked = false
     private var drainSent = false
+    /** The encoder has been told the end came (and what it held has gone). Writer thread, under the lock. */
+    internal var flushed = false
+    internal val drainRequested: Boolean get() = drainAsked
     private var pendingPlay: Boolean? = null
     private var pendingGain: Float? = null
     private var gainNow = gain
@@ -557,12 +615,14 @@ class LinkStream internal constructor(
 
     internal fun status(s: BridgeProtocol.StreamStatus, now: Long) {
         // A STATUS can't take the count back (a stale one crossing a newer one).
-        pcPlayed = maxOf(pcPlayed, s.played)
-        pcReceived = maxOf(pcReceived, s.received)
+        pcPlayed = maxOf(pcPlayed, toSource(s.played))
+        pcReceived = maxOf(pcReceived, toSource(s.received))
         pcState = s.state
         pcUnderruns = s.underruns
         statusAt = now
     }
+
+    private fun toSource(wireFrames: Long): Long = if (wireRate == sampleRate) wireFrames else wireFrames * sampleRate / wireRate
 
     /** The next control message this stream has for the PC, or null. Writer thread. */
     internal fun takeControl(): ByteArray? {
@@ -579,7 +639,7 @@ class LinkStream internal constructor(
             pendingPlay = null
             return MessageWriter(16).begin(if (on) BridgeProtocol.STREAM_PLAY else BridgeProtocol.STREAM_PAUSE).u32(id).finish().toArray()
         }
-        if (drainAsked && !drainSent && sentFrames == acceptedFrames) {
+        if (drainAsked && !drainSent && sentFrames == acceptedFrames && flushed) {
             drainSent = true
             return MessageWriter(16).begin(BridgeProtocol.STREAM_DRAIN).u32(id).finish().toArray()
         }
@@ -589,7 +649,8 @@ class LinkStream internal constructor(
     internal fun hasAudioToSend(now: Long): Boolean {
         if (closed) return false
         val waiting = acceptedFrames - sentFrames
-        if (waiting <= 0) return false
+        // Drained with everything taken: one last call tells the encoder (Opus sends what it holds).
+        if (waiting <= 0) return drainAsked && !flushed
         // Whole blocks go at once; the end of the audio goes when no more is coming (drained, or nothing new for a bit).
         return waiting >= FlacEncoder.DEFAULT_BLOCK || drainAsked || now - lastPushAt >= BridgeLink.PARTIAL_NS
     }

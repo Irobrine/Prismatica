@@ -6059,4 +6059,11 @@
     <string name="pc_bridge_update">Zaktualizuj Prismatica Bridge na komputerze</string>
     <string name="pc_bridge_keywords">komputer pc windows laptop stacjonarny bluetooth bezstratnie lossless flac głośniki słuchawki douszne bridge stream strumieniowanie</string>
     <string name="root_pc_bridge_on">Odtwarzanie na komputerze</string>
+    <string name="pc_bridge_quality">Jakość</string>
+    <string name="pc_bridge_quality_info">Bezstratnie wysyła dźwięk dokładnie tak, jak gra, jako FLAC, co wymaga około 0,5–1 Mbit/s przez Bluetooth (więcej przy głośnej muzyce). Jeśli komputer się zacina, Opus 256 kbit/s zmieści się w wolnym łączu i dla większości uszu brzmi tak samo; sam YouTube Music przesyła mniej więcej z taką szybkością. Zmiana działa od następnego utworu, przeskoczenia lub przewinięcia.</string>
+    <string name="pc_bridge_lossless">Bezstratnie (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bit w bit, wymaga dobrego łącza</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Skompresowany, mieści się w wolnym łączu</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, bufor %2$s s</string>
 </resources>

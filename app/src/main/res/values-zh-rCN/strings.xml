@@ -5834,4 +5834,11 @@
     <string name="pc_bridge_update">请更新电脑上的 Prismatica Bridge</string>
     <string name="pc_bridge_keywords">电脑 计算机 pc windows 笔记本 台式机 bluetooth 蓝牙 无损 lossless flac 音箱 扬声器 耳机 bridge 桥接 串流 推流</string>
     <string name="root_pc_bridge_on">正在电脑上播放</string>
+    <string name="pc_bridge_quality">音质</string>
+    <string name="pc_bridge_quality_info">无损会按播放时的样子原样发送声音，格式为 FLAC，需要大约 0.5 到 1 Mbit/s 的蓝牙带宽（响亮的音乐更多）。如果电脑上卡顿，256 kbit/s 的 Opus 适合较慢的连接，大多数人听起来没有区别；YouTube Music 本身的串流码率也大致如此。更改从下一首歌、跳过或拖动进度时生效。</string>
+    <string name="pc_bridge_lossless">无损（FLAC）</string>
+    <string name="pc_bridge_lossless_detail">逐位一致，需要良好的连接</string>
+    <string name="pc_bridge_opus">Opus，%1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">压缩，适合较慢的连接</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s，已缓冲 %2$s 秒</string>
 </resources>

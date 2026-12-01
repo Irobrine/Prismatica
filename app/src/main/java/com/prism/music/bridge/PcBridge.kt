@@ -39,6 +39,10 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     val link = BridgeLink(phoneName(), appVersion()) { AudioDiagnostics.log("bridge", it) }
 
+    /** The low bitrate mode's rate in kbit/s (Opus), 0 for lossless; read when an output is made. */
+    @Volatile var opusKbps = 0
+        private set
+
     /** The players' sound goes to the PC (outputs made from now on are the PC's). */
     @Volatile var routing = false
         private set
@@ -64,7 +68,11 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         player.addListener(listener)
         jobs = listOf(
             scope.launch {
-                c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect { apply(it.on, it.address, it.name) }
+                c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect {
+                    // A new quality applies from the next output (a seek, a skip, the next song in another format).
+                    opusKbps = it.kbps
+                    apply(it.on, it.address, it.name)
+                }
             },
             scope.launch { link.ready.collect { if (it) connected() else lost() } },
             scope.launch {

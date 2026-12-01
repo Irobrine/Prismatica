@@ -5909,4 +5909,11 @@
     <string name="pc_bridge_update">Bilgisayardaki Prismatica Bridge\'i güncelle</string>
     <string name="pc_bridge_keywords">bilgisayar pc windows dizüstü laptop masaüstü bluetooth kayıpsız lossless flac hoparlör kulaklık bridge köprü yayın stream</string>
     <string name="root_pc_bridge_on">Bilgisayarda çalıyor</string>
+    <string name="pc_bridge_quality">Kalite</string>
+    <string name="pc_bridge_quality_info">Kayıpsız, sesi tam çaldığı gibi FLAC olarak gönderir; bunun için Bluetooth üzerinden yaklaşık 0,5–1 Mbit/s gerekir (yüksek sesli müzikte daha fazla). Bilgisayarda ses takılırsa 256 kbit/s Opus yavaş bir bağlantıya sığar ve çoğu kulağa aynı gelir; YouTube Music de kendisi yaklaşık bu hızda yayın yapar. Değişiklik bir sonraki şarkıdan, atlamadan ya da ileri/geri saramadan itibaren geçerli olur.</string>
+    <string name="pc_bridge_lossless">Kayıpsız (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bit bit aynı, iyi bir bağlantı gerekir</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Sıkıştırılmış, yavaş bağlantıya sığar</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s sn arabellekte</string>
 </resources>

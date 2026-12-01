@@ -5909,4 +5909,11 @@
     <string name="pc_bridge_update">Frissítsd a Prismatica Bridge-et a számítógépen</string>
     <string name="pc_bridge_keywords">számítógép pc gép windows laptop asztali bluetooth veszteségmentes lossless flac hangszórók fülhallgató fejhallgató bridge stream streamelés</string>
     <string name="root_pc_bridge_on">Lejátszás számítógépen</string>
+    <string name="pc_bridge_quality">Minőség</string>
+    <string name="pc_bridge_quality_info">A veszteségmentes mód pontosan úgy küldi a hangot, ahogy szól, FLAC-ként, ehhez nagyjából 0,5–1 Mbit/s kell Bluetooth-on (hangos zenénél több). Ha a számítógépen akadozik, a 256 kbit/s-os Opus belefér egy lassú kapcsolatba is, és a legtöbb fülnek ugyanúgy szól; maga a YouTube Music is nagyjából ekkora sebességgel streamel. A változás a következő számtól, ugrástól vagy tekeréstől érvényes.</string>
+    <string name="pc_bridge_lossless">Veszteségmentes (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bitre pontos, jó kapcsolat kell hozzá</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Tömörített, lassú kapcsolatba is belefér</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s mp pufferelve</string>
 </resources>

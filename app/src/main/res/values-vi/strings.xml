@@ -5834,4 +5834,11 @@
     <string name="pc_bridge_update">Hãy cập nhật Prismatica Bridge trên máy tính</string>
     <string name="pc_bridge_keywords">máy tính pc windows laptop máy bàn bluetooth lossless không mất dữ liệu flac loa tai nghe bridge phát trực tuyến stream</string>
     <string name="root_pc_bridge_on">Đang phát trên máy tính</string>
+    <string name="pc_bridge_quality">Chất lượng</string>
+    <string name="pc_bridge_quality_info">Lossless gửi âm thanh đúng y như khi phát, dưới dạng FLAC, cần khoảng 0,5 đến 1 Mbit/s qua Bluetooth (nhiều hơn với nhạc to). Nếu máy tính bị giật, Opus ở 256 kbit/s vừa với kết nối chậm và với hầu hết người nghe thì không khác gì; chính YouTube Music cũng phát trực tuyến ở khoảng tốc độ đó. Thay đổi có hiệu lực từ bài tiếp theo, khi bỏ qua hoặc tua.</string>
+    <string name="pc_bridge_lossless">Lossless (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Giống từng bit, cần kết nối tốt</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Nén, vừa với kết nối chậm</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, đã đệm %2$s giây</string>
 </resources>

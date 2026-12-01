@@ -5984,4 +5984,11 @@
     <string name="pc_bridge_update">צריך לעדכן את Prismatica Bridge במחשב</string>
     <string name="pc_bridge_keywords">מחשב pc windows נייד לפטופ laptop נייח bluetooth בלוטות׳ ללא אובדן lossless flac רמקולים אוזניות bridge גשר סטרימינג stream</string>
     <string name="root_pc_bridge_on">מתנגן במחשב</string>
+    <string name="pc_bridge_quality">איכות</string>
+    <string name="pc_bridge_quality_info">מצב Lossless שולח את הצליל בדיוק כפי שהוא מתנגן, כ-FLAC, ודורש בערך 0.5 עד 1 Mbit/s ב-Bluetooth (יותר למוזיקה רועשת). אם הצליל במחשב מגמגם, Opus ב-256 kbit/s מתאים לחיבור איטי ונשמע זהה לרוב האוזניים; YouTube Music עצמו מזרים בערך בקצב הזה. שינוי חל מהשיר הבא, מדילוג או מהזזת המיקום.</string>
+    <string name="pc_bridge_lossless">Lossless (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">ביט אחר ביט, דורש חיבור טוב</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">דחוס, מתאים לחיבור איטי</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s שנ׳ במאגר</string>
 </resources>

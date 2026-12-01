@@ -10,6 +10,146 @@ public class StreamBufferTests
     private static StreamBuffer Make(uint thresholdMs = 100, float gain = 1f, int maxSeconds = 60) =>
         new(1, 1000, 1, 16, thresholdMs, gain, maxSeconds);
 
+    /// <summary>A clock the test moves by hand.</summary>
+    private sealed class ManualClock { public long Ms = 1_000_000; }
+
+    private static StreamBuffer Timed(ManualClock clock, uint thresholdMs = 100) =>
+        new(1, 1000, 1, 16, thresholdMs, 1f, 60, () => clock.Ms);
+
+    /// <summary>Feeds <paramref name="frames"/> spread over <paramref name="ms"/> (in 50 ms steps): a link of that speed.</summary>
+    private static void FeedOver(StreamBuffer b, ManualClock clock, int frames, long ms)
+    {
+        int steps = (int)Math.Max(1, ms / 50);
+        int fed = 0;
+        for (int i = 1; i <= steps; i++)
+        {
+            clock.Ms += ms / steps;
+            int n = frames * i / steps - fed;
+            if (n > 0) Feed(b, n);
+            fed += n;
+        }
+    }
+
+    [Fact]
+    public void ArrivingSlowerThanRealTime_WaitsForFourThresholds()
+    {
+        var clock = new ManualClock();
+        // As the phone asks: a 1 s threshold (1 frame = 1 ms here).
+        var b = Timed(clock, thresholdMs: 1000);
+        b.Play();
+        // 0.25x: 1.2 s of audio over 4.8 s. Past the threshold, but the link can't keep up.
+        FeedOver(b, clock, 1200, 4800);
+        Assert.Equal(StreamState.Buffering, b.State);
+        FeedOver(b, clock, 2799, 11196);
+        Assert.Equal(StreamState.Buffering, b.State);
+        FeedOver(b, clock, 1, 50);
+        Assert.Equal(StreamState.Playing, b.State); // 4000 frames = four thresholds
+    }
+
+    [Fact]
+    public void ArrivingFasterThanRealTime_StartsAtTheThreshold()
+    {
+        var clock = new ManualClock();
+        var b = Timed(clock, thresholdMs: 1000);
+        b.Play();
+        // 1.5x for a second and a bit: the threshold (1000 frames) is reached with the link keeping up.
+        FeedOver(b, clock, 900, 600);
+        Assert.Equal(StreamState.Buffering, b.State);
+        FeedOver(b, clock, 750, 500);
+        Assert.Equal(StreamState.Playing, b.State);
+    }
+
+    [Fact]
+    public void ArrivingAtRealTime_WaitsForFourThresholds()
+    {
+        var clock = new ManualClock();
+        var b = Timed(clock, thresholdMs: 1000);
+        b.Play();
+        // About 1.0x: keeping up but no room to spare (seen: started on 1 s, ran dry a few seconds in).
+        FeedOver(b, clock, 1100, 1100);
+        Assert.Equal(StreamState.Buffering, b.State); // past one threshold with the rate known
+        FeedOver(b, clock, 2899, 2899);
+        Assert.Equal(StreamState.Buffering, b.State);
+        Feed(b, 1);
+        Assert.Equal(StreamState.Playing, b.State); // 4000 frames = four thresholds
+    }
+
+    [Fact]
+    public void UnknownRate_WaitsForFourThresholds()
+    {
+        var clock = new ManualClock();
+        var b = Timed(clock);
+        b.Play();
+        // Under a second of history: the rate isn't known, which counts as no room.
+        FeedOver(b, clock, 399, 500);
+        Assert.Equal(StreamState.Buffering, b.State);
+        Feed(b, 1);
+        Assert.Equal(StreamState.Playing, b.State);
+
+        // All at once (no time passes at all): the same.
+        var c = Timed(new ManualClock());
+        c.Play();
+        Feed(c, 399);
+        Assert.Equal(StreamState.Buffering, c.State);
+        Feed(c, 1);
+        Assert.Equal(StreamState.Playing, c.State);
+    }
+
+    [Fact]
+    public void ProvenFast_StartsOnOneThreshold_UnknownDoesNot()
+    {
+        var clock = new ManualClock();
+        // A 2 s threshold, so the rate (known after 1 s) is proven before one threshold is buffered.
+        var b = Timed(clock, thresholdMs: 2000);
+        b.Play();
+        FeedOver(b, clock, 1999, 1333); // 1.5x
+        Assert.Equal(StreamState.Buffering, b.State);
+        Feed(b, 1);
+        Assert.Equal(StreamState.Playing, b.State);
+    }
+
+    [Fact]
+    public void ALinkThatWentQuietCountsAsSlow()
+    {
+        var clock = new ManualClock();
+        var b = Timed(clock, thresholdMs: 2000);
+        FeedOver(b, clock, 1500, 1000); // 1.5x: fast so far
+        clock.Ms += 2000;               // then nothing for 2 s
+        Feed(b, 600);                   // 2100 frames: past the threshold, but the last 2 s brought 0.3 s of audio
+        b.Play();
+        Assert.Equal(StreamState.Buffering, b.State);
+
+        // The same without the quiet spell starts.
+        var clock2 = new ManualClock();
+        var c = Timed(clock2, thresholdMs: 2000);
+        FeedOver(c, clock2, 1500, 1000);
+        FeedOver(c, clock2, 600, 400);
+        c.Play();
+        Assert.Equal(StreamState.Playing, c.State);
+    }
+
+    [Fact]
+    public void UnderrunsRaiseTheThresholdUpToFourTimes()
+    {
+        var clock = new ManualClock();
+        // Arriving at 1.5x throughout, so only the underruns raise what's required. A 2 s threshold keeps the first
+        // round's threshold above what has arrived by the time the rate is known.
+        var b = Timed(clock, thresholdMs: 2000);
+        var dev = new FakeDevice(b);
+        b.Play();
+        for (int round = 1; round <= 5; round++)
+        {
+            long required = 2000 * Math.Min(round, 4);
+            FeedOver(b, clock, (int)required - 1, (required - 1) * 2 / 3);
+            Assert.NotEqual(StreamState.Playing, b.State);
+            Feed(b, 1);
+            Assert.Equal(StreamState.Playing, b.State);
+            dev.Render((int)required + 10); // runs dry: one more underrun
+            dev.PlayAll();
+            Assert.Equal((uint)round, b.GetStatus().Underruns);
+        }
+    }
+
     private sealed class FakeDevice
     {
         private readonly StreamBuffer _b;
@@ -47,8 +187,9 @@ public class StreamBufferTests
     [Fact]
     public void StartsPaused_AndWaitsForThreshold()
     {
+        // Fed at once, so the arrival rate is unknown: four thresholds (400 frames).
         var b = Make();
-        Feed(b, 200);
+        Feed(b, 400);
         Assert.Equal(StreamState.Buffering, b.State);
         Assert.False(b.OutputShouldRun);
         b.Play();
@@ -56,8 +197,9 @@ public class StreamBufferTests
 
         var c = Make();
         c.Play();
-        Feed(c, 99);
+        Feed(c, 399);
         Assert.Equal(StreamState.Buffering, c.State);
+        Assert.False(c.OutputShouldRun);
         Feed(c, 1);
         Assert.Equal(StreamState.Playing, c.State);
         Assert.True(c.OutputShouldRun);
@@ -105,31 +247,39 @@ public class StreamBufferTests
     }
 
     [Fact]
-    public void Starve_PlaysSilence_CountsUnderrun_RebuffersToThreshold()
+    public void Starve_PlaysSilence_CountsUnderrun_RebuffersToTwiceTheThreshold()
     {
-        var b = Make();
+        // Arriving at 1.5x throughout (a 2 s threshold = 2000 frames), so only the underrun raises what's required.
+        var clock = new ManualClock();
+        var b = Timed(clock, thresholdMs: 2000);
         var dev = new FakeDevice(b);
-        Feed(b, 150);
+        FeedOver(b, clock, 3000, 2000);
         b.Play();
-        var o = dev.Render(200); // 150 real + 50 silence
-        Assert.Equal(Value(149), o[149]);
-        Assert.All(o[150..], v => Assert.Equal(0f, v));
+        Assert.Equal(StreamState.Playing, b.State);
+        var o = dev.Render(3050); // 3000 real + 50 silence
+        Assert.Equal(Value(2999), o[2999]);
+        Assert.All(o[3000..], v => Assert.Equal(0f, v));
         Assert.Equal(1u, b.GetStatus().Underruns);
         Assert.Equal(StreamState.Starved, b.State);
         Assert.True(b.OutputShouldRun);
 
         dev.Render(100); // still dry: silence, no extra underrun while already starved
         dev.PlayAll();
-        Assert.Equal(150UL, b.GetStatus().PlayedFrames); // silence never counts
+        Assert.Equal(3000UL, b.GetStatus().PlayedFrames); // silence never counts
 
-        Feed(b, 60);
+        FeedOver(b, clock, 1200, 800);
         Assert.Equal(StreamState.Starved, b.State);
-        Feed(b, 40);
+        FeedOver(b, clock, 800, 533);
+        // One underrun already: it waits for two thresholds this time, so the next hiccup doesn't empty it at once.
+        Assert.Equal(StreamState.Starved, b.State);
+        FeedOver(b, clock, 1999, 1333);
+        Assert.Equal(StreamState.Starved, b.State);
+        Feed(b, 1);
         Assert.Equal(StreamState.Playing, b.State);
         var after = dev.Render(10);
-        Assert.Equal(Value(150), after[0]);
+        Assert.Equal(Value(3000), after[0]);
         dev.PlayAll();
-        Assert.Equal(160UL, b.GetStatus().PlayedFrames);
+        Assert.Equal(3010UL, b.GetStatus().PlayedFrames);
         Assert.Equal(1u, b.GetStatus().Underruns);
     }
 

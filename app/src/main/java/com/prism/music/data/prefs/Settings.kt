@@ -613,6 +613,11 @@ data class PcBridgePrefs(
     val address: String = "",
     /** Its name when picked, shown until the PC says its own. */
     val name: String = "",
+    /**
+     * Quality: 0 lossless (FLAC), otherwise the low bitrate mode's rate in kbit/s (Opus, for a link that can't carry
+     * lossless; one of `OpusStreamEncoder.CHOICES`).
+     */
+    val kbps: Int = 0,
 )
 
 /**
@@ -2545,6 +2550,7 @@ class SettingsRepository(
         val pcBridgeOn = booleanPreferencesKey("pc_bridge_on")
         val pcBridgeAddress = stringPreferencesKey("pc_bridge_address")
         val pcBridgeName = stringPreferencesKey("pc_bridge_name")
+        val pcBridgeKbps = intPreferencesKey("pc_bridge_kbps")
         val pauseOnMute = booleanPreferencesKey("pause_on_mute")
         val playOnlyWhenAudible = booleanPreferencesKey("play_only_when_audible")
         val switchDevices = stringPreferencesKey("switch_devices")
@@ -2742,7 +2748,7 @@ class SettingsRepository(
                 "soft_spatial", "soft_spatial_amount", "lyrics_on_player", "lyrics_order", "lyrics_off", "prefer_synced", "skip_censored",
                 "lyrics_translate", "lyrics_translate_to", "romanize_lyrics", "romanize_all", "lyrics_furigana", "lyrics_furigana_parts", "sing_cellular", "sing_always_ready",
                 "sing_cache_mb", "dj_flow", "release_notifications", "rewind_notification", "web_remote", "handoff_available", "force_tv",
-                "pc_bridge_on", "pc_bridge_address", "pc_bridge_name",
+                "pc_bridge_on", "pc_bridge_address", "pc_bridge_name", "pc_bridge_kbps",
                 "car_lyrics", "car_lyrics_style", "car_lyrics_on_phone", "car_lyrics_keep_title", "auto_grid", "nerd_stats",
                 "show_quality", "square_video_covers", "lyrics_on_mobile_data", "best_part_button", "show_video_switch",
                 "hold_seek_seconds", "previous_always_back", "canvas_with_downloads", "canvas_with_downloads_cellular", "audio_quality", "cellular_quality",
@@ -3097,6 +3103,7 @@ class SettingsRepository(
                     on = p[K.pcBridgeOn] ?: d.sound.pcBridge.on,
                     address = p[K.pcBridgeAddress] ?: d.sound.pcBridge.address,
                     name = p[K.pcBridgeName] ?: d.sound.pcBridge.name,
+                    kbps = (p[K.pcBridgeKbps] ?: d.sound.pcBridge.kbps).coerceIn(0, 512),
                 ),
             ),
             behavior = BehaviorPrefs(
@@ -3681,6 +3688,8 @@ class SettingsRepository(
     fun setForceTv(v: Boolean) = edit { it[K.forceTv] = v }
     /** Play on a PC on or off ([PcBridgePrefs.on]). */
     fun setPcBridgeOn(v: Boolean) = edit { it[K.pcBridgeOn] = v }
+    /** Play on a PC's quality: 0 lossless, else Opus at that many kbit/s. */
+    fun setPcBridgeKbps(v: Int) = edit { it[K.pcBridgeKbps] = v.coerceIn(0, 512) }
     /** The PC to play on (picking one turns it on). */
     fun setPcBridgePc(address: String, name: String) = edit {
         it[K.pcBridgeAddress] = address

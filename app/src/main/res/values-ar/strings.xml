@@ -6209,4 +6209,11 @@
     <string name="pc_bridge_update">حدّث Prismatica Bridge على الكمبيوتر</string>
     <string name="pc_bridge_keywords">كمبيوتر حاسوب pc windows لابتوب laptop مكتبي bluetooth بلوتوث بلا فقدان lossless flac مكبرات صوت سماعات bridge بث stream</string>
     <string name="root_pc_bridge_on">يُشغَّل على كمبيوتر</string>
+    <string name="pc_bridge_quality">الجودة</string>
+    <string name="pc_bridge_quality_info">يرسل وضع «بلا فقدان» الصوت تمامًا كما يُشغَّل، بتنسيق FLAC، ويحتاج إلى نحو 0.5 إلى 1 Mbit/s عبر Bluetooth (أكثر للموسيقى الصاخبة). إذا تقطّع الصوت على الكمبيوتر، فإن Opus بمعدل 256 kbit/s يناسب الاتصال البطيء ويبدو مطابقًا لمعظم الآذان؛ وYouTube Music نفسه يبث بنحو هذا المعدل. يسري التغيير من الأغنية التالية أو التخطي أو الانتقال داخل الأغنية.</string>
+    <string name="pc_bridge_lossless">بلا فقدان (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">مطابق بتًا ببت، يحتاج إلى اتصال جيد</string>
+    <string name="pc_bridge_opus">Opus، %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">مضغوط، يناسب الاتصال البطيء</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s، %2$s ث في المخزن المؤقت</string>
 </resources>

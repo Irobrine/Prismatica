@@ -42,12 +42,16 @@ public static class MessageCodec
             case PongMessage m:
                 w.U64(m.Token);
                 break;
+            case LogMessage m:
+                w.Str(m.Text);
+                break;
             case OutputMessage m:
                 w.Str(m.DeviceName); w.U32(m.SampleRate); w.U16(m.Channels); w.U16(m.BitsPerSample);
                 break;
             case StreamOpenMessage m:
                 w.U32(m.StreamId); w.U8((byte)m.Codec); w.U32(m.SampleRate); w.U8(m.Channels); w.U8(m.BitsPerSample);
                 w.U32(m.ChannelMask); w.U32(m.StartThresholdMs); w.F32(m.InitialGain);
+                if (m.Codec == StreamCodec.Opus) w.U32(m.PreSkip);
                 break;
             case StreamAudioMessage m:
                 w.U32(m.StreamId); w.U64(m.FirstFrame); w.U32(m.FrameCount); w.Bytes(m.Frame.Span);
@@ -103,9 +107,14 @@ public static class MessageCodec
                 case MessageType.Bye: return new ByeMessage((ByeReason)r.U8(), r.Str());
                 case MessageType.Ping: return new PingMessage(r.U64());
                 case MessageType.Pong: return new PongMessage(r.U64());
+                case MessageType.Log: return new LogMessage(r.Str());
                 case MessageType.Output: return new OutputMessage(r.Str(), r.U32(), r.U16(), r.U16());
                 case MessageType.StreamOpen:
-                    return new StreamOpenMessage(r.U32(), (StreamCodec)r.U8(), r.U32(), r.U8(), r.U8(), r.U32(), r.U32(), r.F32());
+                {
+                    var open = new StreamOpenMessage(r.U32(), (StreamCodec)r.U8(), r.U32(), r.U8(), r.U8(), r.U32(), r.U32(), r.F32());
+                    // Opus adds its pre-skip; any other bytes after the known fields are ignored.
+                    return open.Codec == StreamCodec.Opus ? open with { PreSkip = r.U32() } : open;
+                }
                 case MessageType.StreamAudio:
                 {
                     uint id = r.U32();

@@ -6059,4 +6059,11 @@
     <string name="pc_bridge_update">Aktualizuj Prismatica Bridge na počítači</string>
     <string name="pc_bridge_keywords">počítač pc windows notebook laptop stolní bluetooth bezztrátově lossless flac reproduktory sluchátka bridge stream streamování</string>
     <string name="root_pc_bridge_on">Hraje na počítači</string>
+    <string name="pc_bridge_quality">Kvalita</string>
+    <string name="pc_bridge_quality_info">Bezztrátově posílá zvuk přesně tak, jak hraje, jako FLAC, což potřebuje zhruba 0,5 až 1 Mbit/s přes Bluetooth (u hlasité hudby víc). Když počítač zadrhává, Opus s 256 kbit/s se vejde i do pomalého spojení a pro většinu uší zní stejně; samotná YouTube Music streamuje zhruba touto rychlostí. Změna platí od další skladby, přeskočení nebo posunu.</string>
+    <string name="pc_bridge_lossless">Bezztrátově (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bit po bitu, potřebuje dobré spojení</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Komprimovaně, vejde se do pomalého spojení</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, ve vyrovnávací paměti %2$s s</string>
 </resources>

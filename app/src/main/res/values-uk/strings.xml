@@ -6059,4 +6059,11 @@
     <string name="pc_bridge_update">Онови Prismatica Bridge на ПК</string>
     <string name="pc_bridge_keywords">комп\'ютер пк pc windows ноутбук десктоп bluetooth блютуз без втрат lossless flac колонки динаміки навушники bridge міст трансляція stream</string>
     <string name="root_pc_bridge_on">Грає на ПК</string>
+    <string name="pc_bridge_quality">Якість</string>
+    <string name="pc_bridge_quality_info">Без втрат передає звук точно таким, яким він грає, у FLAC; для цього потрібно приблизно 0,5–1 Mbit/s через Bluetooth (для гучної музики більше). Якщо на ПК звук переривається, Opus 256 kbit/s вміститься в повільне з\'єднання й для більшості вух звучить так само; сам YouTube Music передає приблизно з такою швидкістю. Зміна діє з наступного треку, переходу чи перемотування.</string>
+    <string name="pc_bridge_lossless">Без втрат (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Біт у біт, потрібне добре з\'єднання</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Стиснутий, підходить для повільного з\'єднання</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, у буфері %2$s с</string>
 </resources>

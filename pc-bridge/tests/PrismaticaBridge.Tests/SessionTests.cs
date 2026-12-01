@@ -251,7 +251,8 @@ public class SessionTests : IDisposable
     {
         using var phone = new TestPhone(_server);
         phone.Hello();
-        phone.Send(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 20, 1f)); // 882 frames
+        // 5 ms = 220 frames; four thresholds (880) while the arrival rate isn't known yet.
+        phone.Send(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 5, 1f));
         phone.Send(new StreamAudioMessage(1, 0, 1000, Frame16Stereo(1000, 0)));
         phone.Send(new StreamAudioMessage(1, 1000, 500, Frame16Stereo(500, 1000, 2)));
         phone.Send(new StreamPlayMessage(1));

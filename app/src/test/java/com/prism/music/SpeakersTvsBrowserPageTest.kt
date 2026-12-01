@@ -93,8 +93,10 @@ class SpeakersTvsBrowserPageTest : ListeningPageHarness(SettingsPageId.SPEAKERS_
         assertBudgets("defaults")
         assertEquals(listOf(tvGroup, browserGroup, handoffGroup, pcGroup), groupTitles())
         // Share Prism with a TV, the Downloader code and Force TV mode; the remote's switch; handoff's switch; Play on a
-        // PC's switch and the PC to play on.
-        assertEquals(listOf(if (TvInstall.DOWNLOADER_CODE.isBlank()) 2 else 3, 1, 1, 2), groupSizes())
+        // PC's switch, the PC to play on and the quality.
+        assertEquals(listOf(if (TvInstall.DOWNLOADER_CODE.isBlank()) 2 else 3, 1, 1, 3), groupSizes())
+        assertEquals(SettingsTags.ROW_PICK, typeOf(t(R.string.pc_bridge_quality)))
+        assertEquals(t(R.string.pc_bridge_lossless), valueOf(t(R.string.pc_bridge_quality)))
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(playOnPc))
         assertEquals(SettingsTags.ROW_PICK, typeOf(pcRow))
         assertEquals(t(R.string.pc_bridge_pick), valueOf(pcRow))
@@ -314,7 +316,7 @@ class SpeakersTvsBrowserPageTest : ListeningPageHarness(SettingsPageId.SPEAKERS_
             assertTrue(hasRow(connectNow))
             assertEquals(SettingsTags.ROW_LINK, typeOf(connectNow))
             assertBudgets("playing on a PC")
-            assertEquals(3, groupSizes()[3])
+            assertEquals(4, groupSizes()[3])
             assertTrue(t(R.string.root_pc_bridge_on) in me.value(stored))
             assertEquals(1, changedRows())
             val lines = resetLines(confirm = true)

@@ -5834,4 +5834,11 @@
     <string name="pc_bridge_update">อัปเดต Prismatica Bridge บนพีซี</string>
     <string name="pc_bridge_keywords">คอมพิวเตอร์ พีซี pc windows โน้ตบุ๊ก laptop เดสก์ท็อป bluetooth บลูทูธ ไม่สูญเสียคุณภาพ lossless flac ลำโพง หูฟัง bridge สตรีม stream</string>
     <string name="root_pc_bridge_on">กำลังเล่นบนพีซี</string>
+    <string name="pc_bridge_quality">คุณภาพ</string>
+    <string name="pc_bridge_quality_info">แบบไม่สูญเสียคุณภาพจะส่งเสียงตรงตามที่เล่นอยู่ในรูปแบบ FLAC ซึ่งต้องใช้ Bluetooth ราว 0.5 ถึง 1 Mbit/s (เพลงที่ดังต้องใช้มากกว่า) ถ้าเสียงบนพีซีสะดุด Opus ที่ 256 kbit/s จะพอดีกับการเชื่อมต่อที่ช้าและฟังแล้วเหมือนกันสำหรับคนส่วนใหญ่ ซึ่ง YouTube Music เองก็สตรีมที่อัตราประมาณนี้ การเปลี่ยนแปลงจะมีผลตั้งแต่เพลงถัดไป การข้าม หรือการเลื่อนตำแหน่ง</string>
+    <string name="pc_bridge_lossless">ไม่สูญเสียคุณภาพ (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">ตรงทุกบิต ต้องใช้การเชื่อมต่อที่ดี</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">บีบอัด เหมาะกับการเชื่อมต่อที่ช้า</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, บัฟเฟอร์ %2$s วิ</string>
 </resources>

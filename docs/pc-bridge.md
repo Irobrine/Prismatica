@@ -139,8 +139,9 @@ A receiver skips message types it doesn't know (it has the length), so later ver
 | `0x04` | PING | phone → PC | `u64` token |
 | `0x05` | PONG | PC → phone | `u64` the same token |
 | `0x06` | OUTPUT | PC → phone | `str` output device name, `u32` its sample rate, `u16` its channel count, `u16` its bits per sample (32 for float). Sent after WELCOME and whenever the default output changes |
-| `0x10` | STREAM_OPEN | phone → PC | `u32` stream id, `u8` codec (1 = FLAC), `u32` sample rate, `u8` channels (1–8), `u8` bits per sample (16 or 24), `u32` channel mask (WAVE `SPEAKER_*` bits; 0 = the default for the channel count), `u32` start threshold ms, `f32` initial gain |
-| `0x11` | STREAM_AUDIO | phone → PC | `u32` stream id, `u64` first frame (index within the stream, from 0), `u32` frame count, then exactly one FLAC frame (the rest of the payload) |
+| `0x07` | LOG | phone → PC | `str` a line for the PC's log: the phone's view of the link (sent every 10 s while streaming; some phones keep no app logs) |
+| `0x10` | STREAM_OPEN | phone → PC | `u32` stream id, `u8` codec (1 = FLAC, 2 = Opus), `u32` sample rate, `u8` channels (1–8; Opus 1–2), `u8` bits per sample (16 or 24; Opus: 16), `u32` channel mask (WAVE `SPEAKER_*` bits; 0 = the default for the channel count), `u32` start threshold ms, `f32` initial gain; Opus only: `u32` pre-skip (decoded frames to drop at the stream's start). A receiver ignores bytes after the fields it knows |
+| `0x11` | STREAM_AUDIO | phone → PC | `u32` stream id, `u64` first frame (index within the stream, from 0), `u32` frame count, then FLAC: exactly one FLAC frame (the rest of the payload); Opus: `u16` packet count, then per packet `u16` length and the packet |
 | `0x12` | STREAM_PLAY | phone → PC | `u32` stream id |
 | `0x13` | STREAM_PAUSE | phone → PC | `u32` stream id |
 | `0x14` | STREAM_GAIN | phone → PC | `u32` stream id, `f32` linear gain (0 = silent, 1 = unchanged) |
@@ -175,14 +176,34 @@ Stream states in STATUS: 0 BUFFERING (not started yet), 1 PLAYING, 2 PAUSED, 3 E
   the first sample number), with the sample rate and sample size coded in the frame header itself (never "from
   STREAMINFO"), and with their CRC-8 and CRC-16. A receiver can decode them with any FLAC decoder, given those frames;
   no STREAMINFO is sent. A frame that fails its CRC means a broken stream: close the connection.
-- A stream starts paused. The PC starts playing it once it is playing (STREAM_PLAY) and either has at least the start
-  threshold buffered or has been drained.
+- A stream starts paused. The PC starts playing it once it is playing (STREAM_PLAY) and either has enough buffered
+  (below) or has been drained.
+- Enough buffered: the start threshold, one more threshold for each underrun the stream has had (at most four), but
+  four thresholds unless audio is known to arrive with room to spare: at least 1.15x real time, measured over the
+  last 2 s once there is 1 s of history (a link that went quiet counts as slow). Not yet known counts as no room: a
+  link at exactly real time started on 1 s and drained to an underrun a few seconds in. A Bluetooth link that starts slowly (seen: a quarter
+  of real time for the first seconds, then 1.0–1.5x) otherwise starts on 1 s and runs dry twice before the buffer
+  builds.
 - PAUSE stops playback at once (the buffer is kept); PLAY continues from there.
 - Gain changes apply at the moment they arrive, ramped over 10 ms.
 - Played frames count frames actually played by the output device (its clock), never more than were received.
 - If a stream runs dry while playing and wasn't drained, the PC plays silence for it, doesn't count it as played, adds 1
-  to its underruns and reports STARVED until the start threshold is buffered again.
+  to its underruns and reports STARVED until enough is buffered again (as above).
 - After DRAIN and the last frame played, the stream reports ENDED until it is closed.
+
+### Opus streams (low bitrate)
+
+For a link that can't carry lossless (Settings → PC audio → Quality), the phone sends Opus instead: always 48 kHz (the
+phone resamples a 44.1 kHz song first), 1 or 2 channels, 20 ms packets (960 frames), constant bit rate as chosen
+(e.g. 256 kbit/s). Frames are counted at 48 kHz.
+
+- The PC decodes every packet in order with one decoder per stream, drops the stream's first `pre-skip` decoded frames
+  (the encoder's look-ahead), and appends the rest.
+- A STREAM_AUDIO's frame count is how many frames the stream has after it, minus those before it (its first frame),
+  counting decoded frames after the pre-skip (packets sent × 960 − pre-skip, and at the end the true total):
+  the PC never appends past `first frame + frame count`. Decoded frames beyond that are held for the next message, and
+  after DRAIN dropped (the last packet's padding). So `received` counts exactly the frames the phone handed over.
+- The codec is chosen per stream (the setting applies from the next seek, skip or song).
 
 ### PC playback
 

@@ -5909,4 +5909,11 @@
     <string name="pc_bridge_update">Ενημέρωσε το Prismatica Bridge στον υπολογιστή</string>
     <string name="pc_bridge_keywords">υπολογιστής pc windows λάπτοπ laptop desktop bluetooth χωρίς απώλειες lossless flac ηχεία ακουστικά bridge ροή stream</string>
     <string name="root_pc_bridge_on">Αναπαραγωγή σε υπολογιστή</string>
+    <string name="pc_bridge_quality">Ποιότητα</string>
+    <string name="pc_bridge_quality_info">Το Lossless στέλνει τον ήχο ακριβώς όπως παίζει, σε FLAC, και χρειάζεται περίπου 0,5 έως 1 Mbit/s μέσω Bluetooth (περισσότερο για δυνατή μουσική). Αν ο υπολογιστής κολλάει, το Opus στα 256 kbit/s χωράει σε αργή σύνδεση και στα περισσότερα αυτιά ακούγεται ίδιο· το ίδιο το YouTube Music μεταδίδει περίπου με αυτόν τον ρυθμό. Μια αλλαγή ισχύει από το επόμενο τραγούδι, την παράλειψη ή τη μετακίνηση.</string>
+    <string name="pc_bridge_lossless">Lossless (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bit προς bit, χρειάζεται καλή σύνδεση</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Συμπιεσμένο, χωράει σε αργή σύνδεση</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s στο buffer</string>
 </resources>

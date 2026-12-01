@@ -5834,4 +5834,11 @@
     <string name="pc_bridge_update">PC의 Prismatica Bridge를 업데이트하세요</string>
     <string name="pc_bridge_keywords">컴퓨터 pc windows 윈도우 노트북 데스크톱 bluetooth 블루투스 무손실 lossless flac 스피커 이어폰 헤드폰 bridge 브리지 스트리밍</string>
     <string name="root_pc_bridge_on">PC에서 재생 중</string>
+    <string name="pc_bridge_quality">음질</string>
+    <string name="pc_bridge_quality_info">무손실은 재생되는 소리를 그대로 FLAC으로 보내며, Bluetooth로 약 0.5~1Mbit/s가 필요해요(음량이 큰 음악은 더 많이). PC에서 소리가 끊기면 256kbit/s Opus는 느린 연결에도 맞고 대부분의 사람에게 똑같이 들려요. YouTube Music도 대략 이 속도로 스트리밍해요. 변경 사항은 다음 곡, 건너뛰기 또는 탐색부터 적용돼요.</string>
+    <string name="pc_bridge_lossless">무손실(FLAC)</string>
+    <string name="pc_bridge_lossless_detail">비트 단위로 동일, 좋은 연결 필요</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">압축, 느린 연결에 적합</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s초 버퍼링됨</string>
 </resources>

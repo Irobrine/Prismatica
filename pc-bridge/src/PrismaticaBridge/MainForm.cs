@@ -221,6 +221,7 @@ internal sealed class MainForm : Form
             _rateAtMs = now;
         }
         _link.Text = snap.Connected ? $"Link: {_rateKbps:0} kbit/s received" : "Link: —";
+        LogStreamingStats(snap, now);
 
         _streams.Text = snap.Streams.Count == 0
             ? (snap.Connected ? "Not streaming" : "")
@@ -228,6 +229,42 @@ internal sealed class MainForm : Form
 
         string tip = snap.Connected ? $"Prismatica Bridge: {Fallback(snap.PhoneName, "phone")}" : "Prismatica Bridge: waiting for phone";
         _tray.Text = tip.Length > 63 ? tip[..63] : tip;
+    }
+
+    // The last stats line's figures: how the link keeps up, logged every 10 s while streaming (bridge.log).
+    private long _statsAtMs = -1;
+    private long _statsBytes;
+    private readonly Dictionary<uint, (long Received, uint Underruns)> _statsStreams = new();
+
+    /// <summary>
+    /// Every 10 s while a stream is open, one line per stream: the link's rate, how fast audio arrives against real
+    /// time (below 1.0 the link can't keep up, whatever the buffer), what's buffered and the underruns since the last
+    /// line. What tells a slow link from anything else when playback stutters.
+    /// </summary>
+    private void LogStreamingStats(BridgeSnapshot snap, long now)
+    {
+        if (snap.Streams.Count == 0) { _statsAtMs = -1; _statsStreams.Clear(); return; }
+        if (_statsAtMs < 0)
+        {
+            _statsAtMs = now;
+            _statsBytes = snap.TotalBytesReceived;
+            foreach (var s in snap.Streams) _statsStreams[s.StreamId] = (s.ReceivedFrames, s.Underruns);
+            return;
+        }
+        long elapsed = now - _statsAtMs;
+        if (elapsed < 10_000) return;
+        double kbps = (snap.TotalBytesReceived - _statsBytes) * 8.0 / elapsed;
+        foreach (var s in snap.Streams.OrderBy(s => s.StreamId))
+        {
+            var (received, underruns) = _statsStreams.TryGetValue(s.StreamId, out var was) ? was : (s.ReceivedFrames, s.Underruns);
+            double arrival = s.SampleRate > 0 ? (s.ReceivedFrames - received) * 1000.0 / s.SampleRate / elapsed : 0;
+            _app.Log.Info($"stats: link {kbps:0} kbit/s; stream {s.StreamId} ({DescribeFormat(s)}) {s.State}, audio arriving at {arrival:0.00}x real time, " +
+                          $"{s.BufferedSeconds:0.0} s buffered, {s.Underruns - underruns} new underruns ({s.Underruns} in all)");
+        }
+        _statsAtMs = now;
+        _statsBytes = snap.TotalBytesReceived;
+        _statsStreams.Clear();
+        foreach (var s in snap.Streams) _statsStreams[s.StreamId] = (s.ReceivedFrames, s.Underruns);
     }
 
     private static string Fallback(string? s, string fallback) => string.IsNullOrWhiteSpace(s) ? fallback : s;
@@ -240,9 +277,17 @@ internal sealed class MainForm : Form
         _ => "not accepting connections",
     };
 
-    internal static string DescribeStream(StreamSnapshot s)
+    /// <summary>"FLAC 16-bit 44.1 kHz stereo", "Opus 48 kHz stereo".</summary>
+    internal static string DescribeFormat(StreamSnapshot s)
     {
         string layout = s.Channels switch { 1 => "mono", 2 => "stereo", 6 => "5.1", 8 => "7.1", _ => $"{s.Channels} ch" };
+        return s.Codec == StreamCodec.Opus
+            ? $"Opus {s.SampleRate / 1000.0:0.#} kHz {layout}"
+            : $"FLAC {s.BitsPerSample}-bit {s.SampleRate / 1000.0:0.#} kHz {layout}";
+    }
+
+    internal static string DescribeStream(StreamSnapshot s)
+    {
         string state = s.State switch
         {
             StreamState.Buffering => "buffering",
@@ -252,7 +297,7 @@ internal sealed class MainForm : Form
             StreamState.Starved => "waiting for data",
             _ => s.State.ToString(),
         };
-        return $"FLAC {s.BitsPerSample}-bit {s.SampleRate / 1000.0:0.#} kHz {layout}: {state}, {s.BufferedSeconds:0.0} s buffered, " +
+        return $"{DescribeFormat(s)}: {state}, {s.BufferedSeconds:0.0} s buffered, " +
                $"{s.Underruns} underrun{(s.Underruns == 1 ? "" : "s")}";
     }
 }

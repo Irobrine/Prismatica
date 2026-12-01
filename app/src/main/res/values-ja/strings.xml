@@ -5834,4 +5834,11 @@
     <string name="pc_bridge_update">PC の Prismatica Bridge を更新してください</string>
     <string name="pc_bridge_keywords">パソコン pc コンピュータ windows ノートパソコン デスクトップ bluetooth ブルートゥース ロスレス lossless flac スピーカー イヤホン ヘッドホン bridge ブリッジ ストリーミング</string>
     <string name="root_pc_bridge_on">PC で再生中</string>
+    <string name="pc_bridge_quality">音質</string>
+    <string name="pc_bridge_quality_info">ロスレスは再生中の音をそのまま FLAC で送ります。Bluetooth で約 0.5〜1 Mbit/s が必要です（音量の大きい曲ではさらに多く）。PC で音が途切れる場合は、256 kbit/s の Opus なら遅い接続にも収まり、ほとんどの人には同じに聞こえます。YouTube Music 自体もほぼこのレートで配信しています。変更は次の曲、スキップ、シークから反映されます。</string>
+    <string name="pc_bridge_lossless">ロスレス（FLAC）</string>
+    <string name="pc_bridge_lossless_detail">ビット単位で同一、安定した接続が必要</string>
+    <string name="pc_bridge_opus">Opus、%1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">圧縮、遅い接続向け</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s、バッファ %2$s 秒</string>
 </resources>

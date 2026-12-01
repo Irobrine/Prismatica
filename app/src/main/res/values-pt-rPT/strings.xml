@@ -5984,4 +5984,11 @@
     <string name="pc_bridge_update">Atualiza o Prismatica Bridge no PC</string>
     <string name="pc_bridge_keywords">computador pc windows portátil laptop secretária bluetooth sem perdas lossless flac altifalantes colunas auriculares auscultadores bridge streaming transmitir</string>
     <string name="root_pc_bridge_on">A tocar num PC</string>
+    <string name="pc_bridge_quality">Qualidade</string>
+    <string name="pc_bridge_quality_info">Sem perdas envia o som exatamente como está a tocar, em FLAC, o que precisa de cerca de 0,5 a 1 Mbit/s de Bluetooth (mais para música alta). Se o PC falhar, Opus a 256 kbit/s cabe numa ligação lenta e soa igual para a maioria dos ouvidos; o próprio YouTube Music transmite mais ou menos a esse débito. Uma alteração aplica-se a partir da música seguinte, de um salto ou de um avanço.</string>
+    <string name="pc_bridge_lossless">Sem perdas (FLAC)</string>
+    <string name="pc_bridge_lossless_detail">Bit a bit, precisa de uma boa ligação</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Comprimido, cabe numa ligação lenta</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s em buffer</string>
 </resources>

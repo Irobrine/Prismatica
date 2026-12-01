@@ -13,7 +13,8 @@ public readonly record struct StreamSnapshot(
     long ReceivedFrames,
     long BufferedFrames,
     uint Underruns,
-    float Gain)
+    float Gain,
+    StreamCodec Codec = StreamCodec.Flac)
 {
     public double BufferedSeconds => SampleRate > 0 ? (double)BufferedFrames / SampleRate : 0;
 }
@@ -44,6 +45,26 @@ public sealed class StreamBuffer
     private StreamState _state = StreamState.Buffering;
     private uint _underruns;
 
+    // How fast audio arrives: received frames sampled over time (at most every 100 ms), for the start rule.
+    private readonly Func<long> _nowMs;
+    private readonly long[] _arrivalAt = new long[ArrivalSamples];
+    private readonly long[] _arrivalFrames = new long[ArrivalSamples];
+    private int _arrivalCount, _arrivalHead;
+
+    /// <summary>Window the arrival rate is measured over, and the least history that counts as a measure.</summary>
+    private const long ArrivalWindowMs = 2000, ArrivalMinMs = 1000;
+    private const int ArrivalSamples = 32;
+    /// <summary>
+    /// Start (and restart) rule (docs/pc-bridge.md, "Streams", "Enough buffered"): the threshold, raised by one
+    /// threshold for each underrun this stream has had (up to <see cref="MaxThresholds"/>); but at least
+    /// <see cref="SlowThresholds"/> thresholds unless audio is known to arrive at <see cref="FastArrivalRate"/>× real
+    /// time or more. An unknown rate counts as slow: a link at exactly real time started on one threshold and ran dry a
+    /// few seconds in, and a Bluetooth link that starts slowly ran dry twice before its buffer built.
+    /// </summary>
+    private const int MaxThresholds = 4, SlowThresholds = 4;
+    /// <summary>Arrival rate (seconds of audio per second) that counts as having room to spare.</summary>
+    private const double FastArrivalRate = 1.15;
+
     private float _gain, _targetGain, _gainStep;
     private int _rampRemaining;
 
@@ -61,8 +82,10 @@ public sealed class StreamBuffer
     }
 
     public StreamBuffer(uint streamId, int sampleRate, int channels, int bitsPerSample, uint startThresholdMs, float initialGain,
-        int maxBufferSeconds = 60)
+        int maxBufferSeconds = 60, Func<long>? nowMs = null, StreamCodec codec = StreamCodec.Flac)
     {
+        _nowMs = nowMs ?? (() => Environment.TickCount64);
+        Codec = codec;
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate));
         if (channels is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(channels));
         StreamId = streamId;
@@ -82,6 +105,8 @@ public sealed class StreamBuffer
     public int SampleRate { get; }
     public int Channels { get; }
     public int BitsPerSample { get; }
+    /// <summary>How the stream arrives (for display; the buffer holds decoded audio either way).</summary>
+    public StreamCodec Codec { get; }
     public long ThresholdFrames => _thresholdFrames;
 
     // ---- Network side ----
@@ -109,6 +134,7 @@ public sealed class StreamBuffer
             interleaved[..(first * ch)].CopyTo(_ring.AsSpan((int)(pos * ch)));
             if (first < frames) interleaved[(first * ch)..].CopyTo(_ring.AsSpan(0));
             _received += frames;
+            NoteArrival();
             Reevaluate();
         }
     }
@@ -326,6 +352,51 @@ public sealed class StreamBuffer
         }
     }
 
+    private void NoteArrival()
+    {
+        long now = _nowMs();
+        if (_arrivalCount > 0)
+        {
+            int last = (_arrivalHead + _arrivalCount - 1) % ArrivalSamples;
+            if (now - _arrivalAt[last] < 100) { _arrivalFrames[last] = _received; return; }
+        }
+        if (_arrivalCount == ArrivalSamples) { _arrivalHead = (_arrivalHead + 1) % ArrivalSamples; _arrivalCount--; }
+        int i = (_arrivalHead + _arrivalCount) % ArrivalSamples;
+        _arrivalAt[i] = now;
+        _arrivalFrames[i] = _received;
+        _arrivalCount++;
+    }
+
+    /// <summary>
+    /// Seconds of audio received per second over about the last <see cref="ArrivalWindowMs"/>, or null without
+    /// <see cref="ArrivalMinMs"/> of history. Time since the last arrival counts too: a link that went quiet is slow.
+    /// </summary>
+    private double? ArrivalRate()
+    {
+        if (_arrivalCount == 0) return null;
+        long now = _nowMs();
+        int from = _arrivalHead;
+        for (int k = 0; k < _arrivalCount; k++)
+        {
+            int i = (_arrivalHead + k) % ArrivalSamples;
+            if (now - _arrivalAt[i] <= ArrivalWindowMs) break;
+            from = i;
+        }
+        long span = now - _arrivalAt[from];
+        if (span < ArrivalMinMs) return null;
+        return (_received - _arrivalFrames[from]) * 1000.0 / SampleRate / span;
+    }
+
+    /// <summary>How much must be buffered before playing starts or continues (see <see cref="MaxThresholds"/>).</summary>
+    private long RequiredFrames()
+    {
+        long threshold = Math.Max(1, _thresholdFrames);
+        long required = threshold * Math.Min(1 + _underruns, MaxThresholds);
+        bool provenFast = ArrivalRate() is double rate && rate >= FastArrivalRate;
+        if (!provenFast) required = Math.Max(required, threshold * SlowThresholds);
+        return Math.Min(required, _maxFrames / 2);
+    }
+
     // ---- State ----
 
     private void Reevaluate()
@@ -342,7 +413,7 @@ public sealed class StreamBuffer
         }
         if (_waitingForThreshold)
         {
-            if (_received - _handed >= Math.Max(1, _thresholdFrames) || _drained)
+            if (_received - _handed >= RequiredFrames() || _drained)
             {
                 _waitingForThreshold = false;
                 _started = true;
@@ -374,6 +445,6 @@ public sealed class StreamBuffer
     {
         lock (_lock)
             return new StreamSnapshot(StreamId, SampleRate, Channels, BitsPerSample, ReportedState, _played, _received,
-                _received - _played, _underruns, _targetGain);
+                _received - _played, _underruns, _targetGain, Codec);
     }
 }
