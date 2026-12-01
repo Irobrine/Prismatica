@@ -32,12 +32,6 @@ object TvBackup {
 
     private const val FOLDER = "Prism"
 
-    /**
-     * What a backup or restore is doing now ("Backing up…", "Restoring…"), null when nothing is: Settings shows it over
-     * its page, as the phone's working dialog does, and finds it there again if it was left and opened meanwhile.
-     */
-    val working = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-
     /** One backup found on this TV: its name (as it's listed) and where it is. */
     data class Found(val name: String, val uri: Uri, val modified: Long)
 
@@ -46,7 +40,9 @@ object TvBackup {
         tr(R.string.prism_backup) + java.text.SimpleDateFormat(tr(R.string.yyyy_mm_dd), java.util.Locale.US).format(java.util.Date()) + ".zip"
 
     /** Writes a backup of [parts] ([password] seals it) to the TV's Download/Prism; where it went. Throws when it couldn't. */
-    suspend fun backUp(c: AppContainer, parts: Set<BackupPart>, password: CharArray? = null): String = withContext(Dispatchers.IO) {
+    suspend fun backUp(
+        c: AppContainer, parts: Set<BackupPart>, password: CharArray? = null, progress: (Long, Long) -> Unit = { _, _ -> },
+    ): String = withContext(Dispatchers.IO) {
         val name = fileName()
         if (Build.VERSION.SDK_INT >= 29) {
             val resolver = c.app.contentResolver
@@ -58,7 +54,7 @@ object TvBackup {
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error(tr(R.string.couldn_t_open_that_file))
             try {
-                c.backup.export(uri, parts, password)
+                c.backup.export(uri, parts, password, progress)
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             } catch (t: Throwable) {
                 // A half-written file is no backup: it goes, so it's never offered for a restore.
@@ -69,7 +65,7 @@ object TvBackup {
         } else {
             val dir = File(c.app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: c.app.filesDir, FOLDER).apply { mkdirs() }
             val file = File(dir, name)
-            try { c.backup.export(Uri.fromFile(file), parts, password) } catch (t: Throwable) { file.delete(); throw t }
+            try { c.backup.export(Uri.fromFile(file), parts, password, progress) } catch (t: Throwable) { file.delete(); throw t }
             file.absolutePath
         }
     }

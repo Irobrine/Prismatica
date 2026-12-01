@@ -41,6 +41,8 @@ import com.prism.music.ui.screens.SettingNeeds
 import com.prism.music.ui.screens.SettingsSection
 import com.prism.music.ui.screens.UpdateBanner
 import com.prism.music.ui.screens.rememberBackupFlow
+import com.prism.music.ui.screens.backupStatus
+import com.prism.music.data.BackupJob
 import com.prism.music.ui.screens.rememberRestoreFlow
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
@@ -159,8 +161,16 @@ internal fun BackupAboutContent(
 
     SettingsPageScaffold(page.title, bottomPadding, showBack = showBack, onSearch = onSearch, find = find, reset = reset.pageReset()) {
         group(tr(R.string.backup)) {
-            LinkRow(tr(R.string.back_up), info = tr(R.string.settings_library_replay_sign_in_you), action = true, onClick = backup)
-            LinkRow(tr(R.string.restore_from_a_backup), info = tr(R.string.replaces_what_the_backup_holds_then), action = true, onClick = restore)
+            // As a scan's row: how far one under way is (a tap stops it), or that the last one errored.
+            val job by c.backupJob.progress.collectAsState()
+            LinkRow(
+                tr(R.string.back_up), value = backupStatus(BackupJob.Kind.BACKUP), info = tr(R.string.settings_library_replay_sign_in_you),
+                enabled = job == null || job?.kind == BackupJob.Kind.BACKUP, action = true,
+            ) { if (job?.kind == BackupJob.Kind.BACKUP) c.backupJob.stop() else backup() }
+            LinkRow(
+                tr(R.string.restore_from_a_backup), value = backupStatus(BackupJob.Kind.RESTORE), info = tr(R.string.replaces_what_the_backup_holds_then),
+                enabled = job == null || job?.kind == BackupJob.Kind.RESTORE, action = true,
+            ) { if (job?.kind == BackupJob.Kind.RESTORE) c.backupJob.stop() else restore() }
         }
         group(tr(R.string.about_updates)) {
             LinkRow(

@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Maga a hang (különben a visszaállítás után újra letöltődnek)</string>
     <string name="that_file_isn_t_a_prism_2">Ez a fájl nem Prism biztonsági mentés</string>
     <string name="restore_needs_space">Nincs elég szabad hely a telefonon a biztonsági mentés visszaállításához. Szabadíts fel helyet, és próbáld újra.</string>
+    <string name="backing_up_n_of_n">Mentés: %1$s / %2$s…</string>
+    <string name="restoring_n_of_n">Visszaállítás: %1$s / %2$s…</string>
+    <string name="backup_errored">A mentés hibába ütközött</string>
+    <string name="backup_errored_detail">A mentés hibába ütközött: %1$s</string>
+    <string name="backup_stopped">Mentés leállítva</string>
+    <string name="restore_stopped">Visszaállítás leállítva</string>
+    <string name="restore_ready">A visszaállítás kész: a befejezéshez nyisd meg a Prismet</string>
+    <string name="backup_busy">Már folyamatban van egy mentés vagy visszaállítás</string>
     <string name="that_backup_is_from_a_newer">Ez a mentés egy újabb Prismből származik; előbb frissíts</string>
     <string name="it_stopped_without_saying_why">Ok nélkül leállt</string>
     <string name="youtube_refused_the_download_link_403">A YouTube elutasította a letöltési linket (403). Újrapróbálkozáskor friss linket kap</string>

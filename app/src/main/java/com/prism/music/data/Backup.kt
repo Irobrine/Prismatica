@@ -11,6 +11,7 @@ import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.db.VideoSongEntity
 import com.prism.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -113,10 +114,24 @@ class Backup(private val c: AppContainer) {
      */
     private fun fromPrism(m: BackupManifest) = m.app.isNotBlank()
 
-    /** Writes a backup of [parts] to [uri]; [password] seals the whole file, names included. */
-    suspend fun export(uri: Uri, parts: Set<BackupPart>, password: CharArray? = null) = withContext(Dispatchers.IO) {
+    /**
+     * Writes a backup of [parts] to [uri]; [password] seals the whole file, names included. [progress] hears the bytes
+     * written so far of about how many there will be ([estimate]); cancelling the coroutine stops it within a block.
+     */
+    suspend fun export(
+        uri: Uri, parts: Set<BackupPart>, password: CharArray? = null, progress: (done: Long, total: Long) -> Unit = { _, _ -> },
+    ) = withContext(Dispatchers.IO) {
         // A backup that carries the sign-in is never left in the clear, whatever the caller passed.
         if (BackupPart.ACCOUNTS in parts && (password == null || password.isEmpty())) error(tr(R.string.backup_accounts_need_password))
+        val job = coroutineContext[kotlinx.coroutines.Job]
+        val total = estimateNow(parts)
+        var done = 0L
+        val count: (Int) -> Unit = { n ->
+            job?.ensureActive()
+            done += n
+            progress(done, maxOf(total, done))
+        }
+        progress(0, total)
         // Fold Room's write-ahead log into the main file so the copy is complete.
         runCatching { c.db.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA wal_checkpoint(FULL)")).close() }
         val withDownloads = BackupPart.DOWNLOADS in parts
@@ -173,6 +188,7 @@ class Backup(private val c: AppContainer) {
                         if (n < 0) break
                         digest.update(buf, 0, n)
                         zip.write(buf, 0, n)
+                        count(n)
                     }
                 }
                 zip.closeEntry()
@@ -186,7 +202,17 @@ class Backup(private val c: AppContainer) {
                         val copy = BackupScans.copyOf(File(data, "databases"), db, scratch) ?: continue
                         BackupScans.strip(copy, BackupScans.tablesOf(db), keepScans = BackupPart.SCANS in parts)
                         val name = "databases/$db"
-                        sums[name] = putStreamedEntry(zip, name) { dst -> copy.inputStream().use { it.copyTo(dst, 64 * 1024) } }
+                        sums[name] = putStreamedEntry(zip, name) { dst ->
+                            copy.inputStream().use { src ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = src.read(buf)
+                                    if (n < 0) break
+                                    dst.write(buf, 0, n)
+                                    count(n)
+                                }
+                            }
+                        }
                     }
                 } finally {
                     scratch.deleteRecursively()
@@ -233,11 +259,13 @@ class Backup(private val c: AppContainer) {
         writeVideoSongsJson(out) { offset, limit -> c.db.videoSongs().page(limit, offset) }
 
     /** About how big a backup of [parts] would be, in bytes (a database copy of one part counted whole). */
-    suspend fun estimate(parts: Set<BackupPart>): Long = withContext(Dispatchers.IO) {
+    suspend fun estimate(parts: Set<BackupPart>): Long = withContext(Dispatchers.IO) { estimateNow(parts) }
+
+    private fun estimateNow(parts: Set<BackupPart>): Long {
         val copies = if (onlyOneOf(parts)) {
             File(data, "databases").listFiles().orEmpty().filter { it.name.startsWith(DB) || it.name.startsWith(DEDUP_DB) }.sumOf { it.length() }
         } else 0L
-        filesToBackUp(parts).sumOf { it.length() } + copies
+        return filesToBackUp(parts).sumOf { it.length() } + copies
     }
 
     private fun filesToBackUp(parts: Set<BackupPart>): List<File> {
@@ -306,21 +334,20 @@ class Backup(private val c: AppContainer) {
     }
 
     /**
-     * Checks the backup at [uri] and unpacks it to be put in place at the next launch, then
-     * restarts Prism. Throws with a readable message if it isn't a Prism backup, is cut short, or an entry doesn't
-     * match the hash the backup recorded for it. Nothing outside this app's own folders is ever unpacked, and only
-     * the parts the manifest names (never a sign-in's or a pairing's own files).
+     * Checks the backup at [uri] and unpacks it to be put in place at the next launch, without restarting: [BackupJob]
+     * restarts Prism ([restartNow]) once this has succeeded and Prism is in sight. Throws with a readable message if it
+     * isn't a Prism backup, is cut short, or an entry doesn't match the hash the backup recorded for it. Nothing outside
+     * this app's own folders is ever unpacked, and only the parts the manifest names (never a sign-in's or a pairing's
+     * own files). [progress] hears how much of the file has been read, of its size (0 when the file doesn't say);
+     * cancelling the coroutine stops it within a block, and nothing is left staged.
      */
-    suspend fun restore(uri: Uri, password: CharArray? = null) = withContext(Dispatchers.IO) {
-        stage(uri, password)
-        restart()
-    }
-
-    /**
-     * Checks the backup at [uri] and unpacks it to be put in place at the next launch, without restarting.
-     * [restore] restarts once this has succeeded; tests call this to look at what was staged.
-     */
-    internal suspend fun stage(uri: Uri, password: CharArray? = null) = withContext(Dispatchers.IO) {
+    suspend fun stage(
+        uri: Uri, password: CharArray? = null, progress: (done: Long, total: Long) -> Unit = { _, _ -> },
+    ) = withContext(Dispatchers.IO) {
+        val job = coroutineContext[kotlinx.coroutines.Job]
+        val fileSize = runCatching {
+            ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        }.getOrNull()?.takeIf { it > 0 } ?: 0L
         val staging = File(ctx.filesDir, STAGING)
         staging.deleteRecursively()
         staging.mkdirs()
@@ -341,7 +368,13 @@ class Backup(private val c: AppContainer) {
         var total = 0L
         var written = 0L
         try {
-            val input = ctx.contentResolver.openInputStream(uri) ?: error(tr(R.string.couldn_t_open_that_file))
+            val raw = ctx.contentResolver.openInputStream(uri) ?: error(tr(R.string.couldn_t_open_that_file))
+            // How far through the file the restore is: the bytes read from it, sealed or not, of its size.
+            val input = CountingInput(raw) { read ->
+                job?.ensureActive()
+                progress(read, if (fileSize > 0) maxOf(fileSize, read) else 0L)
+            }
+            progress(0, fileSize)
             opened = try {
                 BackupCrypto.open(input, password)
             } catch (e: BackupCrypto.NeedsPassword) {
@@ -441,7 +474,8 @@ class Backup(private val c: AppContainer) {
         }
     }
 
-    private fun restart() {
+    /** Starts Prism again, so a staged restore is put in place before anything opens its files ([applyPending]). */
+    fun restartNow() {
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
         ctx.startActivity(Intent.makeRestartActivityTask(launch.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         Runtime.getRuntime().exit(0)
@@ -1322,6 +1356,17 @@ class Backup(private val c: AppContainer) {
             if (!temp.renameTo(target)) { temp.copyTo(target, overwrite = true); temp.delete() }
         }
     }
+}
+
+/** [inner], telling [read] how many bytes have come through it in all after each read. */
+private class CountingInput(inner: InputStream, private val read: (Long) -> Unit) : java.io.FilterInputStream(inner) {
+    private var count = 0L
+
+    override fun read(): Int = super.read().also { if (it >= 0) { count++; read(count) } }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) { count += it; read(count) } }
+
+    override fun skip(n: Long): Long = super.skip(n).also { if (it > 0) { count += it; read(count) } }
 }
 
 /**

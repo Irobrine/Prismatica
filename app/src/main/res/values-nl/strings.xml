@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">De audio zelf (anders worden ze na het terugzetten opnieuw opgehaald)</string>
     <string name="that_file_isn_t_a_prism_2">Dat bestand is geen Prism-back-up</string>
     <string name="restore_needs_space">Er is niet genoeg vrije ruimte op deze telefoon om deze back-up terug te zetten. Maak wat ruimte vrij en probeer het opnieuw.</string>
+    <string name="backing_up_n_of_n">Back-up maken: %1$s van %2$s…</string>
+    <string name="restoring_n_of_n">Terugzetten: %1$s van %2$s…</string>
+    <string name="backup_errored">Back-up mislukt</string>
+    <string name="backup_errored_detail">Back-up mislukt: %1$s</string>
+    <string name="backup_stopped">Back-up gestopt</string>
+    <string name="restore_stopped">Terugzetten gestopt</string>
+    <string name="restore_ready">Terugzetten klaar: open Prism om af te ronden</string>
+    <string name="backup_busy">Er loopt al een back-up of herstel</string>
     <string name="that_backup_is_from_a_newer">Die back-up komt van een nieuwere Prism; update eerst</string>
     <string name="it_stopped_without_saying_why">Het stopte zonder te zeggen waarom</string>
     <string name="youtube_refused_the_download_link_403">YouTube weigerde de downloadlink (403). Opnieuw proberen haalt een nieuwe op</string>

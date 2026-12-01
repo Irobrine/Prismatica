@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">الصوت نفسه (وإلا فستُجلب مجددًا بعد الاستعادة)</string>
     <string name="that_file_isn_t_a_prism_2">هذا الملف ليس نسخة احتياطية من Prism</string>
     <string name="restore_needs_space">لا توجد مساحة خالية كافية على هذا الهاتف لاستعادة هذه النسخة الاحتياطية. أفرغ بعض المساحة وحاول مرة أخرى.</string>
+    <string name="backing_up_n_of_n">جارٍ النسخ الاحتياطي %1$s من %2$s…</string>
+    <string name="restoring_n_of_n">جارٍ الاستعادة %1$s من %2$s…</string>
+    <string name="backup_errored">حدث خطأ في النسخ الاحتياطي</string>
+    <string name="backup_errored_detail">حدث خطأ في النسخ الاحتياطي: %1$s</string>
+    <string name="backup_stopped">تم إيقاف النسخ الاحتياطي</string>
+    <string name="restore_stopped">تم إيقاف الاستعادة</string>
+    <string name="restore_ready">الاستعادة جاهزة: افتح Prism لإكمالها</string>
+    <string name="backup_busy">هناك نسخ احتياطي أو استعادة قيد التنفيذ بالفعل</string>
     <string name="that_backup_is_from_a_newer">هذه النسخة الاحتياطية من إصدار أحدث من Prism، حدّث أولًا</string>
     <string name="it_stopped_without_saying_why">توقف دون ذكر السبب</string>
     <string name="youtube_refused_the_download_link_403">رفض YouTube رابط التنزيل (403). إعادة المحاولة تجلب رابطًا جديدًا</string>

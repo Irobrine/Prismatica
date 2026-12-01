@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">האודיו עצמו (אחרת הם יורדו שוב אחרי השחזור)</string>
     <string name="that_file_isn_t_a_prism_2">הקובץ הזה אינו גיבוי של Prism</string>
     <string name="restore_needs_space">אין מספיק מקום פנוי בטלפון הזה כדי לשחזר את הגיבוי. יש לפנות מקום ולנסות שוב.</string>
+    <string name="backing_up_n_of_n">מגבה %1$s מתוך %2$s…</string>
+    <string name="restoring_n_of_n">משחזר %1$s מתוך %2$s…</string>
+    <string name="backup_errored">שגיאה בגיבוי</string>
+    <string name="backup_errored_detail">שגיאה בגיבוי: %1$s</string>
+    <string name="backup_stopped">הגיבוי הופסק</string>
+    <string name="restore_stopped">השחזור הופסק</string>
+    <string name="restore_ready">השחזור מוכן: יש לפתוח את Prism כדי לסיים</string>
+    <string name="backup_busy">כבר מתבצע גיבוי או שחזור</string>
     <string name="that_backup_is_from_a_newer">הגיבוי הזה מגרסה חדשה יותר של Prism; קודם עדכן</string>
     <string name="it_stopped_without_saying_why">זה נעצר בלי לומר למה</string>
     <string name="youtube_refused_the_download_link_403">YouTube דחה את קישור ההורדה (403). ניסיון חוזר יקבל קישור חדש</string>

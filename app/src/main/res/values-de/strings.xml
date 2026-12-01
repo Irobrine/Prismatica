@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Der Ton selbst (sonst werden sie nach dem Wiederherstellen neu geladen)</string>
     <string name="that_file_isn_t_a_prism_2">Diese Datei ist kein Prism-Backup</string>
     <string name="restore_needs_space">Auf diesem Telefon ist nicht genug freier Speicher, um dieses Backup wiederherzustellen. Gib etwas Speicher frei und versuche es erneut.</string>
+    <string name="backing_up_n_of_n">Sicherung: %1$s von %2$s…</string>
+    <string name="restoring_n_of_n">Wiederherstellung: %1$s von %2$s…</string>
+    <string name="backup_errored">Backup fehlgeschlagen</string>
+    <string name="backup_errored_detail">Backup fehlgeschlagen: %1$s</string>
+    <string name="backup_stopped">Backup gestoppt</string>
+    <string name="restore_stopped">Wiederherstellung gestoppt</string>
+    <string name="restore_ready">Wiederherstellung bereit: Öffne Prism, um sie abzuschließen</string>
+    <string name="backup_busy">Ein Backup oder eine Wiederherstellung läuft bereits</string>
     <string name="that_backup_is_from_a_newer">Dieses Backup stammt von einem neueren Prism; aktualisiere zuerst</string>
     <string name="it_stopped_without_saying_why">Er wurde ohne Begründung abgebrochen</string>
     <string name="youtube_refused_the_download_link_403">YouTube hat den Download-Link abgelehnt (403). Ein neuer Versuch holt einen frischen</string>

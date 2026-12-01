@@ -567,6 +567,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- A backup or restore with Prism out of sight: keeps it going, with its progress and a Stop. -->
+        <service
+            android:name=".playback.BackupService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Settings' "Measure songs now" with Prism out of sight (1.1.3): keeps the walk going at a core's worth. -->
         <service
             android:name=".playback.MeasureService"

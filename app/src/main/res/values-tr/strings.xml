@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Sesin kendisi (aksi hâlde geri yüklemeden sonra yeniden alınırlar)</string>
     <string name="that_file_isn_t_a_prism_2">Bu dosya bir Prism yedeği değil</string>
     <string name="restore_needs_space">Bu yedeği geri yüklemek için bu telefonda yeterli boş alan yok. Biraz yer açıp tekrar deneyin.</string>
+    <string name="backing_up_n_of_n">Yedekleniyor: %1$s / %2$s…</string>
+    <string name="restoring_n_of_n">Geri yükleniyor: %1$s / %2$s…</string>
+    <string name="backup_errored">Yedekleme hata verdi</string>
+    <string name="backup_errored_detail">Yedekleme hata verdi: %1$s</string>
+    <string name="backup_stopped">Yedekleme durduruldu</string>
+    <string name="restore_stopped">Geri yükleme durduruldu</string>
+    <string name="restore_ready">Geri yükleme hazır: bitirmek için Prism’i açın</string>
+    <string name="backup_busy">Zaten süren bir yedekleme veya geri yükleme var</string>
     <string name="that_backup_is_from_a_newer">Bu yedek Prism\'in daha yeni bir sürümünden; önce güncelle</string>
     <string name="it_stopped_without_saying_why">Neden olduğunu söylemeden durdu</string>
     <string name="youtube_refused_the_download_link_403">YouTube indirme bağlantısını reddetti (403). Tekrar denemek yenisini alır</string>

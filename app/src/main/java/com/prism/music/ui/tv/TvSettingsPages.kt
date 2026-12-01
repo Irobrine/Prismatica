@@ -102,14 +102,12 @@ fun TvSettingsPlace(nav: TvNav) {
     // On the app's scope: a backup or restore goes on if Settings is left meanwhile.
     // A backup's password, while one is asked for (typed on the TV's keyboard).
     var askingPassword by remember { mutableStateOf<TvPasswordAsk?>(null) }
+    // In the background, as on the phone (BackupJob): it says how far it is, and how it went (where it was saved).
     fun writeBackup(parts: Set<com.prism.music.data.BackupPart>, password: CharArray?) {
-        if (TvBackup.working.value != null) return
-        TvBackup.working.value = tr(R.string.backing_up)
-        c.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
-            val r = try { runCatching { TvBackup.backUp(c, parts, password) } } finally { TvBackup.working.value = null }
-            password?.fill('\u0000')
-            sayLater(r.exceptionOrNull()?.let { tr(R.string.backup_failed, it.message) } ?: tr(R.string.tv_backup_saved_to, r.getOrThrow()))
+        val started = c.backupJob.start(com.prism.music.data.BackupJob.Kind.BACKUP, onDone = { password?.fill('\u0000') }) { report ->
+            tr(R.string.tv_backup_saved_to, TvBackup.backUp(c, parts, password, report))
         }
+        if (!started) { password?.fill('\u0000'); say(tr(R.string.backup_busy)) }
     }
     // With the sign-in, the backup is sealed: its password is asked for twice first, as on the phone.
     fun backUp(parts: Set<com.prism.music.data.BackupPart>) {
@@ -121,15 +119,7 @@ fun TvSettingsPlace(nav: TvNav) {
     }
     // A restore puts the backup in place and restarts Prism; it only comes back here if it failed.
     fun doRestore(uri: android.net.Uri, password: CharArray?) {
-        if (TvBackup.working.value != null) return
-        // Stays up until Prism restarts with the backup; only a failure takes it away.
-        TvBackup.working.value = tr(R.string.restoring)
-        c.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
-            runCatching { c.backup.restore(uri, password) }.onFailure {
-                TvBackup.working.value = null
-                sayLater(tr(R.string.couldn_t_restore, it.message))
-            }
-        }
+        if (!c.backupJob.restore(uri, password)) say(tr(R.string.backup_busy))
     }
     // A sealed backup (one with the sign-in, or any given a password) asks for its password first.
     fun restore(uri: android.net.Uri) {
@@ -385,9 +375,10 @@ fun TvSettingsPlace(nav: TvNav) {
             BackHandler { askingPassword = null }
             TvPanelBox(LocalTvScreen.current + "/password") { TvPasswordPanel(ask) { askingPassword = null } }
         }
-        // A backup or restore under way: over everything, as the phone's working dialog, until it's done.
-        val working by TvBackup.working.collectAsState()
-        working?.let { what -> TvWorking(what) }
+        // A backup or restore under way: over everything, with how far it is, until it's done (a TV has no shade to
+        // show the phone's notification).
+        val working by c.backupJob.progress.collectAsState()
+        working?.let { p -> TvWorking(com.prism.music.data.BackupJob.progressText(p)) }
     }
 }
 

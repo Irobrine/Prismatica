@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">O próprio áudio (senão elas são baixadas de novo depois de restaurar)</string>
     <string name="that_file_isn_t_a_prism_2">Esse arquivo não é um backup do Prism</string>
     <string name="restore_needs_space">Não há espaço livre suficiente neste celular para restaurar este backup. Libere espaço e tente novamente.</string>
+    <string name="backing_up_n_of_n">Fazendo backup: %1$s de %2$s…</string>
+    <string name="restoring_n_of_n">Restaurando %1$s de %2$s…</string>
+    <string name="backup_errored">Erro no backup</string>
+    <string name="backup_errored_detail">Erro no backup: %1$s</string>
+    <string name="backup_stopped">Backup interrompido</string>
+    <string name="restore_stopped">Restauração interrompida</string>
+    <string name="restore_ready">Restauração pronta: abra o Prism para concluir</string>
+    <string name="backup_busy">Já há um backup ou uma restauração em andamento</string>
     <string name="that_backup_is_from_a_newer">Esse backup é de um Prism mais recente; atualize primeiro</string>
     <string name="it_stopped_without_saying_why">Parou sem dizer por quê</string>
     <string name="youtube_refused_the_download_link_403">O YouTube recusou o link de download (403). Tentar de novo pega um novo</string>

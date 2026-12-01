@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">오디오 파일 자체(포함하지 않으면 복원 후 다시 가져와요)</string>
     <string name="that_file_isn_t_a_prism_2">Prism 백업 파일이 아니에요</string>
     <string name="restore_needs_space">이 백업을 복원할 여유 공간이 이 휴대전화에 부족합니다. 공간을 확보한 후 다시 시도하세요.</string>
+    <string name="backing_up_n_of_n">백업 중 %1$s / %2$s…</string>
+    <string name="restoring_n_of_n">복원 중 %1$s / %2$s…</string>
+    <string name="backup_errored">백업 오류</string>
+    <string name="backup_errored_detail">백업 오류: %1$s</string>
+    <string name="backup_stopped">백업이 중지됨</string>
+    <string name="restore_stopped">복원이 중지됨</string>
+    <string name="restore_ready">복원 준비 완료: 완료하려면 Prism을 여세요</string>
+    <string name="backup_busy">이미 백업 또는 복원이 진행 중입니다</string>
     <string name="that_backup_is_from_a_newer">더 새로운 Prism에서 만든 백업이에요. 먼저 업데이트하세요</string>
     <string name="it_stopped_without_saying_why">이유 없이 멈췄어요</string>
     <string name="youtube_refused_the_download_link_403">YouTube가 다운로드 링크를 거부했어요(403). 다시 시도하면 새 링크를 받아요</string>

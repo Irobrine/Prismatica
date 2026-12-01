@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Själva ljudet (annars hämtas de igen efter återställningen)</string>
     <string name="that_file_isn_t_a_prism_2">Den filen är ingen Prism-säkerhetskopia</string>
     <string name="restore_needs_space">Det finns inte tillräckligt med ledigt utrymme på telefonen för att återställa den här säkerhetskopian. Frigör utrymme och försök igen.</string>
+    <string name="backing_up_n_of_n">Säkerhetskopierar %1$s av %2$s…</string>
+    <string name="restoring_n_of_n">Återställer %1$s av %2$s…</string>
+    <string name="backup_errored">Säkerhetskopieringen misslyckades</string>
+    <string name="backup_errored_detail">Säkerhetskopieringen misslyckades: %1$s</string>
+    <string name="backup_stopped">Säkerhetskopieringen stoppades</string>
+    <string name="restore_stopped">Återställningen stoppades</string>
+    <string name="restore_ready">Återställningen är klar: öppna Prism för att slutföra</string>
+    <string name="backup_busy">En säkerhetskopiering eller återställning pågår redan</string>
     <string name="that_backup_is_from_a_newer">Den säkerhetskopian är från en nyare Prism; uppdatera först</string>
     <string name="it_stopped_without_saying_why">Den stoppades utan att säga varför</string>
     <string name="youtube_refused_the_download_link_403">YouTube nekade nedladdningslänken (403). Ett nytt försök hämtar en ny</string>

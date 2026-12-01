@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Sam dźwięk (inaczej zostaną pobrane ponownie po przywróceniu)</string>
     <string name="that_file_isn_t_a_prism_2">Ten plik nie jest kopią zapasową Prism</string>
     <string name="restore_needs_space">Na tym telefonie brakuje wolnego miejsca, by przywrócić tę kopię zapasową. Zwolnij trochę miejsca i spróbuj ponownie.</string>
+    <string name="backing_up_n_of_n">Tworzenie kopii: %1$s z %2$s…</string>
+    <string name="restoring_n_of_n">Przywracanie: %1$s z %2$s…</string>
+    <string name="backup_errored">Błąd kopii zapasowej</string>
+    <string name="backup_errored_detail">Błąd kopii zapasowej: %1$s</string>
+    <string name="backup_stopped">Tworzenie kopii zatrzymane</string>
+    <string name="restore_stopped">Przywracanie zatrzymane</string>
+    <string name="restore_ready">Przywracanie gotowe: otwórz Prism, by dokończyć</string>
+    <string name="backup_busy">Kopia zapasowa lub przywracanie już trwa</string>
     <string name="that_backup_is_from_a_newer">Ta kopia pochodzi z nowszego Prism; najpierw zaktualizuj</string>
     <string name="it_stopped_without_saying_why">Zatrzymało się bez podania przyczyny</string>
     <string name="youtube_refused_the_download_link_403">YouTube odrzucił link do pobrania (403). Ponowna próba pobierze nowy</string>

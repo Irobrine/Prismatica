@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Audio itu sendiri (jika tidak, ia diambil semula selepas pemulihan)</string>
     <string name="that_file_isn_t_a_prism_2">Fail itu bukan sandaran Prism</string>
     <string name="restore_needs_space">Ruang kosong pada telefon ini tidak mencukupi untuk memulihkan sandaran ini. Kosongkan sedikit ruang dan cuba lagi.</string>
+    <string name="backing_up_n_of_n">Menyandarkan %1$s daripada %2$s…</string>
+    <string name="restoring_n_of_n">Memulihkan %1$s daripada %2$s…</string>
+    <string name="backup_errored">Sandaran ralat</string>
+    <string name="backup_errored_detail">Sandaran ralat: %1$s</string>
+    <string name="backup_stopped">Sandaran dihentikan</string>
+    <string name="restore_stopped">Pemulihan dihentikan</string>
+    <string name="restore_ready">Pemulihan sedia: buka Prism untuk menyelesaikan</string>
+    <string name="backup_busy">Sandaran atau pemulihan sedang berjalan</string>
     <string name="that_backup_is_from_a_newer">Sandaran itu daripada Prism yang lebih baharu; kemas kini dahulu</string>
     <string name="it_stopped_without_saying_why">Ia berhenti tanpa memberitahu sebabnya</string>
     <string name="youtube_refused_the_download_link_403">YouTube menolak pautan muat turun (403). Mencuba lagi akan mendapat pautan baharu</string>

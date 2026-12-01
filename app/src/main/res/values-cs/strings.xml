@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Samotný zvuk (jinak se po obnovení stáhnou znovu)</string>
     <string name="that_file_isn_t_a_prism_2">Ten soubor není záloha Prismu</string>
     <string name="restore_needs_space">V tomto telefonu není dost volného místa na obnovení této zálohy. Uvolněte místo a zkuste to znovu.</string>
+    <string name="backing_up_n_of_n">Zálohování %1$s z %2$s…</string>
+    <string name="restoring_n_of_n">Obnovování %1$s z %2$s…</string>
+    <string name="backup_errored">Záloha selhala</string>
+    <string name="backup_errored_detail">Záloha selhala: %1$s</string>
+    <string name="backup_stopped">Zálohování zastaveno</string>
+    <string name="restore_stopped">Obnovení zastaveno</string>
+    <string name="restore_ready">Obnovení je připraveno: dokončete ho otevřením Prism</string>
+    <string name="backup_busy">Zálohování nebo obnovení už probíhá</string>
     <string name="that_backup_is_from_a_newer">Ta záloha je z novějšího Prismu; nejdřív aktualizuj</string>
     <string name="it_stopped_without_saying_why">Zastavilo se to bez udání důvodu</string>
     <string name="youtube_refused_the_download_link_403">YouTube odmítl odkaz ke stažení (403). Nový pokus získá čerstvý</string>

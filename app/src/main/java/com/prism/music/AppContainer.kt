@@ -925,6 +925,8 @@ class AppContainer(val app: Application) {
     val lyricsToFiles by lazy { com.prism.music.data.local.LyricsToFiles(app, this) }
     val updates by lazy { com.prism.music.data.UpdateChecker(app, http, scope) }
     val backup by lazy { com.prism.music.data.Backup(this) }
+    /** A backup or restore under way in the background, with its progress ([com.prism.music.playback.BackupService]). */
+    val backupJob by lazy { com.prism.music.data.BackupJob(this) }
     val player = PlayerConnection(app, this)
     /**
      * Settings → Downloads & storage → Music videos → "Update music videos": matches each music video the listener picks

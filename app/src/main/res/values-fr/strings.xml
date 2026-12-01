@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">L’audio lui-même (sinon, ils sont à nouveau récupérés après la restauration)</string>
     <string name="that_file_isn_t_a_prism_2">Ce fichier n’est pas une sauvegarde Prism</string>
     <string name="restore_needs_space">Il n’y a pas assez d’espace libre sur ce téléphone pour restaurer cette sauvegarde. Libérez de l’espace et réessayez.</string>
+    <string name="backing_up_n_of_n">Sauvegarde : %1$s sur %2$s…</string>
+    <string name="restoring_n_of_n">Restauration : %1$s sur %2$s…</string>
+    <string name="backup_errored">Erreur de sauvegarde</string>
+    <string name="backup_errored_detail">Erreur de sauvegarde : %1$s</string>
+    <string name="backup_stopped">Sauvegarde arrêtée</string>
+    <string name="restore_stopped">Restauration arrêtée</string>
+    <string name="restore_ready">Restauration prête : ouvrez Prism pour la terminer</string>
+    <string name="backup_busy">Une sauvegarde ou une restauration est déjà en cours</string>
     <string name="that_backup_is_from_a_newer">Cette sauvegarde vient d’une version plus récente de Prism ; mettez d’abord à jour</string>
     <string name="it_stopped_without_saying_why">Il s’est arrêté sans indiquer pourquoi</string>
     <string name="youtube_refused_the_download_link_403">YouTube a refusé le lien de téléchargement (403). Réessayer en obtient un nouveau</string>

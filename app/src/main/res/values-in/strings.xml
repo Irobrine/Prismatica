@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Audionya sendiri (jika tidak, didownload lagi setelah dipulihkan)</string>
     <string name="that_file_isn_t_a_prism_2">File itu bukan cadangan Prism</string>
     <string name="restore_needs_space">Ruang kosong di ponsel ini tidak cukup untuk memulihkan cadangan ini. Kosongkan sebagian ruang lalu coba lagi.</string>
+    <string name="backing_up_n_of_n">Mencadangkan %1$s dari %2$s…</string>
+    <string name="restoring_n_of_n">Memulihkan %1$s dari %2$s…</string>
+    <string name="backup_errored">Pencadangan error</string>
+    <string name="backup_errored_detail">Pencadangan error: %1$s</string>
+    <string name="backup_stopped">Pencadangan dihentikan</string>
+    <string name="restore_stopped">Pemulihan dihentikan</string>
+    <string name="restore_ready">Pemulihan siap: buka Prism untuk menyelesaikan</string>
+    <string name="backup_busy">Pencadangan atau pemulihan sudah berjalan</string>
     <string name="that_backup_is_from_a_newer">Cadangan itu dari Prism yang lebih baru; update dulu</string>
     <string name="it_stopped_without_saying_why">Berhenti tanpa alasan yang jelas</string>
     <string name="youtube_refused_the_download_link_403">YouTube menolak link download (403). Mencoba lagi akan mendapat link baru</string>

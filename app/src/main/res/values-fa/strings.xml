@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">خود فایل‌های صوتی (در غیر این صورت بعد از بازیابی دوباره گرفته می‌شوند)</string>
     <string name="that_file_isn_t_a_prism_2">این فایل پشتیبان Prism نیست</string>
     <string name="restore_needs_space">فضای خالی کافی در این گوشی برای بازیابی این پشتیبان وجود ندارد. مقداری فضا آزاد کنید و دوباره امتحان کنید.</string>
+    <string name="backing_up_n_of_n">در حال پشتیبان‌گیری %1$s از %2$s…</string>
+    <string name="restoring_n_of_n">در حال بازیابی %1$s از %2$s…</string>
+    <string name="backup_errored">پشتیبان‌گیری با خطا مواجه شد</string>
+    <string name="backup_errored_detail">پشتیبان‌گیری با خطا مواجه شد: %1$s</string>
+    <string name="backup_stopped">پشتیبان‌گیری متوقف شد</string>
+    <string name="restore_stopped">بازیابی متوقف شد</string>
+    <string name="restore_ready">بازیابی آماده است: برای تکمیل، Prism را باز کنید</string>
+    <string name="backup_busy">یک پشتیبان‌گیری یا بازیابی در حال انجام است</string>
     <string name="that_backup_is_from_a_newer">این پشتیبان از نسخه جدیدتر Prism است؛ اول به‌روزرسانی کنید</string>
     <string name="it_stopped_without_saying_why">بدون گفتن دلیل متوقف شد</string>
     <string name="youtube_refused_the_download_link_403">YouTube پیوند دانلود را رد کرد (403). تلاش دوباره یک پیوند تازه می‌گیرد</string>

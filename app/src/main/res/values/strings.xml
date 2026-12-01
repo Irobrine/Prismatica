@@ -3588,6 +3588,14 @@
     <string name="the_audio_itself_otherwise_they_re">The audio itself (otherwise they\'re fetched again after restoring)</string>
     <string name="that_file_isn_t_a_prism_2">That file isn\'t a Prism backup</string>
     <string name="restore_needs_space">There isn\'t enough free space on this phone to restore this backup. Free up some space and try again.</string>
+    <string name="backing_up_n_of_n">Backing up %1$s of %2$s…</string>
+    <string name="restoring_n_of_n">Restoring %1$s of %2$s…</string>
+    <string name="backup_errored">Backup errored</string>
+    <string name="backup_errored_detail">Backup errored: %1$s</string>
+    <string name="backup_stopped">Backup stopped</string>
+    <string name="restore_stopped">Restore stopped</string>
+    <string name="restore_ready">Restore ready: open Prism to finish</string>
+    <string name="backup_busy">A backup or restore is already under way</string>
     <string name="that_backup_is_from_a_newer">That backup is from a newer Prism; update first</string>
     <string name="it_stopped_without_saying_why">It stopped without saying why</string>
     <string name="youtube_refused_the_download_link_403">YouTube refused the download link (403). Trying again gets a fresh one</string>

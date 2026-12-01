@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Chính tệp âm thanh (nếu không, chúng sẽ được tải lại sau khi khôi phục)</string>
     <string name="that_file_isn_t_a_prism_2">Tệp đó không phải bản sao lưu Prism</string>
     <string name="restore_needs_space">Điện thoại này không đủ dung lượng trống để khôi phục bản sao lưu này. Hãy giải phóng bớt dung lượng rồi thử lại.</string>
+    <string name="backing_up_n_of_n">Đang sao lưu %1$s / %2$s…</string>
+    <string name="restoring_n_of_n">Đang khôi phục %1$s / %2$s…</string>
+    <string name="backup_errored">Sao lưu gặp lỗi</string>
+    <string name="backup_errored_detail">Sao lưu gặp lỗi: %1$s</string>
+    <string name="backup_stopped">Đã dừng sao lưu</string>
+    <string name="restore_stopped">Đã dừng khôi phục</string>
+    <string name="restore_ready">Sẵn sàng khôi phục: mở Prism để hoàn tất</string>
+    <string name="backup_busy">Đang có một bản sao lưu hoặc khôi phục chạy</string>
     <string name="that_backup_is_from_a_newer">Bản sao lưu đó từ Prism mới hơn; hãy cập nhật trước</string>
     <string name="it_stopped_without_saying_why">Nó đã dừng mà không rõ lý do</string>
     <string name="youtube_refused_the_download_link_403">YouTube từ chối đường liên kết tải xuống (403). Thử lại sẽ lấy liên kết mới</string>

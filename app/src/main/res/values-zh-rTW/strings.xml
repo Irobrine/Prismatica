@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">音訊本身（否則還原後會重新下載）</string>
     <string name="that_file_isn_t_a_prism_2">這個檔案不是 Prism 備份</string>
     <string name="restore_needs_space">這支手機的可用空間不足，無法還原這份備份。請釋出一些空間後再試一次。</string>
+    <string name="backing_up_n_of_n">正在備份 %1$s / %2$s…</string>
+    <string name="restoring_n_of_n">正在還原 %1$s / %2$s…</string>
+    <string name="backup_errored">備份發生錯誤</string>
+    <string name="backup_errored_detail">備份發生錯誤：%1$s</string>
+    <string name="backup_stopped">已停止備份</string>
+    <string name="restore_stopped">已停止還原</string>
+    <string name="restore_ready">還原已就緒：開啟 Prism 以完成</string>
+    <string name="backup_busy">已有備份或還原正在進行</string>
     <string name="that_backup_is_from_a_newer">這個備份來自較新版本的 Prism；請先更新</string>
     <string name="it_stopped_without_saying_why">在未說明原因的情況下停止了</string>
     <string name="youtube_refused_the_download_link_403">YouTube 拒絕了下載連結（403）。重試即可取得新的連結</string>

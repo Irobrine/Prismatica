@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Ang audio mismo (kung hindi, kukunin ulit sila pagkatapos ng restore)</string>
     <string name="that_file_isn_t_a_prism_2">Hindi Prism backup ang file na iyan</string>
     <string name="restore_needs_space">Walang sapat na bakanteng espasyo sa teleponong ito para i-restore ang backup na ito. Magbakante ng espasyo at subukang muli.</string>
+    <string name="backing_up_n_of_n">Nagba-back up %1$s ng %2$s…</string>
+    <string name="restoring_n_of_n">Nire-restore %1$s ng %2$s…</string>
+    <string name="backup_errored">Nagka-error ang backup</string>
+    <string name="backup_errored_detail">Nagka-error ang backup: %1$s</string>
+    <string name="backup_stopped">Itinigil ang backup</string>
+    <string name="restore_stopped">Itinigil ang pag-restore</string>
+    <string name="restore_ready">Handa na ang restore: buksan ang Prism para tapusin</string>
+    <string name="backup_busy">May backup o restore nang tumatakbo</string>
     <string name="that_backup_is_from_a_newer">Galing sa mas bagong Prism ang backup na iyan; mag-update muna</string>
     <string name="it_stopped_without_saying_why">Huminto ito nang hindi sinasabi kung bakit</string>
     <string name="youtube_refused_the_download_link_403">Tinanggihan ng YouTube ang download link (403). Kukuha ng bago kapag sinubukan ulit</string>

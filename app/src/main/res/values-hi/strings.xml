@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">खुद ऑडियो (वरना रीस्टोर के बाद वे फिर से लाए जाते हैं)</string>
     <string name="that_file_isn_t_a_prism_2">यह फ़ाइल Prism बैकअप नहीं है</string>
     <string name="restore_needs_space">इस बैकअप को रीस्टोर करने के लिए इस फ़ोन में पर्याप्त खाली जगह नहीं है। कुछ जगह खाली करें और फिर से कोशिश करें।</string>
+    <string name="backing_up_n_of_n">बैकअप हो रहा है: %2$s में से %1$s…</string>
+    <string name="restoring_n_of_n">रीस्टोर हो रहा है: %2$s में से %1$s…</string>
+    <string name="backup_errored">बैकअप में त्रुटि हुई</string>
+    <string name="backup_errored_detail">बैकअप में त्रुटि हुई: %1$s</string>
+    <string name="backup_stopped">बैकअप रोका गया</string>
+    <string name="restore_stopped">रीस्टोर रोका गया</string>
+    <string name="restore_ready">रीस्टोर तैयार है: पूरा करने के लिए Prism खोलें</string>
+    <string name="backup_busy">एक बैकअप या रीस्टोर पहले से चल रहा है</string>
     <string name="that_backup_is_from_a_newer">यह बैकअप Prism के नए वर्शन का है; पहले अपडेट करें</string>
     <string name="it_stopped_without_saying_why">यह बिना वजह बताए रुक गया</string>
     <string name="youtube_refused_the_download_link_403">YouTube ने डाउनलोड लिंक मना कर दिया (403)। फिर से कोशिश करने पर नया लिंक मिलता है</string>

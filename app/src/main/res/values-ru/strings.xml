@@ -3351,6 +3351,14 @@
     <string name="the_audio_itself_otherwise_they_re">Сам звук (иначе после восстановления песни скачаются заново)</string>
     <string name="that_file_isn_t_a_prism_2">Этот файл — не резервная копия Prism</string>
     <string name="restore_needs_space">На этом телефоне недостаточно свободного места, чтобы восстановить эту резервную копию. Освободите место и повторите попытку.</string>
+    <string name="backing_up_n_of_n">Резервное копирование: %1$s из %2$s…</string>
+    <string name="restoring_n_of_n">Восстановление: %1$s из %2$s…</string>
+    <string name="backup_errored">Ошибка резервного копирования</string>
+    <string name="backup_errored_detail">Ошибка резервного копирования: %1$s</string>
+    <string name="backup_stopped">Резервное копирование остановлено</string>
+    <string name="restore_stopped">Восстановление остановлено</string>
+    <string name="restore_ready">Восстановление готово: откройте Prism, чтобы завершить</string>
+    <string name="backup_busy">Резервное копирование или восстановление уже идёт</string>
     <string name="that_backup_is_from_a_newer">Эта копия из более новой версии Prism; сначала обнови приложение</string>
     <string name="it_stopped_without_saying_why">Остановилось без объяснения причин</string>
     <string name="youtube_refused_the_download_link_403">YouTube отклонил ссылку на скачивание (403). Повторная попытка получит новую</string>

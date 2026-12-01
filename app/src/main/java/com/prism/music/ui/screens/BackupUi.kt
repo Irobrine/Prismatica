@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -41,15 +42,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.prism.music.ui.theme.LocalContainer
+import com.prism.music.data.BackupJob
 import kotlinx.coroutines.launch
 import java.io.File
 
 private fun backupName() = tr(R.string.prism_backup) + java.text.SimpleDateFormat(tr(R.string.yyyy_mm_dd), java.util.Locale.US).format(java.util.Date()) + ".zip"
 
-private fun sizeText(bytes: Long) = when {
-    bytes >= 1_073_741_824L -> tr(R.string.t_1f_gb).format(bytes / 1_073_741_824.0)
-    else -> tr(R.string.t_0f_mb).format(maxOf(bytes, 1_048_576L) / 1_048_576.0)
-}
+private fun sizeText(bytes: Long) = BackupJob.sizeText(bytes)
 
 /**
  * Backing up: asks whether the downloaded audio goes in too, then where to save the file.
@@ -59,9 +58,7 @@ private fun sizeText(bytes: Long) = when {
 fun rememberBackupFlow(onDone: (Boolean) -> Unit = {}): () -> Unit {
     val c = LocalContainer.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var asking by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     // What goes in (#149): looks, library and history by default; the downloaded audio and the sign-in are opt-in (the
     // sign-in because it's a key to the account, not just to Prism).
     var parts by remember {
@@ -79,14 +76,13 @@ fun rememberBackupFlow(onDone: (Boolean) -> Unit = {}): () -> Unit {
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri == null) { onDone(false); return@rememberLauncherForActivityResult }
-        busy = true
-        scope.launch {
-            val r = runCatching { c.backup.export(uri, parts, password.toCharArray().takeIf { password.isNotEmpty() }) }
-            busy = false
-            password = ""
-            passwordAgain = ""
-            Toast.makeText(context, r.exceptionOrNull()?.let { tr(R.string.backup_failed, it.message) } ?: tr(R.string.backed_up), Toast.LENGTH_SHORT).show()
-            onDone(r.isSuccess)
+        // In the background, as the scans are: its row and a notification say how far it is, and how it went.
+        val started = c.backupJob.backUp(uri, parts, password.toCharArray().takeIf { password.isNotEmpty() }, onDone)
+        password = ""
+        passwordAgain = ""
+        if (!started) {
+            Toast.makeText(context, tr(R.string.backup_busy), Toast.LENGTH_SHORT).show()
+            onDone(false)
         }
     }
     if (asking) {
@@ -189,7 +185,6 @@ fun rememberBackupFlow(onDone: (Boolean) -> Unit = {}): () -> Unit {
             )
         }
     }
-    if (busy) WorkingDialog(tr(R.string.backing_up))
     return { asking = true }
 }
 
@@ -198,9 +193,7 @@ fun rememberBackupFlow(onDone: (Boolean) -> Unit = {}): () -> Unit {
 fun rememberRestoreFlow(): () -> Unit {
     val c = LocalContainer.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf<android.net.Uri?>(null) }
-    var busy by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var askingPassword by remember { mutableStateOf(false) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked = it }
@@ -243,15 +236,11 @@ fun rememberRestoreFlow(): () -> Unit {
                     enabled = encrypted == false || (encrypted == true && password.isNotEmpty()),
                     onClick = {
                         picked = null
-                        busy = true
-                        scope.launch {
-                            // Only comes back if it failed; on success Prism restarts.
-                            runCatching { c.backup.restore(uri, password.toCharArray().takeIf { password.isNotEmpty() }) }.onFailure {
-                                busy = false
-                                password = ""
-                                Toast.makeText(context, tr(R.string.couldn_t_restore, it.message), Toast.LENGTH_LONG).show()
-                            }
+                        // In the background; on success Prism restarts into it (when in sight: BackupJob).
+                        if (!c.backupJob.restore(uri, password.toCharArray().takeIf { password.isNotEmpty() })) {
+                            Toast.makeText(context, tr(R.string.backup_busy), Toast.LENGTH_SHORT).show()
                         }
+                        password = ""
                     },
                 ) { Text(tr(R.string.restore)) }
             },
@@ -278,30 +267,37 @@ fun rememberRestoreFlow(): () -> Unit {
             )
         }
     }
-    if (busy) WorkingDialog(tr(R.string.restoring))
     return { open.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
 }
 
+/**
+ * What a [kind] says on its row, as a scan's does: how far one under way is ("Backing up 1.2 GB of 15.8 GB…"), that the
+ * last one errored ("Backup errored: …"), or null when there's nothing to say.
+ */
 @Composable
-private fun WorkingDialog(text: String) {
-    AlertDialog(
-        onDismissRequest = {},
-        confirmButton = {},
-        text = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                com.prism.music.ui.components.PrismSpinner(Modifier.size(24.dp), stroke = 2.5.dp)
-                Spacer(Modifier.width(16.dp))
-                Text(text)
-            }
-        },
-    )
+fun backupStatus(kind: BackupJob.Kind): String? {
+    val c = LocalContainer.current
+    val progress by c.backupJob.progress.collectAsState()
+    val failed by c.backupJob.failed.collectAsState()
+    val p = progress
+    val f = failed
+    return when {
+        p != null -> if (p.kind == kind) BackupJob.progressText(p) else null
+        f != null && f.kind == kind -> if (kind == BackupJob.Kind.BACKUP) tr(R.string.backup_errored_detail, f.message) else tr(R.string.couldn_t_restore, f.message)
+        else -> null
+    }
 }
 
 /** On the welcome screen, for a fresh install coming from a backup. */
 @Composable
 fun WelcomeRestoreButton() {
+    val c = LocalContainer.current
     val restore = rememberRestoreFlow()
-    PrismTextButton(onClick = restore, Modifier.fillMaxWidth()) { Text(tr(R.string.restore_from_a_backup), color = Color.White.copy(alpha = 0.8f)) }
+    val status = backupStatus(BackupJob.Kind.RESTORE)
+    val running by c.backupJob.progress.collectAsState()
+    PrismTextButton(onClick = { if (running?.kind == BackupJob.Kind.RESTORE) c.backupJob.stop() else restore() }, Modifier.fillMaxWidth()) {
+        Text(status ?: tr(R.string.restore_from_a_backup), color = Color.White.copy(alpha = 0.8f))
+    }
 }
 
 /**
@@ -331,7 +327,10 @@ fun NewSignatureSheet(version: String, apk: File, onDismiss: () -> Unit) {
                 tr(R.string.from_prism_is_signed_with_its_all, version),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Step(1, tr(R.string.back_up), tr(R.string.save_a_backup_downloads_is_a), backedUp) { backup() }
+            // How far the backup is (it runs in the background), or that it errored, in place of the step's own words.
+            Step(1, tr(R.string.back_up), backupStatus(BackupJob.Kind.BACKUP) ?: tr(R.string.save_a_backup_downloads_is_a), backedUp) {
+                if (c.backupJob.progress.value?.kind == BackupJob.Kind.BACKUP) c.backupJob.stop() else backup()
+            }
             Step(2, tr(R.string.save_the_new_prism), tr(R.string.keep_prism_apk_next_to_it, version), saved) { saveApk.launch(tr(R.string.prism_apk, version)) }
             Step(3, tr(R.string.uninstall_this_prism), tr(R.string.then_open_prism_apk_from_your, version), false, enabled = backedUp && saved) {
                 runCatching { context.startActivity(c.updates.uninstallIntent()) }.onFailure {
