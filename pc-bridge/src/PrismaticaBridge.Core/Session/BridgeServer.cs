@@ -1,0 +1,536 @@
+using PrismaticaBridge.Core.Flac;
+using PrismaticaBridge.Core.Protocol;
+using PrismaticaBridge.Core.Streams;
+
+namespace PrismaticaBridge.Core.Session;
+
+public sealed class BridgeServerOptions
+{
+    public string PcName { get; init; } = Environment.MachineName;
+    public string AppVersion { get; init; } = "1.0.0";
+    /// <summary>Sent in WELCOME: how far ahead of playback the phone may send.</summary>
+    public uint MaxBufferMs { get; init; } = 8000;
+    /// <summary>Close a connection after this long without receiving any message.</summary>
+    public long ReceiveTimeoutMs { get; init; } = 15000;
+    /// <summary>
+    /// STATUS cadence while any stream is active (play requested and not over); otherwise STATUS goes out only when
+    /// its content changed, at most this often.
+    /// </summary>
+    public long StatusIntervalMs { get; init; } = 100;
+    /// <summary>Nothing received this long while a stream plays: hold playout (the link may be gone) until data returns.</summary>
+    public long LinkStallMs { get; init; } = 5000;
+    /// <summary>How long a closing connection may take to flush its last message and see the peer close.</summary>
+    public long CloseGraceMs { get; init; } = 2000;
+    /// <summary>Connections that haven't sent HELLO yet; more are refused.</summary>
+    public int MaxPendingConnections { get; init; } = 4;
+    /// <summary>Most streams one connection may have open.</summary>
+    public int MaxStreams { get; init; } = 16;
+    /// <summary>Cap on a stream's buffered audio; more is a protocol error.</summary>
+    public int MaxBufferSeconds { get; init; } = 60;
+    /// <summary>Period of the internal tick thread; 0 = no thread, the owner calls <see cref="BridgeServer.Tick"/>.</summary>
+    public int TickIntervalMs { get; init; } = 20;
+}
+
+/// <summary>What the UI shows.</summary>
+public sealed record BridgeSnapshot(
+    bool Connected,
+    string? PhoneName,
+    string? PhoneAppVersion,
+    string? Remote,
+    long TotalBytesReceived,
+    IReadOnlyList<StreamSnapshot> Streams);
+
+/// <summary>
+/// The PC side of the protocol (docs/pc-bridge.md, "Session" and "Streams"), independent of transport and audio API.
+/// Each accepted transport gets a reader thread (here) and a writer thread (in the connection). A connection that
+/// completes HELLO becomes the current one, replacing (BYE 2) any older one. <see cref="Tick"/> sends STATUS and
+/// enforces the receive timeout.
+/// </summary>
+public sealed class BridgeServer : IDisposable
+{
+    private readonly BridgeServerOptions _options;
+    private readonly IAudioOutputFactory _audio;
+    private readonly IBridgeClock _clock;
+    private readonly IBridgeLog _log;
+    private readonly object _lock = new();
+    private readonly List<BridgeConnection> _connections = new();
+    private BridgeConnection? _current;
+    private int _nextId;
+    private long _totalBytes;
+    private bool _shutDown;
+    private readonly Thread? _tickThread;
+    private readonly ManualResetEventSlim _stopTick = new(false);
+
+    public BridgeServer(BridgeServerOptions options, IAudioOutputFactory audio, IBridgeClock? clock = null, IBridgeLog? log = null)
+    {
+        _options = options;
+        _audio = audio;
+        _clock = clock ?? new SystemBridgeClock();
+        _log = log ?? NullBridgeLog.Instance;
+        if (options.TickIntervalMs > 0)
+        {
+            _tickThread = new Thread(TickLoop) { IsBackground = true, Name = "Bridge tick" };
+            _tickThread.Start();
+        }
+    }
+
+    /// <summary>Raised (on any thread) when the current connection or the set of streams changes.</summary>
+    public event Action? Changed;
+
+    public BridgeServerOptions Options => _options;
+
+    // ---- Connections ----
+
+    /// <summary>Takes over an accepted transport: starts its reader and writer threads.</summary>
+    public void Accept(IBridgeTransport transport)
+    {
+        BridgeConnection conn;
+        lock (_lock)
+        {
+            int pending = _connections.Count(c => c.Phase == ConnectionPhase.Pending);
+            if (_shutDown || pending >= _options.MaxPendingConnections)
+            {
+                _log.Warn($"refusing connection from {transport.RemoteDescription}: {(_shutDown ? "shutting down" : "too many pending connections")}");
+                try { transport.Dispose(); } catch { /* already gone */ }
+                return;
+            }
+            conn = new BridgeConnection(++_nextId, transport, _clock.NowMs, _log);
+            _connections.Add(conn);
+        }
+        _log.Info($"connection #{conn.Id} from {transport.RemoteDescription}");
+        conn.StartWriter();
+        var reader = new Thread(() => ReaderLoop(conn)) { IsBackground = true, Name = $"Bridge reader #{conn.Id}" };
+        reader.Start();
+    }
+
+    private void ReaderLoop(BridgeConnection conn)
+    {
+        string reason = "connection closed by the phone";
+        try
+        {
+            var reader = new MessageReader(conn.Transport.Stream);
+            long lastBytes = 0;
+            while (true)
+            {
+                var message = reader.Read();
+                if (message is null) break;
+                long bytes = reader.BytesRead;
+                Interlocked.Add(ref _totalBytes, bytes - lastBytes);
+                Interlocked.Exchange(ref conn.BytesReceived, bytes);
+                lastBytes = bytes;
+                Volatile.Write(ref conn.LastReceiveMs, _clock.NowMs);
+                if (conn.LinkStalled) SetLinkStalled(conn, false);
+                if (!Handle(conn, message)) { reason = "phone said goodbye"; break; }
+            }
+        }
+        catch (Exception e) when (e is ProtocolException or FlacException)
+        {
+            reason = $"protocol error: {e.Message}";
+            if (conn.Phase != ConnectionPhase.Retired) _log.Warn($"connection #{conn.Id}: {reason}");
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException or InvalidOperationException)
+        {
+            reason = $"connection lost: {e.Message}";
+        }
+        catch (Exception e)
+        {
+            reason = "internal error";
+            _log.Error($"connection #{conn.Id}: reader failed", e);
+        }
+        finally
+        {
+            OnClosed(conn, reason);
+        }
+    }
+
+    private void OnClosed(BridgeConnection conn, string reason)
+    {
+        conn.Abort();
+        bool wasCurrent;
+        lock (_lock)
+        {
+            _connections.Remove(conn);
+            wasCurrent = _current == conn;
+            if (wasCurrent) _current = null;
+            conn.Phase = ConnectionPhase.Retired;
+        }
+        DiscardStreams(conn);
+        _log.Info($"connection #{conn.Id} ended: {reason}");
+        if (wasCurrent) RaiseChanged();
+    }
+
+    /// <summary>Handles one message on the connection's reader thread. Returns false to stop reading.</summary>
+    private bool Handle(BridgeConnection conn, BridgeMessage message)
+    {
+        switch (conn.Phase)
+        {
+            case ConnectionPhase.Retired:
+                return true; // draining until the peer closes
+            case ConnectionPhase.Pending:
+                switch (message)
+                {
+                    case HelloMessage hello:
+                        OnHello(conn, hello);
+                        return true;
+                    case UnknownMessage:
+                        return true;
+                    case ByeMessage:
+                        return false;
+                    default:
+                        throw new ProtocolException($"expected HELLO, got {message.Type}");
+                }
+        }
+
+        switch (message)
+        {
+            case HelloMessage:
+                throw new ProtocolException("second HELLO on one connection");
+            case PingMessage ping:
+                conn.Send(new PongMessage(ping.Token));
+                break;
+            case ByeMessage bye:
+                _log.Info($"connection #{conn.Id}: phone sent BYE {(int)bye.Reason} \"{bye.Message}\"");
+                return false;
+            case StreamOpenMessage open:
+                OpenStream(conn, open);
+                break;
+            case StreamAudioMessage audio:
+                OnAudio(conn, audio);
+                break;
+            case StreamPlayMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Play()); break;
+            case StreamPauseMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Pause()); break;
+            case StreamGainMessage m: WithStream(conn, m.StreamId, s => s.Buffer.SetGain(m.Gain)); break;
+            case StreamDrainMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Drain()); break;
+            case StreamCloseMessage m: CloseStream(conn, m.StreamId); break;
+            case UnknownMessage:
+                break;
+            default:
+                // PC → phone types arriving at the PC: not ours to act on; skip like an unknown type.
+                _log.Warn($"connection #{conn.Id}: ignoring {message.Type} from the phone");
+                break;
+        }
+        return true;
+    }
+
+    private void OnHello(BridgeConnection conn, HelloMessage hello)
+    {
+        if (hello.Version != ProtocolConstants.Version)
+        {
+            _log.Warn($"connection #{conn.Id}: protocol version {hello.Version} is not supported");
+            lock (_lock) conn.Phase = ConnectionPhase.Retired;
+            conn.SendAndClose(new ByeMessage(ByeReason.UnsupportedVersion,
+                $"protocol version {hello.Version} is not supported; this PC speaks version {ProtocolConstants.Version}"), _clock.NowMs);
+            return;
+        }
+
+        BridgeConnection? old;
+        lock (_lock)
+        {
+            if (_shutDown || conn.IsClosed) return;
+            old = _current;
+            if (old is not null) old.Phase = ConnectionPhase.Retired;
+            conn.Phase = ConnectionPhase.Active;
+            conn.PhoneName = hello.PhoneName;
+            conn.PhoneAppVersion = hello.AppVersion;
+            _current = conn;
+        }
+        if (old is not null)
+        {
+            _log.Info($"connection #{old.Id} replaced by #{conn.Id}");
+            DiscardStreams(old);
+            old.SendAndClose(new ByeMessage(ByeReason.Replaced, "replaced by a newer connection"), _clock.NowMs);
+        }
+        _log.Info($"connection #{conn.Id}: HELLO from \"{hello.PhoneName}\" (Prismatica {hello.AppVersion})");
+        conn.Send(new WelcomeMessage(ProtocolConstants.Version, 0, _options.MaxBufferMs, _options.PcName, _options.AppVersion));
+        conn.Send(MakeOutputMessage());
+        RaiseChanged();
+    }
+
+    private OutputMessage MakeOutputMessage()
+    {
+        OutputDeviceInfo info;
+        try { info = _audio.CurrentOutput; }
+        catch (Exception e)
+        {
+            _log.Warn($"output device info unavailable: {e.Message}");
+            info = new OutputDeviceInfo("", 0, 0, 0);
+        }
+        return new OutputMessage(info.Name, info.SampleRate, info.Channels, info.BitsPerSample);
+    }
+
+    // ---- Streams ----
+
+    private void OpenStream(BridgeConnection conn, StreamOpenMessage m)
+    {
+        if (m.Codec != StreamCodec.Flac) throw new ProtocolException($"stream {m.StreamId}: unsupported codec {(byte)m.Codec}");
+        if (m.Channels is < 1 or > 8) throw new ProtocolException($"stream {m.StreamId}: {m.Channels} channels");
+        if (m.BitsPerSample is not (16 or 24)) throw new ProtocolException($"stream {m.StreamId}: {m.BitsPerSample} bits per sample");
+        if (m.SampleRate is < 1 or > 655350) throw new ProtocolException($"stream {m.StreamId}: sample rate {m.SampleRate}");
+
+        var buffer = new StreamBuffer(m.StreamId, (int)m.SampleRate, m.Channels, m.BitsPerSample, m.StartThresholdMs,
+            m.InitialGain, _options.MaxBufferSeconds);
+        uint mask = ChannelMasks.Resolve(m.ChannelMask, m.Channels);
+        var stream = new ActiveStream(buffer, mask);
+        lock (conn.StreamsLock)
+        {
+            if (conn.StreamsDiscarded) return;
+            if (conn.Streams.ContainsKey(m.StreamId)) throw new ProtocolException($"stream id {m.StreamId} is already open");
+            if (conn.Streams.Count >= _options.MaxStreams) throw new ProtocolException($"more than {_options.MaxStreams} streams");
+            conn.Streams.Add(m.StreamId, stream);
+        }
+        _log.Info($"connection #{conn.Id}: stream {m.StreamId} opened: FLAC {m.BitsPerSample}-bit {m.SampleRate} Hz, " +
+                  $"{m.Channels} ch (mask 0x{mask:x}), threshold {m.StartThresholdMs} ms, gain {m.InitialGain}");
+
+        IStreamOutput? output = null;
+        try { output = _audio.CreateOutput(buffer, mask); }
+        catch (Exception e) { _log.Error($"stream {m.StreamId}: creating its output failed", e); }
+        bool discarded;
+        lock (conn.StreamsLock)
+        {
+            discarded = conn.StreamsDiscarded || !conn.Streams.ContainsKey(m.StreamId);
+            if (!discarded) stream.Output = output;
+        }
+        if (discarded) SafeDispose(output);
+        RaiseChanged();
+    }
+
+    private void OnAudio(BridgeConnection conn, StreamAudioMessage m)
+    {
+        ActiveStream? s;
+        lock (conn.StreamsLock) conn.Streams.TryGetValue(m.StreamId, out s);
+        if (s is null)
+        {
+            _log.Warn($"connection #{conn.Id}: audio for unknown stream {m.StreamId} ignored");
+            return;
+        }
+        var buffer = s.Buffer;
+        int length = s.Decoder.Decode(m.Frame.Span, out var header);
+        if (length != m.Frame.Length)
+            throw new ProtocolException($"stream {m.StreamId}: payload holds {m.Frame.Length} bytes but the FLAC frame is {length}");
+        if (header.Channels != buffer.Channels || header.SampleRate != buffer.SampleRate || header.BitsPerSample != buffer.BitsPerSample)
+            throw new ProtocolException($"stream {m.StreamId}: frame is {header.BitsPerSample}-bit {header.SampleRate} Hz {header.Channels} ch, " +
+                                        $"stream was opened as {buffer.BitsPerSample}-bit {buffer.SampleRate} Hz {buffer.Channels} ch");
+        if (header.BlockSize != m.FrameCount)
+            throw new ProtocolException($"stream {m.StreamId}: message says {m.FrameCount} frames, FLAC frame has {header.BlockSize}");
+        if (header.VariableBlockSize && header.CodedNumber != m.FirstFrame && !s.WarnedSampleNumber)
+        {
+            s.WarnedSampleNumber = true;
+            _log.Warn($"stream {m.StreamId}: FLAC sample number {header.CodedNumber} differs from first frame {m.FirstFrame} (using the latter)");
+        }
+        var samples = s.Decoder.Samples;
+        if (s.Scratch.Length < samples.Length) s.Scratch = new float[samples.Length];
+        var floats = s.Scratch.AsSpan(0, samples.Length);
+        FlacFrameDecoder.ToFloat(samples, header.BitsPerSample, floats);
+        if (m.FirstFrame > long.MaxValue) throw new ProtocolException("first frame out of range");
+        buffer.Append((long)m.FirstFrame, floats);
+    }
+
+    private void WithStream(BridgeConnection conn, uint id, Action<ActiveStream> action)
+    {
+        ActiveStream? s;
+        lock (conn.StreamsLock) conn.Streams.TryGetValue(id, out s);
+        if (s is null)
+        {
+            _log.Warn($"connection #{conn.Id}: command for unknown stream {id} ignored");
+            return;
+        }
+        action(s);
+    }
+
+    private void CloseStream(BridgeConnection conn, uint id)
+    {
+        ActiveStream? s;
+        bool lastOne;
+        lock (conn.StreamsLock)
+        {
+            if (!conn.Streams.Remove(id, out s))
+            {
+                _log.Warn($"connection #{conn.Id}: close of unknown stream {id} ignored");
+                return;
+            }
+            lastOne = conn.Streams.Count == 0;
+        }
+        StopStream(s);
+        _log.Info($"connection #{conn.Id}: stream {id} closed");
+        if (lastOne) SendStatus(conn); // the one STATUS after the last stream closes
+        RaiseChanged();
+    }
+
+    private void StopStream(ActiveStream s)
+    {
+        s.Buffer.Close();
+        SafeDispose(s.Output);
+    }
+
+    private void DiscardStreams(BridgeConnection conn)
+    {
+        List<ActiveStream> streams;
+        lock (conn.StreamsLock)
+        {
+            conn.StreamsDiscarded = true;
+            streams = conn.Streams.Values.ToList();
+            conn.Streams.Clear();
+        }
+        foreach (var s in streams) StopStream(s);
+        if (streams.Count > 0) RaiseChanged();
+    }
+
+    private void SafeDispose(IDisposable? d)
+    {
+        if (d is null) return;
+        try { d.Dispose(); }
+        catch (Exception e) { _log.Error("disposing a stream output failed", e); }
+    }
+
+    // ---- Tick: STATUS and timeouts ----
+
+    private void TickLoop()
+    {
+        while (!_stopTick.Wait(_options.TickIntervalMs))
+        {
+            try { Tick(); }
+            catch (Exception e) { _log.Error("tick failed", e); }
+        }
+    }
+
+    /// <summary>Sends STATUS when due and closes connections that went silent. Called by the tick thread or by tests.</summary>
+    public void Tick()
+    {
+        long now = _clock.NowMs;
+        BridgeConnection[] conns;
+        BridgeConnection? current;
+        lock (_lock)
+        {
+            conns = _connections.ToArray();
+            current = _current;
+        }
+        foreach (var c in conns)
+        {
+            if (c.ClosingSinceMs >= 0 && now - c.ClosingSinceMs > _options.CloseGraceMs)
+            {
+                c.Abort();
+            }
+            else if (now - Volatile.Read(ref c.LastReceiveMs) > _options.ReceiveTimeoutMs)
+            {
+                _log.Warn($"connection #{c.Id}: nothing received for {_options.ReceiveTimeoutMs / 1000} s; closing");
+                c.Abort();
+            }
+        }
+        if (current is not null && !current.IsClosed)
+        {
+            ActiveStream[] streams;
+            lock (current.StreamsLock) streams = current.Streams.Values.ToArray();
+            if (streams.Length == 0) return;
+
+            if (!current.LinkStalled && now - Volatile.Read(ref current.LastReceiveMs) >= _options.LinkStallMs &&
+                streams.Any(s => s.Buffer.IsPlaying))
+            {
+                SetLinkStalled(current, true);
+            }
+
+            if (now - current.LastStatusMs < _options.StatusIntervalMs) return;
+            var entries = streams.Select(s => s.Buffer.GetStatus()).OrderBy(e => e.StreamId).ToArray();
+            bool active = streams.Any(s => s.Buffer.IsActive);
+            // Active: every 100 ms. Otherwise (paused, ended, not yet played) only when something in it changed, so
+            // an idle stream doesn't keep the phone's radio busy.
+            if (active || current.LastStatus is null || !entries.SequenceEqual(current.LastStatus))
+                SendStatus(current, entries);
+        }
+    }
+
+    private void SendStatus(BridgeConnection conn, StreamStatusEntry[]? entries = null)
+    {
+        if (entries is null)
+            lock (conn.StreamsLock) entries = conn.Streams.Values.Select(s => s.Buffer.GetStatus()).OrderBy(e => e.StreamId).ToArray();
+        conn.LastStatusMs = _clock.NowMs;
+        conn.LastStatus = entries;
+        conn.Send(new StatusMessage(entries));
+    }
+
+    private void SetLinkStalled(BridgeConnection conn, bool stalled)
+    {
+        lock (conn.StreamsLock)
+        {
+            if (conn.LinkStalled == stalled) return;
+            conn.LinkStalled = stalled;
+            foreach (var s in conn.Streams.Values) s.Buffer.SetLinkStalled(stalled);
+        }
+        if (stalled) _log.Warn($"connection #{conn.Id}: nothing received for {_options.LinkStallMs / 1000} s; holding playout");
+        else _log.Info($"connection #{conn.Id}: data again; playout continues");
+    }
+
+    // ---- Control from the app ----
+
+    /// <summary>The default output changed: tell the phone (OUTPUT).</summary>
+    public void NotifyOutputChanged()
+    {
+        BridgeConnection? current;
+        lock (_lock) current = _current;
+        current?.Send(MakeOutputMessage());
+    }
+
+    /// <summary>Ends the current connection with a BYE (e.g. 1 "disconnected on the PC"). Keeps accepting new ones.</summary>
+    public void Disconnect(ByeReason reason, string message)
+    {
+        BridgeConnection? current;
+        lock (_lock)
+        {
+            current = _current;
+            _current = null;
+            if (current is not null) current.Phase = ConnectionPhase.Retired;
+        }
+        if (current is null) return;
+        _log.Info($"connection #{current.Id}: disconnecting (BYE {(int)reason})");
+        DiscardStreams(current);
+        current.SendAndClose(new ByeMessage(reason, message), _clock.NowMs);
+        RaiseChanged();
+    }
+
+    /// <summary>Sends BYE 4 to the current phone, waits up to <paramref name="flushTimeout"/> for it to go out, closes everything.</summary>
+    public void Shutdown(TimeSpan flushTimeout)
+    {
+        BridgeConnection? current;
+        BridgeConnection[] all;
+        lock (_lock)
+        {
+            if (_shutDown) return;
+            _shutDown = true;
+            current = _current;
+            _current = null;
+            all = _connections.ToArray();
+            foreach (var c in all) c.Phase = ConnectionPhase.Retired;
+        }
+        _stopTick.Set();
+        if (current is not null)
+        {
+            DiscardStreams(current);
+            current.SendAndClose(new ByeMessage(ByeReason.ShuttingDown, "the PC is shutting down"), _clock.NowMs);
+            current.WaitClosed(flushTimeout);
+        }
+        foreach (var c in all)
+        {
+            DiscardStreams(c);
+            c.Abort();
+        }
+        RaiseChanged();
+    }
+
+    public void Dispose() => Shutdown(TimeSpan.FromSeconds(1));
+
+    public BridgeSnapshot GetSnapshot()
+    {
+        BridgeConnection? current;
+        lock (_lock) current = _current;
+        long total = Interlocked.Read(ref _totalBytes);
+        if (current is null) return new BridgeSnapshot(false, null, null, null, total, Array.Empty<StreamSnapshot>());
+        StreamSnapshot[] streams;
+        lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();
+        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams);
+    }
+
+    private void RaiseChanged()
+    {
+        try { Changed?.Invoke(); }
+        catch (Exception e) { _log.Error("Changed handler failed", e); }
+    }
+}

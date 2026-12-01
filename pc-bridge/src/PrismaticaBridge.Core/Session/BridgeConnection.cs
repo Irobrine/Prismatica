@@ -1,0 +1,202 @@
+using PrismaticaBridge.Core.Flac;
+using PrismaticaBridge.Core.Protocol;
+using PrismaticaBridge.Core.Streams;
+
+namespace PrismaticaBridge.Core.Session;
+
+internal enum ConnectionPhase
+{
+    /// <summary>Accepted, waiting for HELLO.</summary>
+    Pending,
+    /// <summary>Completed HELLO: the current connection.</summary>
+    Active,
+    /// <summary>Replaced, disconnected or failed: on its way out, everything it receives is ignored.</summary>
+    Retired,
+}
+
+/// <summary>A stream of the active connection.</summary>
+internal sealed class ActiveStream
+{
+    public ActiveStream(StreamBuffer buffer, uint channelMask)
+    {
+        Buffer = buffer;
+        ChannelMask = channelMask;
+    }
+
+    public StreamBuffer Buffer { get; }
+    public uint ChannelMask { get; }
+    public FlacFrameDecoder Decoder { get; } = new();
+    public IStreamOutput? Output { get; set; }
+    public float[] Scratch { get; set; } = Array.Empty<float>();
+    public bool WarnedSampleNumber { get; set; }
+}
+
+/// <summary>
+/// One connection: a reader thread (owned by <see cref="BridgeServer"/>'s handler) and a writer thread fed by a bounded
+/// queue, so nothing that sends (the tick, the UI, the audio side) ever blocks on the network.
+/// </summary>
+internal sealed class BridgeConnection
+{
+    /// <summary>A peer that doesn't read this much queued output is stalled; the connection is dropped.</summary>
+    private const long MaxQueuedBytes = 4 * 1024 * 1024;
+
+    private readonly object _writeLock = new();
+    private readonly Queue<byte[]> _queue = new();
+    private readonly ManualResetEventSlim _closedEvent = new(false);
+    private readonly IBridgeLog _log;
+    private long _queuedBytes;
+    private bool _closeAfterFlush;
+    private bool _closed;
+    private Thread? _writer;
+
+    public BridgeConnection(int id, IBridgeTransport transport, long nowMs, IBridgeLog log)
+    {
+        Id = id;
+        Transport = transport;
+        LastReceiveMs = nowMs;
+        _log = log;
+    }
+
+    public int Id { get; }
+    public IBridgeTransport Transport { get; }
+    public ConnectionPhase Phase { get; set; } = ConnectionPhase.Pending;
+    public string PhoneName { get; set; } = "";
+    public string PhoneAppVersion { get; set; } = "";
+    public long LastReceiveMs;
+    public long LastStatusMs = long.MinValue / 2;
+    public long ClosingSinceMs = -1;
+    public long BytesReceived;
+
+    public object StreamsLock { get; } = new();
+    public Dictionary<uint, ActiveStream> Streams { get; } = new();
+    public bool StreamsDiscarded { get; set; }
+    /// <summary>Playout is held because nothing arrived for a while (guarded by <see cref="StreamsLock"/> for writes).</summary>
+    public volatile bool LinkStalled;
+    /// <summary>The last STATUS sent, to send the next only on change while no stream is active.</summary>
+    public StreamStatusEntry[]? LastStatus;
+
+    public bool IsClosed { get { lock (_writeLock) return _closed; } }
+
+    public void StartWriter()
+    {
+        _writer = new Thread(WriterLoop) { IsBackground = true, Name = $"Bridge writer #{Id}" };
+        _writer.Start();
+    }
+
+    /// <summary>Queues a message. Returns false if the connection is closing or closed.</summary>
+    public bool Send(BridgeMessage message)
+    {
+        byte[] bytes = MessageCodec.Encode(message);
+        lock (_writeLock)
+        {
+            if (_closed || _closeAfterFlush) return false;
+            if (_queuedBytes + bytes.Length > MaxQueuedBytes)
+            {
+                _log.Warn($"connection #{Id}: the phone isn't reading; dropping the connection");
+                CloseLocked();
+            }
+            else
+            {
+                _queue.Enqueue(bytes);
+                _queuedBytes += bytes.Length;
+                Monitor.PulseAll(_writeLock);
+                return true;
+            }
+        }
+        DisposeTransport();
+        return false;
+    }
+
+    /// <summary>Sends <paramref name="last"/> (if any) after everything queued, then closes.</summary>
+    public void SendAndClose(BridgeMessage? last, long nowMs)
+    {
+        byte[]? bytes = last is null ? null : MessageCodec.Encode(last);
+        lock (_writeLock)
+        {
+            if (_closed || _closeAfterFlush) return;
+            if (bytes is not null)
+            {
+                _queue.Enqueue(bytes);
+                _queuedBytes += bytes.Length;
+            }
+            _closeAfterFlush = true;
+            ClosingSinceMs = nowMs;
+            Monitor.PulseAll(_writeLock);
+        }
+        if (_writer is null) Abort();
+    }
+
+    /// <summary>Closes at once; unblocks the reader and the writer.</summary>
+    public void Abort()
+    {
+        lock (_writeLock) CloseLocked();
+        DisposeTransport();
+    }
+
+    private void CloseLocked()
+    {
+        _closed = true;
+        _queue.Clear();
+        _queuedBytes = 0;
+        Monitor.PulseAll(_writeLock);
+    }
+
+    private void DisposeTransport()
+    {
+        try { Transport.Dispose(); }
+        catch (Exception e) { _log.Warn($"connection #{Id}: closing the transport failed: {e.Message}"); }
+        _closedEvent.Set();
+    }
+
+    /// <summary>Waits until the transport is closed (e.g. after <see cref="SendAndClose"/> flushed).</summary>
+    public bool WaitClosed(TimeSpan timeout) => _closedEvent.Wait(timeout);
+
+    private void WriterLoop()
+    {
+        bool flushedForClose = false, graceful = false;
+        try
+        {
+            var stream = Transport.Stream;
+            while (true)
+            {
+                byte[] item;
+                lock (_writeLock)
+                {
+                    while (_queue.Count == 0 && !_closed && !_closeAfterFlush) Monitor.Wait(_writeLock);
+                    if (_closed) break;
+                    if (_queue.Count == 0)
+                    {
+                        flushedForClose = true; // close after flush, everything written
+                        break;
+                    }
+                    item = _queue.Dequeue();
+                    _queuedBytes -= item.Length;
+                }
+                stream.Write(item, 0, item.Length);
+                bool more;
+                lock (_writeLock) more = _queue.Count > 0;
+                if (!more) stream.Flush();
+            }
+            if (flushedForClose)
+            {
+                // Half-close so the last message (BYE) arrives instead of being lost to a reset; the reader drains
+                // until the peer closes, and the server's tick aborts it if that takes too long.
+                Transport.ShutdownOutput();
+                graceful = true;
+                _closedEvent.Set();
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException or NotSupportedException)
+        {
+            _log.Info($"connection #{Id}: send failed: {e.Message}");
+        }
+        catch (Exception e)
+        {
+            _log.Error($"connection #{Id}: writer failed", e);
+        }
+        finally
+        {
+            if (!graceful) Abort();
+        }
+    }
+}

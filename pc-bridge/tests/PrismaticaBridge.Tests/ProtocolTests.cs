@@ -1,0 +1,138 @@
+using System.Buffers.Binary;
+using PrismaticaBridge.Core.Protocol;
+
+namespace PrismaticaBridge.Tests;
+
+public class ProtocolTests
+{
+    public static IEnumerable<object[]> Messages()
+    {
+        yield return new object[] { new HelloMessage(1, 0, "Pixel 9 — Ethan's", "3.2.1") };
+        yield return new object[] { new WelcomeMessage(1, 0, 8000, "DESKTOP-ÄÖ", "1.0.0") };
+        yield return new object[] { new ByeMessage(ByeReason.DisconnectedByUser, "disconnected on the PC") };
+        yield return new object[] { new PingMessage(0xDEADBEEFCAFEBABE) };
+        yield return new object[] { new PongMessage(42) };
+        yield return new object[] { new OutputMessage("Speakers (Realtek)", 48000, 2, 32) };
+        yield return new object[] { new StreamOpenMessage(7, StreamCodec.Flac, 44100, 2, 16, 3, 1000, 0.5f) };
+        yield return new object[] { new StreamPlayMessage(1) };
+        yield return new object[] { new StreamPauseMessage(2) };
+        yield return new object[] { new StreamGainMessage(3, 0.25f) };
+        yield return new object[] { new StreamDrainMessage(4) };
+        yield return new object[] { new StreamCloseMessage(uint.MaxValue) };
+        yield return new object[] { new StatusMessage(new[] { new StreamStatusEntry(1, 100, 200, StreamState.Playing, 3), new StreamStatusEntry(2, 0, 0, StreamState.Ended, 0) }) };
+        yield return new object[] { new StatusMessage(Array.Empty<StreamStatusEntry>()) };
+    }
+
+    [Theory]
+    [MemberData(nameof(Messages))]
+    public void RoundTrip(BridgeMessage message)
+    {
+        var bytes = MessageCodec.Encode(message);
+        Assert.Equal((byte)message.Type, bytes[0]);
+        Assert.Equal((uint)(bytes.Length - 5), BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(1)));
+        var back = new MessageReader(new MemoryStream(bytes)).Read();
+        Assert.Equal(message, back);
+    }
+
+    [Fact]
+    public void StreamAudio_RoundTrip_AndLayout()
+    {
+        var frame = new byte[] { 0xFF, 0xF9, 1, 2, 3 };
+        var bytes = MessageCodec.Encode(new StreamAudioMessage(9, 0x0102030405060708, 4096, frame));
+        // type, len, u32 id, u64 first, u32 count, frame
+        Assert.Equal(5 + 4 + 8 + 4 + frame.Length, bytes.Length);
+        Assert.Equal(9u, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(5)));
+        Assert.Equal(0x0102030405060708UL, BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(9)));
+        Assert.Equal(4096u, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(17)));
+        var m = Assert.IsType<StreamAudioMessage>(new MessageReader(new MemoryStream(bytes)).Read());
+        Assert.Equal(frame, m.Frame.ToArray());
+        Assert.Equal(4096u, m.FrameCount);
+    }
+
+    [Fact]
+    public void Hello_ExactBytes()
+    {
+        var bytes = MessageCodec.Encode(new HelloMessage(1, 0, "A", "é"));
+        Assert.Equal(new byte[] { 0x01, 15, 0, 0, 0, (byte)'P', (byte)'R', (byte)'S', (byte)'M', 1, 0, 0, 0, 1, 0, (byte)'A', 2, 0, 0xC3, 0xA9 }, bytes);
+    }
+
+    [Fact]
+    public void Hello_OtherVersion_ParsesWithoutTheRest()
+    {
+        var payload = new byte[] { (byte)'P', (byte)'R', (byte)'S', (byte)'M', 2, 0, 0xFF };
+        var m = Assert.IsType<HelloMessage>(MessageCodec.Decode(0x01, payload));
+        Assert.Equal(2, m.Version);
+    }
+
+    [Fact]
+    public void Hello_BadMagic_Throws()
+    {
+        var payload = new byte[] { (byte)'X', (byte)'R', (byte)'S', (byte)'M', 1, 0, 0, 0, 0, 0, 0, 0 };
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x01, payload));
+    }
+
+    [Fact]
+    public void UnknownType_IsSkippable_AndFollowingMessageReads()
+    {
+        var ms = new MemoryStream();
+        ms.Write(new byte[] { 0x7E, 3, 0, 0, 0, 9, 9, 9 });
+        ms.Write(MessageCodec.Encode(new PingMessage(5)));
+        ms.Position = 0;
+        var r = new MessageReader(ms);
+        var u = Assert.IsType<UnknownMessage>(r.Read());
+        Assert.Equal(0x7E, u.RawType);
+        Assert.Equal(new PingMessage(5), r.Read());
+        Assert.Null(r.Read());
+    }
+
+    [Fact]
+    public void ExtraTrailingFields_AreIgnored()
+    {
+        var bytes = MessageCodec.Encode(new PingMessage(77)).ToList();
+        bytes.AddRange(new byte[] { 1, 2, 3 });
+        var arr = bytes.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(arr.AsSpan(1), 11);
+        Assert.Equal(new PingMessage(77), new MessageReader(new MemoryStream(arr)).Read());
+    }
+
+    [Fact]
+    public void Truncated_Throws()
+    {
+        var bytes = MessageCodec.Encode(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 1000, 1f));
+        Assert.Throws<ProtocolException>(() => new MessageReader(new MemoryStream(bytes[..^2])).Read());
+        // Payload shorter than its fields
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode((byte)MessageType.StreamOpen, new byte[5]));
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode((byte)MessageType.Status, new byte[] { 255, 255, 255, 255 }));
+    }
+
+    [Fact]
+    public void BrokenLength_Throws()
+    {
+        var header = new byte[] { 0x11, 0, 0, 0x80, 0 }; // 8 MiB + ...
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(1), ProtocolConstants.BrokenPayload + 1);
+        Assert.Throws<ProtocolException>(() => new MessageReader(new MemoryStream(header)).Read());
+    }
+
+    [Fact]
+    public void Encode_RefusesOversizedPayload()
+    {
+        Assert.Throws<ProtocolException>(() => MessageCodec.Encode(new StreamAudioMessage(1, 0, 1, new byte[ProtocolConstants.MaxPayload])));
+    }
+
+    [Fact]
+    public void Reader_HandlesOneByteReads()
+    {
+        var all = Messages().Select(m => MessageCodec.Encode((BridgeMessage)m[0])).SelectMany(b => b).ToArray();
+        var r = new MessageReader(new TrickleStream(all));
+        int n = 0;
+        while (r.Read() is not null) n++;
+        Assert.Equal(Messages().Count(), n);
+        Assert.Equal(all.Length, r.BytesRead);
+    }
+
+    private sealed class TrickleStream : MemoryStream
+    {
+        public TrickleStream(byte[] b) : base(b) { }
+        public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Math.Min(1, count));
+    }
+}

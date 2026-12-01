@@ -1,0 +1,267 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace PrismaticaBridge.Core.Protocol;
+
+/// <summary>Serializes and parses protocol messages (little-endian; <c>str</c> = u16 length + UTF-8).</summary>
+public static class MessageCodec
+{
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
+    /// <summary>Encodes a full message: 5-byte header followed by the payload.</summary>
+    public static byte[] Encode(BridgeMessage message)
+    {
+        var w = new PayloadWriter();
+        w.Reserve(ProtocolConstants.HeaderSize);
+        WritePayload(message, w);
+        int payloadLength = w.Length - ProtocolConstants.HeaderSize;
+        if (payloadLength > ProtocolConstants.MaxPayload)
+            throw new ProtocolException($"payload of {payloadLength} bytes exceeds {ProtocolConstants.MaxPayload}");
+        byte[] bytes = w.ToArray();
+        bytes[0] = (byte)message.Type;
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(1, 4), (uint)payloadLength);
+        return bytes;
+    }
+
+    private static void WritePayload(BridgeMessage message, PayloadWriter w)
+    {
+        switch (message)
+        {
+            case HelloMessage m:
+                w.Bytes(ProtocolConstants.Magic); w.U16(m.Version); w.U16(m.Flags); w.Str(m.PhoneName); w.Str(m.AppVersion);
+                break;
+            case WelcomeMessage m:
+                w.Bytes(ProtocolConstants.Magic); w.U16(m.Version); w.U16(m.Flags); w.U32(m.MaxBufferMs); w.Str(m.PcName); w.Str(m.AppVersion);
+                break;
+            case ByeMessage m:
+                w.U8((byte)m.Reason); w.Str(m.Message);
+                break;
+            case PingMessage m:
+                w.U64(m.Token);
+                break;
+            case PongMessage m:
+                w.U64(m.Token);
+                break;
+            case OutputMessage m:
+                w.Str(m.DeviceName); w.U32(m.SampleRate); w.U16(m.Channels); w.U16(m.BitsPerSample);
+                break;
+            case StreamOpenMessage m:
+                w.U32(m.StreamId); w.U8((byte)m.Codec); w.U32(m.SampleRate); w.U8(m.Channels); w.U8(m.BitsPerSample);
+                w.U32(m.ChannelMask); w.U32(m.StartThresholdMs); w.F32(m.InitialGain);
+                break;
+            case StreamAudioMessage m:
+                w.U32(m.StreamId); w.U64(m.FirstFrame); w.U32(m.FrameCount); w.Bytes(m.Frame.Span);
+                break;
+            case StreamPlayMessage m: w.U32(m.StreamId); break;
+            case StreamPauseMessage m: w.U32(m.StreamId); break;
+            case StreamGainMessage m: w.U32(m.StreamId); w.F32(m.Gain); break;
+            case StreamDrainMessage m: w.U32(m.StreamId); break;
+            case StreamCloseMessage m: w.U32(m.StreamId); break;
+            case StatusMessage m:
+                w.U32((uint)m.Streams.Count);
+                foreach (var s in m.Streams)
+                {
+                    w.U32(s.StreamId); w.U64(s.PlayedFrames); w.U64(s.ReceivedFrames); w.U8((byte)s.State); w.U32(s.Underruns);
+                }
+                break;
+            case UnknownMessage m:
+                w.Bytes(m.Payload.Span);
+                break;
+            default:
+                throw new ArgumentException($"unsupported message {message.GetType().Name}", nameof(message));
+        }
+    }
+
+    /// <summary>
+    /// Parses a payload of the given type. Unknown types give <see cref="UnknownMessage"/>. The payload array is
+    /// referenced (not copied) by <see cref="StreamAudioMessage.Frame"/> and <see cref="UnknownMessage.Payload"/>.
+    /// Trailing bytes after the known fields are ignored, so a later version can append fields.
+    /// </summary>
+    public static BridgeMessage Decode(byte type, ReadOnlyMemory<byte> payload)
+    {
+        var r = new PayloadReader(payload);
+        try
+        {
+            switch ((MessageType)type)
+            {
+                case MessageType.Hello:
+                {
+                    r.Magic();
+                    ushort version = r.U16();
+                    if (version != ProtocolConstants.Version)
+                    {
+                        // Another version may lay out the rest differently: only the version matters (for BYE 3).
+                        return new HelloMessage(version, 0, "", "");
+                    }
+                    return new HelloMessage(version, r.U16(), r.Str(), r.Str());
+                }
+                case MessageType.Welcome:
+                {
+                    r.Magic();
+                    return new WelcomeMessage(r.U16(), r.U16(), r.U32(), r.Str(), r.Str());
+                }
+                case MessageType.Bye: return new ByeMessage((ByeReason)r.U8(), r.Str());
+                case MessageType.Ping: return new PingMessage(r.U64());
+                case MessageType.Pong: return new PongMessage(r.U64());
+                case MessageType.Output: return new OutputMessage(r.Str(), r.U32(), r.U16(), r.U16());
+                case MessageType.StreamOpen:
+                    return new StreamOpenMessage(r.U32(), (StreamCodec)r.U8(), r.U32(), r.U8(), r.U8(), r.U32(), r.U32(), r.F32());
+                case MessageType.StreamAudio:
+                {
+                    uint id = r.U32();
+                    ulong first = r.U64();
+                    uint count = r.U32();
+                    return new StreamAudioMessage(id, first, count, r.Rest());
+                }
+                case MessageType.StreamPlay: return new StreamPlayMessage(r.U32());
+                case MessageType.StreamPause: return new StreamPauseMessage(r.U32());
+                case MessageType.StreamGain: return new StreamGainMessage(r.U32(), r.F32());
+                case MessageType.StreamDrain: return new StreamDrainMessage(r.U32());
+                case MessageType.StreamClose: return new StreamCloseMessage(r.U32());
+                case MessageType.Status:
+                {
+                    uint count = r.U32();
+                    // Each entry is 25 bytes: refuse counts the payload can't hold before allocating.
+                    if ((ulong)count * 25 > (ulong)r.Remaining) throw new ProtocolException("STATUS count exceeds payload");
+                    var list = new StreamStatusEntry[count];
+                    for (int i = 0; i < count; i++)
+                        list[i] = new StreamStatusEntry(r.U32(), r.U64(), r.U64(), (StreamState)r.U8(), r.U32());
+                    return new StatusMessage(list);
+                }
+                default:
+                    return new UnknownMessage(type, payload);
+            }
+        }
+        catch (ArgumentOutOfRangeException e)
+        {
+            throw new ProtocolException($"message 0x{type:x2} is truncated", e);
+        }
+    }
+
+    private sealed class PayloadWriter
+    {
+        private byte[] _buf = new byte[64];
+        public int Length { get; private set; }
+
+        private Span<byte> Grow(int n)
+        {
+            if (Length + n > _buf.Length)
+                Array.Resize(ref _buf, Math.Max(_buf.Length * 2, Length + n));
+            var span = _buf.AsSpan(Length, n);
+            Length += n;
+            return span;
+        }
+
+        public void Reserve(int n) => Grow(n).Clear();
+        public void U8(byte v) => Grow(1)[0] = v;
+        public void U16(ushort v) => BinaryPrimitives.WriteUInt16LittleEndian(Grow(2), v);
+        public void U32(uint v) => BinaryPrimitives.WriteUInt32LittleEndian(Grow(4), v);
+        public void U64(ulong v) => BinaryPrimitives.WriteUInt64LittleEndian(Grow(8), v);
+        public void F32(float v) => BinaryPrimitives.WriteSingleLittleEndian(Grow(4), v);
+        public void Bytes(ReadOnlySpan<byte> b) => b.CopyTo(Grow(b.Length));
+
+        public void Str(string s)
+        {
+            byte[] bytes = Utf8.GetBytes(s);
+            if (bytes.Length > ushort.MaxValue)
+            {
+                // Truncate at a character boundary so the string stays valid UTF-8.
+                int len = ushort.MaxValue;
+                while (len > 0 && (bytes[len] & 0xC0) == 0x80) len--;
+                Array.Resize(ref bytes, len);
+            }
+            U16((ushort)bytes.Length);
+            Bytes(bytes);
+        }
+
+        public byte[] ToArray() => _buf.AsSpan(0, Length).ToArray();
+    }
+
+    private ref struct PayloadReader
+    {
+        private readonly ReadOnlyMemory<byte> _mem;
+        private int _pos;
+
+        public PayloadReader(ReadOnlyMemory<byte> mem) { _mem = mem; _pos = 0; }
+
+        public int Remaining => _mem.Length - _pos;
+
+        private ReadOnlySpan<byte> Take(int n)
+        {
+            if (n > Remaining) throw new ArgumentOutOfRangeException(nameof(n));
+            var s = _mem.Span.Slice(_pos, n);
+            _pos += n;
+            return s;
+        }
+
+        public void Magic()
+        {
+            if (!Take(4).SequenceEqual(ProtocolConstants.Magic)) throw new ProtocolException("bad magic, expected \"PRSM\"");
+        }
+
+        public byte U8() => Take(1)[0];
+        public ushort U16() => BinaryPrimitives.ReadUInt16LittleEndian(Take(2));
+        public uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+        public ulong U64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
+        public float F32() => BinaryPrimitives.ReadSingleLittleEndian(Take(4));
+        public string Str() { int n = U16(); return Utf8.GetString(Take(n)); }
+
+        public ReadOnlyMemory<byte> Rest()
+        {
+            var rest = _mem.Slice(_pos);
+            _pos = _mem.Length;
+            return rest;
+        }
+    }
+}
+
+/// <summary>Reads whole messages from a byte stream.</summary>
+public sealed class MessageReader
+{
+    private readonly Stream _stream;
+    private readonly byte[] _header = new byte[ProtocolConstants.HeaderSize];
+
+    public MessageReader(Stream stream) => _stream = stream;
+
+    /// <summary>Total bytes read, headers included.</summary>
+    public long BytesRead { get; private set; }
+
+    /// <summary>
+    /// Reads the next message. Returns null at a clean end of stream (between messages). Throws
+    /// <see cref="ProtocolException"/> for a truncated message or a broken length, and IO exceptions from the stream.
+    /// </summary>
+    public BridgeMessage? Read() => ReadRaw(out _, out _);
+
+    /// <summary>As <see cref="Read"/>, also returning the raw type and payload (for captures).</summary>
+    public BridgeMessage? ReadRaw(out byte type, out byte[] payload)
+    {
+        type = 0;
+        payload = Array.Empty<byte>();
+        if (!ReadExactly(_header, allowCleanEof: true)) return null;
+        type = _header[0];
+        uint length = BinaryPrimitives.ReadUInt32LittleEndian(_header.AsSpan(1));
+        if (length > ProtocolConstants.BrokenPayload)
+            throw new ProtocolException($"message length {length} is not plausible; the stream is broken");
+        payload = length == 0 ? Array.Empty<byte>() : new byte[length];
+        if (length > 0 && !ReadExactly(payload, allowCleanEof: false))
+            throw new ProtocolException("connection ended inside a message");
+        return MessageCodec.Decode(type, payload);
+    }
+
+    private bool ReadExactly(byte[] buffer, bool allowCleanEof)
+    {
+        int read = 0;
+        while (read < buffer.Length)
+        {
+            int n = _stream.Read(buffer, read, buffer.Length - read);
+            if (n <= 0)
+            {
+                if (read == 0 && allowCleanEof) return false;
+                throw new ProtocolException("connection ended inside a message");
+            }
+            read += n;
+            BytesRead += n;
+        }
+        return true;
+    }
+}

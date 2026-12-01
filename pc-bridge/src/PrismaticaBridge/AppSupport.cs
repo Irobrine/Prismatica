@@ -1,0 +1,126 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32;
+using PrismaticaBridge.Core.Session;
+
+namespace PrismaticaBridge;
+
+internal static class AppPaths
+{
+    public static string DataDirectory
+    {
+        get
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrismaticaBridge");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+    }
+}
+
+/// <summary>%LOCALAPPDATA%\PrismaticaBridge\bridge.log, rolled to bridge.log.1 at 1 MB. Never throws.</summary>
+internal sealed class FileLog : IBridgeLog
+{
+    private const long MaxBytes = 1024 * 1024;
+    private readonly object _lock = new();
+    private readonly string _path;
+
+    public FileLog(string path) => _path = path;
+
+    public void Info(string message) => Write("INFO ", message, null);
+    public void Warn(string message) => Write("WARN ", message, null);
+    public void Error(string message, Exception? exception = null) => Write("ERROR", message, exception);
+
+    private void Write(string level, string message, Exception? e)
+    {
+        var line = new StringBuilder()
+            .Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")).Append(' ').Append(level).Append(' ')
+            .Append('[').Append(Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString()).Append("] ")
+            .Append(message);
+        if (e is not null) line.Append(Environment.NewLine).Append("    ").Append(e.ToString().Replace("\n", "\n    "));
+        line.Append(Environment.NewLine);
+        lock (_lock)
+        {
+            try
+            {
+                var info = new FileInfo(_path);
+                if (info.Exists && info.Length > MaxBytes)
+                    File.Move(_path, _path + ".1", overwrite: true);
+                File.AppendAllText(_path, line.ToString(), Encoding.UTF8);
+            }
+            catch (Exception)
+            {
+                // Logging must never take the app down.
+            }
+        }
+        System.Diagnostics.Debug.Write(line.ToString());
+    }
+}
+
+internal sealed class AppSettings
+{
+    public float Volume { get; set; } = 1f;
+    public bool AcceptConnections { get; set; } = true;
+
+    private static string FilePath => Path.Combine(AppPaths.DataDirectory, "settings.json");
+
+    public static AppSettings Load(IBridgeLog log)
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath));
+                if (s is not null)
+                {
+                    s.Volume = float.IsFinite(s.Volume) ? Math.Clamp(s.Volume, 0f, 1f) : 1f;
+                    return s;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            log.Warn($"settings.json unreadable, using defaults: {e.Message}");
+        }
+        return new AppSettings();
+    }
+
+    public void Save(IBridgeLog log)
+    {
+        try
+        {
+            string tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tmp, FilePath, overwrite: true);
+        }
+        catch (Exception e)
+        {
+            log.Warn($"saving settings failed: {e.Message}");
+        }
+    }
+}
+
+/// <summary>HKCU\Software\Microsoft\Windows\CurrentVersion\Run entry.</summary>
+internal static class Autostart
+{
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ValueName = "PrismaticaBridge";
+
+    private static string Command => $"\"{Environment.ProcessPath}\" --minimized";
+
+    public static bool IsEnabled
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(ValueName) is string s && s.Length > 0;
+        }
+    }
+
+    public static void Set(bool enabled)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(RunKey, writable: true);
+        if (enabled) key.SetValue(ValueName, Command);
+        else key.DeleteValue(ValueName, throwOnMissingValue: false);
+    }
+}

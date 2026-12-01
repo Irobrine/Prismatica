@@ -1,0 +1,307 @@
+﻿// FakePhone: plays the phone's side of the Prismatica Bridge protocol over TCP, for testing the PC app without a phone.
+//
+//   dotnet run --project tools/FakePhone -- [--host 127.0.0.1] [--port 47820] [--seconds 4] [--rate 44100]
+//                                           [--bits 16] [--channels 2] [--level -30] [--wav file.wav]
+//                                           [--capture DIR]
+//
+// It makes a quiet test tone (default -30 dBFS, 4 s) or reads a 16/24-bit PCM WAV, encodes it with ffmpeg (fixed block
+// size), rewrites every frame to blocking strategy 1 with the sample number in the header (as the phone sends), then:
+// HELLO, STREAM_OPEN, ~1.5 s of audio, PLAY, the rest paced against the PC's STATUS, DRAIN, waits for ENDED,
+// STREAM_CLOSE, BYE. With --capture it also writes session.bin and expected-1.pcm for CaptureReplayTest.
+
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net.Sockets;
+using PrismaticaBridge.Core.Flac;
+using PrismaticaBridge.Core.Protocol;
+
+string host = "127.0.0.1";
+int port = ProtocolConstants.TcpPort;
+double seconds = 4;
+int rate = 44100, bits = 16, channels = 2;
+double levelDb = -30;
+string? wavPath = null, captureDir = null;
+for (int i = 0; i < args.Length; i++)
+{
+    string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
+    switch (args[i])
+    {
+        case "--host": host = Next(); break;
+        case "--port": port = int.Parse(Next()); break;
+        case "--seconds": seconds = Math.Min(30, double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture)); break;
+        case "--rate": rate = int.Parse(Next()); break;
+        case "--bits": bits = int.Parse(Next()); break;
+        case "--channels": channels = int.Parse(Next()); break;
+        case "--level": levelDb = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+        case "--wav": wavPath = Next(); break;
+        case "--capture": captureDir = Next(); break;
+        default: Console.Error.WriteLine($"unknown option {args[i]}"); return 2;
+    }
+}
+
+var sw = Stopwatch.StartNew();
+void Log(string s) => Console.WriteLine($"[{sw.Elapsed.TotalSeconds,7:0.000}] {s}");
+
+string work = Path.Combine(Path.GetTempPath(), "prism-fakephone-" + Environment.ProcessId);
+Directory.CreateDirectory(work);
+try
+{
+    // ---- Source PCM ----
+    int[] source;
+    if (wavPath is not null)
+    {
+        (source, rate, channels, bits) = ReadWav(wavPath);
+        Log($"read {wavPath}: {bits}-bit {rate} Hz {channels} ch, {source.Length / channels} frames");
+    }
+    else
+    {
+        int toneFrames = (int)(seconds * rate);
+        double amp = Math.Pow(10, levelDb / 20);
+        long max = (1L << (bits - 1)) - 1;
+        source = new int[toneFrames * channels];
+        for (int n = 0; n < toneFrames; n++)
+        {
+            double fade = Math.Min(1, Math.Min(n, toneFrames - n) / (0.02 * rate)); // 20 ms fades, no clicks
+            for (int c = 0; c < channels; c++)
+                source[n * channels + c] = (int)Math.Round(amp * fade * Math.Sin(2 * Math.PI * (440.0 * (c + 1)) * n / rate) * max);
+        }
+        Log($"test tone: {bits}-bit {rate} Hz {channels} ch, {seconds:0.##} s at {levelDb:0.#} dBFS");
+    }
+
+    string wav = Path.Combine(work, "in.wav"), flac = Path.Combine(work, "out.flac");
+    WriteWav(wav, rate, channels, bits, source);
+    var ff = Process.Start(new ProcessStartInfo("ffmpeg", $"-hide_banner -loglevel error -y -i \"{wav}\" -c:a flac -compression_level 5 -frame_size 4096 \"{flac}\"")
+    { UseShellExecute = false, RedirectStandardError = true })!;
+    string ffErr = ff.StandardError.ReadToEnd();
+    ff.WaitForExit();
+    if (ff.ExitCode != 0) { Console.Error.WriteLine("ffmpeg failed: " + ffErr); return 1; }
+
+    byte[] file = File.ReadAllBytes(flac);
+    var slices = FlacFile.SplitFrames(file, out var info);
+    var frames = new List<(ulong first, int count, byte[] frame)>();
+    foreach (var s in slices)
+    {
+        var v = FlacFile.ToVariableBlockSize(file.AsSpan(s.Offset, s.Length), s.FirstSample, info.SampleRate, info.BitsPerSample);
+        frames.Add((s.FirstSample, s.Header.BlockSize, v));
+    }
+    long totalFrames = frames.Sum(f => (long)f.count);
+    Log($"encoded {frames.Count} FLAC frames, {file.Length} bytes ({file.Length * 8.0 / (totalFrames / (double)rate) / 1000:0} kbit/s)");
+
+    // ---- Connect ----
+    using var client = new TcpClient();
+    client.NoDelay = true;
+    client.Connect(host, port);
+    var net = client.GetStream();
+    Log($"connected to {host}:{port}");
+
+    var capture = captureDir is null ? null : new MemoryStream();
+    object sendLock = new();
+    void Send(BridgeMessage m)
+    {
+        var b = MessageCodec.Encode(m);
+        lock (sendLock)
+        {
+            net.Write(b);
+            capture?.Write(b);
+        }
+    }
+
+    var inbox = new BlockingCollection<BridgeMessage>();
+    var reader = new Thread(() =>
+    {
+        try
+        {
+            var r = new MessageReader(net);
+            while (r.Read() is { } m) inbox.Add(m);
+        }
+        catch (Exception e) { Log($"read ended: {e.Message}"); }
+        inbox.CompleteAdding();
+    }) { IsBackground = true };
+    reader.Start();
+
+    BridgeMessage Expect(Func<BridgeMessage, bool> match, string what, int timeoutMs = 5000)
+    {
+        var deadline = sw.ElapsedMilliseconds + timeoutMs;
+        while (true)
+        {
+            long left = deadline - sw.ElapsedMilliseconds;
+            if (left <= 0 || !inbox.TryTake(out var m, (int)left)) throw new TimeoutException("timed out waiting for " + what);
+            if (m is not StatusMessage && m is not PongMessage) Log("<- " + Describe(m));
+            if (match(m)) return m;
+        }
+    }
+
+    Send(new HelloMessage(1, 0, "FakePhone", "test"));
+    Log("-> HELLO");
+    var welcome = (WelcomeMessage)Expect(m => m is WelcomeMessage, "WELCOME");
+    Expect(m => m is OutputMessage, "OUTPUT");
+
+    const uint id = 1;
+    Send(new StreamOpenMessage(id, StreamCodec.Flac, (uint)rate, (byte)channels, (byte)bits, 0, 1000, 1f));
+    Log($"-> STREAM_OPEN {id}: FLAC {bits}-bit {rate} Hz {channels} ch, threshold 1000 ms");
+
+    int next = 0;
+    ulong played = 0, received = 0;
+    StreamState state = StreamState.Buffering;
+    var seenStates = new List<StreamState>();
+    long lastPing = 0, lastStatusLog = 0;
+    ulong pingToken = 0;
+
+    void SendAudioUntil(long aheadFrames)
+    {
+        while (next < frames.Count && (long)frames[next].first < (long)played + aheadFrames)
+        {
+            var f = frames[next++];
+            Send(new StreamAudioMessage(id, f.first, (uint)f.count, f.frame));
+        }
+    }
+
+    void Pump(int waitMs)
+    {
+        if (sw.ElapsedMilliseconds - lastPing >= 1000)
+        {
+            Send(new PingMessage(++pingToken));
+            lastPing = sw.ElapsedMilliseconds;
+        }
+        if (inbox.TryTake(out var m, waitMs))
+        {
+            if (m is StatusMessage st)
+            {
+                var e = st.Streams.FirstOrDefault(x => x.StreamId == id);
+                if (st.Streams.Count > 0)
+                {
+                    played = e.PlayedFrames;
+                    received = e.ReceivedFrames;
+                    if (state != e.State || sw.ElapsedMilliseconds - lastStatusLog >= 500)
+                    {
+                        Log($"<- STATUS played {e.PlayedFrames} ({e.PlayedFrames / (double)rate:0.000} s), received {e.ReceivedFrames}, {e.State}, underruns {e.Underruns}");
+                        lastStatusLog = sw.ElapsedMilliseconds;
+                    }
+                    if (seenStates.Count == 0 || seenStates[^1] != e.State) seenStates.Add(e.State);
+                    state = e.State;
+                    if (played > received) throw new Exception($"PC reports played {played} > received {received}");
+                }
+            }
+            else if (m is not PongMessage) Log("<- " + Describe(m));
+        }
+    }
+
+    // About 1.5 s before PLAY (over the 1 s threshold), then keep within the PC's window.
+    SendAudioUntil((long)(1.5 * rate));
+    Log($"-> STREAM_AUDIO x{next} ({frames[next - 1].first + (ulong)frames[next - 1].count} frames)");
+    Send(new StreamPlayMessage(id));
+    Log("-> STREAM_PLAY");
+    long window = welcome.MaxBufferMs * (long)rate / 1000;
+    var playStart = sw.ElapsedMilliseconds;
+    while (next < frames.Count)
+    {
+        SendAudioUntil(Math.Min(window, (long)(2.0 * rate)));
+        Pump(50);
+        if (sw.ElapsedMilliseconds - playStart > 60000) throw new TimeoutException("stream never consumed its audio");
+    }
+    Log($"-> all {frames.Count} frames sent; STREAM_DRAIN");
+    Send(new StreamDrainMessage(id));
+    while (state != StreamState.Ended)
+    {
+        Pump(50);
+        if (sw.ElapsedMilliseconds - playStart > 60000) throw new TimeoutException("no ENDED");
+    }
+    Log($"ENDED: played {played} of {totalFrames} frames");
+    Send(new StreamCloseMessage(id));
+    Log("-> STREAM_CLOSE");
+    var final = (StatusMessage)Expect(m => m is StatusMessage s && s.Streams.Count == 0, "final empty STATUS");
+    Log("<- final STATUS with 0 streams");
+    Send(new ByeMessage(ByeReason.Normal, "fake phone done"));
+    Log("-> BYE 0");
+    client.Client.Shutdown(SocketShutdown.Send);
+    reader.Join(3000);
+
+    Log($"state sequence: {string.Join(" -> ", seenStates)}");
+    bool ok = played == (ulong)totalFrames && received == (ulong)totalFrames && seenStates.Contains(StreamState.Playing) && seenStates[^1] == StreamState.Ended;
+    Log(ok ? "SMOKE TEST PASSED" : "SMOKE TEST FAILED");
+
+    if (capture is not null)
+    {
+        Directory.CreateDirectory(captureDir!);
+        File.WriteAllBytes(Path.Combine(captureDir!, "session.bin"), capture.ToArray());
+        int bpsBytes = bits / 8;
+        var pcm = new byte[source.Length * bpsBytes];
+        for (int i = 0; i < source.Length; i++)
+            for (int b = 0; b < bpsBytes; b++) pcm[i * bpsBytes + b] = (byte)(source[i] >> (8 * b));
+        File.WriteAllBytes(Path.Combine(captureDir!, $"expected-{id}.pcm"), pcm);
+        Log($"capture written to {captureDir}");
+    }
+    return ok ? 0 : 1;
+}
+finally
+{
+    try { Directory.Delete(work, true); } catch { /* temp */ }
+}
+
+static string Describe(BridgeMessage m) => m switch
+{
+    WelcomeMessage w => $"WELCOME v{w.Version}, max buffer {w.MaxBufferMs} ms, PC \"{w.PcName}\" {w.AppVersion}",
+    OutputMessage o => $"OUTPUT \"{o.DeviceName}\" {o.SampleRate} Hz {o.Channels} ch {o.BitsPerSample}-bit",
+    ByeMessage b => $"BYE {(int)b.Reason} \"{b.Message}\"",
+    StatusMessage s => $"STATUS {s.Streams.Count} streams",
+    _ => m.Type.ToString(),
+};
+
+static void WriteWav(string path, int rate, int channels, int bits, int[] samples)
+{
+    int bytesPer = bits / 8;
+    using var w = new BinaryWriter(File.Create(path));
+    int dataLen = samples.Length * bytesPer;
+    bool ext = channels > 2 || bits > 16;
+    int fmtLen = ext ? 40 : 16;
+    w.Write("RIFF"u8); w.Write(4 + 8 + fmtLen + 8 + dataLen); w.Write("WAVE"u8);
+    w.Write("fmt "u8); w.Write(fmtLen);
+    w.Write((ushort)(ext ? 0xFFFE : 1)); w.Write((ushort)channels); w.Write(rate);
+    w.Write(rate * channels * bytesPer); w.Write((ushort)(channels * bytesPer)); w.Write((ushort)bits);
+    if (ext)
+    {
+        w.Write((ushort)22); w.Write((ushort)bits); w.Write(PrismaticaBridge.Core.Streams.ChannelMasks.Default(channels));
+        w.Write(new Guid("00000001-0000-0010-8000-00aa00389b71").ToByteArray());
+    }
+    w.Write("data"u8); w.Write(dataLen);
+    var buf = new byte[dataLen];
+    for (int i = 0; i < samples.Length; i++)
+        for (int b = 0; b < bytesPer; b++) buf[i * bytesPer + b] = (byte)(samples[i] >> (8 * b));
+    w.Write(buf);
+}
+
+static (int[] samples, int rate, int channels, int bits) ReadWav(string path)
+{
+    var d = File.ReadAllBytes(path);
+    if (d.Length < 12 || !d.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !d.AsSpan(8, 4).SequenceEqual("WAVE"u8))
+        throw new InvalidDataException("not a WAV file");
+    int pos = 12, rate = 0, channels = 0, bits = 0;
+    while (pos + 8 <= d.Length)
+    {
+        string id = System.Text.Encoding.ASCII.GetString(d, pos, 4);
+        int len = BitConverter.ToInt32(d, pos + 4);
+        int body = pos + 8;
+        if (id == "fmt ")
+        {
+            channels = BitConverter.ToUInt16(d, body + 2);
+            rate = BitConverter.ToInt32(d, body + 4);
+            bits = BitConverter.ToUInt16(d, body + 14);
+        }
+        else if (id == "data")
+        {
+            if (bits is not (16 or 24)) throw new InvalidDataException($"{bits}-bit WAV: only 16 and 24-bit PCM");
+            int bps = bits / 8;
+            int count = Math.Min(len, d.Length - body) / bps;
+            var s = new int[count - count % channels];
+            for (int i = 0; i < s.Length; i++)
+            {
+                int v = 0;
+                for (int b = 0; b < bps; b++) v |= d[body + i * bps + b] << (8 * b);
+                s[i] = (v << (32 - bits)) >> (32 - bits);
+            }
+            return (s, rate, channels, bits);
+        }
+        pos = body + len + (len & 1);
+    }
+    throw new InvalidDataException("no data chunk");
+}
