@@ -132,7 +132,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private val edges = EdgeSilenceProcessor()
     private val spatial = SpatialAudioProcessor()
     /** "Pause when muted" (#157). */
-    private val muteWatch by lazy { MuteWatch(this, player, { c.settings.current.behavior.pauseOnMute }, onPausedByMute = { c.player.onPausedByMute() }) }
+    private val muteWatch by lazy { MuteWatch(this, player, { c.settings.current.behavior.pauseOnMute && !c.pcBridge.routing }, onPausedByMute = { c.player.onPausedByMute() }) }
     /** "Play only when it can be heard": holds a play request while it would be silent (Settings → Playback). */
     private var guardAttached = false
     private val playbackGuard by lazy {
@@ -158,7 +158,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 override val awaitingReturn: Boolean get() = c.player.awaitingOutput
                 override val speakerPicked: Boolean
                     get() = c.player.preferredOutput.value?.let { com.prism.music.data.isPhoneOutput(it.type) } == true
-                override val blocked: Boolean get() = c.cast.casting || carControllers.isNotEmpty() || inCall()
+                // Playing on a PC: the phone's own output (its volume, what's connected to it) isn't what's heard.
+                override val blocked: Boolean get() = c.cast.casting || carControllers.isNotEmpty() || inCall() || c.pcBridge.routing
                 override val playWhenReady: Boolean get() = player.playWhenReady
                 override fun pause() = player.pause()
                 override fun play() = player.play()
@@ -169,6 +170,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /** "Pause when face down" (1.8.5): made only while the setting is on ([faceDownSetting]); null otherwise. */
     private var faceDown: FaceDown? = null
     private val normalizer = NormalizerProcessor()
+    /** Play on a PC: the equalizer, bass and loudness boost in the sound itself while it goes to the PC (Android's effects don't). */
+    private val bridgeFx = com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val likeCommand = SessionCommand("prism.LIKE", Bundle.EMPTY)
@@ -268,13 +271,15 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                     // still FLAC, decoded losslessly.
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    // The phone's AudioTrack, or the PC while playing on one (docs/pc-bridge.md).
+                    .setAudioOutputProvider(com.prism.music.bridge.BridgeOutputProvider(context, c.pcBridge))
                     // The visualizer's tap last (1.7.4): what you hear; it passes the sound through untouched and
                     // only copies it while a visualizer is on screen. Songs' silence is trimmed after Sing (which
                     // counts the song's own frames) and before the effects, through a chain that tells the player what
                     // was left out (#210).
                     .setAudioProcessorChain(
                         EdgeSilenceProcessor.Chain(
-                            edges, arrayOf(vocals, edges, headphoneEq, spatial, normalizer, androidx.media3.exoplayer.audio.TeeAudioProcessor(VisualizerTap)),
+                            edges, arrayOf(vocals, edges, headphoneEq, spatial, normalizer, bridgeFx, androidx.media3.exoplayer.audio.TeeAudioProcessor(VisualizerTap)),
                         )
                     )
                     .build()
@@ -643,6 +648,16 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
             override fun remoteChanged() = sessionPlayer.remoteChanged()
         })
+        // Play on a PC: the players' sound goes there while connected, and playback pauses when it goes.
+        c.pcBridge.attach(player, object : com.prism.music.bridge.PcBridge.Hooks {
+            override fun beforeSwitch() = mix.stopForOutputSwitch()
+            override fun routingChanged() {
+                // Unplugged headphones on the phone aren't what's heard while the PC plays. (Casting sets its own.)
+                if (!c.cast.casting) player.setHandleAudioBecomingNoisy(!c.pcBridge.routing)
+                if (guardAttached) playbackGuard.update()
+                muteWatch.update()
+            }
+        }, scope)
         scope.launch {
             // The saved queue is read and its songs made ready off the main thread, then the connection attaches: a
             // two-thousand-song restore used to hold the main thread for over 100 ms as Prism came up, which landed on
@@ -659,8 +674,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     }
 
     private lateinit var mix: MixEngine
-    /** The equalizer in use now (as set, or the output's own preset). */
-    private var eqNow = com.prism.music.data.prefs.EqSettings()
+    /** The equalizer in use now (as set, or the output's own preset). Read on the playback threads too ([bridgeFx]). */
+    @Volatile private var eqNow = com.prism.music.data.prefs.EqSettings()
 
     /** Playing along with others: following a host, or in a Listen together session. */
     private fun togetherNow(): Boolean =
@@ -703,7 +718,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(shift, tailEq, tailSpatial, tailNormalizer))
+                    .setAudioOutputProvider(com.prism.music.bridge.BridgeOutputProvider(context, c.pcBridge))
+                    .setAudioProcessors(arrayOf(shift, tailEq, tailSpatial, tailNormalizer, com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow })))
                     .build()
 
             override fun buildAudioRenderers(
@@ -856,6 +872,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             com.prism.music.widget.Widgets.update(this, song, false, song.id in c.library.likedIds.value, player.currentPosition, player.duration.takeIf { it > 0 })
         }
         mix.release()
+        c.pcBridge.detach()
         muteWatch.release()
         if (guardAttached) {
             player.removeListener(playbackGuard)
@@ -1341,7 +1358,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private fun waitingToPlayOn(): Boolean {
         // An empty or stopped queue has nothing to play on: the card may start something else, whatever is waiting.
         if (player.mediaItemCount == 0) return false
-        return (guardAttached && playbackGuard.holding != null) || c.player.awaitingOutput || muteWatch.waiting
+        return (guardAttached && playbackGuard.holding != null) || c.player.awaitingOutput || muteWatch.waiting || c.pcBridge.waiting
     }
 
     /** Whether one of Prism's own screens is showing (a foreground service alone doesn't count). */

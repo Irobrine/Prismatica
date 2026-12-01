@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Számítógép hangja</string>
+    <string name="play_on_a_pc">Lejátszás számítógépen</string>
+    <string name="play_on_a_pc_info">A telefonod tovább játszik, és elvégzi a Prismatica teljes feldolgozását (hangerő-kiegyenlítés, hangszínszabályzó, áttűnés és a többi), egy windowsos számítógép pedig veszteségmentesen lejátssza a kész hangot a saját hangszóróin vagy fülhallgatóján, a saját hangerején. Ehhez a számítógépen futnia kell a Prismatica Bridge alkalmazásnak, a telefont és a számítógépet pedig egyszer párosítani kell Bluetooth-on. Ha a számítógép eltűnik, a zene ott szünetel, ahol tartottál, és folytatódik, amikor visszajön, hacsak közben nem állítottad meg, vagy nem indítottál el mást.</string>
+    <string name="pc_bridge_pc">Számítógép</string>
+    <string name="pc_bridge_pick">Válassz párosított számítógépet</string>
+    <string name="pc_bridge_pick_info">A számítógépet előbb párosítani kell ezzel a telefonnal, és futnia kell rajta a Prismatica Bridge-nek.</string>
+    <string name="pc_bridge_paired">Ezzel a telefonnal párosítva</string>
+    <string name="pc_bridge_none_paired">Ezzel a telefonnal még semmi sincs párosítva. Először párosítsd a számítógépet: a számítógépen nyisd meg a Gépház, Bluetooth és eszközök, Eszköz hozzáadása menüt, és válaszd ezt a telefont (vagy párosítsd a telefon Bluetooth-beállításaiban).</string>
+    <string name="pc_bridge_computer">Számítógép</string>
+    <string name="pc_bridge_other_device">Másik eszköz</string>
+    <string name="pc_bridge_play_on">Lejátszás itt: %1$s</string>
+    <string name="pc_bridge_pair_new">Új számítógép párosítása</string>
+    <string name="pc_bridge_pair_new_info">Megnyitja a Bluetooth-beállításokat</string>
+    <string name="pc_bridge_connect_now">Csatlakozás most</string>
+    <string name="pc_bridge_allow">Engedélyezd, hogy a Prismatica Bluetooth-on csatlakozzon</string>
+    <string name="pc_bridge_bluetooth_off">A Bluetooth ki van kapcsolva</string>
+    <string name="pc_bridge_connecting">Csatlakozás ehhez: %1$s…</string>
+    <string name="pc_bridge_retrying">Nem érhető el: %1$s. Fut rajta a Prismatica Bridge? Újrapróbálkozás…</string>
+    <string name="pc_bridge_connected">Lejátszás itt: %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d bit, %2$s kHz, %3$s mp pufferelve</string>
+    <string name="pc_bridge_disconnected_on_pc">Leválasztva a számítógépen</string>
+    <string name="pc_bridge_replaced">Egy másik telefon játszik a számítógépen</string>
+    <string name="pc_bridge_update">Frissítsd a Prismatica Bridge-et a számítógépen</string>
+    <string name="pc_bridge_keywords">számítógép pc gép windows laptop asztali bluetooth veszteségmentes lossless flac hangszórók fülhallgató fejhallgató bridge stream streamelés</string>
+    <string name="root_pc_bridge_on">Lejátszás számítógépen</string>
 </resources>

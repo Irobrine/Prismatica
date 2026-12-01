@@ -5809,4 +5809,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Âm thanh máy tính</string>
+    <string name="play_on_a_pc">Phát trên máy tính</string>
+    <string name="play_on_a_pc_info">Điện thoại vẫn phát và làm toàn bộ phần xử lý của Prismatica (chuẩn hóa âm lượng, bộ chỉnh âm, chuyển tiếp mượt và phần còn lại), còn một máy tính Windows phát âm thanh hoàn chỉnh, không nén mất dữ liệu, trên loa hoặc tai nghe của chính nó với âm lượng riêng. Cần chạy ứng dụng Prismatica Bridge trên máy tính, và ghép nối điện thoại với máy tính qua Bluetooth một lần. Nếu máy tính mất kết nối, nhạc tạm dừng tại chỗ bạn đang nghe và phát tiếp khi máy quay lại, trừ khi trong lúc đó bạn đã tạm dừng hoặc phát thứ khác.</string>
+    <string name="pc_bridge_pc">Máy tính</string>
+    <string name="pc_bridge_pick">Chọn máy tính đã ghép nối</string>
+    <string name="pc_bridge_pick_info">Máy tính phải được ghép nối với điện thoại này trước và đang chạy Prismatica Bridge.</string>
+    <string name="pc_bridge_paired">Đã ghép nối với điện thoại này</string>
+    <string name="pc_bridge_none_paired">Chưa có gì được ghép nối với điện thoại này. Hãy ghép nối máy tính trước: trên máy tính, mở Cài đặt, Bluetooth và thiết bị, Thêm thiết bị, rồi chọn điện thoại này (hoặc ghép nối từ cài đặt Bluetooth của điện thoại).</string>
+    <string name="pc_bridge_computer">Máy tính</string>
+    <string name="pc_bridge_other_device">Thiết bị khác</string>
+    <string name="pc_bridge_play_on">Phát trên %1$s</string>
+    <string name="pc_bridge_pair_new">Ghép nối máy tính mới</string>
+    <string name="pc_bridge_pair_new_info">Mở cài đặt Bluetooth</string>
+    <string name="pc_bridge_connect_now">Kết nối ngay</string>
+    <string name="pc_bridge_allow">Cho phép Prismatica dùng Bluetooth để kết nối</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth đang tắt</string>
+    <string name="pc_bridge_connecting">Đang kết nối với %1$s…</string>
+    <string name="pc_bridge_retrying">Không kết nối được %1$s. Prismatica Bridge có đang chạy trên đó không? Đang thử lại…</string>
+    <string name="pc_bridge_connected">Đang phát trên %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d bit, %2$s kHz, đã đệm %3$s giây</string>
+    <string name="pc_bridge_disconnected_on_pc">Đã ngắt kết nối trên máy tính</string>
+    <string name="pc_bridge_replaced">Một điện thoại khác đang phát trên máy tính</string>
+    <string name="pc_bridge_update">Hãy cập nhật Prismatica Bridge trên máy tính</string>
+    <string name="pc_bridge_keywords">máy tính pc windows laptop máy bàn bluetooth lossless không mất dữ liệu flac loa tai nghe bridge phát trực tuyến stream</string>
+    <string name="root_pc_bridge_on">Đang phát trên máy tính</string>
 </resources>

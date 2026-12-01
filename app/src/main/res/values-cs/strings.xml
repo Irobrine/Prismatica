@@ -6034,4 +6034,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Zvuk z počítače</string>
+    <string name="play_on_a_pc">Přehrát na počítači</string>
+    <string name="play_on_a_pc_info">Telefon dál přehrává a dělá veškeré zpracování Prismaticy (normalizaci, ekvalizér, prolínání a ostatní) a počítač s Windows přehraje hotový zvuk bezztrátově na vlastních reproduktorech nebo sluchátkách s vlastní hlasitostí. Na počítači musí běžet aplikace Prismatica Bridge a telefon s počítačem musí být jednou spárované přes Bluetooth. Když počítač zmizí, hudba se pozastaví tam, kde jsi byl, a pokračuje, až se vrátí, pokud jsi mezitím nepozastavil nebo nepustil něco jiného.</string>
+    <string name="pc_bridge_pc">Počítač</string>
+    <string name="pc_bridge_pick">Vyber spárovaný počítač</string>
+    <string name="pc_bridge_pick_info">Počítač musí být nejdřív spárovaný s tímto telefonem a musí na něm běžet Prismatica Bridge.</string>
+    <string name="pc_bridge_paired">Spárováno s tímto telefonem</string>
+    <string name="pc_bridge_none_paired">S tímto telefonem zatím není nic spárováno. Nejdřív spáruj počítač: na počítači otevři Nastavení, Bluetooth a zařízení, Přidat zařízení a vyber tento telefon (nebo ho spáruj v nastavení Bluetooth telefonu).</string>
+    <string name="pc_bridge_computer">Počítač</string>
+    <string name="pc_bridge_other_device">Jiné zařízení</string>
+    <string name="pc_bridge_play_on">Přehrát na: %1$s</string>
+    <string name="pc_bridge_pair_new">Spárovat nový počítač</string>
+    <string name="pc_bridge_pair_new_info">Otevře nastavení Bluetooth</string>
+    <string name="pc_bridge_connect_now">Připojit teď</string>
+    <string name="pc_bridge_allow">Povolit Prismatice připojení přes Bluetooth</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth je vypnuté</string>
+    <string name="pc_bridge_connecting">Připojování k: %1$s…</string>
+    <string name="pc_bridge_retrying">Nelze se spojit s: %1$s. Běží na něm Prismatica Bridge? Zkouším znovu…</string>
+    <string name="pc_bridge_connected">Hraje na: %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d bitů, %2$s kHz, ve vyrovnávací paměti %3$s s</string>
+    <string name="pc_bridge_disconnected_on_pc">Odpojeno na počítači</string>
+    <string name="pc_bridge_replaced">Na počítači hraje jiný telefon</string>
+    <string name="pc_bridge_update">Aktualizuj Prismatica Bridge na počítači</string>
+    <string name="pc_bridge_keywords">počítač pc windows notebook laptop stolní bluetooth bezztrátově lossless flac reproduktory sluchátka bridge stream streamování</string>
+    <string name="root_pc_bridge_on">Hraje na počítači</string>
 </resources>

@@ -1,0 +1,171 @@
+package com.prism.music.bridge
+
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+
+/**
+ * The PC audio bridge's wire format (docs/pc-bridge.md, "Protocol"): a 5-byte header (type, payload length) and a
+ * little-endian payload. Prismatica Bridge on the PC (pc-bridge/) reads and writes the same.
+ */
+object BridgeProtocol {
+    const val VERSION = 1
+    val SERVICE_UUID: UUID = UUID.fromString("b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a7")
+    const val SERVICE_NAME = "Prismatica Audio Bridge"
+    const val TCP_PORT = 47820
+    const val MAX_PAYLOAD = 4 shl 20
+
+    const val HELLO = 0x01
+    const val WELCOME = 0x02
+    const val BYE = 0x03
+    const val PING = 0x04
+    const val PONG = 0x05
+    const val OUTPUT = 0x06
+    const val STREAM_OPEN = 0x10
+    const val STREAM_AUDIO = 0x11
+    const val STREAM_PLAY = 0x12
+    const val STREAM_PAUSE = 0x13
+    const val STREAM_GAIN = 0x14
+    const val STREAM_DRAIN = 0x15
+    const val STREAM_CLOSE = 0x16
+    const val STATUS = 0x20
+
+    const val CODEC_FLAC = 1
+
+    const val BYE_NORMAL = 0
+    const val BYE_USER = 1
+    const val BYE_REPLACED = 2
+    const val BYE_VERSION = 3
+    const val BYE_SHUTDOWN = 4
+
+    const val STATE_BUFFERING = 0
+    const val STATE_PLAYING = 1
+    const val STATE_PAUSED = 2
+    const val STATE_ENDED = 3
+    const val STATE_STARVED = 4
+
+    private val MAGIC = byteArrayOf('P'.code.toByte(), 'R'.code.toByte(), 'S'.code.toByte(), 'M'.code.toByte())
+
+    internal fun hello(phoneName: String, appVersion: String): MessageWriter = MessageWriter().begin(HELLO)
+        .bytes(MAGIC).u16(VERSION).u16(0).str(phoneName).str(appVersion)
+
+    /** What the PC said about itself (WELCOME). */
+    class Welcome(val version: Int, val maxBufferMs: Long, val pcName: String, val appVersion: String)
+
+    /** The PC's output device (OUTPUT). */
+    class Output(val deviceName: String, val sampleRate: Int, val channels: Int, val bits: Int)
+
+    /** One stream's line in STATUS. */
+    class StreamStatus(val id: Int, val played: Long, val received: Long, val state: Int, val underruns: Long)
+
+    class Bye(val reason: Int, val message: String)
+
+    internal fun readWelcome(p: ByteBuffer): Welcome {
+        val magic = ByteArray(4).also { p.get(it) }
+        if (!magic.contentEquals(MAGIC)) throw IOException("not a Prismatica Bridge")
+        val version = p.u16()
+        p.u16()
+        return Welcome(version, p.u32(), p.str(), p.str())
+    }
+
+    internal fun readOutput(p: ByteBuffer) = Output(p.str(), p.u32().toInt(), p.u16(), p.u16())
+
+    internal fun readStatus(p: ByteBuffer): List<StreamStatus> {
+        val n = p.u32().toInt()
+        if (n < 0 || n > 4096) throw IOException("STATUS with $n streams")
+        return List(n) { StreamStatus(p.int, p.long, p.long, p.get().toInt() and 0xFF, p.u32()) }
+    }
+
+    internal fun readBye(p: ByteBuffer) = Bye(p.get().toInt() and 0xFF, p.str())
+
+    private fun ByteBuffer.u16(): Int = short.toInt() and 0xFFFF
+    private fun ByteBuffer.u32(): Long = int.toLong() and 0xFFFF_FFFFL
+    private fun ByteBuffer.str(): String {
+        val n = u16()
+        val b = ByteArray(n).also { get(it) }
+        return String(b, Charsets.UTF_8)
+    }
+}
+
+/** One message being written: [begin] its type, put the payload, then [finish] fills in the length. Reusable. */
+internal class MessageWriter(initial: Int = 256) {
+    var bytes = ByteArray(initial)
+        private set
+    var size = 0
+        private set
+
+    fun begin(type: Int): MessageWriter {
+        size = 0
+        u8(type)
+        u32(0)
+        return this
+    }
+
+    /** The finished message: bytes 0 until [size]. */
+    fun finish(): MessageWriter {
+        val len = size - 5
+        require(len <= BridgeProtocol.MAX_PAYLOAD) { "message too large: $len" }
+        bytes[1] = len.toByte(); bytes[2] = (len ushr 8).toByte(); bytes[3] = (len ushr 16).toByte(); bytes[4] = (len ushr 24).toByte()
+        return this
+    }
+
+    private fun room(n: Int) {
+        if (size + n > bytes.size) bytes = bytes.copyOf(maxOf(bytes.size * 2, size + n))
+    }
+
+    fun u8(v: Int): MessageWriter { room(1); bytes[size++] = v.toByte(); return this }
+    fun u16(v: Int): MessageWriter { room(2); bytes[size++] = v.toByte(); bytes[size++] = (v ushr 8).toByte(); return this }
+    fun u32(v: Int): MessageWriter {
+        room(4)
+        bytes[size++] = v.toByte(); bytes[size++] = (v ushr 8).toByte(); bytes[size++] = (v ushr 16).toByte(); bytes[size++] = (v ushr 24).toByte()
+        return this
+    }
+    fun u64(v: Long): MessageWriter { u32(v.toInt()); return u32((v ushr 32).toInt()) }
+    fun f32(v: Float): MessageWriter = u32(java.lang.Float.floatToRawIntBits(v))
+    fun bytes(b: ByteArray, from: Int = 0, count: Int = b.size - from): MessageWriter {
+        room(count)
+        System.arraycopy(b, from, bytes, size, count)
+        size += count
+        return this
+    }
+    fun str(s: String): MessageWriter {
+        var b = s.toByteArray(Charsets.UTF_8)
+        if (b.size > 0xFFFF) b = b.copyOf(0xFFFF)
+        u16(b.size)
+        return bytes(b)
+    }
+}
+
+/** Reads messages off a byte stream, one at a time, into a reused buffer. */
+internal class MessageReader(private val input: InputStream) {
+    private var payload = ByteArray(1024)
+    private val header = ByteArray(5)
+
+    /** The next message's type, with its payload in [last] (little-endian, valid until the next call). */
+    var last: ByteBuffer = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+        private set
+
+    fun next(): Int {
+        readFully(header, 5)
+        val type = header[0].toInt() and 0xFF
+        val len = (header[1].toInt() and 0xFF) or ((header[2].toInt() and 0xFF) shl 8) or
+            ((header[3].toInt() and 0xFF) shl 16) or ((header[4].toInt() and 0xFF) shl 24)
+        if (len < 0 || len > BridgeProtocol.MAX_PAYLOAD) throw IOException("bad message length $len")
+        if (len > payload.size) payload = ByteArray(maxOf(len, payload.size * 2))
+        readFully(payload, len)
+        last = ByteBuffer.wrap(payload, 0, len).slice().order(ByteOrder.LITTLE_ENDIAN)
+        return type
+    }
+
+    private fun readFully(b: ByteArray, n: Int) {
+        var at = 0
+        while (at < n) {
+            val r = input.read(b, at, n - at)
+            if (r < 0) throw EOFException("the PC closed the connection")
+            at += r
+        }
+    }
+}

@@ -6034,4 +6034,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Звук на ПК</string>
+    <string name="play_on_a_pc">Відтворювати на ПК</string>
+    <string name="play_on_a_pc_info">Телефон і далі грає та виконує всю обробку Prismatica (нормалізацію, еквалайзер, плавний перехід і решту), а ПК з Windows відтворює готовий звук без втрат на своїх колонках чи навушниках зі своєю гучністю. Потрібно, щоб на ПК працював застосунок Prismatica Bridge, а телефон і ПК один раз підключили через Bluetooth. Якщо ПК зникне, музика стане на паузу на тому ж місці й продовжить, коли він повернеться, якщо ти тим часом не поставив паузу й не ввімкнув щось інше.</string>
+    <string name="pc_bridge_pc">ПК</string>
+    <string name="pc_bridge_pick">Вибери підключений ПК</string>
+    <string name="pc_bridge_pick_info">ПК має бути спершу підключений до цього телефона, і на ньому має працювати Prismatica Bridge.</string>
+    <string name="pc_bridge_paired">Підключені до цього телефона</string>
+    <string name="pc_bridge_none_paired">До цього телефона ще нічого не підключено. Спершу підключи ПК: на ПК відкрий Настройки, Bluetooth і пристрої, Додати пристрій і вибери цей телефон (або підключи його в налаштуваннях Bluetooth телефона).</string>
+    <string name="pc_bridge_computer">Комп\'ютер</string>
+    <string name="pc_bridge_other_device">Інший пристрій</string>
+    <string name="pc_bridge_play_on">Відтворювати на %1$s</string>
+    <string name="pc_bridge_pair_new">Підключити новий ПК</string>
+    <string name="pc_bridge_pair_new_info">Відкриває налаштування Bluetooth</string>
+    <string name="pc_bridge_connect_now">Підключити зараз</string>
+    <string name="pc_bridge_allow">Дозволити Prismatica підключатися через Bluetooth</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth вимкнено</string>
+    <string name="pc_bridge_connecting">Підключення до %1$s…</string>
+    <string name="pc_bridge_retrying">Немає зв\'язку з %1$s. Чи працює на ньому Prismatica Bridge? Пробуємо ще раз…</string>
+    <string name="pc_bridge_connected">Грає на %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d біт, %2$s кГц, у буфері %3$s с</string>
+    <string name="pc_bridge_disconnected_on_pc">Відключено на ПК</string>
+    <string name="pc_bridge_replaced">На ПК грає інший телефон</string>
+    <string name="pc_bridge_update">Онови Prismatica Bridge на ПК</string>
+    <string name="pc_bridge_keywords">комп\'ютер пк pc windows ноутбук десктоп bluetooth блютуз без втрат lossless flac колонки динаміки навушники bridge міст трансляція stream</string>
+    <string name="root_pc_bridge_on">Грає на ПК</string>
 </resources>

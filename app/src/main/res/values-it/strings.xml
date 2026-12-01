@@ -5959,4 +5959,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Audio del PC</string>
+    <string name="play_on_a_pc">Riproduci su un PC</string>
+    <string name="play_on_a_pc_info">Il telefono continua a riprodurre e fa tutta l\'elaborazione di Prismatica (normalizzazione, equalizzatore, dissolvenza incrociata e il resto), mentre un PC Windows riproduce il suono finale, senza perdita, sui suoi altoparlanti o auricolari e al suo volume. Serve l\'app Prismatica Bridge aperta sul PC, e telefono e PC associati via Bluetooth una volta. Se il PC sparisce, la musica si mette in pausa dov\'eri e riprende quando torna, a meno che nel frattempo tu non abbia messo in pausa o avviato altro.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Scegli un PC associato</string>
+    <string name="pc_bridge_pick_info">Il PC deve prima essere associato a questo telefono, con Prismatica Bridge aperto.</string>
+    <string name="pc_bridge_paired">Associati a questo telefono</string>
+    <string name="pc_bridge_none_paired">Nessun dispositivo è ancora associato a questo telefono. Associa prima il PC: sul PC apri Impostazioni, Bluetooth e dispositivi, Aggiungi dispositivo, e scegli questo telefono (oppure associalo dalle impostazioni Bluetooth del telefono).</string>
+    <string name="pc_bridge_computer">Computer</string>
+    <string name="pc_bridge_other_device">Altro dispositivo</string>
+    <string name="pc_bridge_play_on">Riproduci su %1$s</string>
+    <string name="pc_bridge_pair_new">Associa un nuovo PC</string>
+    <string name="pc_bridge_pair_new_info">Apre le impostazioni Bluetooth</string>
+    <string name="pc_bridge_connect_now">Connetti ora</string>
+    <string name="pc_bridge_allow">Consenti a Prismatica di usare il Bluetooth per connettersi</string>
+    <string name="pc_bridge_bluetooth_off">Il Bluetooth è disattivato</string>
+    <string name="pc_bridge_connecting">Connessione a %1$s…</string>
+    <string name="pc_bridge_retrying">Impossibile raggiungere %1$s. Prismatica Bridge è aperto? Nuovo tentativo…</string>
+    <string name="pc_bridge_connected">In riproduzione su %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d bit, %2$s kHz, %3$s s nel buffer</string>
+    <string name="pc_bridge_disconnected_on_pc">Disconnesso sul PC</string>
+    <string name="pc_bridge_replaced">Un altro telefono sta riproducendo sul PC</string>
+    <string name="pc_bridge_update">Aggiorna Prismatica Bridge sul PC</string>
+    <string name="pc_bridge_keywords">computer pc windows portatile laptop desktop fisso bluetooth senza perdita lossless flac altoparlanti casse auricolari cuffie bridge streaming</string>
+    <string name="root_pc_bridge_on">In riproduzione su un PC</string>
 </resources>

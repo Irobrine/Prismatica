@@ -1,0 +1,195 @@
+# PC audio bridge
+
+Prismatica can play through a Windows PC: the phone keeps playing the queue and doing all of its own processing, and the
+PC only receives the finished audio and plays it on its default output device (speakers, or earbuds connected to the
+PC). The PC side is a small Windows app, **Prismatica Bridge** (`pc-bridge/`).
+
+- The phone stays in charge: play, pause, skip, seek, the queue, Mix, Sing, the equalizer and every other setting are
+  Prismatica's, on the phone. The PC never sends a playback command.
+- The audio leaves the phone after Prismatica's processing: normalization, the app volume and sleep fade, headphone
+  EQ, Prismatica Spatial, Sing, speed and pitch, Mix's crossfades and the play/pause fades, and the equalizer, bass
+  boost and loudness boost (see "Effects" below).
+- It travels losslessly, as FLAC, at the sample rate, bit depth and channel layout Prismatica's pipeline produces.
+  Nothing is resampled on the phone.
+- The PC's volume is its own: the slider in Prismatica Bridge or the Windows Volume Mixer. The phone's volume keys
+  don't change it.
+
+## What was investigated, and why RFCOMM
+
+| Option | Lossless? | Available to apps? | Verdict |
+| --- | --- | --- | --- |
+| A2DP (phone as source, PC as speaker: Windows 10 2004+ `AudioPlaybackConnection`) | No. SBC/AAC/aptX/LDAC are all lossy codecs (LDAC 990 kbps is still lossy), and the codec is chosen by the OS stacks | Yes | Rejected: lossy, the volume follows the phone, no control over buffering |
+| Bluetooth Classic L2CAP (connection-oriented channel with a dynamic PSM) | Could be | **Android:** no public API (`BluetoothDevice.createL2capChannel` is LE only; classic L2CAP sockets are hidden). **Windows:** no user-mode API; classic L2CAP needs a kernel-mode profile driver | Not possible without system privileges on both sides |
+| BLE L2CAP CoC (`createL2capChannel`, API 29+) | Could be | **Android:** yes. **Windows:** no public API for L2CAP CoC | Not possible on Windows; LE throughput (~1 Mbit/s at best with 2M PHY) is also marginal for FLAC |
+| **Bluetooth Classic RFCOMM** (SPP-style stream with a custom service UUID) | **Yes**: an ordered, reliable byte stream (baseband ARQ + L2CAP), so FLAC arrives bit-exact | **Android:** `createRfcommSocketToServiceRecord`. **Windows:** Winsock `AF_BTH`/`BTHPROTO_RFCOMM` with `WSASetService` for the SDP record (works in any desktop app, no packaging) | **Chosen** |
+
+RFCOMM limits that shape the design:
+
+- **Throughput.** EDR's raw rate is 2–3 Mbit/s; RFCOMM in practice gives about 0.7–2 Mbit/s and varies a lot with
+  distance, Wi-Fi on 2.4 GHz, and what else the PC's radio is doing. If the PC is also sending A2DP to Bluetooth earbuds,
+  both links share one radio. CD-quality stereo is 1.41 Mbit/s as PCM and usually 0.6–1.0 Mbit/s as FLAC, so it fits
+  with room to spare; 96 kHz stereo needs roughly twice that and may not fit. FLAC is therefore not optional: it is what
+  makes lossless fit at all.
+- **Stalls.** Interference can stop the flow for a second or more, so the PC keeps a large buffer (up to 8 s ahead by
+  default) and starts playing once it has 1 s.
+- **Disconnects are slow to detect.** The Bluetooth supervision timeout can take up to 20 s, so both sides also send
+  keepalives and give up after 15 s of silence.
+- **Pairing.** RFCOMM to a custom UUID needs the two devices to be paired (bonded) by the OS first. Prismatica lists the
+  phone's paired devices; pairing itself happens in Android's or Windows' Bluetooth settings (both apps link there).
+- **The last hop.** When the PC plays through Bluetooth earbuds, Windows encodes for them with whatever codec they use
+  (SBC, AAC, aptX…), which is lossy. The bridge keeps everything up to the PC's output lossless; it can't change that hop.
+
+## How it fits into Prismatica's playback
+
+Media3 1.11's `DefaultAudioSink` hands its final PCM (after every `AudioProcessor`, including Sonic's speed and pitch)
+to an `AudioOutput` built by an `AudioOutputProvider`. Prismatica's sinks (the main player's and Mix's tail player's) are
+built with `BridgeOutputProvider`, which wraps the normal AudioTrack provider:
+
+- With the bridge disconnected, it hands out the normal AudioTrack output: nothing changes.
+- With the bridge connected, it hands out a `BridgeAudioOutput` instead: no AudioTrack at all. Each output is one
+  **stream** to the PC. Its position is the PC's: what the PC has actually played. So Prismatica's position, lyrics, Mix's
+  timing and the end of a song all follow what you hear on the PC, not a guess.
+- Each player is its own stream, mixed by Windows exactly as Android mixes two AudioTracks. Mix's crossfades and
+  beat-matching work unchanged: the volume Mix (and the play/pause fade, and ducking) sets on a player is sent to the
+  PC and applied there when the audio plays, just as AudioTrack volume is applied on the phone.
+- Switching between the phone and the PC happens through a seek to the current position, which makes the sink build a
+  new output: the same thing that happens on every seek.
+
+The transport is only a byte stream (`BridgeTransport`): Bluetooth RFCOMM today; a TCP socket (Wi-Fi) or USB later
+needs only another transport, on both sides.
+
+### Effects
+
+Prismatica's equalizer (10 bands and preamp), bass boost and loudness boost are Android audio effects attached to the
+AudioTrack's session, so they never touch the PCM. While the bridge is playing, `BridgeEffectsProcessor` applies the same
+settings in the PCM instead: the 10 bands as peaking filters at the same frequencies, the preamp as gain, bass boost as a
+low shelf, loudness boost as gain, followed by a peak limiter at −1 dBFS like the one Prismatica sets on Android's
+DynamicsProcessing. It is the same EQ curve, not bit-identical to Android's own effect engine (which differs between
+phones anyway). Android's system spatializer and OEM effects (Dolby) belong to the phone's output and are not part of
+the bridged audio.
+
+### Formats
+
+The stream carries whatever format Prismatica's pipeline produces. Today that is 16-bit PCM: the processor chain runs in
+16-bit, and a 24-bit file is reduced to 16-bit by the pipeline before any of Prismatica's processing (that is how
+Prismatica plays on the phone too). The protocol and encoder also handle 24-bit and float output (float becomes 24-bit
+FLAC; FLAC has no float), so a future higher-resolution pipeline needs no protocol change. Sample rate and channel count
+are kept as they are, up to 8 channels.
+
+On the PC, each stream is opened in WASAPI shared mode as 32-bit float at the stream's own sample rate. Windows
+converts only what differs from the device's own format: if the device runs at the song's rate, no resampling happens
+anywhere. Setting the output device's default format (Sound settings → device → Advanced) to the rate you listen to
+most avoids Windows' resampler.
+
+### Connection loss and resume
+
+- While connected, the phone sends at most 8 s ahead of what the PC has played (less if the PC asks for less).
+- The PC starts a stream once it has 1 s buffered. If it runs dry it stops counting played audio and waits for 1 s
+  again, so the phone's position never runs past what was heard.
+- When the link is lost while playing, Prismatica pauses, keeps the queue, and moves back to the last position the
+  PC confirmed playing. Nothing is skipped; what the PC played after its last report (up to about 5 s, when the link
+  dies silently, see "Link stall") may be heard again.
+- The phone retries the connection on its own (after 1, 2, 5, 10, 15, 30, 60 s, then every 2 minutes, to spare the
+  battery and the phone's own Bluetooth audio; "Connect now" tries at once). When it reconnects, playback resumes, but
+  only if it was the bridge that paused it. Any pause or play you do in between cancels the resume.
+- Turning the bridge off on the phone (or picking one of the phone's own outputs) brings the music back to the phone,
+  playing on as it was. Pressing Disconnect on the PC pauses it; neither waits to resume, and the PC isn't called again
+  until you connect.
+
+### Latency
+
+Reliability comes first, so the PC keeps up to 8 s ahead. Play, pause and volume act at once (they're messages, not
+audio in the queue), and the position on the phone is what the PC has played. But anything that starts a new stream
+waits for the PC to have 1 s buffered: a seek, a skip, and a change of sample rate between two songs (which also waits
+for the previous song to finish on the PC) take about a second, or more on a slow link. Two songs at the same rate play
+on without a gap.
+
+## Protocol (version 1)
+
+All integers are little-endian. `str` is a `u16` byte length followed by that many bytes of UTF-8. `f32` is an IEEE 754
+single. The transport is an ordered, reliable byte stream.
+
+### Transport
+
+- Bluetooth RFCOMM. The PC advertises the service by SDP:
+  - Service class UUID: `b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a7`
+  - Service name: `Prismatica Audio Bridge`
+  - The phone connects (`createRfcommSocketToServiceRecord`, authenticated and encrypted, which needs the devices to
+    be paired).
+- TCP (for testing, and Wi-Fi later): the PC listens on port `47820` only when started with `--tcp [address]`
+  (default address `127.0.0.1`).
+
+### Messages
+
+Every message is a 5-byte header, then the payload:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | `type` |
+| 1 | 4 | `length`: payload bytes, `u32`, at most 4 MiB (8 MiB would mean a broken stream: close it) |
+| 5 | `length` | payload |
+
+A receiver skips message types it doesn't know (it has the length), so later versions can add messages.
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| `0x01` | HELLO | phone → PC | `"PRSM"` (4 ASCII bytes), `u16` protocol version (1), `u16` flags (0), `str` phone name, `str` app version |
+| `0x02` | WELCOME | PC → phone | `"PRSM"`, `u16` protocol version, `u16` flags (0), `u32` max buffer ms (how far ahead the phone may send), `str` PC name, `str` app version |
+| `0x03` | BYE | both | `u8` reason, `str` message. Reasons: 0 normal, 1 disconnected by the user on that side (don't retry), 2 replaced by a newer connection, 3 unsupported version, 4 shutting down (retry later) |
+| `0x04` | PING | phone → PC | `u64` token |
+| `0x05` | PONG | PC → phone | `u64` the same token |
+| `0x06` | OUTPUT | PC → phone | `str` output device name, `u32` its sample rate, `u16` its channel count, `u16` its bits per sample (32 for float). Sent after WELCOME and whenever the default output changes |
+| `0x10` | STREAM_OPEN | phone → PC | `u32` stream id, `u8` codec (1 = FLAC), `u32` sample rate, `u8` channels (1–8), `u8` bits per sample (16 or 24), `u32` channel mask (WAVE `SPEAKER_*` bits; 0 = the default for the channel count), `u32` start threshold ms, `f32` initial gain |
+| `0x11` | STREAM_AUDIO | phone → PC | `u32` stream id, `u64` first frame (index within the stream, from 0), `u32` frame count, then exactly one FLAC frame (the rest of the payload) |
+| `0x12` | STREAM_PLAY | phone → PC | `u32` stream id |
+| `0x13` | STREAM_PAUSE | phone → PC | `u32` stream id |
+| `0x14` | STREAM_GAIN | phone → PC | `u32` stream id, `f32` linear gain (0 = silent, 1 = unchanged) |
+| `0x15` | STREAM_DRAIN | phone → PC | `u32` stream id. No more audio follows: play what is buffered, then report ENDED |
+| `0x16` | STREAM_CLOSE | phone → PC | `u32` stream id. Stop at once and discard it |
+| `0x20` | STATUS | PC → phone | `u32` count, then per stream: `u32` id, `u64` played frames, `u64` received frames, `u8` state, `u32` underruns |
+
+Stream states in STATUS: 0 BUFFERING (not started yet), 1 PLAYING, 2 PAUSED, 3 ENDED (drained and fully played),
+4 STARVED (ran dry while playing; waiting for the start threshold again).
+
+### Session
+
+1. The phone connects and sends HELLO. The PC answers WELCOME, then OUTPUT. A PC that doesn't support the version
+   sends BYE 3 and closes.
+2. A new connection that completes HELLO replaces the current one: the PC sends BYE 2 on the old one and closes it.
+3. The phone sends PING every 1 s while any stream is open, otherwise every 4 s; the PC answers each with PONG. The PC
+   sends STATUS every 100 ms while any stream is playing or trying to (PLAY received and not paused: BUFFERING with
+   play asked for, PLAYING, STARVED). Otherwise (no streams, or all of them paused or ended) it sends STATUS only when
+   something in it changed, at most every 100 ms, and one more (possibly empty) when the last stream closes. A paused
+   or idle link doesn't keep the phone's radio awake.
+4. Either side closes the connection after 15 s without receiving any message.
+5. Link stall: if the PC has received nothing for 5 s while a stream is PLAYING, it pauses playout of every stream
+   (buffers kept, played frames not counted, reported as STARVED without counting an underrun) until a message arrives
+   again. A link that has silently dropped then doesn't play its buffer to nobody while the phone falls back to the
+   last position the PC confirmed.
+6. When the connection ends, the PC stops and discards every stream at once.
+
+### Streams
+
+- Stream ids are chosen by the phone, unique within a connection.
+- The FLAC frames are standard FLAC frames (RFC 9639): variable block size (blocking strategy 1, the frame header carries
+  the first sample number), with the sample rate and sample size coded in the frame header itself (never "from
+  STREAMINFO"), and with their CRC-8 and CRC-16. A receiver can decode them with any FLAC decoder, given those frames;
+  no STREAMINFO is sent. A frame that fails its CRC means a broken stream: close the connection.
+- A stream starts paused. The PC starts playing it once it is playing (STREAM_PLAY) and either has at least the start
+  threshold buffered or has been drained.
+- PAUSE stops playback at once (the buffer is kept); PLAY continues from there.
+- Gain changes apply at the moment they arrive, ramped over 10 ms.
+- Played frames count frames actually played by the output device (its clock), never more than were received.
+- If a stream runs dry while playing and wasn't drained, the PC plays silence for it, doesn't count it as played, adds 1
+  to its underruns and reports STARVED until the start threshold is buffered again.
+- After DRAIN and the last frame played, the stream reports ENDED until it is closed.
+
+### PC playback
+
+- Each stream is its own WASAPI shared-mode stream on the default render device (multimedia role), 32-bit float at the
+  stream's sample rate and channel count, with `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` so Windows converts only what
+  differs from the device's format. Samples are converted exactly (16 and 24-bit integers fit float losslessly) and the
+  stream gain is the only arithmetic applied.
+- When the default device changes, every stream moves to the new device and keeps its buffer and counters.
+- All streams belong to the app's one audio session, so the app is one entry in the Volume Mixer; the app's own volume
+  slider is that session's volume. The phone has no say over it.

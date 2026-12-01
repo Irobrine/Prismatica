@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Ήχος υπολογιστή</string>
+    <string name="play_on_a_pc">Αναπαραγωγή σε υπολογιστή</string>
+    <string name="play_on_a_pc_info">Το τηλέφωνό σου συνεχίζει να παίζει και κάνει όλη την επεξεργασία του Prismatica (κανονικοποίηση, ισοσταθμιστή, ομαλή μετάβαση και τα υπόλοιπα), και ένας υπολογιστής με Windows παίζει τον τελικό ήχο χωρίς απώλειες στα δικά του ηχεία ή ακουστικά, με τη δική του ένταση. Χρειάζεται η εφαρμογή Prismatica Bridge να τρέχει στον υπολογιστή, και τηλέφωνο και υπολογιστής να έχουν συζευχθεί μέσω Bluetooth μία φορά. Αν ο υπολογιστής χαθεί, η μουσική σταματά προσωρινά εκεί που ήσουν και συνεχίζει όταν επιστρέψει, εκτός αν στο μεταξύ έκανες παύση ή έβαλες κάτι άλλο.</string>
+    <string name="pc_bridge_pc">Υπολογιστής</string>
+    <string name="pc_bridge_pick">Επίλεξε συζευγμένο υπολογιστή</string>
+    <string name="pc_bridge_pick_info">Ο υπολογιστής πρέπει πρώτα να έχει συζευχθεί με αυτό το τηλέφωνο και να τρέχει το Prismatica Bridge.</string>
+    <string name="pc_bridge_paired">Συζευγμένα με αυτό το τηλέφωνο</string>
+    <string name="pc_bridge_none_paired">Δεν υπάρχει ακόμα τίποτα συζευγμένο με αυτό το τηλέφωνο. Κάνε πρώτα σύζευξη με τον υπολογιστή: στον υπολογιστή άνοιξε Ρυθμίσεις, Bluetooth και συσκευές, Προσθήκη συσκευής, και διάλεξε αυτό το τηλέφωνο (ή κάνε τη σύζευξη από τις ρυθμίσεις Bluetooth του τηλεφώνου).</string>
+    <string name="pc_bridge_computer">Υπολογιστής</string>
+    <string name="pc_bridge_other_device">Άλλη συσκευή</string>
+    <string name="pc_bridge_play_on">Αναπαραγωγή σε %1$s</string>
+    <string name="pc_bridge_pair_new">Σύζευξη νέου υπολογιστή</string>
+    <string name="pc_bridge_pair_new_info">Ανοίγει τις ρυθμίσεις Bluetooth</string>
+    <string name="pc_bridge_connect_now">Σύνδεση τώρα</string>
+    <string name="pc_bridge_allow">Να επιτρέπεται στο Prismatica η σύνδεση μέσω Bluetooth</string>
+    <string name="pc_bridge_bluetooth_off">Το Bluetooth είναι απενεργοποιημένο</string>
+    <string name="pc_bridge_connecting">Σύνδεση σε %1$s…</string>
+    <string name="pc_bridge_retrying">Δεν είναι δυνατή η σύνδεση με %1$s. Τρέχει το Prismatica Bridge; Νέα προσπάθεια…</string>
+    <string name="pc_bridge_connected">Αναπαραγωγή σε %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d bit, %2$s kHz, %3$s s στο buffer</string>
+    <string name="pc_bridge_disconnected_on_pc">Αποσυνδέθηκε στον υπολογιστή</string>
+    <string name="pc_bridge_replaced">Άλλο τηλέφωνο παίζει στον υπολογιστή</string>
+    <string name="pc_bridge_update">Ενημέρωσε το Prismatica Bridge στον υπολογιστή</string>
+    <string name="pc_bridge_keywords">υπολογιστής pc windows λάπτοπ laptop desktop bluetooth χωρίς απώλειες lossless flac ηχεία ακουστικά bridge ροή stream</string>
+    <string name="root_pc_bridge_on">Αναπαραγωγή σε υπολογιστή</string>
 </resources>

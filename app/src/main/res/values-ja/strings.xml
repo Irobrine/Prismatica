@@ -5809,4 +5809,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">PC オーディオ</string>
+    <string name="play_on_a_pc">PC で再生</string>
+    <string name="play_on_a_pc_info">スマホは再生を続けて Prismatica の処理（音量の正規化、イコライザ、クロスフェードなど）をすべて行い、Windows PC が仕上がった音をロスレスで、PC 自身のスピーカーやイヤホンから PC 側の音量で鳴らします。PC で Prismatica Bridge アプリを起動しておき、スマホと PC を一度 Bluetooth でペア設定しておく必要があります。PC が離れると音楽はその位置で一時停止し、戻ると続きから再生します（その間に一時停止したり別の曲を再生したりした場合を除く）。</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">ペア設定済みの PC を選ぶ</string>
+    <string name="pc_bridge_pick_info">PC をこのスマホとペア設定し、Prismatica Bridge を起動しておく必要があります。</string>
+    <string name="pc_bridge_paired">このスマホとペア設定済み</string>
+    <string name="pc_bridge_none_paired">このスマホとペア設定されたデバイスはまだありません。まず PC とペア設定してください。PC で 設定、Bluetooth とデバイス、デバイスの追加 を開き、このスマホを選びます（スマホの Bluetooth 設定からペア設定することもできます）。</string>
+    <string name="pc_bridge_computer">コンピュータ</string>
+    <string name="pc_bridge_other_device">その他のデバイス</string>
+    <string name="pc_bridge_play_on">%1$s で再生</string>
+    <string name="pc_bridge_pair_new">新しい PC とペア設定</string>
+    <string name="pc_bridge_pair_new_info">Bluetooth 設定を開きます</string>
+    <string name="pc_bridge_connect_now">今すぐ接続</string>
+    <string name="pc_bridge_allow">Prismatica に Bluetooth での接続を許可</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth がオフです</string>
+    <string name="pc_bridge_connecting">%1$s に接続中…</string>
+    <string name="pc_bridge_retrying">%1$s に接続できません。Prismatica Bridge は起動していますか？再試行中…</string>
+    <string name="pc_bridge_connected">%1$s で再生中</string>
+    <string name="pc_bridge_stream">FLAC %1$d ビット、%2$s kHz、バッファ %3$s 秒</string>
+    <string name="pc_bridge_disconnected_on_pc">PC 側で切断されました</string>
+    <string name="pc_bridge_replaced">別のスマホが PC で再生中です</string>
+    <string name="pc_bridge_update">PC の Prismatica Bridge を更新してください</string>
+    <string name="pc_bridge_keywords">パソコン pc コンピュータ windows ノートパソコン デスクトップ bluetooth ブルートゥース ロスレス lossless flac スピーカー イヤホン ヘッドホン bridge ブリッジ ストリーミング</string>
+    <string name="root_pc_bridge_on">PC で再生中</string>
 </resources>

@@ -5959,4 +5959,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">שמע במחשב</string>
+    <string name="play_on_a_pc">השמעה במחשב</string>
+    <string name="play_on_a_pc_info">הטלפון ממשיך לנגן ומבצע את כל העיבוד של Prismatica (נרמול, אקולייזר, מעבר הדרגתי וכל השאר), ומחשב Windows מנגן את הצליל המוגמר ללא אובדן ברמקולים או באוזניות שלו, בעוצמה שלו. צריך שאפליקציית Prismatica Bridge תפעל במחשב, ושהטלפון והמחשב יותאמו פעם אחת דרך Bluetooth. אם המחשב נעלם, המוזיקה נעצרת במקום שבו היית וממשיכה כשהוא חוזר, אלא אם עצרת או ניגנת משהו אחר בינתיים.</string>
+    <string name="pc_bridge_pc">מחשב</string>
+    <string name="pc_bridge_pick">בחירת מחשב מותאם</string>
+    <string name="pc_bridge_pick_info">קודם צריך להתאים את המחשב לטלפון הזה, ו-Prismatica Bridge צריך לפעול בו.</string>
+    <string name="pc_bridge_paired">מותאמים לטלפון הזה</string>
+    <string name="pc_bridge_none_paired">עדיין אין שום דבר שמותאם לטלפון הזה. קודם צריך להתאים את המחשב: במחשב, פותחים הגדרות, Bluetooth ומכשירים, הוסף מכשיר, ובוחרים את הטלפון הזה (או מתאימים אותו מהגדרות ה-Bluetooth של הטלפון).</string>
+    <string name="pc_bridge_computer">מחשב</string>
+    <string name="pc_bridge_other_device">מכשיר אחר</string>
+    <string name="pc_bridge_play_on">השמעה ב-%1$s</string>
+    <string name="pc_bridge_pair_new">התאמת מחשב חדש</string>
+    <string name="pc_bridge_pair_new_info">פתיחת הגדרות Bluetooth</string>
+    <string name="pc_bridge_connect_now">התחברות עכשיו</string>
+    <string name="pc_bridge_allow">לאפשר ל-Prismatica להשתמש ב-Bluetooth כדי להתחבר</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth כבוי</string>
+    <string name="pc_bridge_connecting">מתחבר אל %1$s…</string>
+    <string name="pc_bridge_retrying">אין גישה אל %1$s. האם Prismatica Bridge פועל בו? מנסה שוב…</string>
+    <string name="pc_bridge_connected">מתנגן ב-%1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d ביט, %2$s kHz, %3$s שנ׳ במאגר</string>
+    <string name="pc_bridge_disconnected_on_pc">החיבור נותק במחשב</string>
+    <string name="pc_bridge_replaced">טלפון אחר מנגן במחשב</string>
+    <string name="pc_bridge_update">צריך לעדכן את Prismatica Bridge במחשב</string>
+    <string name="pc_bridge_keywords">מחשב pc windows נייד לפטופ laptop נייח bluetooth בלוטות׳ ללא אובדן lossless flac רמקולים אוזניות bridge גשר סטרימינג stream</string>
+    <string name="root_pc_bridge_on">מתנגן במחשב</string>
 </resources>

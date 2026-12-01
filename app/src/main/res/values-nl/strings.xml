@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Pc-audio</string>
+    <string name="play_on_a_pc">Afspelen op een pc</string>
+    <string name="play_on_a_pc_info">Je telefoon blijft afspelen en doet alle verwerking van Prismatica (normalisatie, de equalizer, crossfade en de rest), en een Windows-pc speelt het eindgeluid lossless af via zijn eigen speakers of oordopjes, op zijn eigen volume. Daarvoor moet de app Prismatica Bridge op de pc draaien, en moeten telefoon en pc één keer via Bluetooth gekoppeld zijn. Valt de pc weg, dan pauzeert de muziek waar je was en gaat verder zodra hij terug is, tenzij je intussen hebt gepauzeerd of iets anders hebt afgespeeld.</string>
+    <string name="pc_bridge_pc">Pc</string>
+    <string name="pc_bridge_pick">Kies een gekoppelde pc</string>
+    <string name="pc_bridge_pick_info">De pc moet eerst met deze telefoon gekoppeld zijn, en Prismatica Bridge moet erop draaien.</string>
+    <string name="pc_bridge_paired">Gekoppeld met deze telefoon</string>
+    <string name="pc_bridge_none_paired">Er is nog niets met deze telefoon gekoppeld. Koppel eerst je pc: open op de pc Instellingen, Bluetooth en apparaten, Apparaat toevoegen, en kies deze telefoon (of koppel hem via de Bluetooth-instellingen van de telefoon).</string>
+    <string name="pc_bridge_computer">Computer</string>
+    <string name="pc_bridge_other_device">Ander apparaat</string>
+    <string name="pc_bridge_play_on">Afspelen op %1$s</string>
+    <string name="pc_bridge_pair_new">Nieuwe pc koppelen</string>
+    <string name="pc_bridge_pair_new_info">Opent de Bluetooth-instellingen</string>
+    <string name="pc_bridge_connect_now">Nu verbinden</string>
+    <string name="pc_bridge_allow">Prismatica toestaan Bluetooth te gebruiken om te verbinden</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth staat uit</string>
+    <string name="pc_bridge_connecting">Verbinden met %1$s…</string>
+    <string name="pc_bridge_retrying">%1$s is niet bereikbaar. Draait Prismatica Bridge erop? Opnieuw proberen…</string>
+    <string name="pc_bridge_connected">Speelt af op %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d-bit, %2$s kHz, %3$s s gebufferd</string>
+    <string name="pc_bridge_disconnected_on_pc">Verbinding verbroken op de pc</string>
+    <string name="pc_bridge_replaced">Een andere telefoon speelt af op de pc</string>
+    <string name="pc_bridge_update">Werk Prismatica Bridge op de pc bij</string>
+    <string name="pc_bridge_keywords">computer pc windows laptop desktop bluetooth lossless verliesvrij flac speakers luidsprekers oordopjes koptelefoon bridge stream streamen</string>
+    <string name="root_pc_bridge_on">Speelt af op een pc</string>
 </resources>

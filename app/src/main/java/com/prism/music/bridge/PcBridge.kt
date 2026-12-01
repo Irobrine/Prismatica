@@ -1,0 +1,223 @@
+package com.prism.music.bridge
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import com.prism.music.AppContainer
+import com.prism.music.playback.AudioDiagnostics
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/**
+ * The PC audio bridge (Settings → Speakers, TVs & browser → Play on a PC; docs/pc-bridge.md): keeps the connection to
+ * the PC picked while it's on, routes the players' sound to it while connected ([routing], read by
+ * [BridgeOutputProvider] and [BridgeEffectsProcessor]), and pauses when the PC goes, playing on when it's back unless
+ * the listener paused or played meanwhile ([BridgeResume]).
+ *
+ * The phone stays in charge of everything; the PC only plays what it's sent. The playback service [attach]es its player
+ * while it runs; with no player attached the connection isn't kept.
+ */
+class PcBridge(private val app: Context, private val c: AppContainer) {
+    /** The service's side: what a switch between the phone and the PC needs from it. Main thread. */
+    interface Hooks {
+        /** Before the players' outputs are rebuilt: a blend in progress ends (its tail can't move mid-way). */
+        fun beforeSwitch()
+        /** After [routing] changed. */
+        fun routingChanged()
+    }
+
+    val link = BridgeLink(phoneName(), appVersion()) { AudioDiagnostics.log("bridge", it) }
+
+    /** The players' sound goes to the PC (outputs made from now on are the PC's). */
+    @Volatile var routing = false
+        private set
+
+    private val resume = BridgeResume()
+    /** The bridge paused and will play again when the PC is back ([BridgeResume.waiting]). */
+    val waiting: Boolean get() = resume.waiting
+
+    private var player: ExoPlayer? = null
+    private var hooks: Hooks? = null
+    private var jobs = emptyList<Job>()
+    private val listener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = resume.changed(playWhenReady)
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (timeline.isEmpty) resume.cancel()
+        }
+    }
+
+    /** The playback service's player, from its start ([scope]: its main-thread scope). */
+    fun attach(player: ExoPlayer, hooks: Hooks, scope: CoroutineScope) {
+        this.player = player
+        this.hooks = hooks
+        player.addListener(listener)
+        jobs = listOf(
+            scope.launch {
+                c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect { apply(it.on, it.address, it.name) }
+            },
+            scope.launch { link.ready.collect { if (it) connected() else lost() } },
+            scope.launch {
+                link.state.collect { s ->
+                    // The PC said goodbye for good (Disconnect on the PC, another phone took it): no resume to wait for.
+                    if (s is BridgeLink.State.Ended) resume.cancel()
+                }
+            },
+        )
+    }
+
+    fun detach() {
+        jobs.forEach { it.cancel() }
+        jobs = emptyList()
+        player?.removeListener(listener)
+        link.stop(BridgeProtocol.BYE_SHUTDOWN)
+        setRouting(false)
+        resume.cancel()
+        player = null
+        hooks = null
+    }
+
+    private fun apply(on: Boolean, address: String, name: String) {
+        if (!on || address.isBlank()) {
+            // Turned off (or the phone's own output picked): the music comes back to the phone and carries on, as it
+            // was; nothing waits for the PC. Moved before the link goes, so its going isn't taken for a loss.
+            resume.cancel()
+            leave()
+            link.stop()
+            return
+        }
+        link.start(BluetoothPc(address, name.ifBlank { address }))
+    }
+
+    /** Back to the phone on purpose: no pause, no resume. */
+    private fun leave() {
+        val p = player ?: return
+        if (!routing) return
+        AudioDiagnostics.log("bridge", "back to the phone")
+        setRouting(false)
+        switchOutputs(p)
+    }
+
+    /** "Connect" after the PC ended it, or to skip the wait between attempts. */
+    fun connectNow() = link.retryNow()
+
+    private fun connected() {
+        val p = player ?: return
+        setRouting(true)
+        switchOutputs(p)
+        if (resume.returned(p.mediaItemCount > 0 && p.playbackState != Player.STATE_IDLE)) {
+            AudioDiagnostics.log("bridge", "the PC is back: playing on")
+            p.play()
+        }
+    }
+
+    private fun lost() {
+        val p = player ?: return
+        if (!routing) return
+        when (val s = link.state.value) {
+            // Turned off on the phone: [apply] has already moved back.
+            BridgeLink.State.Off -> { leave(); return }
+            // Disconnect on the PC (or another phone took it): the music stops there and doesn't burst out of the
+            // phone's speaker, and nothing waits to resume.
+            is BridgeLink.State.Ended -> {
+                AudioDiagnostics.log("bridge", "the PC ended it (${s.reason}): paused")
+                setRouting(false)
+                resume.cancel()
+                if (p.playWhenReady) p.pause()
+            }
+            // Lost: paused where the PC confirmed, waiting for it to come back.
+            else -> {
+                setRouting(false)
+                if (resume.lost(p.playWhenReady)) {
+                    AudioDiagnostics.log("bridge", "the PC went: paused at ${p.currentPosition} ms, waiting for it")
+                    p.pause()
+                }
+            }
+        }
+        switchOutputs(p)
+    }
+
+    private fun setRouting(on: Boolean) {
+        if (routing == on) return
+        routing = on
+        hooks?.routingChanged()
+    }
+
+    /**
+     * Makes the players build their outputs again (now the PC's, or the phone's): a seek to where the player is. While
+     * the PC was playing, that is the last place it confirmed, so nothing is skipped when the PC goes.
+     */
+    private fun switchOutputs(p: ExoPlayer) {
+        hooks?.beforeSwitch()
+        if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) return
+        p.seekTo(p.currentMediaItemIndex, p.currentPosition)
+    }
+
+    /** A paired device, as the PC picker lists it. */
+    data class Paired(val address: String, val name: String, val computer: Boolean)
+
+    /** May Prismatica use Bluetooth connections (Android 12+ asks; before that it's granted with the app). */
+    fun permitted(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    /** Bluetooth is there and on. */
+    fun bluetoothOn(): Boolean = runCatching { adapter()?.isEnabled == true }.getOrDefault(false)
+
+    /** The phone's paired devices, computers first, or empty without the permission or Bluetooth. */
+    @SuppressLint("MissingPermission")
+    fun paired(): List<Paired> {
+        if (!permitted()) return emptyList()
+        val devices = runCatching { adapter()?.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+        return devices.map { d ->
+            val name = runCatching { d.name }.getOrNull().orEmpty().ifBlank { d.address }
+            val computer = runCatching { d.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.COMPUTER }.getOrDefault(false)
+            Paired(d.address, name, computer)
+        }.sortedWith(compareBy({ !it.computer }, { it.name.lowercase() }))
+    }
+
+    private fun adapter() = app.getSystemService(BluetoothManager::class.java)?.adapter
+
+    /** The PC picked, over Bluetooth RFCOMM: checks Bluetooth and the permission on each attempt. */
+    private inner class BluetoothPc(private val address: String, override val label: String) : BridgeConnector {
+        override val key: String get() = address
+        @Volatile private var current: RfcommConnector? = null
+
+        @SuppressLint("MissingPermission")
+        override fun connect(): BridgeTransport {
+            if (!permitted()) throw IOException("Prismatica isn't allowed to use Bluetooth")
+            val adapter = adapter() ?: throw IOException("this phone has no Bluetooth")
+            if (!adapter.isEnabled) throw IOException("Bluetooth is off")
+            // An ongoing scan slows a connection down a lot; Prismatica never scans, but another app may have.
+            runCatching { adapter.cancelDiscovery() }
+            val device = adapter.getRemoteDevice(address)
+            val r = RfcommConnector(device, label)
+            current = r
+            try {
+                return r.connect()
+            } finally {
+                current = null
+            }
+        }
+
+        override fun cancel() {
+            current?.cancel()
+        }
+    }
+
+    private fun phoneName(): String =
+        runCatching { android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+    private fun appVersion(): String =
+        runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
+}

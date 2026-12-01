@@ -603,6 +603,19 @@ enum class ExplicitContent(val label: String) { SHOW(tr(R.string.explicit_show))
 /** Where the tabs sit on a tablet or a wide window (#264); phones always have them at the bottom. Side = as before 1.8.0. */
 enum class TabBarPosition(val label: String) { SIDE(tr(R.string.down_the_side)), BOTTOM(tr(R.string.at_the_bottom)) }
 /**
+ * Play on a PC (docs/pc-bridge.md): the phone's sound, after all of Prismatica's processing, to Prismatica Bridge on a
+ * paired Windows PC over Bluetooth. Not part of a Look: it's this phone's.
+ */
+data class PcBridgePrefs(
+    /** Keep connected to [address] and play there while connected. */
+    val on: Boolean = false,
+    /** The PC's Bluetooth address, or "" before one is picked. */
+    val address: String = "",
+    /** Its name when picked, shown until the PC says its own. */
+    val name: String = "",
+)
+
+/**
  * Prism TV's settings and the phone's desk mode (1.8.0): how Prism behaves on a TV, and the ambient screen both share
  * (not part of a Look). Nested (see [ShapeLook]).
  */
@@ -1014,6 +1027,8 @@ data class SoundPrefs(
      * Downloads ("Use your own song files"). Off by default; doesn't need lossless playback.
      */
     val ownLossyFiles: Boolean = false,
+    /** Play on a PC ([PcBridgePrefs]): here, in a nested class, as AppSettings' constructor is full. */
+    val pcBridge: PcBridgePrefs = PcBridgePrefs(),
 )
 
 /** The longest fixed crossfade, in seconds (#351; it was 12). [com.prism.music.playback.MixEngine] and its tail player are good for it. */
@@ -2524,6 +2539,10 @@ class SettingsRepository(
     val tvWelcomed = booleanPreferencesKey("tv_welcomed")
         val tvHomeLayout = stringPreferencesKey("tv_home_layout")
         val tvBackdropDim = intPreferencesKey("tv_backdrop_dim")
+        // [PcBridgePrefs].
+        val pcBridgeOn = booleanPreferencesKey("pc_bridge_on")
+        val pcBridgeAddress = stringPreferencesKey("pc_bridge_address")
+        val pcBridgeName = stringPreferencesKey("pc_bridge_name")
         val pauseOnMute = booleanPreferencesKey("pause_on_mute")
         val playOnlyWhenAudible = booleanPreferencesKey("play_only_when_audible")
         val switchDevices = stringPreferencesKey("switch_devices")
@@ -2721,6 +2740,7 @@ class SettingsRepository(
                 "soft_spatial", "soft_spatial_amount", "lyrics_on_player", "lyrics_order", "lyrics_off", "prefer_synced", "skip_censored",
                 "lyrics_translate", "lyrics_translate_to", "romanize_lyrics", "romanize_all", "lyrics_furigana", "lyrics_furigana_parts", "sing_cellular", "sing_always_ready",
                 "sing_cache_mb", "dj_flow", "release_notifications", "rewind_notification", "web_remote", "handoff_available", "force_tv",
+                "pc_bridge_on", "pc_bridge_address", "pc_bridge_name",
                 "car_lyrics", "car_lyrics_style", "car_lyrics_on_phone", "car_lyrics_keep_title", "auto_grid", "nerd_stats",
                 "show_quality", "square_video_covers", "lyrics_on_mobile_data", "best_part_button", "show_video_switch",
                 "hold_seek_seconds", "previous_always_back", "canvas_with_downloads", "canvas_with_downloads_cellular", "audio_quality", "cellular_quality",
@@ -3071,6 +3091,11 @@ class SettingsRepository(
                 sleepFadeSeconds = (p[K.sleepFade] ?: d.sound.sleepFadeSeconds).coerceIn(0, 60),
                 pauseFade = p[K.pauseFade] ?: d.sound.pauseFade,
                 ownLossyFiles = p[K.ownLossyFiles] ?: d.sound.ownLossyFiles,
+                pcBridge = PcBridgePrefs(
+                    on = p[K.pcBridgeOn] ?: d.sound.pcBridge.on,
+                    address = p[K.pcBridgeAddress] ?: d.sound.pcBridge.address,
+                    name = p[K.pcBridgeName] ?: d.sound.pcBridge.name,
+                ),
             ),
             behavior = BehaviorPrefs(
                 lockPortrait = p[K.lockPortrait] ?: d.behavior.lockPortrait,
@@ -3652,6 +3677,14 @@ class SettingsRepository(
     fun setWebRemote(v: Boolean) = edit { it[K.webRemote] = v }
     fun setHandoffAvailable(v: Boolean) = edit { it[K.handoffAvailable] = v }
     fun setForceTv(v: Boolean) = edit { it[K.forceTv] = v }
+    /** Play on a PC on or off ([PcBridgePrefs.on]). */
+    fun setPcBridgeOn(v: Boolean) = edit { it[K.pcBridgeOn] = v }
+    /** The PC to play on (picking one turns it on). */
+    fun setPcBridgePc(address: String, name: String) = edit {
+        it[K.pcBridgeAddress] = address
+        it[K.pcBridgeName] = name
+        it[K.pcBridgeOn] = true
+    }
     fun setLyricsScale(v: Float) = edit { it[K.lyricsScale] = v }
     fun setCarLyrics(v: Boolean) = edit { it[K.carLyrics] = v }
     fun setCarLyricsStyle(v: CarLyricsStyle) = edit { it[K.carLyricsStyle] = v.name }

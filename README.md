@@ -141,6 +141,10 @@ Big lyrics, music videos and Sing, with screens made for a remote. Your phone ca
 <img src="docs/screenshots/tv-player.jpg" width="49%" alt="Prism TV's full-screen player">
 </p>
 
+### Play on a PC
+
+Your phone keeps playing and doing all of its processing, and a Windows PC plays the finished sound on its own speakers or earbuds, losslessly (FLAC over Bluetooth), at its own volume. If the PC goes away, the music pauses and carries on when it's back. Needs the Prismatica Bridge app on the PC ([pc-bridge](pc-bridge/README.md), [how it works](docs/pc-bridge.md)).
+
 ### And more
 
 | | |

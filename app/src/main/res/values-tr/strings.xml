@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Bilgisayar sesi</string>
+    <string name="play_on_a_pc">Bilgisayarda çal</string>
+    <string name="play_on_a_pc_info">Telefonun çalmaya ve Prismatica\'nın tüm işlemesini (normalleştirme, ekolayzır, çapraz geçiş ve geri kalanı) yapmaya devam eder, Windows bilgisayar da bitmiş sesi kayıpsız olarak kendi hoparlörlerinde ya da kulaklığında, kendi ses düzeyinde çalar. Bilgisayarda Prismatica Bridge uygulamasının çalışıyor olması ve telefonla bilgisayarın bir kez Bluetooth ile eşlenmesi gerekir. Bilgisayar giderse müzik kaldığın yerde duraklar ve geri geldiğinde devam eder; tabii bu arada sen duraklatmadıysan ya da başka bir şey çalmadıysan.</string>
+    <string name="pc_bridge_pc">Bilgisayar</string>
+    <string name="pc_bridge_pick">Eşlenmiş bir bilgisayar seç</string>
+    <string name="pc_bridge_pick_info">Bilgisayarın önce bu telefonla eşlenmesi ve üzerinde Prismatica Bridge\'in çalışması gerekir.</string>
+    <string name="pc_bridge_paired">Bu telefonla eşlenmiş</string>
+    <string name="pc_bridge_none_paired">Bu telefonla henüz hiçbir şey eşlenmedi. Önce bilgisayarını eşle: bilgisayarda Ayarlar, Bluetooth ve cihazlar, Cihaz ekle\'yi aç ve bu telefonu seç (ya da telefonun Bluetooth ayarlarından eşle).</string>
+    <string name="pc_bridge_computer">Bilgisayar</string>
+    <string name="pc_bridge_other_device">Diğer cihaz</string>
+    <string name="pc_bridge_play_on">Şurada çal: %1$s</string>
+    <string name="pc_bridge_pair_new">Yeni bilgisayar eşle</string>
+    <string name="pc_bridge_pair_new_info">Bluetooth ayarlarını açar</string>
+    <string name="pc_bridge_connect_now">Şimdi bağlan</string>
+    <string name="pc_bridge_allow">Prismatica\'nın bağlanmak için Bluetooth kullanmasına izin ver</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth kapalı</string>
+    <string name="pc_bridge_connecting">Şuna bağlanılıyor: %1$s…</string>
+    <string name="pc_bridge_retrying">Şuna ulaşılamıyor: %1$s. Üzerinde Prismatica Bridge çalışıyor mu? Yeniden deneniyor…</string>
+    <string name="pc_bridge_connected">Şurada çalıyor: %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d bit, %2$s kHz, %3$s sn arabellekte</string>
+    <string name="pc_bridge_disconnected_on_pc">Bilgisayarda bağlantı kesildi</string>
+    <string name="pc_bridge_replaced">Bilgisayarda başka bir telefon çalıyor</string>
+    <string name="pc_bridge_update">Bilgisayardaki Prismatica Bridge\'i güncelle</string>
+    <string name="pc_bridge_keywords">bilgisayar pc windows dizüstü laptop masaüstü bluetooth kayıpsız lossless flac hoparlör kulaklık bridge köprü yayın stream</string>
+    <string name="root_pc_bridge_on">Bilgisayarda çalıyor</string>
 </resources>

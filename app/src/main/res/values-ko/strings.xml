@@ -5809,4 +5809,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">PC 오디오</string>
+    <string name="play_on_a_pc">PC에서 재생</string>
+    <string name="play_on_a_pc_info">휴대전화는 계속 재생하면서 Prismatica의 모든 처리(볼륨 정규화, 이퀄라이저, 크로스페이드 등)를 맡고, Windows PC는 완성된 소리를 무손실로 PC 자체 스피커나 이어폰에서 PC 볼륨으로 재생해요. PC에서 Prismatica Bridge 앱이 실행 중이어야 하고, 휴대전화와 PC를 Bluetooth로 한 번 페어링해야 해요. PC 연결이 끊기면 음악이 그 자리에서 일시중지되고, 다시 연결되면 이어서 재생돼요. 그사이에 직접 일시중지했거나 다른 곡을 재생했다면 이어서 재생하지 않아요.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">페어링된 PC 선택</string>
+    <string name="pc_bridge_pick_info">먼저 PC를 이 휴대전화와 페어링하고 PC에서 Prismatica Bridge를 실행해야 해요.</string>
+    <string name="pc_bridge_paired">이 휴대전화와 페어링됨</string>
+    <string name="pc_bridge_none_paired">이 휴대전화와 페어링된 기기가 아직 없어요. 먼저 PC를 페어링하세요. PC에서 설정, Bluetooth 및 장치, 장치 추가를 열고 이 휴대전화를 선택하세요(휴대전화의 Bluetooth 설정에서 페어링해도 돼요).</string>
+    <string name="pc_bridge_computer">컴퓨터</string>
+    <string name="pc_bridge_other_device">기타 기기</string>
+    <string name="pc_bridge_play_on">%1$s에서 재생</string>
+    <string name="pc_bridge_pair_new">새 PC 페어링</string>
+    <string name="pc_bridge_pair_new_info">Bluetooth 설정을 열어요</string>
+    <string name="pc_bridge_connect_now">지금 연결</string>
+    <string name="pc_bridge_allow">Prismatica가 Bluetooth로 연결하도록 허용</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth가 꺼져 있어요</string>
+    <string name="pc_bridge_connecting">%1$s에 연결하는 중…</string>
+    <string name="pc_bridge_retrying">%1$s에 연결할 수 없어요. Prismatica Bridge가 실행 중인가요? 다시 시도하는 중…</string>
+    <string name="pc_bridge_connected">%1$s에서 재생 중</string>
+    <string name="pc_bridge_stream">FLAC %1$d비트, %2$s kHz, %3$s초 버퍼링됨</string>
+    <string name="pc_bridge_disconnected_on_pc">PC에서 연결이 끊어짐</string>
+    <string name="pc_bridge_replaced">다른 휴대전화가 PC에서 재생 중이에요</string>
+    <string name="pc_bridge_update">PC의 Prismatica Bridge를 업데이트하세요</string>
+    <string name="pc_bridge_keywords">컴퓨터 pc windows 윈도우 노트북 데스크톱 bluetooth 블루투스 무손실 lossless flac 스피커 이어폰 헤드폰 bridge 브리지 스트리밍</string>
+    <string name="root_pc_bridge_on">PC에서 재생 중</string>
 </resources>

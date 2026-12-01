@@ -5809,4 +5809,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">เสียงจากพีซี</string>
+    <string name="play_on_a_pc">เล่นบนพีซี</string>
+    <string name="play_on_a_pc_info">โทรศัพท์ของคุณยังเล่นต่อและทำการประมวลผลทั้งหมดของ Prismatica (การปรับระดับเสียง อีควอไลเซอร์ ครอสเฟด และอื่นๆ) แล้วพีซี Windows จะเล่นเสียงที่เสร็จแล้วแบบไม่สูญเสียคุณภาพผ่านลำโพงหรือหูฟังของพีซีเอง ด้วยระดับเสียงของพีซีเอง ต้องเปิดแอป Prismatica Bridge ไว้บนพีซี และจับคู่โทรศัพท์กับพีซีผ่าน Bluetooth หนึ่งครั้ง ถ้าพีซีหายไป เพลงจะหยุดชั่วคราวตรงที่คุณฟังอยู่และเล่นต่อเมื่อพีซีกลับมา เว้นแต่ในระหว่างนั้นคุณหยุดชั่วคราวหรือเล่นอย่างอื่นไปแล้ว</string>
+    <string name="pc_bridge_pc">พีซี</string>
+    <string name="pc_bridge_pick">เลือกพีซีที่จับคู่แล้ว</string>
+    <string name="pc_bridge_pick_info">ต้องจับคู่พีซีกับโทรศัพท์เครื่องนี้ก่อน และเปิด Prismatica Bridge ไว้บนพีซี</string>
+    <string name="pc_bridge_paired">จับคู่กับโทรศัพท์เครื่องนี้แล้ว</string>
+    <string name="pc_bridge_none_paired">ยังไม่มีอะไรจับคู่กับโทรศัพท์เครื่องนี้ จับคู่พีซีของคุณก่อน: บนพีซี เปิด การตั้งค่า, Bluetooth และอุปกรณ์, เพิ่มอุปกรณ์ แล้วเลือกโทรศัพท์เครื่องนี้ (หรือจับคู่จากการตั้งค่า Bluetooth ของโทรศัพท์)</string>
+    <string name="pc_bridge_computer">คอมพิวเตอร์</string>
+    <string name="pc_bridge_other_device">อุปกรณ์อื่น</string>
+    <string name="pc_bridge_play_on">เล่นบน %1$s</string>
+    <string name="pc_bridge_pair_new">จับคู่พีซีเครื่องใหม่</string>
+    <string name="pc_bridge_pair_new_info">เปิดการตั้งค่า Bluetooth</string>
+    <string name="pc_bridge_connect_now">เชื่อมต่อตอนนี้</string>
+    <string name="pc_bridge_allow">อนุญาตให้ Prismatica ใช้ Bluetooth เพื่อเชื่อมต่อ</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth ปิดอยู่</string>
+    <string name="pc_bridge_connecting">กำลังเชื่อมต่อกับ %1$s…</string>
+    <string name="pc_bridge_retrying">ติดต่อ %1$s ไม่ได้ เปิด Prismatica Bridge ไว้หรือยัง กำลังลองอีกครั้ง…</string>
+    <string name="pc_bridge_connected">กำลังเล่นบน %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d บิต, %2$s kHz, บัฟเฟอร์ %3$s วิ</string>
+    <string name="pc_bridge_disconnected_on_pc">ตัดการเชื่อมต่อที่พีซี</string>
+    <string name="pc_bridge_replaced">โทรศัพท์เครื่องอื่นกำลังเล่นบนพีซี</string>
+    <string name="pc_bridge_update">อัปเดต Prismatica Bridge บนพีซี</string>
+    <string name="pc_bridge_keywords">คอมพิวเตอร์ พีซี pc windows โน้ตบุ๊ก laptop เดสก์ท็อป bluetooth บลูทูธ ไม่สูญเสียคุณภาพ lossless flac ลำโพง หูฟัง bridge สตรีม stream</string>
+    <string name="root_pc_bridge_on">กำลังเล่นบนพีซี</string>
 </resources>

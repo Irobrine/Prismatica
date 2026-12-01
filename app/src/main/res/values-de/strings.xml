@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">PC-Audio</string>
+    <string name="play_on_a_pc">Auf einem PC abspielen</string>
+    <string name="play_on_a_pc_info">Dein Handy spielt weiter und übernimmt die gesamte Verarbeitung von Prismatica (Lautstärkeangleichung, Equalizer, Crossfade und alles andere), und ein Windows-PC gibt den fertigen Klang verlustfrei über seine eigenen Lautsprecher oder Ohrhörer mit seiner eigenen Lautstärke wieder. Dafür muss die App Prismatica Bridge auf dem PC laufen, und Handy und PC müssen einmal per Bluetooth gekoppelt werden. Ist der PC weg, pausiert die Musik an der Stelle und läuft weiter, sobald er wieder da ist – außer du hast inzwischen pausiert oder etwas anderes abgespielt.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Gekoppelten PC auswählen</string>
+    <string name="pc_bridge_pick_info">Der PC muss zuerst mit diesem Handy gekoppelt sein, und Prismatica Bridge muss darauf laufen.</string>
+    <string name="pc_bridge_paired">Mit diesem Handy gekoppelt</string>
+    <string name="pc_bridge_none_paired">Mit diesem Handy ist noch nichts gekoppelt. Kopple zuerst deinen PC: Öffne auf dem PC Einstellungen, Bluetooth und Geräte, Gerät hinzufügen, und wähle dieses Handy (oder kopple ihn in den Bluetooth-Einstellungen des Handys).</string>
+    <string name="pc_bridge_computer">Computer</string>
+    <string name="pc_bridge_other_device">Anderes Gerät</string>
+    <string name="pc_bridge_play_on">Auf %1$s abspielen</string>
+    <string name="pc_bridge_pair_new">Neuen PC koppeln</string>
+    <string name="pc_bridge_pair_new_info">Öffnet die Bluetooth-Einstellungen</string>
+    <string name="pc_bridge_connect_now">Jetzt verbinden</string>
+    <string name="pc_bridge_allow">Prismatica erlauben, sich per Bluetooth zu verbinden</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth ist aus</string>
+    <string name="pc_bridge_connecting">Verbindung mit %1$s wird hergestellt…</string>
+    <string name="pc_bridge_retrying">%1$s ist nicht erreichbar. Läuft dort Prismatica Bridge? Neuer Versuch…</string>
+    <string name="pc_bridge_connected">Wird auf %1$s abgespielt</string>
+    <string name="pc_bridge_stream">FLAC %1$d Bit, %2$s kHz, %3$s s gepuffert</string>
+    <string name="pc_bridge_disconnected_on_pc">Am PC getrennt</string>
+    <string name="pc_bridge_replaced">Ein anderes Handy spielt gerade auf dem PC</string>
+    <string name="pc_bridge_update">Prismatica Bridge auf dem PC aktualisieren</string>
+    <string name="pc_bridge_keywords">computer pc rechner windows laptop notebook desktop bluetooth verlustfrei lossless flac lautsprecher ohrhörer kopfhörer bridge stream streamen</string>
+    <string name="root_pc_bridge_on">Wird auf einem PC abgespielt</string>
 </resources>

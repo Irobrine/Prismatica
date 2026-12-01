@@ -1141,6 +1141,8 @@ class AppContainer(val app: Application) {
 
     /** Prism Connect: playback moving between Prism devices on the same Wi-Fi. */
     val handoff by lazy { com.prism.music.connect.Handoff(app, this) }
+    /** Play on a PC: the phone's finished sound to Prismatica Bridge over Bluetooth (docs/pc-bridge.md). */
+    val pcBridge by lazy { com.prism.music.bridge.PcBridge(app, this) }
     init {
         // Force TV mode (Settings → Speakers, TVs & browser): read now, before the first screen asks what this device is
         // (a phone that is one every check reads it from TvDevice, never from here).

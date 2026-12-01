@@ -5809,4 +5809,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Audio PC</string>
+    <string name="play_on_a_pc">Main pada PC</string>
+    <string name="play_on_a_pc_info">Telefon anda terus memainkan dan melakukan semua pemprosesan Prismatica (penormalan, penyama, pudar silang dan selebihnya), dan PC Windows memainkan bunyi akhir tanpa kehilangan pada pembesar suara atau fon telinga miliknya sendiri, pada kelantangannya sendiri. Apl Prismatica Bridge perlu berjalan pada PC, dan telefon serta PC perlu digandingkan melalui Bluetooth sekali. Jika PC hilang, muzik dijeda di tempat anda berada dan bersambung apabila PC kembali, melainkan anda telah menjeda atau memainkan sesuatu yang lain sementara itu.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Pilih PC yang digandingkan</string>
+    <string name="pc_bridge_pick_info">PC perlu digandingkan dengan telefon ini dahulu, dan Prismatica Bridge berjalan padanya.</string>
+    <string name="pc_bridge_paired">Digandingkan dengan telefon ini</string>
+    <string name="pc_bridge_none_paired">Belum ada apa-apa yang digandingkan dengan telefon ini. Gandingkan PC anda dahulu: pada PC, buka Tetapan, Bluetooth &amp; peranti, Tambah peranti, dan pilih telefon ini (atau gandingkannya dari tetapan Bluetooth telefon).</string>
+    <string name="pc_bridge_computer">Komputer</string>
+    <string name="pc_bridge_other_device">Peranti lain</string>
+    <string name="pc_bridge_play_on">Main pada %1$s</string>
+    <string name="pc_bridge_pair_new">Gandingkan PC baharu</string>
+    <string name="pc_bridge_pair_new_info">Membuka tetapan Bluetooth</string>
+    <string name="pc_bridge_connect_now">Sambung sekarang</string>
+    <string name="pc_bridge_allow">Benarkan Prismatica menggunakan Bluetooth untuk menyambung</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth dimatikan</string>
+    <string name="pc_bridge_connecting">Menyambung ke %1$s…</string>
+    <string name="pc_bridge_retrying">Tidak dapat mencapai %1$s. Adakah Prismatica Bridge sedang berjalan padanya? Mencuba lagi…</string>
+    <string name="pc_bridge_connected">Dimainkan pada %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d-bit, %2$s kHz, %3$s s ditimbal</string>
+    <string name="pc_bridge_disconnected_on_pc">Terputus pada PC</string>
+    <string name="pc_bridge_replaced">Telefon lain sedang dimainkan pada PC</string>
+    <string name="pc_bridge_update">Kemas kini Prismatica Bridge pada PC</string>
+    <string name="pc_bridge_keywords">komputer pc windows komputer riba laptop desktop bluetooth tanpa kehilangan lossless flac pembesar suara fon telinga earbud bridge strim</string>
+    <string name="root_pc_bridge_on">Dimainkan pada PC</string>
 </resources>

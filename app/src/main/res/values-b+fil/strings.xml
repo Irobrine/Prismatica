@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Audio ng PC</string>
+    <string name="play_on_a_pc">I-play sa isang PC</string>
+    <string name="play_on_a_pc_info">Patuloy na nagpe-play ang phone mo at ginagawa ang lahat ng pagpoproseso ng Prismatica (normalization, equalizer, crossfade at iba pa), at pine-play ng isang Windows PC ang tapos nang tunog, lossless, sa sarili nitong mga speaker o earbud at sa sarili nitong volume. Kailangang tumatakbo ang Prismatica Bridge app sa PC, at naka-pair ang phone at PC sa Bluetooth nang isang beses. Kapag nawala ang PC, magpa-pause ang musika kung nasaan ka at magpapatuloy pagbalik nito, maliban kung nag-pause ka o nag-play ng iba sa pagitan.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Pumili ng naka-pair na PC</string>
+    <string name="pc_bridge_pick_info">Kailangang naka-pair muna ang PC sa phone na ito, at tumatakbo rito ang Prismatica Bridge.</string>
+    <string name="pc_bridge_paired">Naka-pair sa phone na ito</string>
+    <string name="pc_bridge_none_paired">Wala pang naka-pair sa phone na ito. I-pair muna ang PC mo: sa PC, buksan ang Settings, Bluetooth &amp; devices, Add device, at piliin ang phone na ito (o i-pair ito mula sa Bluetooth settings ng phone).</string>
+    <string name="pc_bridge_computer">Computer</string>
+    <string name="pc_bridge_other_device">Ibang device</string>
+    <string name="pc_bridge_play_on">I-play sa %1$s</string>
+    <string name="pc_bridge_pair_new">Mag-pair ng bagong PC</string>
+    <string name="pc_bridge_pair_new_info">Binubuksan ang Bluetooth settings</string>
+    <string name="pc_bridge_connect_now">Kumonekta ngayon</string>
+    <string name="pc_bridge_allow">Payagan ang Prismatica na gamitin ang Bluetooth para kumonekta</string>
+    <string name="pc_bridge_bluetooth_off">Naka-off ang Bluetooth</string>
+    <string name="pc_bridge_connecting">Kumokonekta sa %1$s…</string>
+    <string name="pc_bridge_retrying">Hindi maabot ang %1$s. Tumatakbo ba rito ang Prismatica Bridge? Sinusubukan ulit…</string>
+    <string name="pc_bridge_connected">Nagpe-play sa %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d-bit, %2$s kHz, %3$s s na naka-buffer</string>
+    <string name="pc_bridge_disconnected_on_pc">Nadiskonekta sa PC</string>
+    <string name="pc_bridge_replaced">May ibang phone na nagpe-play sa PC</string>
+    <string name="pc_bridge_update">I-update ang Prismatica Bridge sa PC</string>
+    <string name="pc_bridge_keywords">computer kompyuter pc windows laptop desktop bluetooth lossless flac speaker earbuds headphones bridge stream</string>
+    <string name="root_pc_bridge_on">Nagpe-play sa isang PC</string>
 </resources>

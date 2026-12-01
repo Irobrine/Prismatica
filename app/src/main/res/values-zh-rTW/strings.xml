@@ -5809,4 +5809,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">電腦音訊</string>
+    <string name="play_on_a_pc">在電腦上播放</string>
+    <string name="play_on_a_pc_info">手機會繼續播放，並完成 Prismatica 的所有處理（音量正規化、等化器、淡入淡出等），再由 Windows 電腦以無損方式，透過它自己的喇叭或耳機、用它自己的音量播放最終的聲音。電腦上需要執行 Prismatica Bridge 應用程式，手機和電腦也要先透過 Bluetooth 配對一次。如果電腦離線，音樂會在目前位置暫停，等它回來後繼續播放，除非你在這段期間暫停過或播放了其他內容。</string>
+    <string name="pc_bridge_pc">電腦</string>
+    <string name="pc_bridge_pick">選擇已配對的電腦</string>
+    <string name="pc_bridge_pick_info">電腦必須先與這支手機配對，並在上面執行 Prismatica Bridge。</string>
+    <string name="pc_bridge_paired">已與這支手機配對</string>
+    <string name="pc_bridge_none_paired">目前沒有任何裝置與這支手機配對。請先配對你的電腦：在電腦上開啟 設定、藍牙與裝置、新增裝置，然後選擇這支手機（或從手機的 Bluetooth 設定中配對）。</string>
+    <string name="pc_bridge_computer">電腦</string>
+    <string name="pc_bridge_other_device">其他裝置</string>
+    <string name="pc_bridge_play_on">在 %1$s 上播放</string>
+    <string name="pc_bridge_pair_new">配對新電腦</string>
+    <string name="pc_bridge_pair_new_info">開啟 Bluetooth 設定</string>
+    <string name="pc_bridge_connect_now">立即連線</string>
+    <string name="pc_bridge_allow">允許 Prismatica 使用 Bluetooth 連線</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth 已關閉</string>
+    <string name="pc_bridge_connecting">正在連線到 %1$s…</string>
+    <string name="pc_bridge_retrying">無法連線到 %1$s。上面有執行 Prismatica Bridge 嗎？正在重試…</string>
+    <string name="pc_bridge_connected">正在 %1$s 上播放</string>
+    <string name="pc_bridge_stream">FLAC %1$d 位元，%2$s kHz，已緩衝 %3$s 秒</string>
+    <string name="pc_bridge_disconnected_on_pc">已在電腦上中斷連線</string>
+    <string name="pc_bridge_replaced">另一支手機正在電腦上播放</string>
+    <string name="pc_bridge_update">請更新電腦上的 Prismatica Bridge</string>
+    <string name="pc_bridge_keywords">電腦 pc windows 筆電 桌機 bluetooth 藍牙 無損 lossless flac 喇叭 揚聲器 耳機 bridge 串流</string>
+    <string name="root_pc_bridge_on">正在電腦上播放</string>
 </resources>

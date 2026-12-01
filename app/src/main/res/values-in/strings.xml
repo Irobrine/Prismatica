@@ -5809,4 +5809,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Audio PC</string>
+    <string name="play_on_a_pc">Putar di PC</string>
+    <string name="play_on_a_pc_info">Ponselmu tetap memutar dan menjalankan semua pemrosesan Prismatica (normalisasi, equalizer, crossfade, dan lainnya), lalu PC Windows memutar suara akhirnya secara lossless di speaker atau earbud miliknya sendiri, dengan volumenya sendiri. Aplikasi Prismatica Bridge harus berjalan di PC, dan ponsel serta PC perlu disambungkan lewat Bluetooth sekali. Jika PC menghilang, musik dijeda di posisi terakhir dan berlanjut saat PC kembali, kecuali kamu menjeda atau memutar sesuatu yang lain sementara itu.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Pilih PC yang tersambung</string>
+    <string name="pc_bridge_pick_info">PC harus disambungkan dulu dengan ponsel ini, dan Prismatica Bridge harus berjalan di sana.</string>
+    <string name="pc_bridge_paired">Tersambung dengan ponsel ini</string>
+    <string name="pc_bridge_none_paired">Belum ada yang tersambung dengan ponsel ini. Sambungkan PC-mu dulu: di PC, buka Pengaturan, Bluetooth &amp; perangkat, Tambahkan perangkat, lalu pilih ponsel ini (atau sambungkan dari pengaturan Bluetooth ponsel).</string>
+    <string name="pc_bridge_computer">Komputer</string>
+    <string name="pc_bridge_other_device">Perangkat lain</string>
+    <string name="pc_bridge_play_on">Putar di %1$s</string>
+    <string name="pc_bridge_pair_new">Sambungkan PC baru</string>
+    <string name="pc_bridge_pair_new_info">Membuka pengaturan Bluetooth</string>
+    <string name="pc_bridge_connect_now">Hubungkan sekarang</string>
+    <string name="pc_bridge_allow">Izinkan Prismatica menggunakan Bluetooth untuk terhubung</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth nonaktif</string>
+    <string name="pc_bridge_connecting">Menghubungkan ke %1$s…</string>
+    <string name="pc_bridge_retrying">Tidak dapat menjangkau %1$s. Apakah Prismatica Bridge berjalan di sana? Mencoba lagi…</string>
+    <string name="pc_bridge_connected">Diputar di %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d-bit, %2$s kHz, %3$s dtk di-buffer</string>
+    <string name="pc_bridge_disconnected_on_pc">Terputus di PC</string>
+    <string name="pc_bridge_replaced">Ponsel lain sedang memutar di PC</string>
+    <string name="pc_bridge_update">Perbarui Prismatica Bridge di PC</string>
+    <string name="pc_bridge_keywords">komputer pc windows laptop desktop bluetooth lossless tanpa kehilangan flac speaker earbud headphone bridge streaming</string>
+    <string name="root_pc_bridge_on">Diputar di PC</string>
 </resources>

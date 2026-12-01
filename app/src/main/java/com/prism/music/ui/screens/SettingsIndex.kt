@@ -64,6 +64,7 @@ object SettingNeeds {
     val furigana = turnOn(tr(R.string.show_furigana)) { it.lyricsFurigana }
     val smart = turnOn(tr(R.string.smart_downloads)) { it.smartDownloads }
     val webRemote = turnOn(tr(R.string.control_from_a_browser)) { it.webRemote }
+    val pcBridge = turnOn(tr(R.string.play_on_a_pc)) { it.sound.pcBridge.on }
     val ownFiles = turnOn(tr(R.string.use_your_own_song_files)) { it.sound.ownLossyFiles }
     val lockScreen = turnOn(tr(R.string.lock_screen_title)) { it.behavior.lockScreen }
 }

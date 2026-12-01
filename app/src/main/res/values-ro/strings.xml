@@ -5959,4 +5959,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">Audio pe PC</string>
+    <string name="play_on_a_pc">Redă pe un PC</string>
+    <string name="play_on_a_pc_info">Telefonul continuă să redea și face toată procesarea Prismatica (normalizare, egalizator, tranziție și restul), iar un PC cu Windows redă sunetul final, fără pierderi, pe propriile boxe sau căști, la propriul volum. E nevoie ca aplicația Prismatica Bridge să ruleze pe PC, iar telefonul și PC-ul să fie asociate prin Bluetooth o dată. Dacă PC-ul dispare, muzica se pune pe pauză unde erai și continuă când revine, dacă între timp nu ai pus pauză sau ai pornit altceva.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Alege un PC asociat</string>
+    <string name="pc_bridge_pick_info">PC-ul trebuie mai întâi asociat cu acest telefon și să ruleze Prismatica Bridge.</string>
+    <string name="pc_bridge_paired">Asociate cu acest telefon</string>
+    <string name="pc_bridge_none_paired">Nimic nu e asociat încă cu acest telefon. Asociază mai întâi PC-ul: pe PC, deschide Setări, Bluetooth și dispozitive, Adăugare dispozitiv și alege acest telefon (sau asociază-l din setările Bluetooth ale telefonului).</string>
+    <string name="pc_bridge_computer">Computer</string>
+    <string name="pc_bridge_other_device">Alt dispozitiv</string>
+    <string name="pc_bridge_play_on">Redă pe %1$s</string>
+    <string name="pc_bridge_pair_new">Asociază un PC nou</string>
+    <string name="pc_bridge_pair_new_info">Deschide setările Bluetooth</string>
+    <string name="pc_bridge_connect_now">Conectează acum</string>
+    <string name="pc_bridge_allow">Permite Prismatica să folosească Bluetooth pentru conectare</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth este dezactivat</string>
+    <string name="pc_bridge_connecting">Se conectează la %1$s…</string>
+    <string name="pc_bridge_retrying">%1$s nu poate fi accesat. Rulează Prismatica Bridge pe el? Se încearcă din nou…</string>
+    <string name="pc_bridge_connected">Se redă pe %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d biți, %2$s kHz, %3$s s în buffer</string>
+    <string name="pc_bridge_disconnected_on_pc">Deconectat pe PC</string>
+    <string name="pc_bridge_replaced">Alt telefon redă pe PC</string>
+    <string name="pc_bridge_update">Actualizează Prismatica Bridge pe PC</string>
+    <string name="pc_bridge_keywords">computer calculator pc windows laptop desktop bluetooth fără pierderi lossless flac boxe difuzoare căști bridge stream streaming</string>
+    <string name="root_pc_bridge_on">Se redă pe un PC</string>
 </resources>

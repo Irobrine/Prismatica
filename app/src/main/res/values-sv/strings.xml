@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">PC-ljud</string>
+    <string name="play_on_a_pc">Spela på en PC</string>
+    <string name="play_on_a_pc_info">Telefonen fortsätter spela och gör all bearbetning i Prismatica (normalisering, equalizer, övertoning och resten), och en Windows-PC spelar upp det färdiga ljudet förlustfritt i sina egna högtalare eller hörlurar med sin egen volym. Prismatica Bridge-appen måste vara igång på datorn, och telefonen och datorn måste ha parkopplats via Bluetooth en gång. Försvinner datorn pausas musiken där du var och fortsätter när den är tillbaka, om du inte har pausat eller spelat något annat under tiden.</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Välj en parkopplad PC</string>
+    <string name="pc_bridge_pick_info">Datorn måste först vara parkopplad med den här telefonen och ha Prismatica Bridge igång.</string>
+    <string name="pc_bridge_paired">Parkopplade med den här telefonen</string>
+    <string name="pc_bridge_none_paired">Inget är parkopplat med den här telefonen än. Parkoppla din PC först: öppna Inställningar, Bluetooth och enheter, Lägg till enhet på datorn och välj den här telefonen (eller parkoppla från telefonens Bluetooth-inställningar).</string>
+    <string name="pc_bridge_computer">Dator</string>
+    <string name="pc_bridge_other_device">Annan enhet</string>
+    <string name="pc_bridge_play_on">Spela på %1$s</string>
+    <string name="pc_bridge_pair_new">Parkoppla en ny PC</string>
+    <string name="pc_bridge_pair_new_info">Öppnar Bluetooth-inställningarna</string>
+    <string name="pc_bridge_connect_now">Anslut nu</string>
+    <string name="pc_bridge_allow">Låt Prismatica använda Bluetooth för att ansluta</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth är av</string>
+    <string name="pc_bridge_connecting">Ansluter till %1$s…</string>
+    <string name="pc_bridge_retrying">Når inte %1$s. Är Prismatica Bridge igång där? Försöker igen…</string>
+    <string name="pc_bridge_connected">Spelas på %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d bitar, %2$s kHz, %3$s s buffrat</string>
+    <string name="pc_bridge_disconnected_on_pc">Frånkopplad på datorn</string>
+    <string name="pc_bridge_replaced">En annan telefon spelar på datorn</string>
+    <string name="pc_bridge_update">Uppdatera Prismatica Bridge på datorn</string>
+    <string name="pc_bridge_keywords">dator pc windows laptop bärbar stationär bluetooth förlustfri lossless flac högtalare hörlurar lurar bridge strömma stream</string>
+    <string name="root_pc_bridge_on">Spelas på en PC</string>
 </resources>

@@ -1,0 +1,245 @@
+package com.prism.music.bridge
+
+import android.content.Context
+import android.media.AudioDeviceInfo
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioOutput
+import androidx.media3.exoplayer.audio.AudioOutputProvider
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.withLock
+import kotlin.math.roundToInt
+
+/**
+ * Where a player's finished audio goes: the phone's own AudioTrack as always, or, while [PcBridge] routes to the PC,
+ * a [BridgeAudioOutput]. Media3's `DefaultAudioSink` asks for a new output after every flush (each seek, a new song
+ * in another format), so a switch takes effect at the next one; [PcBridge] makes one by seeking to where it is.
+ */
+@OptIn(UnstableApi::class)
+class BridgeOutputProvider(context: Context, private val bridge: PcBridge) :
+    ForwardingAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(context).build()) {
+
+    override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
+        if (bridge.routing) {
+            // A format the bridge can't carry (encoded passthrough, more than 8 channels) plays on the phone as before.
+            val format = BridgeAudioOutput.Format.of(config) ?: return super.getAudioOutput(config)
+            // Connected: to the PC. The link just gone (the bridge hasn't switched back yet): parked, not the phone's
+            // speaker (with Android's equalizer on top of the bridge's) for a moment before it pauses.
+            return BridgeAudioOutput.open(bridge.link, config, format) ?: BridgeAudioOutput.parked(bridge.link, config, format)
+        }
+        return super.getAudioOutput(config)
+    }
+}
+
+/**
+ * One player's output to the PC: the PCM `DefaultAudioSink` writes (after every processor) goes to a [LinkStream], and
+ * the position it reports is the PC's: what has actually been played there. So the player's position, the lyrics, Mix's
+ * timing and the end of a song follow what is heard. The player's volume (Mix's crossfade, the play/pause fade,
+ * ducking) is sent along and applied on the PC as it plays, as an AudioTrack applies it.
+ */
+@OptIn(UnstableApi::class)
+class BridgeAudioOutput internal constructor(
+    private val stream: LinkStream,
+    private val config: AudioOutputProvider.OutputConfig,
+    /** Bytes per frame as written to us. */
+    private val frameBytes: Int,
+) : AudioOutput {
+    private val rate = config.sampleRate
+    private val listeners = CopyOnWriteArrayList<AudioOutput.Listener>()
+    private var scratch = IntArray(0)
+    private var playing = false
+    /** The last position reported, in frames: it never goes back. */
+    private var reported = 0L
+    private var advancingSaid = false
+    private var underrunsSeen = 0L
+
+    override fun play() {
+        playing = true
+        stream.lock.withLock { stream.play(true) }
+    }
+
+    override fun pause() {
+        playing = false
+        stream.lock.withLock { stream.play(false) }
+    }
+
+    override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
+        val wantFrames = buffer.remaining() / frameBytes
+        if (wantFrames == 0) return true
+        val take = stream.lock.withLock { minOf(wantFrames, stream.room()) }
+        if (take > 0) {
+            val n = take * stream.channels
+            if (scratch.size < n) scratch = IntArray(n)
+            toSamples(buffer, config.encoding, n, scratch)
+            stream.lock.withLock { stream.push(scratch, take) }
+        }
+        return !buffer.hasRemaining()
+    }
+
+    override fun flush() {
+        // Media3 releases the output on a flush rather than flushing it; should it flush, what was sent is dropped.
+        stream.lock.withLock { stream.close() }
+    }
+
+    override fun stop() {
+        stream.lock.withLock { stream.drain() }
+    }
+
+    override fun release() {
+        stream.lock.withLock { stream.close() }
+        for (l in listeners) l.onReleased()
+    }
+
+    override fun setVolume(volume: Float) {
+        stream.lock.withLock { stream.gain(volume) }
+    }
+
+    override fun isOffloadedPlayback() = false
+    override fun getAudioSessionId() = config.audioSessionId
+    override fun getSampleRate() = rate
+    /** What a feed of the renderer should cover: a second (the PC holds far more; [LinkStream.room] limits it). */
+    override fun getBufferSizeInFrames(): Long = rate.toLong()
+
+    override fun getPositionUs(): Long {
+        val now = System.nanoTime()
+        var frames: Long
+        var underruns: Long
+        stream.lock.withLock {
+            frames = stream.pcPlayed
+            underruns = stream.pcUnderruns
+            // Between the PC's reports (every 100 ms) the position moves on in real time, but no further than the PC
+            // had, and not at all once its reports stop coming (a link going down keeps the last place confirmed).
+            val age = now - stream.statusAt
+            if (playing && stream.pcState == BridgeProtocol.STATE_PLAYING && stream.statusAt != 0L && age in 0 until FRESH_NS) {
+                val more = age * rate / 1_000_000_000L
+                frames = minOf(frames + more, stream.pcReceived, stream.acceptedFrames)
+            }
+        }
+        if (frames < reported) frames = reported
+        reported = frames
+        if (!advancingSaid && frames > 0) {
+            advancingSaid = true
+            val startedAt = System.currentTimeMillis() - frames * 1000 / rate
+            for (l in listeners) l.onPositionAdvancing(startedAt)
+        }
+        if (underruns > underrunsSeen) {
+            underrunsSeen = underruns
+            for (l in listeners) l.onUnderrun()
+        }
+        return frames * 1_000_000L / rate
+    }
+
+    override fun getPlaybackParameters(): PlaybackParameters = PlaybackParameters.DEFAULT
+    override fun isStalled() = false
+    override fun addListener(listener: AudioOutput.Listener) { listeners += listener }
+    override fun removeListener(listener: AudioOutput.Listener) { listeners -= listener }
+    // Speed and pitch are Sonic's, in the processor chain ([open] only takes outputs that don't do them).
+    override fun setPlaybackParameters(playbackParams: PlaybackParameters) = Unit
+    override fun setOffloadDelayPadding(delayInFrames: Int, paddingInFrames: Int) = Unit
+    override fun setOffloadEndOfStream() = Unit
+    override fun attachAuxEffect(effectId: Int) = Unit
+    override fun setAuxEffectSendLevel(level: Float) = Unit
+    override fun setPreferredDevice(preferredDevice: AudioDeviceInfo?) = Unit
+
+    /** What the bridge carries for an output config: FLAC [bits], [channels], and the bytes per frame it's written in. */
+    class Format(val bits: Int, val channels: Int, val frameBytes: Int) {
+        companion object {
+            /** Null when the bridge can't take it (not PCM, more than 8 channels, speed done by the output). */
+            fun of(config: AudioOutputProvider.OutputConfig): Format? {
+                if (config.isOffload || config.isTunneling || config.usePlaybackParameters) return null
+                val bits = bitsFor(config.encoding) ?: return null
+                val channels = Integer.bitCount(config.channelMask)
+                if (channels !in 1..8) return null
+                val inBytes = when (config.encoding) {
+                    C.ENCODING_PCM_8BIT -> 1
+                    C.ENCODING_PCM_16BIT -> 2
+                    C.ENCODING_PCM_24BIT -> 3
+                    else -> 4
+                }
+                return Format(bits, channels, inBytes * channels)
+            }
+        }
+    }
+
+    companion object {
+        /** How long a PC report is good for: past it the position waits for the next one. */
+        private const val FRESH_NS = 500_000_000L
+        /** A stream starts on the PC once this much is there (and again after running dry). */
+        const val START_THRESHOLD_MS = 1_000
+
+        /** An output to the PC for [config] in [format], or null when not connected. */
+        fun open(link: BridgeLink, config: AudioOutputProvider.OutputConfig, format: Format): BridgeAudioOutput? {
+            val stream = link.openStream(config.sampleRate, format.channels, format.bits, waveMask(config.channelMask), START_THRESHOLD_MS, 1f) ?: return null
+            return BridgeAudioOutput(stream, config, format.frameBytes)
+        }
+
+        /** An output that takes nothing and stays put, until the player is moved back to the phone. */
+        fun parked(link: BridgeLink, config: AudioOutputProvider.OutputConfig, format: Format): BridgeAudioOutput =
+            BridgeAudioOutput(link.parkedStream(config.sampleRate, format.channels, format.bits), config, format.frameBytes)
+
+        /** The FLAC bit depth for a PCM encoding: 16-bit stays 16, 24/32-bit and float go as 24 (FLAC has no float). */
+        internal fun bitsFor(encoding: Int): Int? = when (encoding) {
+            C.ENCODING_PCM_8BIT, C.ENCODING_PCM_16BIT -> 16
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 24
+            else -> null
+        }
+
+        /**
+         * Android's output channel mask as WAVE's `SPEAKER_*` bits: Android's positions from front left to side right
+         * are WAVE's, two bits up, in the same order (which is also both sides' interleaving order). Android's mono is
+         * its front-left bit; on the PC it is front centre, as WAVE's mono is (front left would play on one side only).
+         */
+        internal fun waveMask(androidMask: Int): Int =
+            if (Integer.bitCount(androidMask) == 1) SPEAKER_FRONT_CENTER else (androidMask and 0x1FFC) ushr 2
+
+        private const val SPEAKER_FRONT_CENTER = 0x4
+
+        /** Reads [n] samples of [encoding] PCM from [src] (advancing it) into [dst] as integers at [bitsFor]'s depth. */
+        internal fun toSamples(src: ByteBuffer, encoding: Int, n: Int, dst: IntArray) {
+            val b = src.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            when (encoding) {
+                C.ENCODING_PCM_16BIT -> {
+                    val s = b.asShortBuffer()
+                    for (i in 0 until n) dst[i] = s.get(i).toInt()
+                    src.position(src.position() + n * 2)
+                }
+                C.ENCODING_PCM_8BIT -> {
+                    // Unsigned 8-bit, placed in 16 bits exactly.
+                    var p = src.position()
+                    for (i in 0 until n) dst[i] = ((b.get(p++).toInt() and 0xFF) - 128) shl 8
+                    src.position(p)
+                }
+                C.ENCODING_PCM_24BIT -> {
+                    var p = src.position()
+                    for (i in 0 until n) {
+                        val v = (b.get(p).toInt() and 0xFF) or ((b.get(p + 1).toInt() and 0xFF) shl 8) or (b.get(p + 2).toInt() shl 16)
+                        dst[i] = v
+                        p += 3
+                    }
+                    src.position(p)
+                }
+                C.ENCODING_PCM_32BIT -> {
+                    val s = b.asIntBuffer()
+                    for (i in 0 until n) {
+                        // Rounded to 24 bits (FLAC frames carry at most 24 here).
+                        val v = s.get(i).toLong()
+                        dst[i] = ((v + 128) shr 8).coerceIn(-8_388_608L, 8_388_607L).toInt()
+                    }
+                    src.position(src.position() + n * 4)
+                }
+                C.ENCODING_PCM_FLOAT -> {
+                    val s = b.asFloatBuffer()
+                    for (i in 0 until n) dst[i] = (s.get(i) * 8_388_608f).roundToInt().coerceIn(-8_388_608, 8_388_607)
+                    src.position(src.position() + n * 4)
+                }
+                else -> error("not PCM: $encoding")
+            }
+        }
+    }
+}

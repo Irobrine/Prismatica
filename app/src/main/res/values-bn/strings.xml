@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">পিসি অডিও</string>
+    <string name="play_on_a_pc">পিসিতে চালান</string>
+    <string name="play_on_a_pc_info">আপনার ফোন চালাতে থাকে এবং Prismatica-র সব প্রসেসিং (নর্মালাইজেশন, ইকুয়ালাইজার, ক্রসফেড ইত্যাদি) করে, আর একটি Windows পিসি তৈরি হওয়া সাউন্ড লসলেসভাবে নিজের স্পিকার বা ইয়ারবাডে, নিজের ভলিউমে বাজায়। এর জন্য পিসিতে Prismatica Bridge অ্যাপ চালু থাকতে হবে, আর ফোন ও পিসিকে একবার Bluetooth দিয়ে পেয়ার করতে হবে। পিসি সরে গেলে গান যেখানে ছিলেন সেখানে থেমে যায় এবং ফিরে এলে আবার চলে, যদি না এর মধ্যে আপনি থামিয়ে থাকেন বা অন্য কিছু চালিয়ে থাকেন।</string>
+    <string name="pc_bridge_pc">পিসি</string>
+    <string name="pc_bridge_pick">পেয়ার করা পিসি বেছে নিন</string>
+    <string name="pc_bridge_pick_info">পিসিকে আগে এই ফোনের সঙ্গে পেয়ার করতে হবে, আর তাতে Prismatica Bridge চালু থাকতে হবে।</string>
+    <string name="pc_bridge_paired">এই ফোনের সঙ্গে পেয়ার করা</string>
+    <string name="pc_bridge_none_paired">এই ফোনের সঙ্গে এখনও কিছু পেয়ার করা নেই। আগে আপনার পিসি পেয়ার করুন: পিসিতে সেটিংস, Bluetooth ও ডিভাইস, ডিভাইস যোগ করুন খুলে এই ফোনটি বেছে নিন (বা ফোনের Bluetooth সেটিংস থেকে পেয়ার করুন)।</string>
+    <string name="pc_bridge_computer">কম্পিউটার</string>
+    <string name="pc_bridge_other_device">অন্য ডিভাইস</string>
+    <string name="pc_bridge_play_on">%1$s-এ চালান</string>
+    <string name="pc_bridge_pair_new">নতুন পিসি পেয়ার করুন</string>
+    <string name="pc_bridge_pair_new_info">Bluetooth সেটিংস খোলে</string>
+    <string name="pc_bridge_connect_now">এখনই কানেক্ট করুন</string>
+    <string name="pc_bridge_allow">কানেক্ট করতে Prismatica-কে Bluetooth ব্যবহার করতে দিন</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth বন্ধ আছে</string>
+    <string name="pc_bridge_connecting">%1$s-এ কানেক্ট হচ্ছে…</string>
+    <string name="pc_bridge_retrying">%1$s-এ পৌঁছানো যাচ্ছে না। তাতে কি Prismatica Bridge চালু আছে? আবার চেষ্টা করা হচ্ছে…</string>
+    <string name="pc_bridge_connected">%1$s-এ চলছে</string>
+    <string name="pc_bridge_stream">FLAC %1$d-বিট, %2$s kHz, %3$s সেকেন্ড বাফার করা</string>
+    <string name="pc_bridge_disconnected_on_pc">পিসিতে ডিসকানেক্ট হয়েছে</string>
+    <string name="pc_bridge_replaced">অন্য একটি ফোন পিসিতে চালাচ্ছে</string>
+    <string name="pc_bridge_update">পিসিতে Prismatica Bridge আপডেট করুন</string>
+    <string name="pc_bridge_keywords">কম্পিউটার পিসি pc windows ল্যাপটপ laptop ডেস্কটপ bluetooth ব্লুটুথ লসলেস lossless flac স্পিকার ইয়ারবাড হেডফোন bridge স্ট্রিম stream</string>
+    <string name="root_pc_bridge_on">পিসিতে চলছে</string>
 </resources>

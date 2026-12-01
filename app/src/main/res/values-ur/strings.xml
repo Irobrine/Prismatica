@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">PC آڈیو</string>
+    <string name="play_on_a_pc">PC پر چلائیں</string>
+    <string name="play_on_a_pc_info">آپ کا فون چلاتا رہتا ہے اور Prismatica کی ساری پروسیسنگ (نارملائزیشن، ایکوالائزر، کراس فیڈ وغیرہ) کرتا ہے، اور ایک Windows PC تیار آواز کو لاس لیس طریقے سے اپنے اسپیکرز یا ایئربڈز پر، اپنے والیوم پر چلاتا ہے۔ اس کے لیے PC پر Prismatica Bridge ایپ چل رہی ہونی چاہیے، اور فون اور PC کو ایک بار Bluetooth سے جوڑنا ہوگا۔ اگر PC ہٹ جائے تو موسیقی وہیں رک جاتی ہے اور اس کے واپس آنے پر آگے چلتی ہے، جب تک کہ آپ نے اس دوران روکا نہ ہو یا کچھ اور نہ چلایا ہو۔</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">جوڑا گیا PC منتخب کریں</string>
+    <string name="pc_bridge_pick_info">PC پہلے اس فون سے جوڑا ہوا ہونا چاہیے، اور اس پر Prismatica Bridge چل رہا ہو۔</string>
+    <string name="pc_bridge_paired">اس فون سے جوڑے گئے</string>
+    <string name="pc_bridge_none_paired">اس فون سے ابھی کچھ بھی جوڑا نہیں گیا۔ پہلے اپنا PC جوڑیں: PC پر ترتیبات، Bluetooth اور آلات، آلہ شامل کریں کھولیں اور یہ فون منتخب کریں (یا فون کی Bluetooth ترتیبات سے جوڑیں)۔</string>
+    <string name="pc_bridge_computer">کمپیوٹر</string>
+    <string name="pc_bridge_other_device">دوسرا آلہ</string>
+    <string name="pc_bridge_play_on">%1$s پر چلائیں</string>
+    <string name="pc_bridge_pair_new">نیا PC جوڑیں</string>
+    <string name="pc_bridge_pair_new_info">Bluetooth ترتیبات کھولتا ہے</string>
+    <string name="pc_bridge_connect_now">ابھی جوڑیں</string>
+    <string name="pc_bridge_allow">Prismatica کو جڑنے کے لیے Bluetooth استعمال کرنے دیں</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth بند ہے</string>
+    <string name="pc_bridge_connecting">%1$s سے جڑ رہا ہے…</string>
+    <string name="pc_bridge_retrying">%1$s تک نہیں پہنچ پا رہے۔ کیا اس پر Prismatica Bridge چل رہا ہے؟ دوبارہ کوشش ہو رہی ہے…</string>
+    <string name="pc_bridge_connected">%1$s پر چل رہا ہے</string>
+    <string name="pc_bridge_stream">FLAC %1$d بٹ، %2$s kHz، %3$s سیکنڈ بفر</string>
+    <string name="pc_bridge_disconnected_on_pc">PC پر منقطع ہو گیا</string>
+    <string name="pc_bridge_replaced">PC پر کوئی دوسرا فون چل رہا ہے</string>
+    <string name="pc_bridge_update">PC پر Prismatica Bridge اپ ڈیٹ کریں</string>
+    <string name="pc_bridge_keywords">کمپیوٹر پی سی pc windows لیپ ٹاپ laptop ڈیسک ٹاپ bluetooth بلوٹوتھ لاس لیس lossless flac اسپیکر ایئربڈز ہیڈفون bridge اسٹریم stream</string>
+    <string name="root_pc_bridge_on">PC پر چل رہا ہے</string>
 </resources>

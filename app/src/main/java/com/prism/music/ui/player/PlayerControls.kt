@@ -1504,11 +1504,16 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
     val castingTo = (castState as? com.prism.music.connect.CastState.Casting)?.renderer?.id
         ?: (castState as? com.prism.music.connect.CastState.Connecting)?.renderer?.id
     val castingName = (castState as? com.prism.music.connect.CastState.Casting)?.renderer?.name
+    // Play on a PC: while it plays there, none of the phone's own outputs is the one playing.
+    val settings = com.prism.music.ui.theme.LocalAppSettings.current
+    val bridgeState by c.pcBridge.link.state.collectAsState()
+    val onPc = settings.sound.pcBridge.on && bridgeState is com.prism.music.bridge.BridgeLink.State.Connected
+    val pcName = (bridgeState as? com.prism.music.bridge.BridgeLink.State.Connected)?.pcName ?: settings.sound.pcBridge.name
     com.prism.music.ui.components.ActionSheet(song?.thumbnail, onDismiss) { _ ->
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)) {
             Text(tr(R.string.play_on), style = MaterialTheme.typography.titleLarge)
             Text(
-                castingName?.let { tr(R.string.playing_on, it) } ?: current?.let { tr(R.string.playing_on, outputLabel(it, phoneName)) } ?: tr(R.string.pick_where_the_music_plays),
+                castingName?.let { tr(R.string.playing_on, it) } ?: pcName.takeIf { onPc }?.let { tr(R.string.playing_on, it) } ?: current?.let { tr(R.string.playing_on, outputLabel(it, phoneName)) } ?: tr(R.string.pick_where_the_music_plays),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1517,7 +1522,7 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
         Column(Modifier.padding(bottom = 24.dp)) {
             OutputGroup(tr(R.string.this_phone_2)) {
                 options.forEach { d ->
-                    val selected = castingTo == null && current?.id == d.id
+                    val selected = castingTo == null && !onPc && current?.id == d.id
                     DeviceRow(
                         outputIcon(d), outputLabel(d, phoneName),
                         when {
@@ -1527,12 +1532,17 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
                             else -> tr(R.string.wired)
                         },
                         selected = selected,
-                    ) { pc.setOutput(d) }
+                    ) {
+                        // Picking the phone's own output brings the music back from the PC.
+                        if (settings.sound.pcBridge.on) c.settings.setPcBridgeOn(false)
+                        pc.setOutput(d)
+                    }
                 }
                 if (android.os.Build.VERSION.SDK_INT >= 34) DeviceRow(PrismIcons.Headphones, tr(R.string.other_bluetooth_devices), tr(R.string.ones_that_aren_t_connected_yet)) {
                     if (MediaRouter2.getInstance(context).showSystemOutputSwitcher()) onDismiss()
                 }
             }
+            if (settings.sound.pcBridge.address.isNotBlank()) PcRow(pcName, bridgeState, settings.sound.pcBridge.on)
             // Prism devices first: a TV with Prism on it plays there in the app, rather than in its own Cast player.
             PrismDevices()
             SpeakersAndTvs(castState, castingTo)
@@ -1588,6 +1598,38 @@ internal fun DeviceRow(
             )
         }
         trailing?.invoke()
+    }
+}
+
+/**
+ * Play on a PC in the output picker (once a PC has been picked in Settings → Speakers, TVs & browser): a tap plays
+ * there or comes back; its line says how the connection is going.
+ */
+@Composable
+private fun PcRow(name: String, state: com.prism.music.bridge.BridgeLink.State, on: Boolean) {
+    val c = LocalContainer.current
+    val connecting = on && state is com.prism.music.bridge.BridgeLink.State.Connecting
+    val connected = on && state is com.prism.music.bridge.BridgeLink.State.Connected
+    // Android 12+ asks for Bluetooth the first time (as the settings page does).
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) c.settings.setPcBridgeOn(true)
+    }
+    OutputGroup(tr(R.string.pc_audio)) {
+        DeviceRow(
+            PrismIcons.Laptop, name,
+            when {
+                !on -> tr(R.string.play_on_a_pc)
+                else -> com.prism.music.ui.screens.settings.pcBridgeStatus(state, null, c.pcBridge.permitted(), c.pcBridge.bluetoothOn()) ?: ""
+            },
+            selected = connected, busy = connecting,
+        ) {
+            when {
+                !on && !c.pcBridge.permitted() -> ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                !on -> c.settings.setPcBridgeOn(true)
+                connected -> c.settings.setPcBridgeOn(false)
+                else -> c.pcBridge.connectNow()
+            }
+        }
     }
 }
 

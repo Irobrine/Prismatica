@@ -5884,4 +5884,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">صدای رایانه</string>
+    <string name="play_on_a_pc">پخش روی رایانه</string>
+    <string name="play_on_a_pc_info">گوشی شما به پخش ادامه می‌دهد و همه پردازش‌های Prismatica (نرمال‌سازی، اکولایزر، کراس‌فید و بقیه) را انجام می‌دهد، و یک رایانه Windows صدای نهایی را بی‌اتلاف روی بلندگوها یا هدفون خودش و با صدای خودش پخش می‌کند. برای این کار باید برنامه Prismatica Bridge روی رایانه در حال اجرا باشد و گوشی و رایانه یک بار از طریق Bluetooth جفت شده باشند. اگر رایانه قطع شود، موسیقی همان‌جا متوقف می‌شود و وقتی برگردد ادامه پیدا می‌کند، مگر اینکه در این فاصله خودتان مکث کرده یا چیز دیگری پخش کرده باشید.</string>
+    <string name="pc_bridge_pc">رایانه</string>
+    <string name="pc_bridge_pick">انتخاب رایانه جفت‌شده</string>
+    <string name="pc_bridge_pick_info">رایانه باید اول با این گوشی جفت شده باشد و Prismatica Bridge روی آن اجرا شود.</string>
+    <string name="pc_bridge_paired">جفت‌شده با این گوشی</string>
+    <string name="pc_bridge_none_paired">هنوز چیزی با این گوشی جفت نشده است. اول رایانه‌تان را جفت کنید: روی رایانه، تنظیمات، Bluetooth و دستگاه‌ها، افزودن دستگاه را باز کنید و این گوشی را انتخاب کنید (یا از تنظیمات Bluetooth گوشی جفتش کنید).</string>
+    <string name="pc_bridge_computer">کامپیوتر</string>
+    <string name="pc_bridge_other_device">دستگاه دیگر</string>
+    <string name="pc_bridge_play_on">پخش روی %1$s</string>
+    <string name="pc_bridge_pair_new">جفت کردن رایانه جدید</string>
+    <string name="pc_bridge_pair_new_info">تنظیمات Bluetooth را باز می‌کند</string>
+    <string name="pc_bridge_connect_now">اکنون وصل شوید</string>
+    <string name="pc_bridge_allow">اجازه دهید Prismatica برای اتصال از Bluetooth استفاده کند</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth خاموش است</string>
+    <string name="pc_bridge_connecting">در حال اتصال به %1$s…</string>
+    <string name="pc_bridge_retrying">دسترسی به %1$s ممکن نیست. آیا Prismatica Bridge روی آن اجراست؟ تلاش دوباره…</string>
+    <string name="pc_bridge_connected">در حال پخش روی %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d بیتی، %2$s کیلوهرتز، %3$s ثانیه بافر شده</string>
+    <string name="pc_bridge_disconnected_on_pc">اتصال در رایانه قطع شد</string>
+    <string name="pc_bridge_replaced">گوشی دیگری روی رایانه پخش می‌کند</string>
+    <string name="pc_bridge_update">Prismatica Bridge را روی رایانه به‌روز کنید</string>
+    <string name="pc_bridge_keywords">رایانه کامپیوتر pc windows لپ‌تاپ laptop دسکتاپ bluetooth بلوتوث بی‌اتلاف lossless flac بلندگو اسپیکر هدفون ایرباد bridge پخش زنده stream</string>
+    <string name="root_pc_bridge_on">در حال پخش روی رایانه</string>
 </resources>

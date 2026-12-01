@@ -346,6 +346,8 @@ object PrismIcons {
     val Usb = drawn("Usb")
     val Cast = drawn("Cast")
     val Tv = drawn("Tv")
+    /** Play on a PC (the output picker). */
+    val Laptop = drawn("Laptop")
     val Handoff = drawn("Handoff")
     // Settings' Car & devices and Controls & gestures pages (1.7.6).
     val Car = drawn("Car")

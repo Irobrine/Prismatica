@@ -6184,4 +6184,29 @@
         <item quantity="one">%1$d music video</item>
         <item quantity="other">%1$d music videos</item>
     </plurals>
+    <string name="pc_audio">صوت الكمبيوتر</string>
+    <string name="play_on_a_pc">التشغيل على كمبيوتر</string>
+    <string name="play_on_a_pc_info">يواصل هاتفك التشغيل ويتولى كل معالجة Prismatica (تسوية مستوى الصوت والمعادل الصوتي والتلاشي المتداخل وغيرها)، ويشغّل كمبيوتر بنظام Windows الصوت النهائي بلا فقدان على مكبرات الصوت أو السماعات الخاصة به وبمستوى صوته. يتطلب ذلك تشغيل تطبيق Prismatica Bridge على الكمبيوتر، وإقران الهاتف والكمبيوتر عبر Bluetooth مرة واحدة. إذا انقطع الكمبيوتر، تتوقف الموسيقى مؤقتًا عند موضعك وتُستأنف عند عودته، إلا إذا أوقفتها مؤقتًا أو شغّلت شيئًا آخر في الأثناء.</string>
+    <string name="pc_bridge_pc">الكمبيوتر</string>
+    <string name="pc_bridge_pick">اختر كمبيوترًا مقترنًا</string>
+    <string name="pc_bridge_pick_info">يجب أولًا إقران الكمبيوتر بهذا الهاتف وتشغيل Prismatica Bridge عليه.</string>
+    <string name="pc_bridge_paired">مقترنة بهذا الهاتف</string>
+    <string name="pc_bridge_none_paired">لا يوجد شيء مقترن بهذا الهاتف بعد. أقرن الكمبيوتر أولًا: على الكمبيوتر، افتح الإعدادات، ثم Bluetooth والأجهزة، ثم إضافة جهاز، واختر هذا الهاتف (أو أقرنه من إعدادات Bluetooth في الهاتف).</string>
+    <string name="pc_bridge_computer">كمبيوتر</string>
+    <string name="pc_bridge_other_device">جهاز آخر</string>
+    <string name="pc_bridge_play_on">التشغيل على %1$s</string>
+    <string name="pc_bridge_pair_new">إقران كمبيوتر جديد</string>
+    <string name="pc_bridge_pair_new_info">يفتح إعدادات Bluetooth</string>
+    <string name="pc_bridge_connect_now">الاتصال الآن</string>
+    <string name="pc_bridge_allow">السماح لـ Prismatica باستخدام Bluetooth للاتصال</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth متوقف</string>
+    <string name="pc_bridge_connecting">جارٍ الاتصال بـ %1$s…</string>
+    <string name="pc_bridge_retrying">تعذّر الوصول إلى %1$s. هل Prismatica Bridge قيد التشغيل عليه؟ جارٍ إعادة المحاولة…</string>
+    <string name="pc_bridge_connected">يُشغَّل على %1$s</string>
+    <string name="pc_bridge_stream">FLAC %1$d بت، %2$s كيلوهرتز، %3$s ث في المخزن المؤقت</string>
+    <string name="pc_bridge_disconnected_on_pc">قُطع الاتصال على الكمبيوتر</string>
+    <string name="pc_bridge_replaced">هاتف آخر يشغّل على الكمبيوتر</string>
+    <string name="pc_bridge_update">حدّث Prismatica Bridge على الكمبيوتر</string>
+    <string name="pc_bridge_keywords">كمبيوتر حاسوب pc windows لابتوب laptop مكتبي bluetooth بلوتوث بلا فقدان lossless flac مكبرات صوت سماعات bridge بث stream</string>
+    <string name="root_pc_bridge_on">يُشغَّل على كمبيوتر</string>
 </resources>

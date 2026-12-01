@@ -96,6 +96,7 @@ fun SpeakersTvsBrowserPage(bottomPadding: Dp, find: String? = null, showBack: Bo
     val remoteChanged = reset.add(tr(R.string.control_from_a_browser), s.webRemote, d.webRemote, onOff) { c.settings.setWebRemote(it) }
     val handoffChanged = reset.add(tr(R.string.available_for_handoff), s.handoffAvailable, d.handoffAvailable, onOff) { c.settings.setHandoffAvailable(it) }
     val forceTvChanged = reset.add(tr(R.string.force_tv_mode), s.tv.forceTv, d.tv.forceTv, onOff) { c.settings.setForceTv(it) }
+    val pcChanged = reset.add(tr(R.string.play_on_a_pc), s.sound.pcBridge.on, d.sound.pcBridge.on, onOff) { c.settings.setPcBridgeOn(it) }
     // Held by the page, not by its group: the list is lazy, and sharing mustn't stop because a card scrolled away.
     val tv = rememberTvShare()
 
@@ -115,6 +116,7 @@ fun SpeakersTvsBrowserPage(bottomPadding: Dp, find: String? = null, showBack: Bo
             val paired by c.handoff.pairedDevices.collectAsState()
             if (shown != null || paired.isNotEmpty()) PairedDevicesRow(shown, paired) { c.handoff.forget(it) }
         }
+        group(tr(R.string.pc_audio)) { PcBridgeRows(pcChanged) }
     }
 }
 
@@ -318,6 +320,104 @@ private fun PairedDevicesRow(shown: ShownCode?, paired: List<Pair<String, String
     }
 }
 
+// ---------------------------------------------------------------------------- Play on a PC
+
+/**
+ * Play on a PC (docs/pc-bridge.md): the switch (its line says how the connection is going), the PC to play on (a sheet
+ * of the phone's paired devices, and a way to pair one), and "Connect now" while it isn't connected. Android 12+ asks
+ * for the Bluetooth permission the first time either is used.
+ */
+@Composable
+private fun PcBridgeRows(changed: Boolean) {
+    val c = LocalContainer.current
+    val s = LocalAppSettings.current
+    val context = LocalContext.current
+    val bridge = c.pcBridge
+    val state by bridge.link.state.collectAsState()
+    val stats by bridge.link.stats.collectAsState()
+    var picking by rememberSaveable { mutableStateOf(false) }
+    // Whether the permission came since the page opened (asking again redraws).
+    var permitted by remember { mutableStateOf(bridge.permitted()) }
+    var then by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+        permitted = ok
+        if (ok) then?.invoke()
+        then = null
+    }
+    fun withPermission(action: () -> Unit) {
+        if (permitted || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) action()
+        else { then = action; ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT) }
+    }
+    val pc = s.sound.pcBridge
+    val pcName = (state as? com.prism.music.bridge.BridgeLink.State.Connected)?.pcName ?: pc.name
+    SwitchRow(
+        tr(R.string.play_on_a_pc), pc.on,
+        value = if (pc.on) pcBridgeStatus(state, stats, permitted, bridge.bluetoothOn()) else null,
+        info = tr(R.string.play_on_a_pc_info),
+        changed = changed,
+    ) { on ->
+        if (!on) c.settings.setPcBridgeOn(false)
+        else withPermission { if (pc.address.isBlank()) picking = true else c.settings.setPcBridgeOn(true) }
+    }
+    PickRow(tr(R.string.pc_bridge_pc), pcName.ifBlank { tr(R.string.pc_bridge_pick) }) { withPermission { picking = true } }
+    val connected = state is com.prism.music.bridge.BridgeLink.State.Connected
+    if (pc.on && pc.address.isNotBlank() && !connected) {
+        LinkRow(tr(R.string.pc_bridge_connect_now), action = true) { withPermission { bridge.connectNow() } }
+    }
+    if (picking) RowsSheet(tr(R.string.pc_bridge_pc), { picking = false }, info = tr(R.string.pc_bridge_pick_info)) {
+        // Read when the sheet opens (and again when it comes back from Bluetooth settings: the sheet is recomposed).
+        val paired = remember(permitted) { bridge.paired() }
+        ConnectSheetHeader(tr(R.string.pc_bridge_paired))
+        if (paired.isEmpty()) ConnectSheetText(tr(R.string.pc_bridge_none_paired))
+        paired.forEach { p ->
+            ConnectSheetLine(
+                p.name, if (p.computer) tr(R.string.pc_bridge_computer) else tr(R.string.pc_bridge_other_device),
+                onClick = {
+                    c.settings.setPcBridgePc(p.address, p.name)
+                    picking = false
+                },
+                icon = if (p.address == pc.address) PrismIcons.Check else null,
+                iconLabel = tr(R.string.pc_bridge_play_on, p.name),
+            )
+        }
+        LinkRow(tr(R.string.pc_bridge_pair_new), value = tr(R.string.pc_bridge_pair_new_info), external = true) {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        }
+    }
+}
+
+/** The switch's line: how the connection to the PC is going, and what plays while connected. */
+internal fun pcBridgeStatus(
+    state: com.prism.music.bridge.BridgeLink.State,
+    stats: com.prism.music.bridge.BridgeLink.Stats?,
+    permitted: Boolean,
+    bluetoothOn: Boolean,
+): String? {
+    if (!permitted) return tr(R.string.pc_bridge_allow)
+    return when (state) {
+        com.prism.music.bridge.BridgeLink.State.Off -> null
+        is com.prism.music.bridge.BridgeLink.State.Connecting -> when {
+            !bluetoothOn -> tr(R.string.pc_bridge_bluetooth_off)
+            state.error == null -> tr(R.string.pc_bridge_connecting, state.pc)
+            else -> tr(R.string.pc_bridge_retrying, state.pc)
+        }
+        is com.prism.music.bridge.BridgeLink.State.Connected -> {
+            val on = tr(R.string.pc_bridge_connected, state.pcName)
+            if (stats == null || stats.sampleRate <= 0) on
+            else on + " · " + tr(
+                R.string.pc_bridge_stream, stats.bits,
+                java.text.DecimalFormat("0.#").format(stats.sampleRate / 1000.0),
+                java.text.DecimalFormat("0.0").format(stats.bufferedMs / 1000.0),
+            )
+        }
+        is com.prism.music.bridge.BridgeLink.State.Ended -> when (state.reason) {
+            com.prism.music.bridge.BridgeProtocol.BYE_REPLACED -> tr(R.string.pc_bridge_replaced)
+            com.prism.music.bridge.BridgeProtocol.BYE_VERSION -> tr(R.string.pc_bridge_update)
+            else -> tr(R.string.pc_bridge_disconnected_on_pc)
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------- What the sheets hold besides rows
 
 /**
@@ -379,7 +479,10 @@ internal fun ConnectSheetText(text: String) {
  * when neither is.
  */
 fun speakersTvsBrowserValue(s: AppSettings, dark: Boolean): String =
-    listOfNotNull(if (s.webRemote) tr(R.string.browser_remote_on) else null, if (s.handoffAvailable) tr(R.string.root_handoff_on) else null)
+    listOfNotNull(
+        if (s.sound.pcBridge.on) tr(R.string.root_pc_bridge_on) else null,
+        if (s.webRemote) tr(R.string.browser_remote_on) else null, if (s.handoffAvailable) tr(R.string.root_handoff_on) else null,
+    )
         .joinToString(" · ").ifEmpty { tr(R.string.root_connect_short) }
 
 /** The look settings "Reset this page" puts back: none (connections aren't part of a look; the page resets its rows itself). */
@@ -396,8 +499,14 @@ val speakersTvsBrowserIndex: List<SettingEntry> by lazy {
     val tvGroup = tr(R.string.prism_on_a_tv)
     val browser = tr(R.string.cn_browser_remote)
     val handoff = tr(R.string.handoff)
+    val pcGroup = tr(R.string.pc_audio)
     with(SettingNeeds) {
         listOf(
+            SettingEntry(page, pcGroup, tr(R.string.play_on_a_pc), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_bridge_pc), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_bridge_connect_now), tr(R.string.pc_bridge_keywords), needs = pcBridge),
+            // In the PC row's sheet.
+            SettingEntry(page, pcGroup, tr(R.string.pc_bridge_pair_new), tr(R.string.pc_bridge_keywords)),
             SettingEntry(page, tvGroup, tr(R.string.share_prism_with_a_tv), tr(R.string.tv_install_keywords) + " " + tr(R.string.from_this_phone_over_your_wi_fi)),
             SettingEntry(page, tvGroup, tr(R.string.downloader_code), tr(R.string.tv_install_keywords)),
             SettingEntry(page, tvGroup, tr(R.string.force_tv_mode), tr(R.string.tv_install_keywords)),

@@ -1,0 +1,614 @@
+package com.prism.music.bridge
+
+import java.io.IOException
+import java.util.ArrayDeque
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * The connection to Prismatica Bridge on a PC (docs/pc-bridge.md): keeps it up (connecting again on its own after a
+ * loss), greets the PC, and carries the [LinkStream]s the bridge's audio outputs open, as FLAC, with the PC's reports of
+ * what it has played coming back.
+ *
+ * Threads: one supervisor (connects, retries, and watches for a silent link), and per connection one reader (the PC's
+ * messages) and one writer (control messages first, then audio, the stream furthest behind first, FLAC-encoded here,
+ * off the playback threads). Everything shared is guarded by [lock].
+ */
+class BridgeLink(
+    private val phoneName: String,
+    private val appVersion: String,
+    private val log: (String) -> Unit = {},
+) {
+    sealed interface State {
+        /** Not asked to connect. */
+        data object Off : State
+
+        /** Connecting to [pc], or waiting [retryAt] (System.nanoTime) for the next try after [error]. */
+        data class Connecting(val pc: String, val attempt: Int, val error: String?, val retryAt: Long = 0L) : State
+
+        /** Connected and greeted: audio can go to [pcName]. */
+        data class Connected(val pc: String, val pcName: String, val output: BridgeProtocol.Output?) : State
+
+        /** The PC ended it and asked not to be called again ([reason]: a BYE reason); [retryNow] tries again. */
+        data class Ended(val pc: String, val reason: Int, val message: String) : State
+    }
+
+    /** What is streaming now, for the settings page (updated about once a second while connected). */
+    data class Stats(
+        val streams: Int,
+        /** The stream playing (or the newest): its FLAC bit depth, sample rate and channels, 0 with none. */
+        val bits: Int,
+        val sampleRate: Int,
+        val channels: Int,
+        /** How much the PC has buffered of it. */
+        val bufferedMs: Long,
+        val underruns: Long,
+        val kbps: Int,
+    )
+
+    private val _state = MutableStateFlow<State>(State.Off)
+    val state: StateFlow<State> = _state.asStateFlow()
+    private val _stats = MutableStateFlow<Stats?>(null)
+    val stats: StateFlow<Stats?> = _stats.asStateFlow()
+    /** Connected and greeted, so outputs may open streams. */
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+
+    internal val lock = ReentrantLock()
+    private val wake = lock.newCondition()
+
+    private var connector: BridgeConnector? = null
+    private var supervisor: Thread? = null
+    private var generation = 0
+    private var session: Session? = null
+    /** [retryNow] asked: skip the wait before the next attempt. */
+    private var retryAsked = false
+
+    /** Starts keeping a connection to [to] (replacing any other PC). Any thread. */
+    fun start(to: BridgeConnector) {
+        lock.withLock {
+            if (connector?.key == to.key && supervisor != null) return
+            stopLocked(BridgeProtocol.BYE_USER)
+            connector = to
+            val gen = ++generation
+            _state.value = State.Connecting(to.label, 1, null)
+            supervisor = Thread({ supervise(gen, to) }, "PrismBridge").apply { isDaemon = true; start() }
+        }
+    }
+
+    /** Ends the connection (telling the PC, [byeReason]) and stops trying. Any thread. */
+    fun stop(byeReason: Int = BridgeProtocol.BYE_USER) {
+        lock.withLock {
+            stopLocked(byeReason)
+            _state.value = State.Off
+        }
+        _ready.value = false
+        _stats.value = null
+    }
+
+    /** After the PC ended it, or while waiting between attempts: try again now. */
+    fun retryNow() {
+        val to: BridgeConnector
+        lock.withLock {
+            to = connector ?: return
+            if (supervisor != null) {
+                retryAsked = true
+                wake.signalAll()
+                return
+            }
+        }
+        lock.withLock { connector = null }
+        start(to)
+    }
+
+    /** Sets the state only while [gen] is still the connection asked for (a stopped one's thread says nothing more). */
+    private fun publish(gen: Int, s: State) = lock.withLock { if (gen == generation) _state.value = s }
+
+    private fun stopLocked(byeReason: Int) {
+        generation++
+        connector?.cancel()
+        connector = null
+        supervisor = null
+        session?.end(byeReason, "turned off on the phone")
+        wake.signalAll()
+    }
+
+    /**
+     * A stream that goes nowhere: it takes no audio and stays at 0 (the player waits). For an output asked for while the
+     * sound belongs to the PC but the link has just gone: the phone's speaker mustn't take over in that moment, and
+     * [PcBridge] moves the player back to the phone (a seek, so a new output) as soon as it hears.
+     */
+    fun parkedStream(sampleRate: Int, channels: Int, bits: Int): LinkStream =
+        LinkStream(this, -1, sampleRate, channels, bits, 0, 1f) {}.also { it.dead = true }
+
+    /** Opens a stream at this format, or null when not connected. Any thread (the playback threads). */
+    fun openStream(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float): LinkStream? =
+        lock.withLock { session?.takeIf { it.greeted && it.alive }?.open(sampleRate, channels, bits, waveMask, startThresholdMs, gain) }
+
+    private fun supervise(gen: Int, to: BridgeConnector) {
+        var attempt = 1
+        while (true) {
+            if (lock.withLock { gen != generation }) return
+            publish(gen, State.Connecting(to.label, attempt, (state.value as? State.Connecting)?.error))
+            val transport = try {
+                to.connect()
+            } catch (e: Exception) {
+                if (lock.withLock { gen != generation }) return
+                val error = e.message ?: e.javaClass.simpleName
+                log("couldn't connect to ${to.label} (attempt $attempt): $error")
+                if (!waitToRetry(gen, to, attempt, error)) return
+                attempt++
+                continue
+            }
+            val s = Session(transport, gen)
+            val ok = lock.withLock {
+                if (gen != generation) false else { session = s; true }
+            }
+            if (!ok) { runCatching { transport.close() }; return }
+            val end = s.run(to.label)
+            val final = end.reason == BridgeProtocol.BYE_USER || end.reason == BridgeProtocol.BYE_REPLACED || end.reason == BridgeProtocol.BYE_VERSION
+            val current = lock.withLock {
+                if (session === s) session = null
+                if (gen != generation) return@withLock false
+                // The state first, then ready: whoever reacts to ready going sees why (ended by the PC, or only lost).
+                if (final) {
+                    supervisor = null
+                    _state.value = State.Ended(to.label, end.reason, end.message)
+                } else {
+                    _state.value = State.Connecting(to.label, 1, end.message)
+                }
+                _ready.value = false
+                _stats.value = null
+                true
+            }
+            if (!current) return
+            if (final) {
+                log("the PC ended the connection (${end.reason}: ${end.message}); not calling again")
+                return
+            }
+            // A connection that worked: start the waits from the beginning.
+            attempt = if (s.greeted) 1 else attempt + 1
+            if (!waitToRetry(gen, to, attempt, end.message)) return
+        }
+    }
+
+    /** Waits before attempt number [attempt] + 1; false when stopped meanwhile. */
+    private fun waitToRetry(gen: Int, to: BridgeConnector, attempt: Int, error: String?): Boolean {
+        val delayMs = RETRY_MS[(attempt - 1).coerceIn(0, RETRY_MS.lastIndex)]
+        val until = System.nanoTime() + delayMs * 1_000_000
+        publish(gen, State.Connecting(to.label, attempt, error, until))
+        lock.withLock {
+            while (gen == generation && !retryAsked) {
+                val left = until - System.nanoTime()
+                if (left <= 0) break
+                wake.awaitNanos(left)
+            }
+            retryAsked = false
+            return gen == generation
+        }
+    }
+
+    private class End(val reason: Int, val message: String)
+
+    /** One connection: its reader, its writer, and the streams on it. */
+    private inner class Session(private val transport: BridgeTransport, private val gen: Int) {
+        @Volatile var alive = true
+        @Volatile var greeted = false
+        private var end: End? = null
+        private val controls = ArrayDeque<ByteArray>()
+        /** Signalled when the session ends (the watchdog's wait). */
+        private val ended = lock.newCondition()
+        private val streams = LinkedHashMap<Int, LinkStream>()
+        private var nextId = 1
+        @Volatile private var lastReceived = System.nanoTime()
+        private var byeToSend: ByteArray? = null
+        private var sentBytes = 0L
+        private var pcName = ""
+        private var output: BridgeProtocol.Output? = null
+        private var pcMaxAheadMs = DEFAULT_AHEAD_MS
+
+        fun run(pc: String): End {
+            val writer = Thread({ writeLoop() }, "PrismBridgeOut").apply { isDaemon = true; start() }
+            val reader = Thread({ readLoop(pc) }, "PrismBridgeIn").apply { isDaemon = true; start() }
+            // The watchdog: a link that has gone silent (out of range, the PC asleep) is given up on. Its own condition
+            // ([ended]), woken once a second or at the end, not by every bit of audio.
+            var lastStats = System.nanoTime()
+            var lastSent = 0L
+            lock.withLock {
+                while (alive) {
+                    ended.awaitNanos(1_000_000_000)
+                    val now = System.nanoTime()
+                    if (now - lastReceived > TIMEOUT_NS) {
+                        fail("nothing from the PC for ${TIMEOUT_NS / 1_000_000_000} s")
+                        break
+                    }
+                    if (greeted && gen == generation && now - lastStats >= 1_000_000_000) {
+                        val kbps = ((sentBytes - lastSent) * 8_000_000L / (now - lastStats).coerceAtLeast(1)).toInt()
+                        lastSent = sentBytes
+                        lastStats = now
+                        _stats.value = if (streams.isEmpty()) null else statsLocked(kbps)
+                    }
+                }
+            }
+            runCatching { transport.close() }
+            writer.join(2_000)
+            reader.join(2_000)
+            lock.withLock {
+                for (s in streams.values) s.dead = true
+                streams.clear()
+                wake.signalAll()
+            }
+            return end ?: End(BridgeProtocol.BYE_NORMAL, "connection closed")
+        }
+
+        private fun statsLocked(kbps: Int): Stats {
+            val main = streams.values.lastOrNull { !it.closed && it.pcState == BridgeProtocol.STATE_PLAYING } ?: streams.values.lastOrNull { !it.closed }
+            return Stats(
+                streams = streams.values.count { !it.closed },
+                bits = main?.bits ?: 0,
+                sampleRate = main?.sampleRate ?: 0,
+                channels = main?.channels ?: 0,
+                bufferedMs = main?.let { (it.pcReceived - it.pcPlayed).coerceAtLeast(0) * 1000 / it.sampleRate } ?: 0,
+                underruns = streams.values.sumOf { it.pcUnderruns },
+                kbps = kbps,
+            )
+        }
+
+        /** Ends the session with [reason] (sent to the PC as BYE when we're the ones ending it). Under [lock]. */
+        fun end(reason: Int, message: String) {
+            if (!alive) return
+            byeToSend = MessageWriter().begin(BridgeProtocol.BYE).u8(reason).str(message).finish().let { it.bytes.copyOf(it.size) }
+            end = End(reason, message)
+            // The writer sends the BYE, then closes; a writer stuck on a full link is cut off by the close below.
+            wake.signalAll()
+            Thread({
+                Thread.sleep(500)
+                lock.withLock { alive = false; wake.signalAll(); ended.signalAll() }
+                runCatching { transport.close() }
+            }, "PrismBridgeBye").apply { isDaemon = true; start() }
+        }
+
+        /** Under [lock]. */
+        private fun fail(message: String) {
+            if (end == null) end = End(BridgeProtocol.BYE_NORMAL, message)
+            alive = false
+            wake.signalAll()
+            ended.signalAll()
+        }
+
+        fun open(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float): LinkStream {
+            val id = nextId++
+            val ahead = minOf(DEFAULT_AHEAD_MS, pcMaxAheadMs)
+            val s = LinkStream(this@BridgeLink, id, sampleRate, channels, bits, (sampleRate * ahead / 1000).toInt(), gain) { wake.signalAll() }
+            streams[id] = s
+            controls.add(
+                MessageWriter().begin(BridgeProtocol.STREAM_OPEN).u32(id).u8(BridgeProtocol.CODEC_FLAC).u32(sampleRate)
+                    .u8(channels).u8(bits).u32(waveMask).u32(startThresholdMs).f32(gain).finish().toArray(),
+            )
+            wake.signalAll()
+            log("stream $id: $bits-bit $sampleRate Hz, $channels ch")
+            return s
+        }
+
+        private fun readLoop(pc: String) {
+            try {
+                val reader = MessageReader(transport.input)
+                while (alive) {
+                    val type = reader.next()
+                    val p = reader.last
+                    lastReceived = System.nanoTime()
+                    when (type) {
+                        BridgeProtocol.WELCOME -> {
+                            val w = BridgeProtocol.readWelcome(p)
+                            if (w.version != BridgeProtocol.VERSION) {
+                                lock.withLock { end(BridgeProtocol.BYE_VERSION, "Prismatica Bridge speaks version ${w.version}") }
+                                return
+                            }
+                            lock.withLock {
+                                pcName = w.pcName
+                                pcMaxAheadMs = w.maxBufferMs.coerceIn(MIN_AHEAD_MS, DEFAULT_AHEAD_MS)
+                                greeted = true
+                            }
+                            log("connected to ${w.pcName} (Prismatica Bridge ${w.appVersion})")
+                            lock.withLock {
+                                if (gen == generation && alive) {
+                                    _state.value = State.Connected(pc, w.pcName, null)
+                                    _ready.value = true
+                                }
+                            }
+                        }
+                        BridgeProtocol.OUTPUT -> {
+                            val o = BridgeProtocol.readOutput(p)
+                            lock.withLock { output = o }
+                            if (greeted) publish(gen, State.Connected(pc, pcName, o))
+                        }
+                        BridgeProtocol.STATUS -> {
+                            val lines = BridgeProtocol.readStatus(p)
+                            val now = System.nanoTime()
+                            lock.withLock {
+                                for (l in lines) streams[l.id]?.status(l, now)
+                                // Streams closed on our side and no longer reported are done with.
+                                streams.values.removeAll { it.closed && it.closeSent }
+                            }
+                        }
+                        BridgeProtocol.PONG -> Unit
+                        BridgeProtocol.BYE -> {
+                            val b = BridgeProtocol.readBye(p)
+                            lock.withLock {
+                                end = End(b.reason, b.message.ifBlank { "the PC disconnected" })
+                                alive = false
+                                wake.signalAll()
+                                ended.signalAll()
+                            }
+                            return
+                        }
+                        else -> Unit // A newer PC's message: skipped.
+                    }
+                }
+            } catch (e: Exception) {
+                lock.withLock { fail(e.message ?: e.javaClass.simpleName) }
+            }
+        }
+
+        private fun writeLoop() {
+            val out = transport.output
+            val msg = MessageWriter(64 * 1024)
+            val flac = FlacSink()
+            var samples = IntArray(FlacEncoder.DEFAULT_BLOCK * 2)
+            var lastPing = 0L
+            try {
+                val hello = BridgeProtocol.hello(phoneName, appVersion).finish()
+                out.write(hello.bytes, 0, hello.size)
+                out.flush()
+                while (true) {
+                    var control: ByteArray? = null
+                    var job: LinkStream? = null
+                    var jobFrames = 0
+                    var jobFirst = 0L
+                    var bye: ByteArray? = null
+                    lock.withLock {
+                        while (true) {
+                            bye = byeToSend
+                            if (bye != null || !alive) break
+                            control = controls.pollFirst()
+                            if (control != null) break
+                            if (greeted) {
+                                for (s in streams.values) {
+                                    s.takeControl()?.let { control = it }
+                                    if (control != null) break
+                                }
+                                if (control != null) break
+                                job = streams.values.filter { it.hasAudioToSend(System.nanoTime()) }.minByOrNull { it.ahead }
+                                job?.let { s ->
+                                    if (samples.size < FlacEncoder.DEFAULT_BLOCK * s.channels) samples = IntArray(FlacEncoder.DEFAULT_BLOCK * s.channels)
+                                    jobFirst = s.sentFrames
+                                    jobFrames = s.takeBlock(samples, FlacEncoder.DEFAULT_BLOCK)
+                                }
+                                if (job != null) break
+                            }
+                            val now = System.nanoTime()
+                            // While streams are open, a ping a second (the PC pauses playout after 5 s of silence, so
+                            // a dead link doesn't play its buffer to nobody); otherwise every 4 s.
+                            val pingNs = if (streams.isEmpty()) PING_NS else PING_STREAMING_NS
+                            if (now - lastPing >= pingNs) {
+                                lastPing = now
+                                control = MessageWriter(16).begin(BridgeProtocol.PING).u64(now).finish().toArray()
+                                break
+                            }
+                            // The end of some audio short of a block goes after [PARTIAL_NS]: woken for it only then.
+                            val partial = streams.values.any { !it.closed && it.acceptedFrames > it.sentFrames }
+                            wake.awaitNanos(if (partial) minOf(pingNs - (now - lastPing), PARTIAL_NS) else pingNs - (now - lastPing))
+                        }
+                    }
+                    bye?.let {
+                        out.write(it)
+                        out.flush()
+                        lock.withLock { alive = false; wake.signalAll(); ended.signalAll() }
+                        return
+                    }
+                    if (!alive) return
+                    control?.let {
+                        out.write(it)
+                        lock.withLock { sentBytes += it.size }
+                    }
+                    job?.let { s ->
+                        flac.reset()
+                        s.encoder.encodeFrame(samples, 0, jobFrames, jobFirst, flac)
+                        msg.begin(BridgeProtocol.STREAM_AUDIO).u32(s.id).u64(jobFirst).u32(jobFrames).bytes(flac.bytes, 0, flac.size).finish()
+                        out.write(msg.bytes, 0, msg.size)
+                        lock.withLock { sentBytes += msg.size }
+                    }
+                    out.flush()
+                }
+            } catch (e: Exception) {
+                lock.withLock { fail(e.message ?: e.javaClass.simpleName) }
+            }
+        }
+    }
+
+    companion object {
+        /** How far ahead of what the PC has played the phone sends at most (the PC's WELCOME may ask for less). */
+        const val DEFAULT_AHEAD_MS = 8_000L
+        const val MIN_AHEAD_MS = 2_000L
+        /** Waits before the next attempt, by attempt number; the last repeats. */
+        private val RETRY_MS = longArrayOf(1_000, 2_000, 5_000, 10_000, 15_000, 30_000, 60_000, 120_000)
+        private const val TIMEOUT_NS = 15_000_000_000L
+        private const val PING_NS = 4_000_000_000L
+        private const val PING_STREAMING_NS = 1_000_000_000L
+        /** Audio short of a whole FLAC block goes once nothing new has come for this long. */
+        internal const val PARTIAL_NS = 100_000_000L
+    }
+}
+
+internal fun MessageWriter.toArray(): ByteArray = bytes.copyOf(size)
+
+/**
+ * One audio stream to the PC (one player's output): PCM waiting to be sent, and what the PC says it has played. The
+ * playback thread puts PCM in ([push]) and asks how far the PC has got; the link's writer takes it out as FLAC. Every
+ * member is used under [BridgeLink.lock].
+ */
+class LinkStream internal constructor(
+    private val link: BridgeLink,
+    val id: Int,
+    val sampleRate: Int,
+    val channels: Int,
+    val bits: Int,
+    /** At most this many frames sent ahead of what the PC has played. */
+    val maxAheadFrames: Int,
+    gain: Float,
+    private val signal: () -> Unit,
+) {
+    internal val encoder = FlacEncoder(sampleRate, channels, bits)
+    private val capacity = maxAheadFrames + FlacEncoder.DEFAULT_BLOCK
+    // 16-bit audio (all of it, as Prismatica plays today) is kept as shorts: half the memory.
+    private val ring16 = if (bits == 16) ShortArray(capacity * channels) else null
+    private val ring32 = if (bits == 16) null else IntArray(capacity * channels)
+    private val ringSize = capacity * channels
+
+    /** Frames the output has handed over. */
+    var acceptedFrames = 0L
+        private set
+    /** Frames taken for sending. */
+    var sentFrames = 0L
+        private set
+    private var lastPushAt = 0L
+
+    // What the PC last said (STATUS).
+    var pcPlayed = 0L; private set
+    var pcReceived = 0L; private set
+    var pcState = BridgeProtocol.STATE_BUFFERING; private set
+    var pcUnderruns = 0L; private set
+    /** When that came (System.nanoTime), or 0 before any did. */
+    var statusAt = 0L; private set
+
+    /** The link this stream was on is gone: nothing more can be sent or played. */
+    @Volatile var dead = false
+        internal set
+    var closed = false; private set
+    internal var closeSent = false; private set
+    private var drainAsked = false
+    private var drainSent = false
+    private var pendingPlay: Boolean? = null
+    private var pendingGain: Float? = null
+    private var gainNow = gain
+
+    val lock get() = link.lock
+
+    /** Frames sent but not yet played by the PC: the stream furthest behind is fed first. */
+    internal val ahead: Long get() = sentFrames - pcPlayed
+
+    /** How many frames [push] takes now. */
+    fun room(): Int {
+        if (dead || closed || drainAsked) return 0
+        val byAhead = maxAheadFrames - (acceptedFrames - pcPlayed)
+        val byRing = capacity - (acceptedFrames - sentFrames)
+        return minOf(byAhead, byRing).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /** Adds [frames] frames of interleaved samples from [src] (at most [room]). */
+    fun push(src: IntArray, frames: Int) {
+        var at = ((acceptedFrames % capacity) * channels).toInt()
+        val n = frames * channels
+        var i = 0
+        val r16 = ring16
+        val r32 = ring32
+        while (i < n) {
+            if (r16 != null) r16[at] = src[i].toShort() else r32!![at] = src[i]
+            i++
+            at++
+            if (at == ringSize) at = 0
+        }
+        acceptedFrames += frames
+        lastPushAt = System.nanoTime()
+        signal()
+    }
+
+    fun play(on: Boolean) {
+        if (closed) return
+        pendingPlay = on
+        signal()
+    }
+
+    fun gain(v: Float) {
+        if (closed || v == gainNow) return
+        gainNow = v
+        pendingGain = v
+        signal()
+    }
+
+    /** No more audio: the PC plays out what it has, then reports ENDED. */
+    fun drain() {
+        if (closed || drainAsked) return
+        drainAsked = true
+        signal()
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        signal()
+    }
+
+    /** All that was handed over has been played on the PC. */
+    val ended: Boolean get() = pcState == BridgeProtocol.STATE_ENDED || (drainSent && pcPlayed >= acceptedFrames)
+
+    internal fun status(s: BridgeProtocol.StreamStatus, now: Long) {
+        // A STATUS can't take the count back (a stale one crossing a newer one).
+        pcPlayed = maxOf(pcPlayed, s.played)
+        pcReceived = maxOf(pcReceived, s.received)
+        pcState = s.state
+        pcUnderruns = s.underruns
+        statusAt = now
+    }
+
+    /** The next control message this stream has for the PC, or null. Writer thread. */
+    internal fun takeControl(): ByteArray? {
+        if (closed) {
+            if (closeSent) return null
+            closeSent = true
+            return MessageWriter(16).begin(BridgeProtocol.STREAM_CLOSE).u32(id).finish().toArray()
+        }
+        pendingGain?.let { g ->
+            pendingGain = null
+            return MessageWriter(16).begin(BridgeProtocol.STREAM_GAIN).u32(id).f32(g).finish().toArray()
+        }
+        pendingPlay?.let { on ->
+            pendingPlay = null
+            return MessageWriter(16).begin(if (on) BridgeProtocol.STREAM_PLAY else BridgeProtocol.STREAM_PAUSE).u32(id).finish().toArray()
+        }
+        if (drainAsked && !drainSent && sentFrames == acceptedFrames) {
+            drainSent = true
+            return MessageWriter(16).begin(BridgeProtocol.STREAM_DRAIN).u32(id).finish().toArray()
+        }
+        return null
+    }
+
+    internal fun hasAudioToSend(now: Long): Boolean {
+        if (closed) return false
+        val waiting = acceptedFrames - sentFrames
+        if (waiting <= 0) return false
+        // Whole blocks go at once; the end of the audio goes when no more is coming (drained, or nothing new for a bit).
+        return waiting >= FlacEncoder.DEFAULT_BLOCK || drainAsked || now - lastPushAt >= BridgeLink.PARTIAL_NS
+    }
+
+    /** Takes up to [max] frames for sending into [dst]; returns how many. Writer thread. */
+    internal fun takeBlock(dst: IntArray, max: Int): Int {
+        val frames = minOf(max.toLong(), acceptedFrames - sentFrames).toInt()
+        var at = ((sentFrames % capacity) * channels).toInt()
+        val n = frames * channels
+        var i = 0
+        val r16 = ring16
+        val r32 = ring32
+        while (i < n) {
+            dst[i] = if (r16 != null) r16[at].toInt() else r32!![at]
+            i++
+            at++
+            if (at == ringSize) at = 0
+        }
+        sentFrames += frames
+        return frames
+    }
+}
