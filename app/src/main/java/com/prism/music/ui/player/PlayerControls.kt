@@ -59,7 +59,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -1604,9 +1603,11 @@ private fun PrismDevices() {
     // A Prism TV the music plays on now (or is going to): it shows as playing, as a speaker cast to does.
     val tvNow = ((castState as? com.prism.music.connect.CastState.Casting)?.renderer ?: (castState as? com.prism.music.connect.CastState.Connecting)?.renderer)
         ?.takeIf { it.kind == com.prism.music.connect.RendererKind.PRISM_TV }
-    DisposableEffect(Unit) {
+    // Looked for only while Prism is on screen: left open with the screen off or another app in front, the search
+    // kept the Wi-Fi radio busy for nobody. Each start is matched by exactly one stop (the search is shared, counted).
+    androidx.lifecycle.compose.LifecycleStartEffect(Unit) {
         handoff.startDiscovery()
-        onDispose { handoff.stopDiscovery() }
+        onStopOrDispose { handoff.stopDiscovery() }
     }
     // A TV running Prism (1.8.0) gets its remote here (with its sign-in and the look), beside moving the music there.
     var remoteFor by remember { mutableStateOf<com.prism.music.connect.PrismDevice?>(null) }
@@ -1648,9 +1649,10 @@ private fun SpeakersAndTvs(castState: com.prism.music.connect.CastState, casting
     val renderers by cast.renderers.collectAsState()
     val prismTvs by handoff.devices.collectAsState()
     var lookedLong by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) {
+    // Only while Prism is on screen, as for the Prism devices above.
+    androidx.lifecycle.compose.LifecycleStartEffect(Unit) {
         cast.startDiscovery()
-        onDispose { cast.stopDiscovery() }
+        onStopOrDispose { cast.stopDiscovery() }
     }
     LaunchedEffect(Unit) { delay(8_000); lookedLong = true }
     val shown = renderers.let { list ->

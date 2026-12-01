@@ -33,13 +33,13 @@ import com.prism.music.tr
 import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Routes
 import com.prism.music.ui.components.Artwork
+import com.prism.music.ui.components.tickWhileShown
 import com.prism.music.ui.screens.Needs
 import com.prism.music.ui.screens.SettingEntry
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.LocalUi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val page = SettingsPageId.CAR
@@ -135,10 +135,13 @@ private fun CarLyricsExample(style: CarLyricsStyle) {
         lyrics = runCatching { c.lyrics.auto(now) }.getOrNull()?.takeIf { it.synced }
         bg = runCatching { CarLyricsCard.background(context, now.thumbnail) }.getOrNull()
     }
-    LaunchedEffect(lyrics, style, bg) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lyrics, style, bg, lifecycle) {
         val l = lyrics ?: return@LaunchedEffect
         var drawn: Pair<Int, Int>? = null
-        while (true) {
+        // Only while the page is on screen: with the screen off it kept checking the playhead three times a second
+        // for nobody.
+        lifecycle.tickWhileShown(300) {
             val pos = c.player.lyricPosition
             var idx = CarLyricsCard.lineAt(l.lines, pos)
             // Before the first line, or in a gap: the line to come.
@@ -152,7 +155,6 @@ private fun CarLyricsExample(style: CarLyricsStyle) {
                     card = if (style == CarLyricsStyle.TEXT) null else withContext(Dispatchers.Default) { CarLyricsCard.render(bg, l.lines, idx, sung).asImageBitmap() }
                 }
             }
-            delay(300)
         }
     }
     Column {

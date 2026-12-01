@@ -131,6 +131,7 @@ import com.prism.music.ui.components.shareTarget
 import com.prism.music.ui.components.tickWhileShown
 import com.prism.music.ui.theme.LocalContainer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -295,10 +296,17 @@ fun rememberPositionState(fast: Boolean, hold: Boolean = false): androidx.compos
     val pos = remember { mutableLongStateOf(pc.position) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     // [hold]: hidden under a sheet, the player isn't recomposed four times a second for a clock nobody sees; nor while
-    // Prism is out of sight (the screen off, another app in front).
+    // Prism is out of sight (the screen off, another app in front). Paused, the playhead doesn't move: it's read once
+    // and then again only when a seek moves it or the song changes, rather than waking the phone four times a second.
+    // Collected here, not as state, so a seek doesn't recompose whoever shows the playhead.
     LaunchedEffect(fast, hold, lifecycle) {
         pos.longValue = pc.position
-        if (!hold) lifecycle.tickWhileShown(if (fast) 60 else 250) { pos.longValue = pc.position }
+        if (hold) return@LaunchedEffect
+        kotlinx.coroutines.flow.combine(pc.isPlaying, pc.jumps, pc.currentSong) { playing, _, _ -> playing }
+            .collectLatest { playing ->
+                pos.longValue = pc.position
+                if (playing) lifecycle.tickWhileShown(if (fast) 60 else 250) { pos.longValue = pc.position }
+            }
     }
     return pos
 }
@@ -421,14 +429,11 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
             if (android.os.Build.VERSION.SDK_INT >= 29 && previousEnforced != null) window?.isNavigationBarContrastEnforced = previousEnforced
         }
     }
-    // Lyrics on screen keep it awake (a wide player shows them unless its other pane is picked), and so does a music
-    // video while it plays (GitHub #169: the screen went off mid-video).
+    // Lyrics on screen keep it awake while the song plays (a wide player shows them unless its other pane is picked), and
+    // so does a music video (GitHub #169: the screen went off mid-video). Paused, the phone may sleep as usual: a still
+    // page left lit drains the battery for nobody.
     val lyricsInView = lyricsOpen || (wide && !queueOpen && !statsOpen)
-    val awake = lyricsInView || (videoMode && isPlaying)
-    DisposableEffect(awake) {
-        view.keepScreenOn = awake
-        onDispose { view.keepScreenOn = false }
-    }
+    KeepScreenOnWhile((isPlaying || buffering) && (lyricsInView || videoMode))
 
     // Settings → Player → "Lyrics and the queue" (#193, #197): the controls hide after a moment (as before), always stay,
     // or start hidden so the lyrics and the queue get the whole screen (a tap or a swipe up brings them).
@@ -727,8 +732,18 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     // Runs only while it's picked, the song plays and the player is in view (not under a sheet, not a video, not with
     // Reduce motion): otherwise nothing listens and nothing redraws.
     val vizStyle = settings.visualizer
+    // And only while its style is actually drawn, matching the places below that draw it: the Ring around a cover that
+    // shows (not the banner, not shrunk into the header), the Wave behind the title (not with the lyrics or the queue
+    // open), neither on the wide player; Glow, Bars and Pulse (the progress bar) wherever the player is. Immersive mode
+    // draws none of them.
+    val vizDrawn = !settings.immersivePlayer && when (vizStyle) {
+        com.prism.music.data.prefs.VisualizerStyle.RING -> !wide && !collapsePastHalf && !heroMode && settings.drawsCover(collapsePastHalf)
+        com.prism.music.data.prefs.VisualizerStyle.WAVE -> !wide && !collapsePastHalf
+        com.prism.music.data.prefs.VisualizerStyle.OFF -> false
+        else -> true
+    }
     val viz = rememberVisualizer(
-        vizStyle != com.prism.music.data.prefs.VisualizerStyle.OFF && !settings.reduceMotion && !covered && !videoMode && isPlaying,
+        vizStyle != com.prism.music.data.prefs.VisualizerStyle.OFF && vizDrawn && !settings.reduceMotion && !covered && !videoMode && isPlaying,
     )
     val vizBrush: Brush = if (viz == null) androidx.compose.ui.graphics.SolidColor(Color.White) else
         scrubberFill(settings.visualizerColor, songArt, adapt = PlayerInk.accentAdapted, onLight = PlayerInk.light && material)
@@ -938,6 +953,8 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                     bottomFade = heroFade,
                     presentationAlpha = { heroT.value * (1f - 2f * p()).coerceIn(0f, 1f) },
                     onCoverChanged = { canvasCover = it },
+                    // Under a sheet it holds its frame, as the clip behind the whole player does.
+                    hold = covered,
                 )
             }
         }
@@ -1420,7 +1437,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                             if (!videoMode && !coverAway) BlendingCover(song.id, Modifier.fillMaxSize())
                             }
                             if (!heroMode && !videoMode && !canvasBehind && !vinyl && !cassette && !coverAway) canvas?.takeIf { !collapsePastHalf }?.let { clip ->
-                                CanvasPlayer(clip, canvasSaved, isPlaying, Modifier.fillMaxSize(), onCoverChanged = { canvasCover = it })
+                                CanvasPlayer(clip, canvasSaved, isPlaying, Modifier.fillMaxSize(), onCoverChanged = { canvasCover = it }, hold = covered)
                             }
                         }
                         SeekFlashLabel(seekFlash, lastSeek.value, !collapsePastHalf) { f ->
@@ -2178,4 +2195,22 @@ internal fun playerHeaderHeight(
         with(density) { (line(title, titleStyle) + line(artist, artistStyle)).toDp() }
     }
     return maxOf(HEADER_HEIGHT, needed)
+}
+
+/** How long the screen stays on after the music stops: a pause to turn the page, or a stream catching up, doesn't drop it. */
+private const val SCREEN_ON_LINGER_MS = 10_000L
+
+/**
+ * Keeps the screen on while [awake], and lets it go [SCREEN_ON_LINGER_MS] after [awake] turns false. Buffering between
+ * streamed songs counts as playing for the callers, and the wait covers the rest: clearing the flag after the listener
+ * has been still past the screen timeout dims the screen at once, mid-line.
+ */
+@Composable
+internal fun KeepScreenOnWhile(awake: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(awake) {
+        if (awake) view.keepScreenOn = true
+        else { kotlinx.coroutines.delay(SCREEN_ON_LINGER_MS); view.keepScreenOn = false }
+    }
+    DisposableEffect(Unit) { onDispose { view.keepScreenOn = false } }
 }

@@ -279,7 +279,9 @@ object PlayerMorph {
         // The fastest mode from this frame on, not a frame later (see FastRefresh): asked late, it isn't taken at all.
         val rateToken = Any()
         com.prism.music.ui.FastRefresh.hold(rateToken)
-        settleJob = scope.launch {
+        // Started on the spot, so the try is entered before anything can cancel it: a job cancelled before its first
+        // dispatch (a second tap a frame later) never runs its body, finally included, and would keep the hold for good.
+        settleJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
                 animate(
                     from, to,
@@ -489,7 +491,9 @@ internal class PanelShift(start: Float = 0f) {
         // the second frame leaves the display where it was for the whole ease.
         val rateToken = Any()
         com.prism.music.ui.FastRefresh.hold(rateToken)
-        job = scope.launch {
+        // Started on the spot (see PlayerMorph.animateTo): a job cancelled before its first dispatch would skip its
+        // finally, keeping the fastest mode held and the trace section open.
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
                 animate(from, to, animationSpec = MorphSettle.spec(from, to, velocity, ms = 320, reduceMs = 150, reduceMotion)) { v, _ -> value = v.sanely(to) }
                 if (generation == mine) then?.invoke()

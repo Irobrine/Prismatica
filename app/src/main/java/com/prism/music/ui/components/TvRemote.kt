@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.repeatOnLifecycle
 import com.prism.music.R
 import com.prism.music.connect.HandoffRequest
 import com.prism.music.connect.HandoffResult
@@ -70,17 +71,23 @@ fun TvRemoteSheet(tv: PrismDevice, onDismiss: () -> Unit) {
     // Why the TV didn't answer, while it doesn't (1.8.1): said in the sheet, with Try again, in place of "One moment…".
     var failed by remember { mutableStateOf<String?>(null) }
     var tries by remember { mutableStateOf(0) }
-    LaunchedEffect(tv.key, tries) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(tv.key, tries, lifecycle) {
         // A missed answer (the Wi-Fi blinked, the TV was busy) is said once, and the sheet keeps asking.
         var failing = false
-        while (true) {
-            when (val r = handoff.ask(tv, HandoffRequest.Now)) {
-                is HandoffResult.Playing -> { now = r.now; failing = false; failed = null }
-                is HandoffResult.Failed -> { if (!failing && now != null) say(r.reason); failing = true; failed = r.reason }
-                HandoffResult.Cancelled -> { onDismiss(); return@LaunchedEffect }
-                else -> Unit
+        var done = false
+        // Asked only while Prism is on screen: left open with the screen off, the sheet woke the phone and its Wi-Fi
+        // every second and a half for a TV nobody was looking at. Back on screen, it asks again at once.
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (!done) {
+                when (val r = handoff.ask(tv, HandoffRequest.Now)) {
+                    is HandoffResult.Playing -> { now = r.now; failing = false; failed = null }
+                    is HandoffResult.Failed -> { if (!failing && now != null) say(r.reason); failing = true; failed = r.reason }
+                    HandoffResult.Cancelled -> { done = true; onDismiss() }
+                    else -> Unit
+                }
+                if (!done) delay(if (failing) POLL_MS * 2 else POLL_MS)
             }
-            delay(if (failing) POLL_MS * 2 else POLL_MS)
         }
     }
     val press: (RemoteKey) -> Unit = { key ->

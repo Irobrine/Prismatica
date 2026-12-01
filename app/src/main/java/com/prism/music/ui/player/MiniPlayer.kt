@@ -84,7 +84,8 @@ fun MiniPlayer(
     val settings = LocalAppSettings.current
     val ui = LocalUi.current
     // Read only in the progress drawing below, so the playhead moving redraws that line, not the whole mini player.
-    val position = rememberPositionState(fast = false)
+    // Hidden under the full player, it holds still: nobody sees its line then, and the player keeps its own clock.
+    val position = rememberPositionState(fast = false, hold = com.prism.music.ui.components.LocalHiddenByPlayer.current())
     val drag = remember { DragOffset() }
     // Pulled down far enough, it stops the music and goes (#59).
     val pull = remember { DragOffset() }

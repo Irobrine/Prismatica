@@ -28,7 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,10 +88,10 @@ private fun Idle() {
     var joinTarget by remember { mutableStateOf<NearbySession?>(null) }
     var manual by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // Looks for sessions while this page is open.
-    DisposableEffect(Unit) {
+    // Looks for sessions while this page is open and on screen (not with the screen off or another app in front).
+    androidx.lifecycle.compose.LifecycleStartEffect(Unit) {
         c.together.startDiscovery()
-        onDispose { c.together.stopDiscovery() }
+        onStopOrDispose { c.together.stopDiscovery() }
     }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         BigCard(

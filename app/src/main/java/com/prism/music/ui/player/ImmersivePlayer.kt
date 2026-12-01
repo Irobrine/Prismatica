@@ -181,19 +181,21 @@ fun ImmersivePlayer(
     var poke by remember { mutableStateOf(0) }
     LaunchedEffect(button, menu, pressing, poke) { if (button && !menu && !pressing) { delay(4000); button = false } }
 
-    // Edge to edge for real: the system bars hide (a swipe from the edge shows them for a moment), and the screen stays on.
+    // Edge to edge for real: the system bars hide (a swipe from the edge shows them for a moment).
     DisposableEffect(Unit) {
         val window = (view.context as? Activity)?.window
         val ctl = window?.let { WindowCompat.getInsetsController(it, view) }
         ctl?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         ctl?.hide(WindowInsetsCompat.Type.systemBars())
-        view.keepScreenOn = true
         onDispose {
             // Back to the bars as the settings have them (#115: the status bar may stay hidden).
             com.prism.music.ui.components.SystemBars.apply(ctl, com.prism.music.ui.components.SystemBars.hidden(c.settings.current))
-            view.keepScreenOn = false
         }
     }
+    // The screen stays on while the song plays, so the lyrics can be followed; paused, the phone may sleep as usual
+    // rather than lighting a still page until the battery runs down.
+    val buffering by c.player.buffering.collectAsState()
+    KeepScreenOnWhile(isPlaying || buffering)
 
     // Pulled down, the player itself follows the finger, as it does on the normal player: the card's morph number is
     // written as the hand moves, so letting go settles it from wherever it was left, at the speed the hand left it.
