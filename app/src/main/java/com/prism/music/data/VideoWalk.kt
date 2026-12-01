@@ -77,7 +77,7 @@ class VideoWalk(
     private var runId: String? = null
     /** Listener walks and FullScan's own walk survive the process; the player's and daily walk do not. */
     private var listener = false
-    /** A keep-up's walk: one video at a time, only matched ([match]), none started while music plays ([quiet]). */
+    /** A keep-up's walk: only matched ([match]), none started while music plays ([quiet]). */
     private var gentle = false
 
     /**
@@ -93,7 +93,7 @@ class VideoWalk(
 
     /**
      * Starts a walk over [videos], from its first video, looking at [width] of them at a time. Any walk already running
-     * stops and this one takes its place. [gentle]: a keep-up's walk, one video at a time.
+     * stops and this one takes its place. [gentle]: a keep-up's walk.
      */
     fun start(videos: List<Song>, width: Int = 1, owner: String? = null, runId: String? = null, gentle: Boolean = false) {
         synchronized(lock) {
@@ -101,7 +101,7 @@ class VideoWalk(
             // A new set of its own: a replaced walk's last step can't land in this one's count.
             done = ConcurrentHashMap.newKeySet()
             this.gentle = gentle
-            this.width = if (gentle) 1 else width.coerceAtLeast(1)
+            this.width = width.coerceAtLeast(1)
             this.owner = owner
             this.runId = runId ?: ScanCheckpointStore.newRunId()
             listener = this.width > 1 || owner == ScanCheckpointStore.OWNER_FULL_SCAN
@@ -222,7 +222,7 @@ class VideoWalk(
         running.value = true
         progress.value = seen.size to list.size
         val easy = gentle
-        val workers = if (easy) 1 else width.coerceIn(1, left.size)
+        val workers = width.coerceIn(1, left.size)
         job = scope.launch(Dispatchers.IO) {
             try {
                 // Each worker takes the next video when it's free, so the set's order holds; a video is counted only when

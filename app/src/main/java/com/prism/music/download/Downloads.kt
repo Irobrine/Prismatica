@@ -309,7 +309,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     @Volatile private var lyricsSkipWait = true
     /** The explicit catalogue a forced pass was started with, kept across a stop and a process restart. */
     @Volatile private var lyricsPassSongs: List<Song>? = null
-    /** A keep-up's pass (Keep sets scanned): one song at a time, none started while music plays. */
+    /** A keep-up's pass (Keep sets scanned): as wide as the listener's, but none started while music plays. */
     @Volatile private var lyricsGentle = false
     /** Whether [lyricsStop] is a forced pass with a durable record, and which orchestration owns that record. */
     @Volatile private var lyricsCheckpointed = false
@@ -1085,8 +1085,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * again and again over a whole set: only "Get missing lyrics" itself asks for every song again at once).
      * [owner]: FullScan owns its child's checkpoint; a standalone listener pass leaves this null.
      * [runId]: the interrupted identity a restore keeps; a new or manually resumed pass gets a fresh one when omitted.
-     * [gentle]: a keep-up's pass (Keep sets scanned), one song at a time as the automatic pass goes, waiting while music
-     * plays; a carried-on pass keeps what its start had.
+     * [gentle]: a keep-up's pass (Keep sets scanned), as wide as the listener's but waiting while music plays; a
+     * carried-on pass keeps what its start had.
      */
     fun backfillLyrics(
         force: Boolean = false, songs: List<Song>? = null, service: Boolean = true, retryWait: Boolean = false,
@@ -1349,10 +1349,10 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             }
             _lyricsPass.value = done to total
         }
-        // A few songs at a time for the listener's own pass; the one at launch takes them one by one, in the background,
-        // and so does a keep-up's (Keep sets scanned), which also waits while music plays.
+        // A few songs at a time for the listener's own pass and a keep-up's (Keep sets scanned, which also waits while
+        // music plays); the one at launch takes them one by one, in the background.
         val gentle = force && lyricsGentle
-        PassWorkers.run(todo, if (force && !gentle) LISTENER_LYRICS_WIDTH else 1, go = { !stop.get() && online() }) { (song, have) ->
+        PassWorkers.run(todo, if (force) LISTENER_LYRICS_WIDTH else 1, go = { !stop.get() && online() }) { (song, have) ->
             if (gentle) {
                 c.whileMusicPlays { stop.get() }
                 if (stop.get()) return@run

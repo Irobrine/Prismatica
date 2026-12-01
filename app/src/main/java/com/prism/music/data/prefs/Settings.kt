@@ -509,7 +509,7 @@ data class BehaviorPrefs(
     val downloadVideoSongs: Boolean = false,
     /**
      * Settings → Scans → One after another: a set of songs that "Scan a set of songs" has finished stays scanned, as songs
-     * that join it later are scanned soon after, one at a time ([com.prism.music.data.KeptScans]). Off, as Prism came.
+     * that join it later are scanned soon after ([com.prism.music.data.KeptScans]). Off, as Prism came.
      */
     val keepSetsScanned: Boolean = false,
     /** Songs after the one playing to keep downloaded too: 0 (off) to 5. */

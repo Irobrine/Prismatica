@@ -103,7 +103,7 @@ class MeasureSongs(
     /** Identity of the current walk: a delayed Stop may cancel only the walk whose id it captured. */
     private var runId: String? = null
     /**
-     * A keep-up's walk (Settings → Scans → Keep sets scanned): one song at a time whatever the phone could spare, and
+     * A keep-up's walk (Settings → Scans → Keep sets scanned): as many songs at once as the listener's own walk, but
      * none started while music plays ([quiet]), as the listener didn't ask for it and is likely listening.
      */
     private var gentle = false
@@ -278,7 +278,7 @@ class MeasureSongs(
                 // one is counted only when its scan has finished.
                 val counted = java.util.concurrent.atomic.AtomicInteger()
                 val next = java.util.concurrent.atomic.AtomicInteger()
-                val workers = if (easy) 1 else width().coerceIn(1, items.size.coerceAtLeast(1))
+                val workers = width().coerceIn(1, items.size.coerceAtLeast(1))
                 coroutineScope {
                     repeat(workers) {
                         launch {

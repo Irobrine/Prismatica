@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
  * from that step.
  *
  * A keep-up ([keepUp], Settings → Scans → Keep sets scanned) is the same chain over only the songs that joined a set
- * since it was scanned through ([KeptScans]), gently: one song at a time, none started while music plays, and music
+ * since it was scanned through ([KeptScans]), gently: as many songs at once as the listener's, but none started while music plays, and music
  * videos only matched to their songs. It is Prism's own doing, so the listener's scans win: it never starts beside
  * one, it gives up when one starts, and a stop forgets it rather than leaving it to carry on (it's tried again later).
  */
@@ -582,11 +582,11 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                     c.videoWalk.resume(owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = parentRunId)
                 } else {
                     val all = VideoScope.valueOf(set.name).videos(c)
-                    // A keep-up's: only the new songs that are music videos, one at a time, each only matched.
+                    // A keep-up's: only the new songs that are music videos, each only matched.
                     val videos = if (keepUp) only.toHashSet().let { new -> all.filter { it.id in new } } else all
                     if (videos.isEmpty()) return
                     c.videoWalk.start(
-                        videos, if (keepUp) 1 else VideoWalk.LISTENER_WIDTH, owner = ScanCheckpointStore.OWNER_FULL_SCAN,
+                        videos, VideoWalk.LISTENER_WIDTH, owner = ScanCheckpointStore.OWNER_FULL_SCAN,
                         runId = parentRunId, gentle = keepUp,
                     )
                 }
@@ -620,7 +620,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                     if (songs.isEmpty()) return
                     // Songs looked up in the last few days are left out, as the automatic pass leaves them: a scan run
                     // again over the same set only asks for what's new (Get missing lyrics itself asks for them all).
-                    // A keep-up's goes one song at a time, as the automatic pass does.
+                    // A keep-up's is as wide, but waits while music plays.
                     c.downloads.backfillLyrics(
                         force = true, songs = songs, service = false, retryWait = true,
                         owner = ScanCheckpointStore.OWNER_FULL_SCAN, runId = parentRunId, gentle = keepUp,
@@ -662,7 +662,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
             expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = parentRunId,
         )
         if (!restored && !(mayResume && ownsRunningChild(step, parentRunId))) {
-            // A keep-up's: only the new songs, one at a time, none started while music plays.
+            // A keep-up's: only the new songs, as many at once as the listener's, none started while music plays.
             val pairs = work.pending(if (keepUp) only else set.ids(c))
             if (pairs.isEmpty()) return
             work.start(

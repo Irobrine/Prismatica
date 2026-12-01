@@ -13,7 +13,7 @@ data class SongsScanSnapshot(
     val pairs: List<SongPairSnapshot>,
     /** The listener's "use mobile data" choice, not whether this moment happens to be on Wi-Fi. */
     val cellular: Boolean,
-    /** A keep-up's walk (Keep sets scanned): one song at a time, waiting while music plays. */
+    /** A keep-up's walk (Keep sets scanned): waiting while music plays. */
     val gentle: Boolean = false,
 )
 
@@ -41,7 +41,7 @@ data class LyricsScanSnapshot(
     val skipWait: Boolean,
     /** A Scan a set of songs pass works over its chosen catalogue instead of the downloads and phone files. */
     val songs: List<Song>? = null,
-    /** A keep-up's pass (Keep sets scanned): one song at a time, waiting while music plays. */
+    /** A keep-up's pass (Keep sets scanned): waiting while music plays. */
     val gentle: Boolean = false,
 )
 
