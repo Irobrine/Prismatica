@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
+import com.prism.music.playback.AudioDiagnostics
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
@@ -28,10 +29,15 @@ class BridgeOutputProvider(context: Context, private val bridge: PcBridge) :
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
         if (bridge.routing) {
             // A format the bridge can't carry (encoded passthrough, more than 8 channels) plays on the phone as before.
-            val format = BridgeAudioOutput.Format.of(config) ?: return super.getAudioOutput(config)
+            val format = BridgeAudioOutput.Format.of(config) ?: run {
+                bridge.link.remoteLog("output: on the phone (the bridge can't carry encoding ${config.encoding}, mask ${config.channelMask})")
+                return super.getAudioOutput(config)
+            }
             // Connected: to the PC. The link just gone (the bridge hasn't switched back yet): parked, not the phone's
             // speaker (with Android's equalizer on top of the bridge's) for a moment before it pauses.
-            return BridgeAudioOutput.open(bridge.link, config, format, bridge.opusKbps) ?: BridgeAudioOutput.parked(bridge.link, config, format)
+            BridgeAudioOutput.open(bridge.link, config, format, bridge.opusKbps)?.let { return it }
+            AudioDiagnostics.log("bridge", "output parked: the link isn't up")
+            return BridgeAudioOutput.parked(bridge.link, config, format)
         }
         return super.getAudioOutput(config)
     }
@@ -139,7 +145,12 @@ class BridgeAudioOutput internal constructor(
     }
 
     override fun getPlaybackParameters(): PlaybackParameters = PlaybackParameters.DEFAULT
-    override fun isStalled() = false
+    /**
+     * A parked output (made while the link was down) that has taken nothing yet asks to be made again once the link is
+     * back: Media3 then builds a new output, which goes to the PC (nothing heard is lost; at most the buffer in hand).
+     * A stream that was playing when the link went is left to [PcBridge] (a seek back to the place the PC confirmed).
+     */
+    override fun isStalled() = stream.id < 0 && stream.lock.withLock { stream.acceptedFrames == 0L } && stream.linkReady
     override fun addListener(listener: AudioOutput.Listener) { listeners += listener }
     override fun removeListener(listener: AudioOutput.Listener) { listeners -= listener }
     // Speed and pitch are Sonic's, in the processor chain ([open] only takes outputs that don't do them).

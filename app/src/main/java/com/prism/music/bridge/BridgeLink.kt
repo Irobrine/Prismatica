@@ -603,6 +603,9 @@ class LinkStream internal constructor(
 
     val lock get() = link.lock
 
+    /** The link this stream belongs to is up now (a parked stream asks to be made again). */
+    internal val linkReady: Boolean get() = link.ready.value
+
     /** Frames sent but not yet played by the PC: the stream furthest behind is fed first. */
     internal val ahead: Long get() = sentFrames - pcPlayed
 

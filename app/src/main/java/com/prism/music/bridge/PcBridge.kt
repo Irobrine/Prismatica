@@ -104,10 +104,20 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                 c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect {
                     // A new quality applies from the next output (a seek, a skip, the next song in another format).
                     opusKbps = it.kbps
+                    wanted = it.on && it.address.isNotBlank()
                     apply(it.on, it.address, it.name)
+                    reconcile()
                 }
             },
-            scope.launch { link.ready.collect { if (it) connected() else lost() } },
+            scope.launch { link.ready.collect { reconcile() } },
+            // And every few seconds: whatever was missed (a change of the link seen out of order), the sound goes where
+            // the link says. Only a comparison of two flags when nothing's wrong.
+            scope.launch {
+                while (true) {
+                    kotlinx.coroutines.delay(RECONCILE_EVERY_MS)
+                    reconcile()
+                }
+            },
             scope.launch {
                 link.state.collect { s ->
                     // The PC said goodbye for good (Disconnect on the PC, another phone took it): no resume to wait for.
@@ -130,6 +140,19 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         hooks = null
     }
 
+    /** The bridge is on with a PC picked (the setting). */
+    private var wanted = false
+
+    /**
+     * The sound goes to the PC exactly while the link is up and the bridge is wanted: whichever is out of step is put
+     * right (level, not edge: a missed change of the link can't leave the phone playing on its own while connected).
+     */
+    private fun reconcile() {
+        val ready = link.ready.value
+        if (ready && wanted && !routing) connected()
+        else if (!ready && routing) lost()
+    }
+
     private fun apply(on: Boolean, address: String, name: String) {
         if (!on || address.isBlank()) {
             // Turned off (or the phone's own output picked): the music comes back to the phone and carries on, as it
@@ -147,6 +170,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         val p = player ?: return
         if (!routing) return
         AudioDiagnostics.log("bridge", "back to the phone")
+        link.remoteLog("back to the phone (turned off there)")
         setRouting(false)
         switchOutputs(p)
     }
@@ -190,6 +214,13 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         }
     }
 
+    private fun stateName(state: Int) = when (state) {
+        Player.STATE_IDLE -> "idle"
+        Player.STATE_BUFFERING -> "buffering"
+        Player.STATE_READY -> "ready"
+        else -> "ended"
+    }
+
     private fun discontinuityName(reason: Int) = when (reason) {
         Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> "on to the next"
         Player.DISCONTINUITY_REASON_SEEK -> "seek"
@@ -212,6 +243,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     private fun connected() {
         val p = player ?: return
+        link.remoteLog("routing to the PC (player ${stateName(p.playbackState)}, ${if (p.playWhenReady) "playing" else "paused"} at ${p.currentPosition} ms)")
         setRouting(true)
         switchOutputs(p)
         if (resume.returned(p.mediaItemCount > 0 && p.playbackState != Player.STATE_IDLE)) {
@@ -223,6 +255,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     private fun lost() {
         val p = player ?: return
         if (!routing) return
+        AudioDiagnostics.log("bridge", "the link went (${link.state.value::class.simpleName}) at ${p.currentPosition} ms")
         when (val s = link.state.value) {
             // Turned off on the phone: [apply] has already moved back.
             BridgeLink.State.Off -> { leave(); return }
@@ -315,6 +348,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     private companion object {
         const val NOW_PLAYING_EVERY_MS = 10_000L
+        const val RECONCILE_EVERY_MS = 5_000L
     }
 
     private fun phoneName(): String =
