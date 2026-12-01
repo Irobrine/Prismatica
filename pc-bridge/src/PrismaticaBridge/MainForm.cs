@@ -18,8 +18,11 @@ internal sealed class MainForm : Form
     private readonly OneLineLabel _npArtist = new() { Font = new Font(UiFontFamily, 10.5f), Margin = new Padding(0, 2, 0, 0) };
     private readonly OneLineLabel _npAlbum = new() { Font = new Font(UiFontFamily, 9f), Margin = new Padding(0, 1, 0, 0) };
     private readonly Label _npElapsed = new() { AutoSize = true };
-    private readonly ProgressLine _npBar = new();
+    private readonly PrismSlider _timeline = new();
     private readonly Label _npDuration = new() { AutoSize = true };
+    private readonly Label _speaker = new() { AutoSize = true, UseMnemonic = false };
+    private readonly PrismSlider _volume = new() { Maximum = 100, Step = 1, WheelStep = Core.Shortcuts.WheelVolumeStepPercent };
+    private readonly Label _volumeText = new() { AutoSize = true, TextAlign = ContentAlignment.MiddleRight };
     private readonly Button _shuffle = TransportButton(Glyphs.Shuffle, "Shuffle");
     private readonly Button _previous = TransportButton(Glyphs.Previous, "Previous");
     private readonly Button _playPause = TransportButton(Glyphs.Play, "Play", main: true);
@@ -33,8 +36,6 @@ internal sealed class MainForm : Form
     private readonly Label _output = new() { AutoSize = true, UseMnemonic = false };
     private readonly Label _link = new() { AutoSize = true };
     private readonly Label _streams = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
-    private readonly TrackBar _volume = new() { Minimum = 0, Maximum = 100, TickFrequency = 10, Width = 300, AutoSize = false, Height = 32 };
-    private readonly Label _volumeText = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _disconnect = new() { Text = "Disconnect", AutoSize = true };
     private readonly Button _btSettings = new() { Text = "Open Bluetooth settings", AutoSize = true };
     private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
@@ -51,7 +52,17 @@ internal sealed class MainForm : Form
     private NowPlayingSnapshot? _nowPlaying;
     private bool _connected;
     private bool _exiting;
-    private bool _updatingVolume;
+
+    // A seek asked for and not answered yet: the timeline shows its target until a newer NOW_PLAYING arrives (or a
+    // few seconds pass), so the thumb doesn't jump back after a release.
+    private long? _seekTargetMs;
+    private NowPlayingMessage? _seekSentWith;
+    private long _seekSentAtMs;
+    private const long SeekHoldMs = 3000;
+
+    // Left/Right held down: one COMMAND 9 at once, then the presses that follow summed and sent every 250 ms.
+    private readonly System.Windows.Forms.Timer _seekByTimer = new() { Interval = 250 };
+    private long _seekByPendingMs;
     private long _rateBytes = -1;
     private long _rateAtMs;
     private double _rateKbps;
@@ -85,19 +96,6 @@ internal sealed class MainForm : Form
         layout.Controls.Add(_streams);
         layout.Controls.Add(Spacer());
 
-        var volumeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        volumeRow.Controls.Add(new Label { Text = "Volume", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 6, 0) });
-        volumeRow.Controls.Add(_volume);
-        _volumeText.Margin = new Padding(4, 8, 0, 0);
-        volumeRow.Controls.Add(_volumeText);
-        layout.Controls.Add(volumeRow);
-        layout.Controls.Add(new Label
-        {
-            Text = "This is the PC's own volume for the bridge (also in the Volume Mixer); the phone's volume keys don't change it.",
-            AutoSize = true, MaximumSize = new Size(520, 0),
-        }.WithRole(ThemeRole.Muted));
-        layout.Controls.Add(Spacer());
-
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         buttons.Controls.Add(_disconnect);
         buttons.Controls.Add(_btSettings);
@@ -113,19 +111,26 @@ internal sealed class MainForm : Form
         checks.Controls.Add(_accept);
         checks.Controls.Add(_autostart);
         layout.Controls.Add(checks);
+        layout.Controls.Add(new Label { Text = Core.Shortcuts.Hint, AutoSize = true, Margin = new Padding(3, 10, 3, 0) }
+            .WithRole(ThemeRole.Muted));
         Controls.Add(layout);
 
         _volume.Value = Math.Clamp(app.Settings.Percent, 0, 100);
         UpdateVolumeText();
-        _volume.ValueChanged += (_, _) =>
-        {
-            UpdateVolumeText();
-            if (_updatingVolume) return;
-            _app.SetVolume(_volume.Value);
-            _saveTimer.Stop();
-            _saveTimer.Start();
-        };
+        _volume.ValueChanging += v => SetVolumeFromUser((int)Math.Round(v));
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); _app.SaveSettings(); };
+        _tips.SetToolTip(_speaker, "The PC's own volume for the bridge (also in the Volume Mixer); the phone's volume keys " +
+                                   $"don't change it. {Core.Shortcuts.Label(Core.ShortcutAction.VolumeUp)}/" +
+                                   $"{Core.Shortcuts.Label(Core.ShortcutAction.VolumeDown)} or the mouse wheel change it too.");
+
+        _timeline.ValueChanging += v => _npElapsed.Text = FormatTime((long)v);
+        _timeline.ValueCommitted += v => SeekTo((long)Math.Round(v));
+        _seekByTimer.Tick += (_, _) =>
+        {
+            if (_seekByPendingMs == 0) { _seekByTimer.Stop(); return; }
+            _app.SendCommand(BridgeCommand.SeekBy, _seekByPendingMs);
+            _seekByPendingMs = 0;
+        };
         _disconnect.Click += (_, _) => _app.Disconnect();
         _btSettings.Click += (_, _) => OpenBluetoothSettings();
 
@@ -167,9 +172,9 @@ internal sealed class MainForm : Form
 
         _app.VolumeObserved += percent => BeginInvokeSafe(() =>
         {
-            _updatingVolume = true;
-            try { _volume.Value = Math.Clamp(percent, 0, 100); }
-            finally { _updatingVolume = false; }
+            if (_volume.IsDragging) return; // the user's drag wins; it sets the session volume itself
+            _volume.Value = Math.Clamp(percent, 0, 100);
+            UpdateVolumeText();
         });
 
         ApplyTheme();
@@ -197,22 +202,114 @@ internal sealed class MainForm : Form
         card.Controls.Add(_npArtist);
         card.Controls.Add(_npAlbum);
 
-        // Elapsed | bar | duration. The row keeps its height when hidden (live streams have no duration) so the
-        // window doesn't jump between songs.
-        var progress = new ProgressRow(_npElapsed, _npBar, _npDuration) { Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
+        // Elapsed | timeline | duration.
+        var progress = new SliderRow(_npElapsed, _timeline, _npDuration) { Dock = DockStyle.Fill, Margin = new Padding(0, 8, 0, 0) };
         _npElapsed.WithRole(ThemeRole.Muted);
         _npDuration.WithRole(ThemeRole.Muted);
         card.Controls.Add(progress);
 
-        var transport = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.None, Margin = new Padding(0, 6, 0, 0) };
+        var transport = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.None, Margin = new Padding(0, 4, 0, 0) };
         foreach (var b in new[] { _shuffle, _previous, _playPause, _next, _repeat }) transport.Controls.Add(b);
         card.Controls.Add(transport);
+
+        // Speaker | volume | percent.
+        if (IconFont is not null) _speaker.Font = new Font(IconFont, 12f);
+        _speaker.WithRole(ThemeRole.Muted);
+        _volumeText.WithRole(ThemeRole.Muted);
+        card.Controls.Add(new SliderRow(_speaker, _volume, _volumeText) { Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) });
         return card;
     }
 
     private static Control Spacer() => new Panel { Height = 8, Width = 1, Margin = new Padding(0) };
 
-    private void UpdateVolumeText() => _volumeText.Text = $"{_volume.Value}%";
+    private void UpdateVolumeText()
+    {
+        int v = (int)Math.Round(_volume.Value);
+        // Padded with figure spaces (a digit's width) so the slider doesn't shift between 5 % and 100 %.
+        _volumeText.Text = $"{v}%".PadLeft(4, ' ');
+        string glyph = v == 0 ? Glyphs.Mute : Glyphs.Volume;
+        _speaker.Text = IconFont is not null ? glyph : (v == 0 ? "Muted" : "Volume");
+    }
+
+    private void SetVolumeFromUser(int percent)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        _volume.Value = percent;
+        UpdateVolumeText();
+        _app.SetVolume(percent);
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    // ---- Seeking and shortcuts ----
+
+    private bool CanSeek => _connected && _nowPlaying?.Message is { IsEmpty: false, DurationMs: > 0 };
+
+    /// <summary>The position the timeline shows now: a drag, an unanswered seek, or the server's.</summary>
+    private long ShownPositionMs => _timeline.IsDragging ? (long)_timeline.Value
+        : _seekTargetMs ?? _nowPlaying?.PositionMs ?? 0;
+
+    private void SeekTo(long ms)
+    {
+        if (!CanSeek) return;
+        ms = Math.Clamp(ms, 0, _nowPlaying!.Message.DurationMs);
+        _app.SendCommand(BridgeCommand.SeekTo, ms);
+        HoldSeekTarget(ms);
+    }
+
+    private void SeekBy(long deltaMs)
+    {
+        if (!CanSeek) return;
+        HoldSeekTarget(Math.Clamp(ShownPositionMs + deltaMs, 0, _nowPlaying!.Message.DurationMs));
+        _seekByPendingMs += deltaMs;
+        if (!_seekByTimer.Enabled)
+        {
+            // The first press goes out at once; held down, the repeats are summed every 250 ms.
+            _app.SendCommand(BridgeCommand.SeekBy, _seekByPendingMs);
+            _seekByPendingMs = 0;
+            _seekByTimer.Start();
+        }
+    }
+
+    private void HoldSeekTarget(long ms)
+    {
+        _seekTargetMs = ms;
+        _seekSentWith = _nowPlaying?.Message;
+        _seekSentAtMs = _sw.ElapsedMilliseconds;
+        ShowNowPlaying(force: false);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        // Before any focused control sees the key: a focused button must not also click on Space, and arrows must not
+        // move focus or check boxes.
+        var action = Core.Shortcuts.Map((int)keyData);
+        switch (action)
+        {
+            case Core.ShortcutAction.PlayPause:
+                if (_connected) _app.SendCommand(BridgeCommand.PlayPause);
+                return true;
+            case Core.ShortcutAction.SeekBack:
+                SeekBy(-Core.Shortcuts.SeekStepMs);
+                return true;
+            case Core.ShortcutAction.SeekForward:
+                SeekBy(Core.Shortcuts.SeekStepMs);
+                return true;
+            case Core.ShortcutAction.VolumeUp:
+                SetVolumeFromUser((int)Math.Round(_volume.Value) + Core.Shortcuts.VolumeStepPercent);
+                return true;
+            case Core.ShortcutAction.VolumeDown:
+                SetVolumeFromUser((int)Math.Round(_volume.Value) - Core.Shortcuts.VolumeStepPercent);
+                return true;
+            case Core.ShortcutAction.Previous:
+                if (_previous.Enabled) _app.SendCommand(BridgeCommand.Previous);
+                return true;
+            case Core.ShortcutAction.Next:
+                if (_next.Enabled) _app.SendCommand(BridgeCommand.Next);
+                return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
 
     // ---- Theme ----
 
@@ -283,7 +380,8 @@ internal sealed class MainForm : Form
             return;
         }
         _timer.Stop();
-        _saveTimer.Stop();
+        _seekByTimer.Stop();
+        if (_saveTimer.Enabled) { _saveTimer.Stop(); _app.SaveSettings(); } // a volume change still waiting to be saved
         _tray.Visible = false;
         base.OnFormClosing(e);
     }
@@ -303,12 +401,16 @@ internal sealed class MainForm : Form
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _timer.Dispose();
             _saveTimer.Dispose();
+            _seekByTimer.Dispose();
             _tips.Dispose();
             _tray.Dispose();
             _menu.Dispose();
         }
         base.Dispose(disposing);
     }
+
+    /// <summary>For tools/ScreenshotForm: the timeline as if the user were dragging it to <paramref name="fraction"/>.</summary>
+    internal void PreviewTimelineDrag(double fraction) => _timeline.PreviewDrag(fraction);
 
     /// <summary>Re-reads the server's state; the screenshot tool calls it after feeding a fake phone.</summary>
     internal void RefreshStatus()
@@ -369,12 +471,19 @@ internal sealed class MainForm : Form
     {
         var np = _connected ? _nowPlaying?.Message : null;
         bool has = np is { IsEmpty: false };
+        bool timed = has && np!.DurationMs > 0;
 
-        if (np is { DurationMs: > 0 } && has)
+        // An unanswered seek holds its target until a newer NOW_PLAYING (a new message object) or a timeout.
+        if (_seekTargetMs is not null &&
+            (!timed || !ReferenceEquals(np, _seekSentWith) || _sw.ElapsedMilliseconds - _seekSentAtMs > SeekHoldMs))
+            _seekTargetMs = null;
+
+        if (timed)
         {
-            long pos = _nowPlaying!.PositionMsNow();
+            if (_timeline.Maximum != np!.DurationMs) _timeline.Maximum = np.DurationMs;
+            long pos = ShownPositionMs;
             _npElapsed.Text = FormatTime(pos);
-            _npBar.Fraction = (double)pos / np.DurationMs;
+            _timeline.Value = pos; // ignored while dragging: the thumb is the user's
         }
         if (!force) return;
 
@@ -383,25 +492,29 @@ internal sealed class MainForm : Form
         _npTitle.ForeColor = has ? p.Text : p.Muted;
         _npArtist.FullText = has && np!.Artist.Length > 0 ? np.Artist : " ";
         _npAlbum.FullText = has && np!.Album.Length > 0 ? np.Album : " ";
-        bool timed = has && np!.DurationMs > 0;
-        _npElapsed.Visible = _npBar.Visible = _npDuration.Visible = timed;
-        if (timed)
+        _npElapsed.Visible = _npDuration.Visible = timed;
+        _timeline.Enabled = timed;
+        if (timed) _npDuration.Text = FormatTime(np!.DurationMs);
+        else
         {
-            long pos = _nowPlaying!.PositionMsNow();
-            _npElapsed.Text = FormatTime(pos);
-            _npDuration.Text = FormatTime(np!.DurationMs);
-            _npBar.Fraction = (double)pos / np.DurationMs;
+            _timeline.Maximum = 1;
+            _timeline.Value = 0;
         }
 
         bool playing = np?.IsPlaying == true;
+        string playKey = Core.Shortcuts.Label(Core.ShortcutAction.PlayPause);
         SetGlyph(_playPause, playing ? Glyphs.Pause : Glyphs.Play, playing ? "Pause" : "Play");
-        _tips.SetToolTip(_playPause, playing ? "Pause" : "Play");
+        _tips.SetToolTip(_playPause, $"{(playing ? "Pause" : "Play")} ({playKey})");
         _playPause.Enabled = _connected;
         _playPause.BackColor = _connected ? p.Accent : p.ButtonBack;
         _previous.Enabled = _connected && np?.HasPrevious == true;
         _next.Enabled = _connected && np?.HasNext == true;
-        _tips.SetToolTip(_previous, "Previous");
-        _tips.SetToolTip(_next, "Next");
+        _tips.SetToolTip(_previous, $"Previous ({Core.Shortcuts.Label(Core.ShortcutAction.Previous)})");
+        _tips.SetToolTip(_next, $"Next ({Core.Shortcuts.Label(Core.ShortcutAction.Next)})");
+        _tips.SetToolTip(_timeline, timed
+            ? $"Drag or click to move in the song ({Core.Shortcuts.Label(Core.ShortcutAction.SeekBack)}/" +
+              $"{Core.Shortcuts.Label(Core.ShortcutAction.SeekForward)}: 5 s back or ahead)"
+            : null);
 
         bool shuffle = np?.Shuffle == true;
         _shuffle.Enabled = _connected;
@@ -463,6 +576,8 @@ internal sealed class MainForm : Form
         public const string Shuffle = "";
         public const string RepeatAll = "";
         public const string RepeatOne = "";
+        public const string Volume = "";
+        public const string Mute = "";
     }
 
     private static Button TransportButton(string glyph, string words, bool main = false)
@@ -629,15 +744,15 @@ internal sealed class OneLineLabel : Label
 }
 
 /// <summary>
-/// Elapsed | bar | duration across the width it is given. It asks for no width of its own (a stretched bar would
-/// otherwise keep the window as wide as it once was) and keeps its height while its parts are hidden (live streams
-/// have no duration), so the window doesn't jump between songs.
+/// Label | slider | label across the width it is given (elapsed | timeline | duration; speaker | volume | percent).
+/// It asks for no width of its own (a stretched slider would otherwise keep the window as wide as it once was) and
+/// keeps its height and the slider's place while the labels are hidden or change width, so nothing jumps.
 /// </summary>
-internal sealed class ProgressRow : Panel
+internal sealed class SliderRow : Panel
 {
     private readonly Control _left, _bar, _right;
 
-    public ProgressRow(Control left, Control bar, Control right)
+    public SliderRow(Control left, Control bar, Control right)
     {
         _left = left;
         _bar = bar;
@@ -662,67 +777,21 @@ internal sealed class ProgressRow : Panel
         var r = _right.GetPreferredSize(Size.Empty);
         var b = _bar.GetPreferredSize(Size.Empty);
         int h = ClientSize.Height;
+        // The side columns never shrink (a time going from 9:59 to 10:00 doesn't move the slider back).
+        _leftWidth = Math.Max(_leftWidth, l.Width);
+        _rightWidth = Math.Max(_rightWidth, r.Width);
         _left.SetBounds(0, (h - l.Height) / 2, l.Width, l.Height);
         _right.SetBounds(ClientSize.Width - r.Width, (h - r.Height) / 2, r.Width, r.Height);
-        int x = l.Width + gap;
-        _bar.SetBounds(x, (h - b.Height) / 2, Math.Max(0, ClientSize.Width - r.Width - gap - x), b.Height);
-    }
-}
-
-/// <summary>A thin, rounded progress line (WinForms' ProgressBar can't be coloured with visual styles on).</summary>
-internal sealed class ProgressLine : Control
-{
-    private double _fraction;
-    private Color _track = Color.LightGray;
-    private Color _fill = Color.MediumSlateBlue;
-
-    public ProgressLine()
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
-                 ControlStyles.ResizeRedraw, true);
-        SetStyle(ControlStyles.Selectable, false);
-        TabStop = false;
+        int x = _leftWidth + gap;
+        _bar.SetBounds(x, (h - b.Height) / 2, Math.Max(0, ClientSize.Width - _rightWidth - gap - x), b.Height);
     }
 
-    public double Fraction
+    private int _leftWidth, _rightWidth;
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
     {
-        get => _fraction;
-        set
-        {
-            double v = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
-            if (Math.Abs(v - _fraction) < 0.0005) return;
-            _fraction = v;
-            Invalidate();
-        }
-    }
-
-    public Color TrackColor { get => _track; set { _track = value; Invalidate(); } }
-    public Color FillColor { get => _fill; set { _fill = value; Invalidate(); } }
-
-    public override Size GetPreferredSize(Size proposedSize) => new(LogicalToDeviceUnits(200), LogicalToDeviceUnits(14));
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.Clear(BackColor);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        float h = LogicalToDeviceUnits(4);
-        float y = (Height - h) / 2f;
-        float w = Width - 1;
-        using (var track = new SolidBrush(_track)) FillRounded(g, track, 0, y, w, h);
-        float filled = (float)(w * _fraction);
-        if (filled >= 1)
-            using (var fill = new SolidBrush(_fill)) FillRounded(g, fill, 0, y, Math.Max(filled, h), h);
-    }
-
-    private static void FillRounded(Graphics g, Brush brush, float x, float y, float w, float h)
-    {
-        using var path = new GraphicsPath();
-        float d = Math.Min(h, w);
-        path.AddArc(x, y, d, d, 90, 180);
-        path.AddArc(x + w - d, y, d, d, 270, 180);
-        path.CloseFigure();
-        g.FillPath(brush, path);
+        base.OnDpiChangedAfterParent(e);
+        _leftWidth = _rightWidth = 0;
     }
 }
 

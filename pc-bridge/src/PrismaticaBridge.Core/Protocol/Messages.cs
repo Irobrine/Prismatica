@@ -85,6 +85,10 @@ public enum BridgeCommand : byte
     Shuffle = 6,
     /// <summary>Repeat off → all → one → off.</summary>
     Repeat = 7,
+    /// <summary>Seek to <see cref="CommandMessage.Argument"/> ms (sent as u32).</summary>
+    SeekTo = 8,
+    /// <summary>Seek by <see cref="CommandMessage.Argument"/> ms, negative back (sent as i32).</summary>
+    SeekBy = 9,
 }
 
 public static class ProtocolConstants
@@ -159,9 +163,15 @@ public sealed record NowPlayingMessage(
     public bool IsEmpty => Title.Length == 0;
 }
 
-public sealed record CommandMessage(BridgeCommand Command) : BridgeMessage
+/// <summary>
+/// COMMAND. <see cref="Argument"/> is sent only for the commands that take one: <see cref="BridgeCommand.SeekTo"/>
+/// (u32 position ms, clamped to 0..u32 max) and <see cref="BridgeCommand.SeekBy"/> (i32 ms, clamped); otherwise 0.
+/// </summary>
+public sealed record CommandMessage(BridgeCommand Command, long Argument = 0) : BridgeMessage
 {
     public override MessageType Type => MessageType.Command;
+
+    public static bool TakesArgument(BridgeCommand command) => command is BridgeCommand.SeekTo or BridgeCommand.SeekBy;
 }
 
 public sealed record OutputMessage(string DeviceName, uint SampleRate, ushort Channels, ushort BitsPerSample) : BridgeMessage

@@ -64,9 +64,16 @@ internal sealed class BridgeConnection
     public long LastStatusMs = long.MinValue / 2;
     public long ClosingSinceMs = -1;
     public long BytesReceived;
-    /// <summary>The phone's latest NOW_PLAYING and when it arrived (server clock); read and written under the server's lock.</summary>
-    public NowPlayingMessage? NowPlaying;
-    public long NowPlayingAtMs;
+    /// <summary>The phone's latest NOW_PLAYING and its position moved on by played time.</summary>
+    public NowPlayingClock NowPlaying { get; } = new();
+
+    /// <summary>Whether any stream is actually playing (reported PLAYING: not buffering, starved, paused or stalled).</summary>
+    public bool AnyStreamPlaying()
+    {
+        ActiveStream[] streams;
+        lock (StreamsLock) streams = Streams.Values.ToArray();
+        return streams.Any(s => s.Buffer.State == StreamState.Playing);
+    }
 
     public object StreamsLock { get; } = new();
     public Dictionary<uint, ActiveStream> Streams { get; } = new();

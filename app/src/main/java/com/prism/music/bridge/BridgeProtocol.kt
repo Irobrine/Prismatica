@@ -38,6 +38,10 @@ object BridgeProtocol {
     const val CMD_PREVIOUS = 5
     const val CMD_SHUFFLE = 6
     const val CMD_REPEAT = 7
+    /** Seek to the u32 that follows (ms). */
+    const val CMD_SEEK_TO = 8
+    /** Seek by the i32 that follows (ms, negative back). */
+    const val CMD_SEEK_BY = 9
     const val STREAM_OPEN = 0x10
     const val STREAM_AUDIO = 0x11
     const val STREAM_PLAY = 0x12

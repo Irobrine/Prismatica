@@ -51,6 +51,8 @@ public static class MessageCodec
                 break;
             case CommandMessage m:
                 w.U8((byte)m.Command);
+                if (m.Command == BridgeCommand.SeekTo) w.U32((uint)Math.Clamp(m.Argument, 0, uint.MaxValue));
+                else if (m.Command == BridgeCommand.SeekBy) w.U32(unchecked((uint)(int)Math.Clamp(m.Argument, int.MinValue, int.MaxValue)));
                 break;
             case OutputMessage m:
                 w.Str(m.DeviceName); w.U32(m.SampleRate); w.U16(m.Channels); w.U16(m.BitsPerSample);
@@ -117,7 +119,16 @@ public static class MessageCodec
                 case MessageType.Log: return new LogMessage(r.Str());
                 case MessageType.NowPlaying:
                     return new NowPlayingMessage(r.Str(), r.Str(), r.Str(), (NowPlayingFlags)r.U8(), (RepeatMode)r.U8(), r.U32(), r.U32());
-                case MessageType.Command: return new CommandMessage((BridgeCommand)r.U8());
+                case MessageType.Command:
+                {
+                    var command = (BridgeCommand)r.U8();
+                    return command switch
+                    {
+                        BridgeCommand.SeekTo => new CommandMessage(command, r.U32()),
+                        BridgeCommand.SeekBy => new CommandMessage(command, unchecked((int)r.U32())),
+                        _ => new CommandMessage(command),
+                    };
+                }
                 case MessageType.Output: return new OutputMessage(r.Str(), r.U32(), r.U16(), r.U16());
                 case MessageType.StreamOpen:
                 {

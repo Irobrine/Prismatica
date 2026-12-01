@@ -56,7 +56,38 @@ public class ProtocolTests
     public void Command_Layout()
     {
         Assert.Equal(new byte[] { 0x09, 1, 0, 0, 0, 4 }, MessageCodec.Encode(new CommandMessage(BridgeCommand.Next)));
-        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
+        // Seek to: u32 position.
+        Assert.Equal(new byte[] { 0x09, 5, 0, 0, 0, 8, 0x04, 0x03, 0x02, 0x01 },
+            MessageCodec.Encode(new CommandMessage(BridgeCommand.SeekTo, 0x01020304)));
+        // Seek by: i32, negative back.
+        Assert.Equal(new byte[] { 0x09, 5, 0, 0, 0, 9, 0x78, 0xEC, 0xFF, 0xFF },
+            MessageCodec.Encode(new CommandMessage(BridgeCommand.SeekBy, -5000)));
+        // An argument given to a command without one isn't sent (and doesn't come back).
+        Assert.Equal(new byte[] { 0x09, 1, 0, 0, 0, 1 }, MessageCodec.Encode(new CommandMessage(BridgeCommand.PlayPause, 7)));
+    }
+
+    [Theory]
+    [InlineData(BridgeCommand.SeekTo, 0L)]
+    [InlineData(BridgeCommand.SeekTo, 3_725_000L)]
+    [InlineData(BridgeCommand.SeekTo, 4_294_967_295L)]
+    [InlineData(BridgeCommand.SeekBy, 5000L)]
+    [InlineData(BridgeCommand.SeekBy, -5000L)]
+    [InlineData(BridgeCommand.SeekBy, -2_147_483_648L)]
+    public void Command_Seek_RoundTrip(BridgeCommand command, long argument)
+    {
+        var bytes = MessageCodec.Encode(new CommandMessage(command, argument));
+        Assert.Equal(new CommandMessage(command, argument), new MessageReader(new MemoryStream(bytes)).Read());
+    }
+
+    [Fact]
+    public void Command_Seek_OutOfRange_IsClamped_AndTruncated_Throws()
+    {
+        var back = MessageCodec.Decode(0x09, MessageCodec.Encode(new CommandMessage(BridgeCommand.SeekTo, -10)).AsMemory(5));
+        Assert.Equal(new CommandMessage(BridgeCommand.SeekTo, 0), back);
+        back = MessageCodec.Decode(0x09, MessageCodec.Encode(new CommandMessage(BridgeCommand.SeekBy, 1L << 40)).AsMemory(5));
+        Assert.Equal(new CommandMessage(BridgeCommand.SeekBy, int.MaxValue), back);
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x09, new byte[] { 8, 1, 2 }));
     }
 
     [Fact]

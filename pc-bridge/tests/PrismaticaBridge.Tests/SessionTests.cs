@@ -321,8 +321,33 @@ public class SessionTests : IDisposable
         new("Title", "Artist", "Album", playing ? NowPlayingFlags.Playing | NowPlayingFlags.HasNext : NowPlayingFlags.HasNext,
             RepeatMode.All, durationMs, positionMs);
 
+    /// <summary>Waits until the PC has handled everything sent so far (STATUS from ticks may come first).</summary>
+    private static void Sync(TestPhone phone, ulong token)
+    {
+        phone.Send(new PingMessage(token));
+        while (phone.Next() is not PongMessage pong || pong.Token != token) { }
+    }
+
+    /// <summary>Stream 1 with 1000 frames and PLAY: PLAYING at once (threshold 0), or with a 5 ms threshold (880 frames needed).</summary>
+    private FakeOutput PlayStream(TestPhone phone, uint thresholdMs = 0)
+    {
+        phone.Send(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, thresholdMs, 1f));
+        phone.Send(new StreamAudioMessage(1, 0, 1000, Frame16Stereo(1000, 0)));
+        phone.Send(new StreamPlayMessage(1));
+        Sync(phone, 500);
+        var output = Assert.Single(_audio.Outputs);
+        Assert.Equal(StreamState.Playing, output.Buffer.State);
+        return output;
+    }
+
+    private long PositionAt(long t)
+    {
+        TickAt(t);
+        return _server.GetSnapshot().NowPlaying!.PositionMs;
+    }
+
     [Fact]
-    public void NowPlaying_KeptInSnapshot_WithItsAge()
+    public void NowPlaying_KeptInSnapshot_AndHeldWithoutStreams()
     {
         using var phone = new TestPhone(_server);
         phone.Hello();
@@ -333,29 +358,115 @@ public class SessionTests : IDisposable
         var np = _server.GetSnapshot().NowPlaying;
         Assert.NotNull(np);
         Assert.Equal(Song(playing: true), np!.Message);
-        Assert.Equal(0, np.AgeMs);
-
-        _clock.NowMs = 4500;
-        np = _server.GetSnapshot().NowPlaying!;
-        Assert.Equal(3500, np.AgeMs);
-        Assert.Equal(13_500, np.PositionMsNow());
-
-        // The latest one replaces it; paused doesn't move on.
-        phone.Send(Song(playing: false, positionMs: 20_000));
-        phone.ExpectNothingQueued();
-        _clock.NowMs = 9000;
-        np = _server.GetSnapshot().NowPlaying!;
-        Assert.False(np.Message.IsPlaying);
-        Assert.Equal(20_000, np.PositionMsNow());
+        Assert.Equal(10_000, np.PositionMs);
+        // The phone says playing, but nothing plays on the PC: the clock holds.
+        Assert.Equal(10_000, PositionAt(4000));
+        Assert.False(_server.GetSnapshot().NowPlaying!.Advancing);
     }
 
     [Fact]
-    public void NowPlaying_PositionStopsAtDuration_AndUnknownDurationRunsOn()
+    public void NowPlaying_NoAdvance_WhileBuffering()
     {
-        var near = new NowPlayingSnapshot(Song(playing: true, durationMs: 60_000, positionMs: 59_000), AgeMs: 5000);
-        Assert.Equal(60_000, near.PositionMsNow());
-        var live = new NowPlayingSnapshot(Song(playing: true, durationMs: 0, positionMs: 59_000), AgeMs: 5000);
-        Assert.Equal(64_000, live.PositionMsNow());
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        phone.Send(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 1000, 1f));
+        phone.Send(new StreamPlayMessage(1)); // play asked for, nothing buffered
+        phone.Send(Song(playing: true));
+        Sync(phone, 1);
+        Assert.Equal(StreamState.Buffering, Assert.Single(_audio.Outputs).Buffer.State);
+        for (int t = 100; t <= 3000; t += 100) TickAt(t);
+        var np = _server.GetSnapshot().NowPlaying!;
+        Assert.Equal(10_000, np.PositionMs);
+        Assert.False(np.Advancing);
+    }
+
+    [Fact]
+    public void NowPlaying_Advances_WhilePlaying_AndHoldsWhilePaused()
+    {
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        PlayStream(phone);
+        phone.Send(Song(playing: true));
+        Sync(phone, 1);
+        Assert.Equal(11_500, PositionAt(1500));
+        Assert.Equal(13_000, PositionAt(3000));
+        Assert.True(_server.GetSnapshot().NowPlaying!.Advancing);
+
+        _clock.NowMs = 3000;
+        phone.Send(new StreamPauseMessage(1));
+        Sync(phone, 2);
+        Assert.Equal(13_000, PositionAt(4000));
+        Assert.Equal(13_000, PositionAt(4500));
+        Assert.False(_server.GetSnapshot().NowPlaying!.Advancing);
+    }
+
+    [Fact]
+    public void NowPlaying_Holds_DuringALinkStall()
+    {
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        PlayStream(phone);
+        phone.Send(Song(playing: true));
+        Sync(phone, 1); // last receive at t=0
+        Assert.Equal(13_000, PositionAt(3000));
+        Assert.Equal(15_000, PositionAt(5000)); // this tick finds 5 s of silence: playout held from here
+        Assert.Equal(StreamState.Starved, Assert.Single(_audio.Outputs).Buffer.State);
+        Assert.Equal(15_000, PositionAt(6000));
+        Assert.Equal(15_000, PositionAt(8000));
+
+        _clock.NowMs = 8000;
+        Sync(phone, 2); // data again: the stall ends
+        Assert.Equal(15_000, PositionAt(8100)); // picked up one sample late, never early
+        Assert.Equal(15_900, PositionAt(9000));
+    }
+
+    [Fact]
+    public void NowPlaying_Holds_WhileStarved()
+    {
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        var output = PlayStream(phone, thresholdMs: 5);
+        phone.Send(Song(playing: true));
+        Sync(phone, 1);
+        Assert.Equal(11_000, PositionAt(1000));
+
+        // The device plays everything buffered and more: the stream runs dry.
+        var buffer = output.Buffer;
+        int epoch = buffer.BeginOutput();
+        buffer.Render(epoch, new float[2 * 1500]);
+        Assert.Equal(StreamState.Starved, buffer.State);
+        Assert.Equal(11_000, PositionAt(2000));
+        Assert.Equal(11_000, PositionAt(4000));
+    }
+
+    [Fact]
+    public void NowPlaying_StopsAtDuration_AndANewOneStartsOver()
+    {
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        PlayStream(phone);
+        phone.Send(Song(playing: true, durationMs: 200_000, positionMs: 198_000));
+        Sync(phone, 1);
+        Assert.Equal(199_500, PositionAt(1500));
+        Assert.Equal(200_000, PositionAt(3000));
+        Assert.Equal(200_000, PositionAt(4500));
+
+        _clock.NowMs = 4500;
+        phone.Send(Song(playing: true, positionMs: 50_000));
+        Sync(phone, 2);
+        Assert.Equal(50_000, _server.GetSnapshot().NowPlaying!.PositionMs);
+        Assert.Equal(51_000, PositionAt(5500));
+    }
+
+    [Fact]
+    public void NowPlaying_UnknownDuration_RunsOn()
+    {
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        PlayStream(phone);
+        phone.Send(Song(playing: true, durationMs: 0, positionMs: 59_000));
+        Sync(phone, 1);
+        Assert.Equal(63_000, PositionAt(4000));
     }
 
     [Fact]
@@ -396,6 +507,12 @@ public class SessionTests : IDisposable
         Assert.False(_server.SendCommand(BridgeCommand.PlayPause)); // connected but no HELLO yet
         phone.Hello();
         Assert.True(_server.SendCommand(BridgeCommand.Next));
+        Assert.Equal(new CommandMessage(BridgeCommand.Next), phone.Next());
+        Assert.True(_server.SendCommand(BridgeCommand.SeekTo, 83_000));
+        Assert.Equal(new CommandMessage(BridgeCommand.SeekTo, 83_000), phone.Next());
+        Assert.True(_server.SendCommand(BridgeCommand.SeekBy, -5000));
+        Assert.Equal(new CommandMessage(BridgeCommand.SeekBy, -5000), phone.Next());
+        Assert.True(_server.SendCommand(BridgeCommand.Next, 123)); // an argument only goes with the seeks
         Assert.Equal(new CommandMessage(BridgeCommand.Next), phone.Next());
 
         // From several threads at once: each arrives whole.

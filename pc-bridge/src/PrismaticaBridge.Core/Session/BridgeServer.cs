@@ -42,20 +42,6 @@ public sealed record BridgeSnapshot(
     NowPlayingSnapshot? NowPlaying = null);
 
 /// <summary>
-/// The current connection's latest NOW_PLAYING and how long ago it arrived, so the position can be carried on
-/// while playing (<see cref="PositionMsNow"/>).
-/// </summary>
-public sealed record NowPlayingSnapshot(NowPlayingMessage Message, long AgeMs)
-{
-    /// <summary>The position now: the reported one, plus the time since while playing, never past a known duration.</summary>
-    public long PositionMsNow(long extraMs = 0)
-    {
-        long pos = Message.PositionMs + (Message.IsPlaying ? Math.Max(0, AgeMs + extraMs) : 0);
-        return Message.DurationMs > 0 ? Math.Min(pos, Message.DurationMs) : pos;
-    }
-}
-
-/// <summary>
 /// The PC side of the protocol (docs/pc-bridge.md, "Session" and "Streams"), independent of transport and audio API.
 /// Each accepted transport gets a reader thread (here) and a writer thread (in the connection). A connection that
 /// completes HELLO becomes the current one, replacing (BYE 2) any older one. <see cref="Tick"/> sends STATUS and
@@ -168,9 +154,9 @@ public sealed class BridgeServer : IDisposable
             wasCurrent = _current == conn;
             if (wasCurrent) _current = null;
             conn.Phase = ConnectionPhase.Retired;
-            conn.NowPlaying = null;
         }
         DiscardStreams(conn);
+        conn.NowPlaying.Set(null, _clock.NowMs, false);
         _log.Info($"connection #{conn.Id} ended: {reason}");
         if (wasCurrent) RaiseChanged();
     }
@@ -208,11 +194,7 @@ public sealed class BridgeServer : IDisposable
                 _log.Info($"connection #{conn.Id}: phone: {line.Text}");
                 break;
             case NowPlayingMessage np:
-                lock (_lock)
-                {
-                    conn.NowPlaying = np;
-                    conn.NowPlayingAtMs = _clock.NowMs;
-                }
+                conn.NowPlaying.Set(np, _clock.NowMs, conn.AnyStreamPlaying());
                 RaiseChanged();
                 break;
             case ByeMessage bye:
@@ -460,6 +442,7 @@ public sealed class BridgeServer : IDisposable
         }
         if (current is not null && !current.IsClosed)
         {
+            current.NowPlaying.Sample(now, current.AnyStreamPlaying());
             ActiveStream[] streams;
             lock (current.StreamsLock) streams = current.Streams.Values.ToArray();
             if (streams.Length == 0) return;
@@ -515,13 +498,14 @@ public sealed class BridgeServer : IDisposable
     /// Asks the phone to act as if one of its playback buttons was pressed (COMMAND). Any thread. Returns false when no
     /// phone is connected (nothing is sent).
     /// </summary>
-    public bool SendCommand(BridgeCommand command)
+    public bool SendCommand(BridgeCommand command, long argument = 0)
     {
         BridgeConnection? current;
         lock (_lock) current = _current is { Phase: ConnectionPhase.Active } c ? c : null;
         if (current is null) return false;
-        _log.Info($"connection #{current.Id}: COMMAND {command}");
-        return current.Send(new CommandMessage(command));
+        if (!CommandMessage.TakesArgument(command)) argument = 0;
+        _log.Info($"connection #{current.Id}: COMMAND {command}{(CommandMessage.TakesArgument(command) ? $" {argument} ms" : "")}");
+        return current.Send(new CommandMessage(command, argument));
     }
 
     /// <summary>Ends the current connection with a BYE (e.g. 1 "disconnected on the PC"). Keeps accepting new ones.</summary>
@@ -575,14 +559,11 @@ public sealed class BridgeServer : IDisposable
     public BridgeSnapshot GetSnapshot()
     {
         BridgeConnection? current;
-        NowPlayingSnapshot? nowPlaying = null;
-        lock (_lock)
-        {
-            current = _current;
-            if (current?.NowPlaying is { } np) nowPlaying = new NowPlayingSnapshot(np, Math.Max(0, _clock.NowMs - current.NowPlayingAtMs));
-        }
+        lock (_lock) current = _current;
         long total = Interlocked.Read(ref _totalBytes);
         if (current is null) return new BridgeSnapshot(false, null, null, null, total, Array.Empty<StreamSnapshot>());
+        current.NowPlaying.Sample(_clock.NowMs, current.AnyStreamPlaying());
+        var nowPlaying = current.NowPlaying.Snapshot();
         StreamSnapshot[] streams;
         lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();
         return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying);

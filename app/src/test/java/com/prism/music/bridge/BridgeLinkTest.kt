@@ -278,7 +278,8 @@ class BridgeLinkTest {
         val pc = pc()
         val l = link()
         val commands = java.util.concurrent.LinkedBlockingQueue<Int>()
-        l.onCommand = { commands += it }
+        val args = java.util.concurrent.LinkedBlockingQueue<Long>()
+        l.onCommand = { cmd, arg -> commands += cmd; args += arg }
         l.setNowPlaying("Song", "Artist", "Album", 1 or 4, 1, 200_000, 5_000)
         l.start(TcpConnector("127.0.0.1", pc.port))
         waitFor("now playing") { pc.of(BridgeProtocol.NOW_PLAYING).isNotEmpty() }
@@ -295,9 +296,40 @@ class BridgeLinkTest {
         assertEquals(2, pc.of(BridgeProtocol.NOW_PLAYING).size)
         pc.send(MessageWriter().begin(BridgeProtocol.COMMAND).u8(BridgeProtocol.CMD_NEXT).finish())
         assertEquals(BridgeProtocol.CMD_NEXT, commands.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        args.poll()
+        // The seeks carry their place: to (unsigned ms), by (signed ms).
+        pc.send(MessageWriter().begin(BridgeProtocol.COMMAND).u8(BridgeProtocol.CMD_SEEK_TO).u32(3_000_000_000L.toInt()).finish())
+        assertEquals(BridgeProtocol.CMD_SEEK_TO, commands.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(3_000_000_000L, args.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        pc.send(MessageWriter().begin(BridgeProtocol.COMMAND).u8(BridgeProtocol.CMD_SEEK_BY).u32(-5_000).finish())
+        assertEquals(BridgeProtocol.CMD_SEEK_BY, commands.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(-5_000L, args.poll(5, java.util.concurrent.TimeUnit.SECONDS))
         // A new connection hears it from the start.
         pc.dropConnection()
         waitFor("back", ms = 8_000) { pc.connections == 2 && pc.of(BridgeProtocol.NOW_PLAYING).size == 3 }
+    }
+
+    /**
+     * When the PC starts playing a stream (after its buffering) the phone hears it once, to send what's playing with the
+     * place again; further STATUS while it plays don't repeat it, and starting again after running dry does.
+     */
+    @Test fun aStreamStartingOnThePcIsHeardOnce() {
+        val pc = pc()
+        val l = link()
+        val started = java.util.concurrent.atomic.AtomicInteger()
+        l.onStreamPlaying = { started.incrementAndGet() }
+        l.start(TcpConnector("127.0.0.1", pc.port))
+        waitFor("ready") { l.ready.value }
+        val s = l.openStream(48_000, 2, 16, 3, 1000, 1f)!!
+        pc.status(s.id, played = 0, received = 48_000, state = BridgeProtocol.STATE_BUFFERING)
+        pc.status(s.id, played = 100, received = 48_000, state = BridgeProtocol.STATE_PLAYING)
+        pc.status(s.id, played = 4_900, received = 48_000, state = BridgeProtocol.STATE_PLAYING)
+        waitFor("started") { started.get() == 1 }
+        pc.status(s.id, played = 48_000, received = 48_000, state = BridgeProtocol.STATE_STARVED)
+        pc.status(s.id, played = 48_100, received = 96_000, state = BridgeProtocol.STATE_PLAYING)
+        waitFor("again") { started.get() == 2 }
+        Thread.sleep(200)
+        assertEquals(2, started.get())
     }
 
     /** Nobody listening: it keeps trying, with the error kept for the settings line. */

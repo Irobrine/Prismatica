@@ -33,26 +33,28 @@ Application.SetHighDpiMode(unaware ? HighDpiMode.DpiUnaware : HighDpiMode.PerMon
 Application.EnableVisualStyles();
 Application.SetCompatibleTextRenderingDefault(false);
 
-var scenes = new (string Name, NowPlayingMessage? Song)[]
+var playing = new NowPlayingMessage("Test Title", "Test Artist", "Test Album",
+    NowPlayingFlags.Playing | NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious, RepeatMode.All, 225_000, 83_000);
+var scenes = new (string Name, NowPlayingMessage? Song, double? Drag)[]
 {
-    ("disconnected", null),
-    ("playing", new NowPlayingMessage("Test Title", "Test Artist", "Test Album",
-        NowPlayingFlags.Playing | NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious, RepeatMode.All, 225_000, 83_000)),
+    ("disconnected", null, null),
+    ("playing", playing, null),
     ("paused-long", new NowPlayingMessage(
         "A Very Long Song Title That Goes On And On (Extended Live Version) [Remastered 2024] & More",
         "Somebody & The Band With An Extremely Long Name", "",
-        NowPlayingFlags.Shuffle | NowPlayingFlags.HasPrevious, RepeatMode.One, 4_000_000, 3_725_000)),
+        NowPlayingFlags.Shuffle | NowPlayingFlags.HasPrevious, RepeatMode.One, 4_000_000, 3_725_000), null),
+    ("dragging", playing, 0.7),
 };
 
 int failures = 0;
 foreach (bool dark in new[] { false, true })
 {
     Theme.ForcedDark = dark;
-    foreach (var (name, song) in scenes)
+    foreach (var (name, song, drag) in scenes)
     {
         try
         {
-            string file = Capture(name, song, dark);
+            string file = Capture(name, song, drag, dark);
             Console.WriteLine(file);
         }
         catch (Exception e)
@@ -64,7 +66,7 @@ foreach (bool dark in new[] { false, true })
 }
 return failures == 0 ? 0 : 1;
 
-string Capture(string scene, NowPlayingMessage? song, bool dark)
+string Capture(string scene, NowPlayingMessage? song, double? drag, bool dark)
 {
     using var server = new BridgeServer(new BridgeServerOptions { PcName = "TESTPC", TickIntervalMs = 0 }, new FakeAudio());
     using var host = new FakeHost(server);
@@ -79,6 +81,11 @@ string Capture(string scene, NowPlayingMessage? song, bool dark)
     form.Show();
     for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
     form.RefreshStatus();
+    if (drag is { } fraction)
+    {
+        form.PreviewTimelineDrag(fraction);
+        form.RefreshStatus(); // a refresh while dragging must leave the thumb where the user has it
+    }
     for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
 
     if (Environment.GetEnvironmentVariable("SCREENSHOT_DEBUG") == "1")
@@ -158,7 +165,7 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public void SaveSettings() { }
     public void Disconnect() { }
     public void SetAcceptConnections(bool accept) { }
-    public void SendCommand(BridgeCommand command) => Console.WriteLine($"COMMAND {command}");
+    public void SendCommand(BridgeCommand command, long argument = 0) => Console.WriteLine($"COMMAND {command} {argument}");
     public void Dispose() => BluetoothHost.Dispose();
 }
 

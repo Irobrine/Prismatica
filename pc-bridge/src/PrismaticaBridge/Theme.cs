@@ -130,13 +130,11 @@ internal static class Theme
                 cb.FlatAppearance.MouseOverBackColor = p.ButtonHover;
                 cb.FlatAppearance.MouseDownBackColor = p.ButtonPressed;
                 break;
-            case TrackBar t:
-                t.BackColor = back; // the thumb and channel are drawn by the system; only the background follows
-                break;
-            case ProgressLine line:
-                line.BackColor = back;
-                line.TrackColor = p.Track;
-                line.FillColor = p.Accent;
+            case PrismSlider slider:
+                slider.BackColor = back;
+                slider.TrackColor = p.Track;
+                slider.FillColor = p.Accent;
+                slider.DisabledFillColor = p.Muted;
                 break;
             case Label l:
                 l.BackColor = back;

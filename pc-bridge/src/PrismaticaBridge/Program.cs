@@ -25,7 +25,8 @@ internal interface IBridgeHost
     void SaveSettings();
     void Disconnect();
     void SetAcceptConnections(bool accept);
-    void SendCommand(BridgeCommand command);
+    /// <summary>COMMAND to the phone; <paramref name="argument"/> for seek to / seek by (ms).</summary>
+    void SendCommand(BridgeCommand command, long argument = 0);
 }
 
 /// <summary>Wires the server, the audio engine and the listeners together; the UI talks to this.</summary>
@@ -67,9 +68,9 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
 
     public BridgeSnapshot GetSnapshot() => Server.GetSnapshot();
 
-    public void SendCommand(BridgeCommand command)
+    public void SendCommand(BridgeCommand command, long argument = 0)
     {
-        if (!Server.SendCommand(command)) Log.Info($"COMMAND {command} not sent: no phone connected");
+        if (!Server.SendCommand(command, argument)) Log.Info($"COMMAND {command} not sent: no phone connected");
     }
 
     private void StartListening()

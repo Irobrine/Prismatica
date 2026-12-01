@@ -63,9 +63,17 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_READY) publishNowPlaying()
         }
-        // A seek moves the PC's progress line: it's told the new place.
+        // A seek moves the PC's progress line: it's told the new place. And every jump goes into the PC's log while playing
+        // there, with why: what's needed when a part of a song goes missing.
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) publishNowPlaying()
+            if (routing) link.remoteLog("jump (${discontinuityName(reason)}): item ${oldPosition.mediaItemIndex} at ${oldPosition.positionMs} ms → item ${newPosition.mediaItemIndex} at ${newPosition.positionMs} ms")
+        }
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            if (routing) link.remoteLog("song ${mediaItem?.mediaId} (${transitionName(reason)})")
+        }
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            if (routing || link.ready.value) link.remoteLog("player error ${error.errorCodeName}: ${error.message} (${error.cause?.javaClass?.simpleName})")
         }
     }
 
@@ -75,13 +83,22 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         this.hooks = hooks
         player.addListener(listener)
         // Prismatica Bridge's buttons: carried out on the main thread as Prismatica's own buttons do.
-        link.onCommand = { cmd -> scope.launch { command(cmd) } }
+        link.onCommand = { cmd, arg -> scope.launch { command(cmd, arg) } }
+        // The PC started playing a stream (after a skip, a seek, buffering): its clock starts from the place now.
+        link.onStreamPlaying = { scope.launch { publishNowPlaying() } }
         val pc = c.player
         jobs = listOf(
             // What's playing, on the PC (and its buttons' state): whenever any of it changes.
             scope.launch {
                 kotlinx.coroutines.flow.combine(pc.currentSong, pc.isPlaying, pc.shuffle, pc.repeatMode, pc.hasNext) { _, _, _, _, _ -> }
                     .collect { publishNowPlaying() }
+            },
+            // And every 10 s while playing on the PC, so its clock never drifts from what's heard.
+            scope.launch {
+                while (true) {
+                    kotlinx.coroutines.delay(NOW_PLAYING_EVERY_MS)
+                    if (routing && pc.isPlaying.value) publishNowPlaying()
+                }
             },
             scope.launch {
                 c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect {
@@ -102,6 +119,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     fun detach() {
         link.onCommand = null
+        link.onStreamPlaying = null
         jobs.forEach { it.cancel() }
         jobs = emptyList()
         player?.removeListener(listener)
@@ -149,9 +167,9 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     }
 
     /** A press of one of Prismatica Bridge's buttons. Main thread. */
-    private fun command(cmd: Int) {
+    private fun command(cmd: Int, arg: Long) {
         val pc = c.player
-        AudioDiagnostics.log("bridge", "the PC asked for $cmd")
+        AudioDiagnostics.log("bridge", "the PC asked for $cmd ($arg)")
         when (cmd) {
             BridgeProtocol.CMD_TOGGLE -> pc.togglePlay()
             BridgeProtocol.CMD_PLAY -> if (!pc.isPlaying.value) pc.togglePlay()
@@ -160,8 +178,33 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             BridgeProtocol.CMD_PREVIOUS -> pc.previous()
             BridgeProtocol.CMD_SHUFFLE -> pc.toggleShuffle()
             BridgeProtocol.CMD_REPEAT -> pc.cycleRepeat()
+            // The PC's timeline and its arrow keys. A live stream has no place to go to.
+            BridgeProtocol.CMD_SEEK_TO, BridgeProtocol.CMD_SEEK_BY -> {
+                val p = player ?: return
+                if (pc.currentSong.value?.isLive == true || !p.isCurrentMediaItemSeekable) return
+                val to = if (cmd == BridgeProtocol.CMD_SEEK_TO) arg else p.currentPosition + arg
+                val end = p.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET } ?: Long.MAX_VALUE
+                pc.seekTo(to.coerceIn(0, (end - 1).coerceAtLeast(0)))
+            }
             else -> return // A newer PC's button: nothing here.
         }
+    }
+
+    private fun discontinuityName(reason: Int) = when (reason) {
+        Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> "on to the next"
+        Player.DISCONTINUITY_REASON_SEEK -> "seek"
+        Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT -> "seek adjusted"
+        Player.DISCONTINUITY_REASON_SKIP -> "skipped"
+        Player.DISCONTINUITY_REASON_REMOVE -> "removed"
+        else -> "other $reason"
+    }
+
+    private fun transitionName(reason: Int) = when (reason) {
+        Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "the last one ended"
+        Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> "picked or skipped"
+        Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeated"
+        Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED -> "queue changed"
+        else -> "other $reason"
     }
 
     /** "Connect" after the PC ended it, or to skip the wait between attempts. */
@@ -268,6 +311,10 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         override fun cancel() {
             current?.cancel()
         }
+    }
+
+    private companion object {
+        const val NOW_PLAYING_EVERY_MS = 10_000L
     }
 
     private fun phoneName(): String =

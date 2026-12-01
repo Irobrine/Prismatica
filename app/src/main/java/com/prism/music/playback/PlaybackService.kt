@@ -1611,8 +1611,13 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // It plays on from there with a new decoder and audio track, twice at most, before it counts as a failed song.
         val stuckKey = "stuck:$id"
         val stuckTries = retries[stuckKey] ?: 0
-        if (stuckPlaying(error) && stuckTries < STUCK_TRIES) {
-            retries[stuckKey] = stuckTries + 1
+        // Playing on a PC, the position is what the PC has played, and the PC holds it on purpose while it buffers (a slow
+        // Bluetooth link can take longer than Media3's 10 s): that's never the song's fault, so it never counts towards
+        // giving up on the song (which skipped the rest of it). It plays on from the place the PC confirmed.
+        val onPc = c.pcBridge.routing
+        if (stuckPlaying(error) && (onPc || stuckTries < STUCK_TRIES)) {
+            if (!onPc) retries[stuckKey] = stuckTries + 1
+            else c.pcBridge.link.remoteLog("no progress for 10 s at ${player.currentPosition} ms while the PC buffers: playing on from there")
             val pos = player.currentPosition
             val index = player.currentMediaItemIndex
             AudioDiagnostics.log("song", "$id: no progress for 10 s at ${pos / 1000} s on ${AudioEffects.outputDevice(this)} (${player.audioFormat?.sampleMimeType}): trying it again")

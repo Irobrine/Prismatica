@@ -65,8 +65,17 @@ class BridgeLink(
     /** What's playing, as the last NOW_PLAYING; sent again to each new connection once it's greeted. */
     private var nowPlaying: ByteArray? = null
 
-    /** A press on the PC (a [BridgeProtocol] CMD_ value), called on the link's reader thread. */
-    @Volatile var onCommand: ((Int) -> Unit)? = null
+    /** A press on the PC (a [BridgeProtocol] CMD_ value, and its argument for the seeks), on the link's reader thread. */
+    @Volatile var onCommand: ((cmd: Int, arg: Long) -> Unit)? = null
+
+    /** A stream started (or went on) playing on the PC: what's playing is sent again with the place. Reader thread. */
+    @Volatile var onStreamPlaying: (() -> Unit)? = null
+
+    /** A line for the PC's log (bridge.log), when connected: the phone's side of what happened. Any thread. */
+    fun remoteLog(text: String) {
+        val m = MessageWriter(text.length + 16).begin(BridgeProtocol.LOG).str(text).finish().toArray()
+        lock.withLock { session?.takeIf { it.greeted && it.alive }?.queue(m) }
+    }
 
     private var connector: BridgeConnector? = null
     private var supervisor: Thread? = null
@@ -398,16 +407,23 @@ class BridgeLink(
                         BridgeProtocol.STATUS -> {
                             val lines = BridgeProtocol.readStatus(p)
                             val now = System.nanoTime()
+                            var started = false
                             lock.withLock {
-                                for (l in lines) streams[l.id]?.status(l, now)
+                                for (l in lines) streams[l.id]?.let { if (it.status(l, now)) started = true }
                                 // Streams closed on our side and no longer reported are done with.
                                 streams.values.removeAll { it.closed && it.closeSent }
                             }
+                            if (started) runCatching { onStreamPlaying?.invoke() }
                         }
                         BridgeProtocol.PONG -> Unit
                         BridgeProtocol.COMMAND -> if (greeted) {
                             val cmd = p.get().toInt() and 0xFF
-                            runCatching { onCommand?.invoke(cmd) }
+                            val arg = when {
+                                p.remaining() < 4 -> 0L
+                                cmd == BridgeProtocol.CMD_SEEK_TO -> p.int.toLong() and 0xFFFF_FFFFL
+                                else -> p.int.toLong()
+                            }
+                            runCatching { onCommand?.invoke(cmd, arg) }
                         }
                         BridgeProtocol.BYE -> {
                             val b = BridgeProtocol.readBye(p)
@@ -645,13 +661,16 @@ class LinkStream internal constructor(
     /** All that was handed over has been played on the PC. */
     val ended: Boolean get() = pcState == BridgeProtocol.STATE_ENDED || (drainSent && pcPlayed >= acceptedFrames)
 
-    internal fun status(s: BridgeProtocol.StreamStatus, now: Long) {
+    /** The PC's report; returns whether the stream has just started (or gone on) playing there. */
+    internal fun status(s: BridgeProtocol.StreamStatus, now: Long): Boolean {
+        val wasPlaying = pcState == BridgeProtocol.STATE_PLAYING
         // A STATUS can't take the count back (a stale one crossing a newer one).
         pcPlayed = maxOf(pcPlayed, toSource(s.played))
         pcReceived = maxOf(pcReceived, toSource(s.received))
         pcState = s.state
         pcUnderruns = s.underruns
         statusAt = now
+        return !closed && !wasPlaying && s.state == BridgeProtocol.STATE_PLAYING
     }
 
     private fun toSource(wireFrames: Long): Long = if (wireRate == sampleRate) wireFrames else wireFrames * sampleRate / wireRate

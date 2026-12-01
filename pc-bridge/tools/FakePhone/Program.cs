@@ -177,6 +177,8 @@ try
     var nowPlaying = new NowPlayingMessage("Test Title", "Test Artist", "Test Album",
         NowPlayingFlags.Playing | NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious, RepeatMode.Off,
         (uint)Math.Round(totalFrames * 1000.0 / rate), 0);
+    ulong played = 0, received = 0;
+    long seekOffsetMs = 0, lastNowPlayingMs = 0;
 
     BridgeMessage Expect(Func<BridgeMessage, bool> match, string what, int timeoutMs = 5000)
     {
@@ -196,13 +198,26 @@ try
     var welcome = (WelcomeMessage)Expect(m => m is WelcomeMessage, "WELCOME");
     Expect(m => m is OutputMessage, "OUTPUT");
 
-    Send(nowPlaying);
-    Log($"-> NOW_PLAYING \"{nowPlaying.Artist}\" – \"{nowPlaying.Title}\", {nowPlaying.DurationMs} ms");
+    // The reported position: what the PC has played, plus where seeks moved it (the tone itself isn't re-sent from
+    // the new place: this only checks the PC's timeline and its commands).
+    long PositionMs() => Math.Clamp((long)(played * 1000 / (ulong)rate) + seekOffsetMs, 0, nowPlaying.DurationMs);
+    void SendNowPlaying(string why)
+    {
+        nowPlaying = nowPlaying with { PositionMs = (uint)PositionMs() };
+        Send(nowPlaying);
+        lastNowPlayingMs = sw.ElapsedMilliseconds;
+        Log($"-> NOW_PLAYING ({why}) at {nowPlaying.PositionMs} ms, flags {nowPlaying.Flags}, repeat {nowPlaying.Repeat}");
+    }
 
     void OnCommand(CommandMessage c)
     {
-        Log($"<- COMMAND {(byte)c.Command} ({c.Command})");
+        Log($"<- COMMAND {(byte)c.Command} ({c.Command}){(CommandMessage.TakesArgument(c.Command) ? $" {c.Argument} ms" : "")}");
         var f = nowPlaying.Flags;
+        switch (c.Command)
+        {
+            case BridgeCommand.SeekTo: seekOffsetMs += c.Argument - PositionMs(); break;
+            case BridgeCommand.SeekBy: seekOffsetMs += Math.Clamp(PositionMs() + c.Argument, 0, nowPlaying.DurationMs) - PositionMs(); break;
+        }
         nowPlaying = c.Command switch
         {
             BridgeCommand.PlayPause => nowPlaying with { Flags = f ^ NowPlayingFlags.Playing },
@@ -212,9 +227,11 @@ try
             BridgeCommand.Repeat => nowPlaying with { Repeat = (RepeatMode)(((int)nowPlaying.Repeat + 1) % 3) },
             _ => nowPlaying, // next/previous: one test tone, nothing to skip to
         };
-        Send(nowPlaying);
-        Log($"-> NOW_PLAYING flags {nowPlaying.Flags}, repeat {nowPlaying.Repeat}");
+        SendNowPlaying("answer");
     }
+
+    Log($"now playing: \"{nowPlaying.Artist}\" – \"{nowPlaying.Title}\", {nowPlaying.DurationMs} ms");
+    SendNowPlaying("after WELCOME");
 
     const uint id = 1;
     if (opusKbps > 0)
@@ -229,7 +246,6 @@ try
     }
 
     int next = 0;
-    ulong played = 0, received = 0;
     StreamState state = StreamState.Buffering;
     var seenStates = new List<StreamState>();
     long lastPing = 0, lastStatusLog = 0;
@@ -266,7 +282,11 @@ try
                         lastStatusLog = sw.ElapsedMilliseconds;
                     }
                     if (seenStates.Count == 0 || seenStates[^1] != e.State) seenStates.Add(e.State);
+                    bool startedPlaying = e.State == StreamState.Playing && state != StreamState.Playing;
                     state = e.State;
+                    // As the phone does: NOW_PLAYING when the PC starts playing, and every 10 s while it plays.
+                    if (startedPlaying) SendNowPlaying("the PC started playing");
+                    else if (state == StreamState.Playing && sw.ElapsedMilliseconds - lastNowPlayingMs >= 10_000) SendNowPlaying("every 10 s");
                     if (played > received) throw new Exception($"PC reports played {played} > received {received}");
                 }
             }
