@@ -1,0 +1,200 @@
+// ScreenshotForm: draws Prismatica Bridge's window offscreen to PNGs, for checking the layout and both themes without
+// running the app (whose single-instance mutex may be held by a running copy). Not shipped.
+//
+//   dotnet run --project tools/ScreenshotForm -- [--out DIR] [--unaware]
+//
+// Without --unaware the process is per-monitor DPI aware, so the window is drawn at the primary monitor's scale;
+// with it, at 100 %. Each run writes <scale>-<theme>-<scene>.png for the light and dark looks and these scenes:
+// disconnected; connected and playing; connected, paused, with a long title, shuffle and repeat one.
+// Nothing is saved to the app's settings; no tray icon, no audio, no Bluetooth.
+
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using PrismaticaBridge;
+using PrismaticaBridge.Core.Protocol;
+using PrismaticaBridge.Core.Session;
+using PrismaticaBridge.Core.Streams;
+
+string outDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "out-screens"));
+bool unaware = false;
+for (int i = 0; i < args.Length; i++)
+{
+    switch (args[i])
+    {
+        case "--out": outDir = Path.GetFullPath(args[++i]); break;
+        case "--unaware": unaware = true; break;
+        default: Console.Error.WriteLine($"unknown option {args[i]}"); return 2;
+    }
+}
+Directory.CreateDirectory(outDir);
+
+Application.SetHighDpiMode(unaware ? HighDpiMode.DpiUnaware : HighDpiMode.PerMonitorV2);
+Application.EnableVisualStyles();
+Application.SetCompatibleTextRenderingDefault(false);
+
+var scenes = new (string Name, NowPlayingMessage? Song)[]
+{
+    ("disconnected", null),
+    ("playing", new NowPlayingMessage("Test Title", "Test Artist", "Test Album",
+        NowPlayingFlags.Playing | NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious, RepeatMode.All, 225_000, 83_000)),
+    ("paused-long", new NowPlayingMessage(
+        "A Very Long Song Title That Goes On And On (Extended Live Version) [Remastered 2024] & More",
+        "Somebody & The Band With An Extremely Long Name", "",
+        NowPlayingFlags.Shuffle | NowPlayingFlags.HasPrevious, RepeatMode.One, 4_000_000, 3_725_000)),
+};
+
+int failures = 0;
+foreach (bool dark in new[] { false, true })
+{
+    Theme.ForcedDark = dark;
+    foreach (var (name, song) in scenes)
+    {
+        try
+        {
+            string file = Capture(name, song, dark);
+            Console.WriteLine(file);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"{name} ({(dark ? "dark" : "light")}): {e}");
+            failures++;
+        }
+    }
+}
+return failures == 0 ? 0 : 1;
+
+string Capture(string scene, NowPlayingMessage? song, bool dark)
+{
+    using var server = new BridgeServer(new BridgeServerOptions { PcName = "TESTPC", TickIntervalMs = 0 }, new FakeAudio());
+    using var host = new FakeHost(server);
+    using var phone = song is null ? null : FakePhoneConnection.Connect(server, song);
+
+    using var form = new MainForm(host, trayIcon: false)
+    {
+        StartPosition = FormStartPosition.Manual,
+        Location = new Point(-32000, -32000),
+        ShowInTaskbar = false,
+    };
+    form.Show();
+    for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
+    form.RefreshStatus();
+    for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
+
+    if (Environment.GetEnvironmentVariable("SCREENSHOT_DEBUG") == "1")
+    {
+        void Dump(Control c, string indent)
+        {
+            Console.WriteLine($"{indent}{c.GetType().Name} '{(c.Text.Length > 30 ? c.Text[..30] : c.Text)}' {c.Bounds} pref {c.PreferredSize} dpi {c.DeviceDpi}");
+            foreach (Control k in c.Controls) Dump(k, indent + "  ");
+        }
+        Dump(form, "");
+    }
+    using var bmp = Snapshot(form);
+    int percent = (int)Math.Round(form.DeviceDpi * 100 / 96.0);
+    string path = Path.Combine(outDir, $"{percent}-{(dark ? "dark" : "light")}-{scene}.png");
+    bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    form.Hide();
+    return $"{path} ({bmp.Width}x{bmp.Height}, client {form.ClientSize.Width}x{form.ClientSize.Height}, dpi {form.DeviceDpi})";
+}
+
+static Bitmap Snapshot(Form form)
+{
+    // The whole window as DWM draws it (title bar included); DrawToBitmap if that isn't available.
+    GetWindowRect(form.Handle, out var r);
+    var bmp = new Bitmap(r.Right - r.Left, r.Bottom - r.Top);
+    using (var g = Graphics.FromImage(bmp))
+    {
+        IntPtr hdc = g.GetHdc();
+        bool ok;
+        try { ok = PrintWindow(form.Handle, hdc, 2 /* PW_RENDERFULLCONTENT */); }
+        finally { g.ReleaseHdc(hdc); }
+        if (ok) return bmp;
+    }
+    bmp.Dispose();
+    var fallback = new Bitmap(form.Width, form.Height);
+    form.DrawToBitmap(fallback, new Rectangle(Point.Empty, form.Size));
+    return fallback;
+}
+
+[DllImport("user32.dll")]
+static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
+[DllImport("user32.dll")]
+static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+
+[StructLayout(LayoutKind.Sequential)]
+struct Rect { public int Left, Top, Right, Bottom; }
+
+sealed class FakeAudio : IAudioOutputFactory
+{
+    public OutputDeviceInfo CurrentOutput => new("Speakers (Realtek(R) Audio)", 48000, 2, 32);
+    public IStreamOutput CreateOutput(StreamBuffer buffer, uint channelMask) => new Nothing();
+    private sealed class Nothing : IStreamOutput { public void Dispose() { } }
+}
+
+/// <summary>The app's side for the window: a real <see cref="BridgeServer"/>, everything else inert.</summary>
+sealed class FakeHost : IBridgeHost, IDisposable
+{
+    private readonly BridgeServer _server;
+
+    public FakeHost(BridgeServer server)
+    {
+        _server = server;
+        Settings.SetPercent(37);
+        BluetoothHost = new ListenerHost("Bluetooth", () => throw new InvalidOperationException("not in screenshots"), server, NullBridgeLog.Instance);
+    }
+
+    public IBridgeLog Log => NullBridgeLog.Instance;
+    public AppSettings Settings { get; } = new();
+    public ListenerHost BluetoothHost { get; }
+    public ListenerHost? TcpHost => null;
+    public OutputDeviceInfo CurrentOutput => new("Speakers (Realtek(R) Audio)", 48000, 2, 32);
+#pragma warning disable CS0067 // never raised: there is no Volume Mixer here
+    public event Action<int>? VolumeObserved;
+#pragma warning restore CS0067
+    public BridgeSnapshot GetSnapshot() => _server.GetSnapshot();
+    public void SetVolume(int percent) { }
+    public void SaveSettings() { }
+    public void Disconnect() { }
+    public void SetAcceptConnections(bool accept) { }
+    public void SendCommand(BridgeCommand command) => Console.WriteLine($"COMMAND {command}");
+    public void Dispose() => BluetoothHost.Dispose();
+}
+
+/// <summary>A phone on loopback TCP that says HELLO, sends what's playing and opens one (empty) stream.</summary>
+sealed class FakePhoneConnection : IDisposable
+{
+    private readonly Socket _client;
+
+    private FakePhoneConnection(Socket client) => _client = client;
+
+    public static FakePhoneConnection Connect(BridgeServer server, NowPlayingMessage song)
+    {
+        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Listen(1);
+        var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        client.Connect(listener.LocalEndPoint!);
+        var accepted = listener.Accept();
+        server.Accept(new SocketTransport(accepted, "TCP 127.0.0.1"));
+
+        var phone = new FakePhoneConnection(client);
+        var net = new NetworkStream(client, ownsSocket: false);
+        void Send(BridgeMessage m) => net.Write(MessageCodec.Encode(m));
+        Send(new HelloMessage(ProtocolConstants.Version, 0, "Pixel 9 Pro", "4.2.0"));
+        var reader = new MessageReader(net);
+        if (reader.Read() is not WelcomeMessage) throw new InvalidOperationException("no WELCOME");
+        Send(song);
+        Send(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 1000, 1f));
+        var deadline = Environment.TickCount64 + 3000;
+        while (server.GetSnapshot() is not { NowPlaying: not null, Streams.Count: > 0 })
+        {
+            if (Environment.TickCount64 > deadline) throw new TimeoutException("the server didn't take NOW_PLAYING");
+            Thread.Sleep(10);
+        }
+        return phone;
+    }
+
+    public void Dispose() => _client.Dispose();
+}

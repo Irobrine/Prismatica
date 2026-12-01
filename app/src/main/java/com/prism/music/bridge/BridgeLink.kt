@@ -62,6 +62,12 @@ class BridgeLink(
     internal val lock = ReentrantLock()
     private val wake = lock.newCondition()
 
+    /** What's playing, as the last NOW_PLAYING; sent again to each new connection once it's greeted. */
+    private var nowPlaying: ByteArray? = null
+
+    /** A press on the PC (a [BridgeProtocol] CMD_ value), called on the link's reader thread. */
+    @Volatile var onCommand: ((Int) -> Unit)? = null
+
     private var connector: BridgeConnector? = null
     private var supervisor: Thread? = null
     private var generation = 0
@@ -116,6 +122,20 @@ class BridgeLink(
         supervisor = null
         session?.end(byeReason, "turned off on the phone")
         wake.signalAll()
+    }
+
+    /**
+     * Tells the PC what's playing ([title] empty: nothing). Any thread; kept for the next connection too. [flags]: bit 0
+     * playing, bit 1 shuffle, bit 2 a next song, bit 3 a previous one; [repeat] 0 off, 1 all, 2 one.
+     */
+    fun setNowPlaying(title: String, artist: String, album: String, flags: Int, repeat: Int, durationMs: Long, positionMs: Long) {
+        val m = MessageWriter(256).begin(BridgeProtocol.NOW_PLAYING).str(title).str(artist).str(album).u8(flags).u8(repeat)
+            .u32(durationMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).u32(positionMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).finish().toArray()
+        lock.withLock {
+            if (nowPlaying.contentEquals(m)) return
+            nowPlaying = m
+            session?.takeIf { it.greeted && it.alive }?.queue(m)
+        }
     }
 
     /**
@@ -319,6 +339,12 @@ class BridgeLink(
             ended.signalAll()
         }
 
+        /** Sends a control message (under [lock]). */
+        fun queue(m: ByteArray) {
+            controls.add(m)
+            wake.signalAll()
+        }
+
         fun open(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, opusKbps: Int): LinkStream {
             val id = nextId++
             val ahead = minOf(DEFAULT_AHEAD_MS, pcMaxAheadMs)
@@ -359,6 +385,8 @@ class BridgeLink(
                                 if (gen == generation && alive) {
                                     _state.value = State.Connected(pc, w.pcName, null)
                                     _ready.value = true
+                                    // The PC shows what's playing from the start.
+                                    nowPlaying?.let { queue(it) }
                                 }
                             }
                         }
@@ -377,6 +405,10 @@ class BridgeLink(
                             }
                         }
                         BridgeProtocol.PONG -> Unit
+                        BridgeProtocol.COMMAND -> if (greeted) {
+                            val cmd = p.get().toInt() and 0xFF
+                            runCatching { onCommand?.invoke(cmd) }
+                        }
                         BridgeProtocol.BYE -> {
                             val b = BridgeProtocol.readBye(p)
                             lock.withLock {

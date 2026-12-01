@@ -270,6 +270,36 @@ class BridgeLinkTest {
         assertEquals(BridgeLink.State.Off, l.state.value)
     }
 
+    /**
+     * What's playing reaches the PC once greeted (set before connecting too), again only when it changed, and again to a
+     * new connection; the PC's buttons come back as commands.
+     */
+    @Test fun nowPlayingGoesToThePcAndItsButtonsComeBack() {
+        val pc = pc()
+        val l = link()
+        val commands = java.util.concurrent.LinkedBlockingQueue<Int>()
+        l.onCommand = { commands += it }
+        l.setNowPlaying("Song", "Artist", "Album", 1 or 4, 1, 200_000, 5_000)
+        l.start(TcpConnector("127.0.0.1", pc.port))
+        waitFor("now playing") { pc.of(BridgeProtocol.NOW_PLAYING).isNotEmpty() }
+        val p = pc.of(BridgeProtocol.NOW_PLAYING).single().payload
+        fun str(): String = String(ByteArray(p.short.toInt() and 0xFFFF).also { p.get(it) }, Charsets.UTF_8)
+        assertEquals("Song", str()); assertEquals("Artist", str()); assertEquals("Album", str())
+        assertEquals(5, p.get().toInt()); assertEquals(1, p.get().toInt())
+        assertEquals(200_000, p.int); assertEquals(5_000, p.int)
+        // The same again isn't sent; a change is.
+        l.setNowPlaying("Song", "Artist", "Album", 1 or 4, 1, 200_000, 5_000)
+        l.setNowPlaying("Song", "Artist", "Album", 4, 1, 200_000, 6_000)
+        waitFor("the change") { pc.of(BridgeProtocol.NOW_PLAYING).size == 2 }
+        Thread.sleep(200)
+        assertEquals(2, pc.of(BridgeProtocol.NOW_PLAYING).size)
+        pc.send(MessageWriter().begin(BridgeProtocol.COMMAND).u8(BridgeProtocol.CMD_NEXT).finish())
+        assertEquals(BridgeProtocol.CMD_NEXT, commands.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        // A new connection hears it from the start.
+        pc.dropConnection()
+        waitFor("back", ms = 8_000) { pc.connections == 2 && pc.of(BridgeProtocol.NOW_PLAYING).size == 3 }
+    }
+
     /** Nobody listening: it keeps trying, with the error kept for the settings line. */
     @Test fun keepsTryingWhenThePcIsntThere() {
         val port = ServerSocket(0).use { it.localPort }

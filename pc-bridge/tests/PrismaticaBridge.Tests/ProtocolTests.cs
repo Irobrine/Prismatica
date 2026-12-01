@@ -22,6 +22,48 @@ public class ProtocolTests
         yield return new object[] { new StreamCloseMessage(uint.MaxValue) };
         yield return new object[] { new StatusMessage(new[] { new StreamStatusEntry(1, 100, 200, StreamState.Playing, 3), new StreamStatusEntry(2, 0, 0, StreamState.Ended, 0) }) };
         yield return new object[] { new StatusMessage(Array.Empty<StreamStatusEntry>()) };
+        yield return new object[] { new NowPlayingMessage("Täst & Title", "Ärtist", "", NowPlayingFlags.Playing | NowPlayingFlags.HasNext, RepeatMode.One, 225_000, 61_500) };
+        yield return new object[] { new NowPlayingMessage("", "", "", NowPlayingFlags.None, RepeatMode.Off, 0, 0) };
+        yield return new object[] { new CommandMessage(BridgeCommand.Repeat) };
+    }
+
+    [Fact]
+    public void NowPlaying_Layout()
+    {
+        var m = new NowPlayingMessage("T", "Ar", "", NowPlayingFlags.Playing | NowPlayingFlags.Shuffle | NowPlayingFlags.HasPrevious,
+            RepeatMode.All, 0x01020304, 0x0A0B0C0D);
+        var bytes = MessageCodec.Encode(m);
+        Assert.Equal(new byte[]
+        {
+            0x08, 19, 0, 0, 0,
+            1, 0, (byte)'T',
+            2, 0, (byte)'A', (byte)'r',
+            0, 0,
+            0b1011, // playing, shuffle, has previous
+            1,      // repeat all
+            0x04, 0x03, 0x02, 0x01,
+            0x0D, 0x0C, 0x0B, 0x0A,
+        }, bytes);
+        var back = Assert.IsType<NowPlayingMessage>(MessageCodec.Decode(0x08, bytes.AsMemory(5)));
+        Assert.True(back.IsPlaying);
+        Assert.True(back.Shuffle);
+        Assert.False(back.HasNext);
+        Assert.True(back.HasPrevious);
+        Assert.False(back.IsEmpty);
+    }
+
+    [Fact]
+    public void Command_Layout()
+    {
+        Assert.Equal(new byte[] { 0x09, 1, 0, 0, 0, 4 }, MessageCodec.Encode(new CommandMessage(BridgeCommand.Next)));
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
+    }
+
+    [Fact]
+    public void NowPlaying_Truncated_Throws()
+    {
+        var bytes = MessageCodec.Encode(new NowPlayingMessage("T", "A", "B", NowPlayingFlags.None, RepeatMode.Off, 1, 2));
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x08, bytes.AsMemory(5, bytes.Length - 6)));
     }
 
     [Theory]

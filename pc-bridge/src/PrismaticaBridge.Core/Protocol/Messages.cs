@@ -11,6 +11,10 @@ public enum MessageType : byte
     Output = 0x06,
     /// <summary>Phone → PC: a line for the PC's log (the phone's own view of the link), docs/pc-bridge.md.</summary>
     Log = 0x07,
+    /// <summary>Phone → PC: what's playing, its state and position (docs/pc-bridge.md).</summary>
+    NowPlaying = 0x08,
+    /// <summary>PC → phone: a playback button pressed on the PC (docs/pc-bridge.md).</summary>
+    Command = 0x09,
     StreamOpen = 0x10,
     StreamAudio = 0x11,
     StreamPlay = 0x12,
@@ -47,6 +51,40 @@ public enum StreamCodec : byte
     Flac = 1,
     /// <summary>Opus at 48 kHz, 1–2 channels (docs/pc-bridge.md, "Opus streams (low bitrate)").</summary>
     Opus = 2,
+}
+
+/// <summary>Bits of NOW_PLAYING's flags byte.</summary>
+[Flags]
+public enum NowPlayingFlags : byte
+{
+    None = 0,
+    Playing = 1 << 0,
+    Shuffle = 1 << 1,
+    HasNext = 1 << 2,
+    /// <summary>There is a previous song, or a position to go back to.</summary>
+    HasPrevious = 1 << 3,
+}
+
+/// <summary>NOW_PLAYING's repeat byte.</summary>
+public enum RepeatMode : byte
+{
+    Off = 0,
+    All = 1,
+    One = 2,
+}
+
+/// <summary>COMMAND's command byte.</summary>
+public enum BridgeCommand : byte
+{
+    PlayPause = 1,
+    Play = 2,
+    Pause = 3,
+    Next = 4,
+    Previous = 5,
+    /// <summary>Shuffle on/off.</summary>
+    Shuffle = 6,
+    /// <summary>Repeat off → all → one → off.</summary>
+    Repeat = 7,
 }
 
 public static class ProtocolConstants
@@ -97,6 +135,33 @@ public sealed record LogMessage(string Text) : BridgeMessage
 public sealed record PongMessage(ulong Token) : BridgeMessage
 {
     public override MessageType Type => MessageType.Pong;
+}
+
+/// <summary>
+/// NOW_PLAYING: an empty <see cref="Title"/> means nothing is playing. <see cref="DurationMs"/> 0 is unknown or live;
+/// <see cref="PositionMs"/> is the position when the phone sent it (it moves on by itself while playing).
+/// </summary>
+public sealed record NowPlayingMessage(
+    string Title,
+    string Artist,
+    string Album,
+    NowPlayingFlags Flags,
+    RepeatMode Repeat,
+    uint DurationMs,
+    uint PositionMs) : BridgeMessage
+{
+    public override MessageType Type => MessageType.NowPlaying;
+
+    public bool IsPlaying => (Flags & NowPlayingFlags.Playing) != 0;
+    public bool Shuffle => (Flags & NowPlayingFlags.Shuffle) != 0;
+    public bool HasNext => (Flags & NowPlayingFlags.HasNext) != 0;
+    public bool HasPrevious => (Flags & NowPlayingFlags.HasPrevious) != 0;
+    public bool IsEmpty => Title.Length == 0;
+}
+
+public sealed record CommandMessage(BridgeCommand Command) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Command;
 }
 
 public sealed record OutputMessage(string DeviceName, uint SampleRate, ushort Channels, ushort BitsPerSample) : BridgeMessage

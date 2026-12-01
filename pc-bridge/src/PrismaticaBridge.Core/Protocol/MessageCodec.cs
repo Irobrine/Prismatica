@@ -45,6 +45,13 @@ public static class MessageCodec
             case LogMessage m:
                 w.Str(m.Text);
                 break;
+            case NowPlayingMessage m:
+                w.Str(m.Title); w.Str(m.Artist); w.Str(m.Album); w.U8((byte)m.Flags); w.U8((byte)m.Repeat);
+                w.U32(m.DurationMs); w.U32(m.PositionMs);
+                break;
+            case CommandMessage m:
+                w.U8((byte)m.Command);
+                break;
             case OutputMessage m:
                 w.Str(m.DeviceName); w.U32(m.SampleRate); w.U16(m.Channels); w.U16(m.BitsPerSample);
                 break;
@@ -108,6 +115,9 @@ public static class MessageCodec
                 case MessageType.Ping: return new PingMessage(r.U64());
                 case MessageType.Pong: return new PongMessage(r.U64());
                 case MessageType.Log: return new LogMessage(r.Str());
+                case MessageType.NowPlaying:
+                    return new NowPlayingMessage(r.Str(), r.Str(), r.Str(), (NowPlayingFlags)r.U8(), (RepeatMode)r.U8(), r.U32(), r.U32());
+                case MessageType.Command: return new CommandMessage((BridgeCommand)r.U8());
                 case MessageType.Output: return new OutputMessage(r.Str(), r.U32(), r.U16(), r.U16());
                 case MessageType.StreamOpen:
                 {

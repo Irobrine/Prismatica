@@ -5,7 +5,8 @@ PC only receives the finished audio and plays it on its default output device (s
 PC). The PC side is a small Windows app, **Prismatica Bridge** (`pc-bridge/`).
 
 - The phone stays in charge: play, pause, skip, seek, the queue, Mix, Sing, the equalizer and every other setting are
-  Prismatica's, on the phone. The PC never sends a playback command.
+  Prismatica's, on the phone. The PC shows what's playing and has buttons for play/pause, next, previous, shuffle and
+  repeat, but they only ask the phone (COMMAND), which carries them out as its own buttons would.
 - The audio leaves the phone after Prismatica's processing: normalization, the app volume and sleep fade, headphone
   EQ, Prismatica Spatial, Sing, speed and pitch, Mix's crossfades and the play/pause fades, and the equalizer, bass
   boost and loudness boost (see "Effects" below).
@@ -140,6 +141,8 @@ A receiver skips message types it doesn't know (it has the length), so later ver
 | `0x05` | PONG | PC → phone | `u64` the same token |
 | `0x06` | OUTPUT | PC → phone | `str` output device name, `u32` its sample rate, `u16` its channel count, `u16` its bits per sample (32 for float). Sent after WELCOME and whenever the default output changes |
 | `0x07` | LOG | phone → PC | `str` a line for the PC's log: the phone's view of the link (sent every 10 s while streaming; some phones keep no app logs) |
+| `0x08` | NOW_PLAYING | phone → PC | `str` title, `str` artist, `str` album, `u8` flags (bit 0 playing, bit 1 shuffle on, bit 2 has a next song, bit 3 has a previous song or position to go back to), `u8` repeat (0 off, 1 all, 2 one), `u32` duration ms (0 unknown or live), `u32` position ms when sent. After WELCOME and whenever any of it changes (not for the position moving on its own). An empty title: nothing playing |
+| `0x09` | COMMAND | PC → phone | `u8` command: 1 play/pause, 2 play, 3 pause, 4 next, 5 previous, 6 shuffle on/off, 7 repeat (off → all → one → off). The phone carries it out as if pressed in Prismatica (its fades, Previous's setting, its shuffle) and answers with NOW_PLAYING; a phone that doesn't know the command ignores it |
 | `0x10` | STREAM_OPEN | phone → PC | `u32` stream id, `u8` codec (1 = FLAC, 2 = Opus), `u32` sample rate, `u8` channels (1–8; Opus 1–2), `u8` bits per sample (16 or 24; Opus: 16), `u32` channel mask (WAVE `SPEAKER_*` bits; 0 = the default for the channel count), `u32` start threshold ms, `f32` initial gain; Opus only: `u32` pre-skip (decoded frames to drop at the stream's start). A receiver ignores bytes after the fields it knows |
 | `0x11` | STREAM_AUDIO | phone → PC | `u32` stream id, `u64` first frame (index within the stream, from 0), `u32` frame count, then FLAC: exactly one FLAC frame (the rest of the payload); Opus: `u16` packet count, then per packet `u16` length and the packet |
 | `0x12` | STREAM_PLAY | phone → PC | `u32` stream id |

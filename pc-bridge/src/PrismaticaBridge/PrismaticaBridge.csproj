@@ -22,6 +22,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- tools/ScreenshotForm draws MainForm with a fake host (test-only, not shipped). -->
+    <InternalsVisibleTo Include="ScreenshotForm" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\PrismaticaBridge.Core\PrismaticaBridge.Core.csproj" />
   </ItemGroup>
 

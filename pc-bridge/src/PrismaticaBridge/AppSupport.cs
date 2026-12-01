@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
+using PrismaticaBridge.Core;
 using PrismaticaBridge.Core.Session;
 
 namespace PrismaticaBridge;
@@ -59,8 +61,28 @@ internal sealed class FileLog : IBridgeLog
 
 internal sealed class AppSettings
 {
-    public float Volume { get; set; } = 1f;
+    /// <summary>The volume slider, 0–100, perceptual (<see cref="VolumeCurve"/>). Missing in settings from before the taper.</summary>
+    /// <remarks>No initializer: a file without it must read as null (that is how an old file is told apart).</remarks>
+    public int? VolumePercent { get; set; }
+
+    /// <summary>
+    /// The session volume scalar itself. Before <see cref="VolumePercent"/> existed this was the (linear) slider; it is
+    /// still written, kept equal to the slider's scalar, so an older build reading the file plays at the same loudness.
+    /// </summary>
+    public float? Volume { get; set; }
+
     public bool AcceptConnections { get; set; } = true;
+
+    /// <summary>The slider position (always set after <see cref="Load"/>).</summary>
+    [JsonIgnore]
+    public int Percent => VolumePercent ?? VolumeCurve.DefaultPercent;
+
+    /// <summary>Sets the slider position and the scalar written beside it.</summary>
+    public void SetPercent(int percent)
+    {
+        VolumePercent = Math.Clamp(percent, 0, 100);
+        Volume = VolumeCurve.ToScalar(VolumePercent.Value);
+    }
 
     private static string FilePath => Path.Combine(AppPaths.DataDirectory, "settings.json");
 
@@ -73,7 +95,15 @@ internal sealed class AppSettings
                 var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath));
                 if (s is not null)
                 {
-                    s.Volume = float.IsFinite(s.Volume) ? Math.Clamp(s.Volume, 0f, 1f) : 1f;
+                    bool migrate = s.VolumePercent is null;
+                    float? legacy = s.Volume;
+                    s.SetPercent(VolumeCurve.FromSettings(s.VolumePercent, legacy));
+                    if (migrate)
+                    {
+                        // Once: the old file stored the linear slider, i.e. the session scalar. Keep its loudness.
+                        log.Info($"settings: session volume {(legacy is { } l ? l.ToString("0.###") : "unset")} is {s.Percent} % on the perceptual slider");
+                        s.Save(log);
+                    }
                     return s;
                 }
             }
@@ -82,7 +112,9 @@ internal sealed class AppSettings
         {
             log.Warn($"settings.json unreadable, using defaults: {e.Message}");
         }
-        return new AppSettings();
+        var fresh = new AppSettings();
+        fresh.SetPercent(VolumeCurve.DefaultPercent);
+        return fresh;
     }
 
     public void Save(IBridgeLog log)

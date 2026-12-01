@@ -317,6 +317,98 @@ public class SessionTests : IDisposable
         phone.ExpectNothingQueued();
     }
 
+    private static NowPlayingMessage Song(bool playing, uint durationMs = 200_000, uint positionMs = 10_000) =>
+        new("Title", "Artist", "Album", playing ? NowPlayingFlags.Playing | NowPlayingFlags.HasNext : NowPlayingFlags.HasNext,
+            RepeatMode.All, durationMs, positionMs);
+
+    [Fact]
+    public void NowPlaying_KeptInSnapshot_WithItsAge()
+    {
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        Assert.Null(_server.GetSnapshot().NowPlaying);
+        _clock.NowMs = 1000;
+        phone.Send(Song(playing: true));
+        phone.ExpectNothingQueued(); // handled, nothing answered
+        var np = _server.GetSnapshot().NowPlaying;
+        Assert.NotNull(np);
+        Assert.Equal(Song(playing: true), np!.Message);
+        Assert.Equal(0, np.AgeMs);
+
+        _clock.NowMs = 4500;
+        np = _server.GetSnapshot().NowPlaying!;
+        Assert.Equal(3500, np.AgeMs);
+        Assert.Equal(13_500, np.PositionMsNow());
+
+        // The latest one replaces it; paused doesn't move on.
+        phone.Send(Song(playing: false, positionMs: 20_000));
+        phone.ExpectNothingQueued();
+        _clock.NowMs = 9000;
+        np = _server.GetSnapshot().NowPlaying!;
+        Assert.False(np.Message.IsPlaying);
+        Assert.Equal(20_000, np.PositionMsNow());
+    }
+
+    [Fact]
+    public void NowPlaying_PositionStopsAtDuration_AndUnknownDurationRunsOn()
+    {
+        var near = new NowPlayingSnapshot(Song(playing: true, durationMs: 60_000, positionMs: 59_000), AgeMs: 5000);
+        Assert.Equal(60_000, near.PositionMsNow());
+        var live = new NowPlayingSnapshot(Song(playing: true, durationMs: 0, positionMs: 59_000), AgeMs: 5000);
+        Assert.Equal(64_000, live.PositionMsNow());
+    }
+
+    [Fact]
+    public void NowPlaying_ClearedWhenTheConnectionEnds_AndNotCarriedToTheNext()
+    {
+        var a = new TestPhone(_server, "A");
+        a.Hello("A");
+        a.Send(Song(playing: true));
+        a.ExpectNothingQueued();
+        Assert.NotNull(_server.GetSnapshot().NowPlaying);
+        a.Dispose();
+        Eventually(() => !_server.GetSnapshot().Connected, "disconnect");
+        Assert.Null(_server.GetSnapshot().NowPlaying);
+
+        using var b = new TestPhone(_server, "B");
+        b.Hello("B");
+        Assert.Null(_server.GetSnapshot().NowPlaying);
+    }
+
+    [Fact]
+    public void NowPlaying_OfAReplacedConnection_IsGone()
+    {
+        using var a = new TestPhone(_server, "A");
+        a.Hello("A");
+        a.Send(Song(playing: true));
+        a.ExpectNothingQueued();
+        using var b = new TestPhone(_server, "B");
+        b.Hello("B");
+        a.Expect<ByeMessage>();
+        Assert.Null(_server.GetSnapshot().NowPlaying);
+    }
+
+    [Fact]
+    public void SendCommand_GoesToTheCurrentPhone()
+    {
+        Assert.False(_server.SendCommand(BridgeCommand.PlayPause)); // nobody connected: nothing to do
+        using var phone = new TestPhone(_server);
+        Assert.False(_server.SendCommand(BridgeCommand.PlayPause)); // connected but no HELLO yet
+        phone.Hello();
+        Assert.True(_server.SendCommand(BridgeCommand.Next));
+        Assert.Equal(new CommandMessage(BridgeCommand.Next), phone.Next());
+
+        // From several threads at once: each arrives whole.
+        Parallel.For(0, 20, i => _server.SendCommand(i % 2 == 0 ? BridgeCommand.Shuffle : BridgeCommand.Repeat));
+        var got = Enumerable.Range(0, 20).Select(_ => Assert.IsType<CommandMessage>(phone.Next()).Command).ToList();
+        Assert.Equal(10, got.Count(c => c == BridgeCommand.Shuffle));
+        Assert.Equal(10, got.Count(c => c == BridgeCommand.Repeat));
+
+        _server.Disconnect(ByeReason.DisconnectedByUser, "bye");
+        phone.Expect<ByeMessage>();
+        Assert.False(_server.SendCommand(BridgeCommand.PlayPause));
+    }
+
     [Fact]
     public void PhoneBye_EndsSession_AndDiscardsStreams()
     {

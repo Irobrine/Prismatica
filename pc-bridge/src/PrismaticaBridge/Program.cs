@@ -2,27 +2,51 @@ using System.Net;
 using System.Reflection;
 using PrismaticaBridge.Audio;
 using PrismaticaBridge.Bluetooth;
+using PrismaticaBridge.Core;
 using PrismaticaBridge.Core.Protocol;
 using PrismaticaBridge.Core.Session;
 
 namespace PrismaticaBridge;
 
+/// <summary>What the window needs from the app (so it can also be drawn without one, by tools/ScreenshotForm).</summary>
+internal interface IBridgeHost
+{
+    IBridgeLog Log { get; }
+    AppSettings Settings { get; }
+    ListenerHost BluetoothHost { get; }
+    ListenerHost? TcpHost { get; }
+    OutputDeviceInfo CurrentOutput { get; }
+
+    /// <summary>The session volume was changed outside the app (Volume Mixer): the slider position for it. Any thread.</summary>
+    event Action<int>? VolumeObserved;
+
+    BridgeSnapshot GetSnapshot();
+    void SetVolume(int percent);
+    void SaveSettings();
+    void Disconnect();
+    void SetAcceptConnections(bool accept);
+    void SendCommand(BridgeCommand command);
+}
+
 /// <summary>Wires the server, the audio engine and the listeners together; the UI talks to this.</summary>
-internal sealed class BridgeApp : IDisposable
+internal sealed class BridgeApp : IBridgeHost, IDisposable
 {
     public BridgeApp(IBridgeLog log, AppSettings settings, IPAddress? tcpAddress)
     {
         Log = log;
         Settings = settings;
         string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
-        Engine = new AudioEngine(log, settings.Volume);
+        Engine = new AudioEngine(log, VolumeCurve.ToScalar(settings.Percent));
         Server = new BridgeServer(new BridgeServerOptions { PcName = Environment.MachineName, AppVersion = version }, Engine, log: log);
         Engine.OutputChanged += Server.NotifyOutputChanged;
         Engine.VolumeObserved += v =>
         {
+            // The Volume Mixer sets the scalar; the slider shows it through the curve (the next start applies the
+            // slider's step, at most about 3 % louder or quieter than the Mixer's exact value at low levels).
+            Settings.VolumePercent = VolumeCurve.ToPercent(v);
             Settings.Volume = v;
             Settings.Save(Log);
-            VolumeObserved?.Invoke(v);
+            VolumeObserved?.Invoke(Settings.Percent);
         };
         BluetoothHost = new ListenerHost("Bluetooth", () => new RfcommListener(log), Server, log);
         if (tcpAddress is not null)
@@ -37,7 +61,16 @@ internal sealed class BridgeApp : IDisposable
     public ListenerHost BluetoothHost { get; }
     public ListenerHost? TcpHost { get; }
 
-    public event Action<float>? VolumeObserved;
+    public event Action<int>? VolumeObserved;
+
+    public OutputDeviceInfo CurrentOutput => Engine.CurrentOutput;
+
+    public BridgeSnapshot GetSnapshot() => Server.GetSnapshot();
+
+    public void SendCommand(BridgeCommand command)
+    {
+        if (!Server.SendCommand(command)) Log.Info($"COMMAND {command} not sent: no phone connected");
+    }
 
     private void StartListening()
     {
@@ -61,10 +94,11 @@ internal sealed class BridgeApp : IDisposable
         }
     }
 
-    public void SetVolume(float volume)
+    /// <summary>The slider moved: the session volume follows it through the perceptual curve.</summary>
+    public void SetVolume(int percent)
     {
-        Settings.Volume = volume;
-        Engine.SetVolume(volume);
+        Settings.SetPercent(percent);
+        Engine.SetVolume(VolumeCurve.ToScalar(Settings.Percent));
     }
 
     public void SaveSettings() => Settings.Save(Log);

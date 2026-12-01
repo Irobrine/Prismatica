@@ -64,6 +64,9 @@ internal sealed class BridgeConnection
     public long LastStatusMs = long.MinValue / 2;
     public long ClosingSinceMs = -1;
     public long BytesReceived;
+    /// <summary>The phone's latest NOW_PLAYING and when it arrived (server clock); read and written under the server's lock.</summary>
+    public NowPlayingMessage? NowPlaying;
+    public long NowPlayingAtMs;
 
     public object StreamsLock { get; } = new();
     public Dictionary<uint, ActiveStream> Streams { get; } = new();

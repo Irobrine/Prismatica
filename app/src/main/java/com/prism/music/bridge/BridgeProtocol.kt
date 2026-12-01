@@ -26,6 +26,18 @@ object BridgeProtocol {
     const val OUTPUT = 0x06
     /** Phone → PC: a line for Prismatica Bridge's log (the phone's view of the link; some phones keep no app logs). */
     const val LOG = 0x07
+    /** Phone → PC: what's playing (title, artist, album, playing / shuffle / repeat, duration, position). */
+    const val NOW_PLAYING = 0x08
+    /** PC → phone: a press of one of Prismatica Bridge's buttons ([CMD_TOGGLE] … [CMD_REPEAT]). */
+    const val COMMAND = 0x09
+
+    const val CMD_TOGGLE = 1
+    const val CMD_PLAY = 2
+    const val CMD_PAUSE = 3
+    const val CMD_NEXT = 4
+    const val CMD_PREVIOUS = 5
+    const val CMD_SHUFFLE = 6
+    const val CMD_REPEAT = 7
     const val STREAM_OPEN = 0x10
     const val STREAM_AUDIO = 0x11
     const val STREAM_PLAY = 0x12

@@ -172,6 +172,12 @@ try
     }) { IsBackground = true };
     reader.Start();
 
+    // What the PC shows as playing (sent after WELCOME); a COMMAND from its buttons changes it as the phone would, and
+    // is answered with a new NOW_PLAYING (the position isn't tracked: always 0 here).
+    var nowPlaying = new NowPlayingMessage("Test Title", "Test Artist", "Test Album",
+        NowPlayingFlags.Playing | NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious, RepeatMode.Off,
+        (uint)Math.Round(totalFrames * 1000.0 / rate), 0);
+
     BridgeMessage Expect(Func<BridgeMessage, bool> match, string what, int timeoutMs = 5000)
     {
         var deadline = sw.ElapsedMilliseconds + timeoutMs;
@@ -179,6 +185,7 @@ try
         {
             long left = deadline - sw.ElapsedMilliseconds;
             if (left <= 0 || !inbox.TryTake(out var m, (int)left)) throw new TimeoutException("timed out waiting for " + what);
+            if (m is CommandMessage c) { OnCommand(c); continue; }
             if (m is not StatusMessage && m is not PongMessage) Log("<- " + Describe(m));
             if (match(m)) return m;
         }
@@ -188,6 +195,26 @@ try
     Log("-> HELLO");
     var welcome = (WelcomeMessage)Expect(m => m is WelcomeMessage, "WELCOME");
     Expect(m => m is OutputMessage, "OUTPUT");
+
+    Send(nowPlaying);
+    Log($"-> NOW_PLAYING \"{nowPlaying.Artist}\" – \"{nowPlaying.Title}\", {nowPlaying.DurationMs} ms");
+
+    void OnCommand(CommandMessage c)
+    {
+        Log($"<- COMMAND {(byte)c.Command} ({c.Command})");
+        var f = nowPlaying.Flags;
+        nowPlaying = c.Command switch
+        {
+            BridgeCommand.PlayPause => nowPlaying with { Flags = f ^ NowPlayingFlags.Playing },
+            BridgeCommand.Play => nowPlaying with { Flags = f | NowPlayingFlags.Playing },
+            BridgeCommand.Pause => nowPlaying with { Flags = f & ~NowPlayingFlags.Playing },
+            BridgeCommand.Shuffle => nowPlaying with { Flags = f ^ NowPlayingFlags.Shuffle },
+            BridgeCommand.Repeat => nowPlaying with { Repeat = (RepeatMode)(((int)nowPlaying.Repeat + 1) % 3) },
+            _ => nowPlaying, // next/previous: one test tone, nothing to skip to
+        };
+        Send(nowPlaying);
+        Log($"-> NOW_PLAYING flags {nowPlaying.Flags}, repeat {nowPlaying.Repeat}");
+    }
 
     const uint id = 1;
     if (opusKbps > 0)
@@ -243,6 +270,7 @@ try
                     if (played > received) throw new Exception($"PC reports played {played} > received {received}");
                 }
             }
+            else if (m is CommandMessage c) OnCommand(c);
             else if (m is not PongMessage) Log("<- " + Describe(m));
         }
     }
