@@ -64,6 +64,8 @@ private const val KEEP_UP_PLAYING_POLL_MS = 5_000L
 private const val FIRST_FRAME_WAIT_MS = 5_000L
 /** A moment after the screen is up, so its first frame has been drawn before the work starts. */
 private const val FIRST_FRAME_SETTLE_MS = 500L
+/** Online starts on which the one-off genre refresh is tried before it's left as done (see "genres_refreshed_1"). */
+private const val GENRE_REFRESH_TRIES = 3
 
 class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
     lateinit var container: AppContainer
@@ -268,11 +270,16 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
             container.settings.flow.map { it.audioDiagnostics }.distinctUntilChanged().collectLatest { on ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { com.prism.music.playback.MainThreadWatch.setEnabled(on) }
                 // And what Prism's memory is made of, every half minute (#103/#134: the phone closed Prism with gigabytes
-                // in use, and the kind that grew says where to look).
-                if (on) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    while (true) {
-                        runCatching { com.prism.music.playback.AudioDiagnostics.log("memory", MemoryLine.now()) }
-                        kotlinx.coroutines.delay(30_000)
+                // in use, and the kind that grew says where to look). Only while a screen is up or music plays: idle in
+                // the background, the line every half minute only woke the phone to say nothing had changed.
+                if (on) kotlinx.coroutines.flow.combine(
+                    container.visible, container.player.isPlaying, container.player.buffering,
+                ) { shown, playing, buffering -> shown || playing || buffering }.distinctUntilChanged().collectLatest { active ->
+                    if (active) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        while (true) {
+                            runCatching { com.prism.music.playback.AudioDiagnostics.log("memory", MemoryLine.now()) }
+                            kotlinx.coroutines.delay(30_000)
+                        }
                     }
                 }
             }
@@ -356,6 +363,20 @@ class AppContainer(val app: Application) {
         }
         kotlinx.coroutines.withTimeoutOrNull(FIRST_FRAME_WAIT_MS) { visible.first { it } }
         delay(FIRST_FRAME_SETTLE_MS)
+        work()
+    }
+
+    /**
+     * Runs [work] off the main thread once one of Prism's screens is showing, as [afterFirstFrame] does, but with no
+     * time limit: in a process started without a screen (a scheduled job, the playback service, a widget) it waits for
+     * one to open, and never runs if none does. For upkeep only the screens need (the phone's music files read and
+     * watched, one-off migrations); what a job needs off-screen it asks for itself.
+     */
+    internal fun whenOnScreen(work: suspend () -> Unit): Job = scope.launch(Dispatchers.IO) {
+        if (!visible.value) {
+            visible.first { it }
+            delay(FIRST_FRAME_SETTLE_MS)
+        }
         work()
     }
 
@@ -620,7 +641,8 @@ class AppContainer(val app: Application) {
     val lyricOffsets: android.content.SharedPreferences = app.getSharedPreferences("lyric_offsets", android.content.Context.MODE_PRIVATE)
 
     init {
-        // Misses are cheap to re-check and may have been wrong (e.g. a provider was down).
+        // Misses may have been wrong (e.g. a provider was down): those past the day a look-up honours them go. Fresher
+        // ones stay, so a start doesn't send every source the same questions again.
         scope.launch(Dispatchers.IO) { runCatching { db.lyrics().clearMisses() } }
     }
     val queue = QueueState()
@@ -686,8 +708,17 @@ class AppContainer(val app: Application) {
     /** Library → Local music: the phone's own music files. */
     val localMusic = com.prism.music.data.local.LocalMusic(app, scope) { settings.current.behavior.localSkipFolders }.also { music ->
         // The MediaStore observer is a system call and the scan reads the phone's files: both can wait until the
-        // first screen is up. Setting the tags' model still happens before the first scan (#363).
+        // first screen is up. Setting the tags' model still happens before the first scan (#363). A process started
+        // without a screen (a job, the playback service started by a headset or the car) reads them once, unwatched:
+        // shuffling the library, offline Autoplay and the restored scans need the phone's songs with no screen open. The
+        // observer that rescans on every change waits for a screen.
         afterFirstFrame {
+            if (!visible.value) {
+                com.prism.music.data.local.SearchTags.watch(models)
+                runCatching { music.ensureScanned() }
+            }
+        }
+        whenOnScreen {
             com.prism.music.data.local.SearchTags.watch(models)
             music.start()
         }
@@ -696,9 +727,14 @@ class AppContainer(val app: Application) {
     }
     val losslessSync by lazy { com.prism.music.download.LosslessSync(app, this) }
     // Started only after localLossless exists: a launch from an earlier init block can run on a
-    // background thread before this property is assigned. Its observer and WorkManager schedule are
-    // set up behind the first screen too, off the main thread (as with the local-music scan above).
-    init { afterFirstFrame { losslessSync.start() } }
+    // background thread before this property is assigned. Its observer, WorkManager schedule and look-ups wait for a
+    // screen too, off the main thread (as with the local-music scan above). Without one (the playback service started
+    // by a headset or the car), the files are still read once, with nothing looked up online: playback finds a song's
+    // own file through what that read ties to it ([com.prism.music.data.local.LocalLossless.match]).
+    init {
+        afterFirstFrame { if (!visible.value) runCatching { losslessSync.sync(lookUp = false) } }
+        whenOnScreen { losslessSync.start() }
+    }
     val taste = com.prism.music.data.TasteRepository(this)
     /** Playlists and saved albums kept on the phone (no account needed). */
     val prismLibrary = com.prism.music.data.PrismLibrary(java.io.File(app.filesDir, "library"))
@@ -715,7 +751,7 @@ class AppContainer(val app: Application) {
      * read is also kept between starts ([com.prism.music.data.PlaylistSongsCache]); each start asks YouTube for the
      * playlist page and reads only the songs added since, not all of them again.
      */
-    private val playlistSongsCache by lazy { com.prism.music.data.PlaylistSongsCache(app.filesDir) }
+    internal val playlistSongsCache by lazy { com.prism.music.data.PlaylistSongsCache(app.filesDir) }
     val playlistSongs by lazy {
         com.prism.music.data.PlaylistSongs(
             load = { id, cached ->
@@ -856,18 +892,25 @@ class AppContainer(val app: Application) {
     private val migrations: android.content.SharedPreferences = app.getSharedPreferences("migrations", android.content.Context.MODE_PRIVATE)
     init {
         // Genre detection picked the wrong artist when several share a name (and now finds second
-        // genres), so saved genres are looked up again once. Retried on a later launch if offline.
-        if (!migrations.getBoolean("genres_refreshed_1", false)) scope.launch(Dispatchers.IO) {
+        // genres), so saved genres are looked up again once. Retried on a later launch if it didn't get through, but only
+        // a few times while online: a library of artists the catalogues mostly don't know never reaches the half that
+        // counts as done, and asked every artist again on every start. Offline, nothing is tried (or counted).
+        if (!migrations.getBoolean("genres_refreshed_1", false)) whenOnScreen {
             kotlinx.coroutines.delay(15_000)
+            network.online.first { it }
             val songs = runCatching {
                 (db.songs().liked() + db.songs().recentFlow(300).first()).map { it.toSong() }.distinctBy { it.id }
-            }.getOrNull() ?: return@launch
-            if (meta.refreshAll(songs)) migrations.edit().putBoolean("genres_refreshed_1", true).apply()
+            }.getOrNull() ?: return@whenOnScreen
+            val tries = migrations.getInt("genres_refreshed_1_tries", 0) + 1
+            val done = meta.refreshAll(songs) || tries >= GENRE_REFRESH_TRIES
+            migrations.edit().apply { if (done) putBoolean("genres_refreshed_1", true) else putInt("genres_refreshed_1_tries", tries) }.apply()
         }
         // Songs' genres come from iTunes (each song's own, by its artist's songs there): the refiner asks for one artist
         // at a time in the background, and the artists of the listener's own music are queued once, most played first.
         meta.startRefining(scope)
-        if (!migrations.getBoolean("genres_itunes_1", false)) scope.launch(Dispatchers.IO) {
+        // Like the one-offs below that ask the network, only in a run with a screen (a job or the playback service
+        // starting Prism in the background leaves them for the next time it's opened).
+        if (!migrations.getBoolean("genres_itunes_1", false)) whenOnScreen {
             kotlinx.coroutines.delay(20_000)
             val now = System.currentTimeMillis()
             val played = runCatching { db.plays().topArtists(now - 365L * 86_400_000, now, 200).map { it.artistName } }.getOrDefault(emptyList())
@@ -895,9 +938,9 @@ class AppContainer(val app: Application) {
         }
         // GitHub #182: bringing the library over had starred every library song's artist; those come off once, unless the
         // account follows them. Retried on a later launch when the account's follows couldn't be asked for.
-        scope.launch(Dispatchers.IO) {
+        whenOnScreen {
             kotlinx.coroutines.delay(12_000)
-            if (artistPrefs.starsRepaired) return@launch
+            if (artistPrefs.starsRepaired) return@whenOnScreen
             val signedIn = settings.current.isLoggedIn
             val followed = if (signedIn) runCatching { ytm.librarySubscriptions().map { it.id }.toSet() }.getOrNull() else null
             artistPrefs.repairBroughtStars(followed, signedIn)

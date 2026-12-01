@@ -31,7 +31,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
@@ -343,6 +346,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     }
     /** Bytes each running download had at the last look, and how many looks in a row it hasn't moved. */
     private val progressSeen = HashMap<String, Pair<Long, Int>>()
+    /** The [retryFailedWhenQuiet] waiting for Prism to be on screen, if one is (declared before init, which starts it). */
+    private var retryWait: kotlinx.coroutines.Job? = null
+    private val retryLock = Any()
 
     init {
         NotificationManagerCompat.from(context).createNotificationChannel(
@@ -603,10 +609,21 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * worker, with failed downloads waiting) and once the music has loaded, so the retries don't hold it up.
      */
     private fun retryFailedWhenQuiet() {
-        c.scope.launch {
-            while (!appOnScreen()) kotlinx.coroutines.delay(5_000)
-            c.quietNetwork()
-            if (appOnScreen()) retryFailed(auto = true) else retryFailedWhenQuiet()
+        synchronized(retryLock) {
+            // One wait at a time: every reconnect used to start another, each looking every 5 seconds for as long as
+            // Prism stayed out of sight. The one waiting retries whatever has failed by the time it goes.
+            if (retryWait?.isActive == true) return
+            retryWait = c.scope.launch {
+                while (true) {
+                    // Asleep until a screen opens, rather than looking every few seconds.
+                    c.visible.first { it }
+                    // Started but not yet in front (between onStart and onResume, or behind another app's window): only
+                    // then does it look again every few seconds.
+                    if (!appOnScreen()) { kotlinx.coroutines.delay(5_000); continue }
+                    c.quietNetwork()
+                    if (appOnScreen()) { retryFailed(auto = true); break }
+                }
+            }
         }
     }
 
@@ -692,25 +709,31 @@ class DownloadRepository(private val context: Context, private val c: AppContain
 
     /**
      * Every minute: a download that hasn't moved for three minutes while online (a connection that hung, a stream link
-     * that ran out mid-way) is stopped and started again from where it got to, with a fresh link.
+     * that ran out mid-way) is stopped and started again from where it got to, with a fresh link. Only while something
+     * is downloading: with nothing to watch, the look every minute only woke the phone.
      */
     private fun watchStalls(scope: CoroutineScope) = scope.launch(Dispatchers.Main) {
-        while (true) {
-            kotlinx.coroutines.delay(60_000)
-            val running = manager.currentDownloads.filter { it.state == Download.STATE_DOWNLOADING }
-            progressSeen.keys.retainAll(running.map { it.request.id }.toSet())
-            // Not while Prism is out of sight: a restarted download couldn't put its notification back (Android 12+).
-            if (!c.network.online.value || !c.visible.value) continue
-            for (d in running) {
-                val id = d.request.id
-                val (bytes, still) = progressSeen[id] ?: (-1L to 0)
-                val now = if (d.bytesDownloaded == bytes) still + 1 else 0
-                progressSeen[id] = d.bytesDownloaded to now
-                if (now >= 3) {
-                    progressSeen.remove(id)
-                    streamOf(d)?.let(c.streams::invalidate)
-                    manager.setStopReason(id, STALL_STOP)
-                    manager.setStopReason(id, Download.STOP_REASON_NONE)
+        kotlinx.coroutines.flow.combine(_media, _videoParts) { songs, parts ->
+            songs.values.any { it.state == Download.STATE_DOWNLOADING } || parts.values.any { it.state == Download.STATE_DOWNLOADING }
+        }.flowOn(Dispatchers.Default).distinctUntilChanged().collectLatest { downloading ->
+            if (!downloading) { progressSeen.clear(); return@collectLatest }
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                val running = manager.currentDownloads.filter { it.state == Download.STATE_DOWNLOADING }
+                progressSeen.keys.retainAll(running.map { it.request.id }.toSet())
+                // Not while Prism is out of sight: a restarted download couldn't put its notification back (Android 12+).
+                if (!c.network.online.value || !c.visible.value) continue
+                for (d in running) {
+                    val id = d.request.id
+                    val (bytes, still) = progressSeen[id] ?: (-1L to 0)
+                    val now = if (d.bytesDownloaded == bytes) still + 1 else 0
+                    progressSeen[id] = d.bytesDownloaded to now
+                    if (now >= 3) {
+                        progressSeen.remove(id)
+                        streamOf(d)?.let(c.streams::invalidate)
+                        manager.setStopReason(id, STALL_STOP)
+                        manager.setStopReason(id, Download.STOP_REASON_NONE)
+                    }
                 }
             }
         }
@@ -1282,10 +1305,11 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     completedSongs().forEach { s -> levels[s.id] = runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0) }
                     return
                 }
-                // At launch the phone's music files may not be read yet: waited for a while (never for good: without the
-                // permission no scan ever finishes).
+                // At launch the phone's music files may not be read yet (and in a run with no screen they aren't read
+                // at all until asked): read now, or waited for a while if a scan is under way (never for good: without
+                // the permission no scan ever finishes).
                 if (songs == null && !c.localMusic.scanned.value) {
-                    kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.scanned.first { it } }
+                    kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.ensureScanned() }
                 }
                 if (stop.get()) return
                 // A pass taken over (a Stop, or a newer pass, which waits for this one to end) stops looking at once:

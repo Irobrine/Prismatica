@@ -30,15 +30,25 @@ class ImportMatchWorker(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val c = applicationContext.container
         val until = System.currentTimeMillis() + RUN_MS
-        val finished = runCatching {
+        val run = runCatching {
             c.imports.matchSome(until, { isStopped }) { done, total ->
                 setProgress(workDataOf(DONE to done, TOTAL to total))
                 notify(done, total)
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(HistoryImports.MatchRun.REFUSED)
         cancelNotice()
-        // More to do (the time ran out, or the network went): WorkManager runs it again shortly.
-        return if (finished) Result.success() else Result.retry()
+        return when (run) {
+            HistoryImports.MatchRun.DONE -> Result.success()
+            // More to do, the time ran out: WorkManager runs it again shortly.
+            HistoryImports.MatchRun.MORE -> Result.retry()
+            // Searches failing (offline, or YouTube refusing them): asking again half a minute later only met the same
+            // answer, run after run. The next run waits [REFUSED_WAIT_MIN] minutes instead, after this one.
+            HistoryImports.MatchRun.REFUSED -> {
+                if (isStopped) return Result.retry()
+                runCatching { later(applicationContext, c.imports.matchOnMobile.value) }
+                    .fold(onSuccess = { Result.success() }, onFailure = { Result.retry() })
+            }
+        }
     }
 
     private fun notify(done: Int, total: Int) {
@@ -76,6 +86,22 @@ class ImportMatchWorker(context: Context, params: WorkerParameters) : CoroutineW
             .setRequiredNetworkType(if (mobile) NetworkType.CONNECTED else NetworkType.UNMETERED)
             .setRequiresBatteryNotLow(true)
             .build()
+
+        /** How long a run waits after searches kept failing ([HistoryImports.MatchRun.REFUSED]). */
+        private const val REFUSED_WAIT_MIN = 10L
+
+        /**
+         * The next run, [REFUSED_WAIT_MIN] minutes after the one running now ends (queued behind it; started anew if none
+         * is): the same network rule, and the same short retries once it's going again.
+         */
+        private fun later(context: Context, mobile: Boolean) {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                NAME, ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<ImportMatchWorker>().setConstraints(constraints(mobile))
+                    .setInitialDelay(REFUSED_WAIT_MIN, TimeUnit.MINUTES)
+                    .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS).build(),
+            )
+        }
 
         /** Starts matching (or picks up its network rule again), and keeps the weekly retry lined up. */
         fun enqueue(context: Context, mobile: Boolean) {

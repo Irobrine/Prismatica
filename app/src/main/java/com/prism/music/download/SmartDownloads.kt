@@ -99,6 +99,23 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val now = System.currentTimeMillis()
         val downloads = c.downloads.downloads.value
 
+        // A run adds at most a slice — about an eighth of the space (150 MB – 1.5 GB), best first —
+        // and only every ~10 hours (or right after the setting changes), so it fills over days.
+        // Known first: a run with no slice due only tidies, without reading months of plays or asking
+        // YouTube Music for a dozen radios whose picks it couldn't add anyway.
+        val prefs = applicationContext.getSharedPreferences("smart_downloads", Context.MODE_PRIVATE)
+        val canAdd = inputData.getBoolean(KEY_FORCE, false) || now - prefs.getLong("last_added", 0) > RUN_EVERY_MS
+        if (!canAdd) {
+            // Which queued or kept picks no longer belong needs the whole ranking: the next full run sees to those.
+            var removed = 0
+            c.db.songs().smartDownloads().forEach { e ->
+                if (c.library.isDisliked(e.id) && downloads[e.id] != null) { c.downloads.remove(e.id, byListener = false); removed++ }
+            }
+            if (removed > 0) c.downloads.refreshSmartIds()
+            Log.i("SmartDownloads", "no slice due yet; cancelled $removed disliked")
+            return Result.success()
+        }
+
         // Plays the listener left out of their taste don't count.
         val events = c.db.plays().tasteEventsSince(now - 120L * 86_400_000)
         val songIds = events.map { it.songId }.distinct()
@@ -140,11 +157,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             total += size
         }
 
-        // A run adds at most a slice — about an eighth of the space (150 MB – 1.5 GB), best first —
-        // and only every ~10 hours (or right after the setting changes), so it fills over days.
-        val prefs = applicationContext.getSharedPreferences("smart_downloads", Context.MODE_PRIVATE)
-        val canAdd = inputData.getBoolean(KEY_FORCE, false) || now - prefs.getLong("last_added", 0) > 10 * 3_600_000L
-        val slice = if (!canAdd) 0L else (budget / 8).coerceIn(150L * 1_048_576, 1_536L * 1_048_576)
+        val slice = (budget / 8).coerceIn(150L * 1_048_576, 1_536L * 1_048_576)
         val have = { id: String -> downloads[id]?.state.let { it == Download.STATE_COMPLETED || it == Download.STATE_DOWNLOADING } }
         val toAdd = ArrayList<Song>()
         var added = 0L
@@ -164,8 +177,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             val st = downloads[id]?.state
             when {
                 c.library.isDisliked(id) -> { c.downloads.remove(id, byListener = false); removed++ }
-                st == Download.STATE_QUEUED && id !in addIds && canAdd -> { c.downloads.remove(id, byListener = false); removed++ }
-                st == Download.STATE_QUEUED && id !in target -> { c.downloads.remove(id, byListener = false); removed++ }
+                st == Download.STATE_QUEUED && id !in addIds -> { c.downloads.remove(id, byListener = false); removed++ }
                 st == Download.STATE_COMPLETED && id !in target && rotated < 25 -> { c.downloads.remove(id, byListener = false); rotated++ }
             }
         }
@@ -173,7 +185,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             c.db.songs().upsert(song.toEntity(c.db.songs().get(song.id)).copy(smartDownload = true))
             c.downloads.download(song)
         }
-        if (toAdd.isNotEmpty()) prefs.edit().putLong("last_added", now).apply()
+        prefs.edit().apply { if (toAdd.isNotEmpty()) putLong("last_added", now) }.putLong(LAST_RUN, now).apply()
         c.downloads.refreshSmartIds()
         Log.i("SmartDownloads", "target ${target.size} songs (${total / 1_048_576} MB of ${budget / 1_048_576} MB); adding ${toAdd.size} (${added / 1_048_576} MB), cancelled $removed, rotated out $rotated")
         return Result.success()
@@ -220,13 +232,36 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         }
 
         private const val KEY_FORCE = "force"
+        private const val NOW = "smart_downloads_now"
+        /** When the last run that ranked the songs ended (the prefs' "last_added" is only the last one that added). */
+        private const val LAST_RUN = "last_run"
+        /** How often a run may add a slice; a run asked for sooner than this only tidies. */
+        private const val RUN_EVERY_MS = 10 * 3_600_000L
 
-        /** [force] lets this run add a slice even if one was added recently (e.g. the size setting changed). */
-        fun runNow(context: Context, force: Boolean = true, cellular: Boolean = context.container.settings.current.smartDownloadsCellular) {
+        /**
+         * [force] lets this run add a slice even if one was added recently (e.g. the size setting changed). [onlyIfDue]
+         * (each launch) skips it within [RUN_EVERY_MS] of the last full run, which would only have tidied, and leaves a
+         * run already going to finish rather than cancelling and starting it over.
+         */
+        fun runNow(
+            context: Context,
+            force: Boolean = true,
+            cellular: Boolean = context.container.settings.current.smartDownloadsCellular,
+            onlyIfDue: Boolean = false,
+        ) {
             val app = context.applicationContext
             workScope.launch {
-                WorkManager.getInstance(app).enqueueUniqueWork(
-                    "smart_downloads_now", ExistingWorkPolicy.REPLACE,
+                val wm = WorkManager.getInstance(app)
+                if (onlyIfDue && !force) {
+                    val last = app.getSharedPreferences("smart_downloads", Context.MODE_PRIVATE).getLong(LAST_RUN, 0)
+                    if (System.currentTimeMillis() - last in 0 until RUN_EVERY_MS) return@launch
+                    val running = runCatching { wm.getWorkInfosForUniqueWork(NOW).get() }.getOrNull().orEmpty()
+                        .any { it.state == androidx.work.WorkInfo.State.RUNNING }
+                    if (running) return@launch
+                }
+                wm.enqueueUniqueWork(
+                    // A run still waiting for its network is replaced: its network rule may have just changed.
+                    NOW, ExistingWorkPolicy.REPLACE,
                     OneTimeWorkRequestBuilder<SmartDownloadWorker>()
                         .setConstraints(constraints(cellular))
                         .setInputData(androidx.work.workDataOf(KEY_FORCE to force))

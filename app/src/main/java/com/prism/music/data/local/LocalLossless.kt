@@ -104,7 +104,9 @@ class LocalLossless(private val context: Context) {
      * kind is asked for by MIME type in the query itself.
      */
     suspend fun scan(lossless: Boolean = true, lossy: Boolean = false) = withContext(Dispatchers.IO) {
+        allRead = false
         if (!hasPermission()) { found.value = -1; ownFound.value = -1; return@withContext }
+        var whole = true
         val tracks = mutableListOf<Track>()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
@@ -122,7 +124,7 @@ class LocalLossless(private val context: Context) {
                         )
                     }
                 }
-            }
+            }.onFailure { whole = false }
         }
         // Your own files' extra columns: the file's name (.opus), when it changed (the lookup cache's key), and what the
         // media store read of its bitrate and sample rate, where this Android has them.
@@ -148,7 +150,7 @@ class LocalLossless(private val context: Context) {
                     own(c, uri, c.getString(4) ?: continue)?.let { tracks += it }
                 }
             }
-        }.onFailure { android.util.Log.w("PrismLossless", "the MP3/AAC/Ogg pass failed", it) }
+        }.onFailure { whole = false; android.util.Log.w("PrismLossless", "the MP3/AAC/Ogg pass failed", it) }
         // ALAC (#135): .m4a files whose track is Apple Lossless, looked at once each (a few hundred a scan at most; the
         // rest on the next scans). The others are AAC: your own files when [lossy].
         runCatching {
@@ -159,7 +161,7 @@ class LocalLossless(private val context: Context) {
                     val id = c.getLong(0)
                     val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                     val key = "$id:${c.getLong(5)}"
-                    if (!alacChecks.contains(key) && reads++ >= MAX_ALAC_READS) continue
+                    if (!alacChecks.contains(key) && reads++ >= MAX_ALAC_READS) { whole = false; continue }
                     if (isAlac(uri, key)) {
                         if (lossless) tracks += Track(uri, c.getString(1) ?: continue, c.getString(2) ?: "", c.getLong(3), "audio/alac", c.getLong(5))
                     } else if (lossy) {
@@ -167,11 +169,19 @@ class LocalLossless(private val context: Context) {
                     }
                 }
             }
-        }.onFailure { android.util.Log.w("PrismLossless", "the .m4a pass failed", it) }
+        }.onFailure { whole = false; android.util.Log.w("PrismLossless", "the .m4a pass failed", it) }
         use(tracks)
+        allRead = whole
         found.value = tracks.count { !it.lossy }
         ownFound.value = if (lossy) tracks.count { it.lossy } else -1
     }
+
+    /**
+     * Whether the last [scan] read everything it asked for: no pass failed, and no .m4a was left for a later scan (the
+     * reads a scan makes are capped). Until then a scan isn't skipped for an unchanged media index (LosslessSync).
+     */
+    @Volatile var allRead = false
+        private set
 
     /** The files a scan found, lossless ones first. */
     internal fun use(found: List<Track>) {

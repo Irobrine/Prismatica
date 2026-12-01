@@ -458,6 +458,9 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         job = scope.launch(Dispatchers.IO) {
             var finished = false
             try {
+                // A scan of the phone's files restored with no screen up: they aren't read until something asks, and an
+                // unread set looks empty to every step.
+                if (set == MeasureScope.PHONE) c.localMusic.ensureScanned()
                 // A whole scan's set as it starts, for its end to mark as scanned (the first step's place saves it).
                 if (fresh && !keeping) {
                     val ids = runCatching { set.ids(c).distinct() }
@@ -689,7 +692,8 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         // Room's IN list takes a few hundred at a time, as elsewhere in Prism.
         MeasureScope.LIBRARY -> c.smart.knownIds().chunked(500).flatMap { c.db.songs().getAll(it) }.map { it.toSong() }
         MeasureScope.DOWNLOADED -> c.downloads.completedSongs()
-        MeasureScope.PHONE -> c.localMusic.tracks.value.map { it.song }
+        // A scan restored with no screen up: the phone's files aren't read until something asks.
+        MeasureScope.PHONE -> c.localMusic.also { it.ensureScanned() }.tracks.value.map { it.song }
         MeasureScope.LIKED -> c.db.songs().liked().map { it.toSong() }
     }.distinctBy { it.id }
 }

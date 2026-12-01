@@ -210,8 +210,8 @@ open class MainActivity : ComponentActivity() {
         if (c.returningUser == null) c.returningUser = c.settings.current.let { it.onboarded || it.isLoggedIn }
         c.notificationPrompt = { if (Build.VERSION.SDK_INT >= 33) runOnUiThread { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) } }
         SmartDownloadWorker.schedule(this, c.settings.current.smartDownloads)
-        // Tidies the smart-download queue (it only adds more if it's been a while).
-        if (c.settings.current.smartDownloads) SmartDownloadWorker.runNow(this, force = false)
+        // Tops up the smart downloads when it's been a while (runNow skips it within ~10 hours of the last run).
+        if (c.settings.current.smartDownloads) SmartDownloadWorker.runNow(this, force = false, onlyIfDue = true)
         // Lossless files added while Prism is closed are picked up by LosslessSyncWorker, scheduled by LosslessSync
         // while the lossless add-on is on.
         if (c.settings.current.isLoggedIn) c.library.syncInBackground()

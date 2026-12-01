@@ -251,7 +251,22 @@ class KeptPlaylists(private val c: AppContainer) {
                 return
             }
             try {
-                c.ytm.playlistAll(id, notAll = { whole = false }).also { count = it.trackCount }.songs
+                // As Library → Songs reads it (AppContainer.playlistSongs): the first page, and only the songs added
+                // since the copy kept on the phone, when the page shows that's all that changed. Every hour used to
+                // read the whole playlist, page after page, for a playlist that hadn't changed.
+                val first = c.ytm.playlist(id)
+                val kept = c.playlistSongsCache.read(id)
+                val read = if (kept == null) com.prism.music.data.readPlaylist(first, c.ytm::playlistPage)
+                else com.prism.music.data.refreshPlaylist(
+                    first = first,
+                    cached = kept,
+                    newestPage = c.ytm::playlistPage,
+                    readAll = { com.prism.music.data.readPlaylist(first, c.ytm::playlistPage) },
+                )
+                // One cut short (a page that didn't come, or past the most read) isn't the whole list.
+                whole = read.complete && read.songs.size < com.prism.music.data.PlaylistSongs.MAX
+                count = read.count
+                read.songs
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

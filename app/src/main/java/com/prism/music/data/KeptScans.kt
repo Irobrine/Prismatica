@@ -136,17 +136,22 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
         for (set in MeasureScope.entries) {
             if (!c.settings.current.behavior.keepSetsScanned) return
             if (!c.keptScans.isMarked(set)) continue
+            // Waited for before the set is read, not after: each change used to read every marked set (the whole
+            // library's songs, every download) out of sight or while music played, only to wait for the moment anyway,
+            // by when a later change had started it over.
+            waitForQuiet()
+            if (!c.settings.current.behavior.keepSetsScanned) return
             val new = newSongsOf(set) ?: continue
             if (new.isEmpty()) continue
             // Started once nothing stands in the way; refused when something slipped in between, then tried again.
             while (true) {
-                waitForQuiet()
-                if (!c.settings.current.behavior.keepSetsScanned) return
                 if (c.fullScan.keepUp(set, new)) {
                     FullScanService.start(c.app)
                     break
                 }
                 delay(RETRY_MS)
+                waitForQuiet()
+                if (!c.settings.current.behavior.keepSetsScanned) return
             }
             // One set at a time: the next waits for this one's end (finished, stopped or given up).
             c.fullScan.running.first { !it }

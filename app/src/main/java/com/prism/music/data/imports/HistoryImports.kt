@@ -404,7 +404,7 @@ class HistoryImports(private val c: AppContainer) {
      * Matches songs until none are left or [until] (a time), a few searches at a time with a pause between, so YouTube
      * sees about what a person searching would send. [progress]: songs done, and how many were waiting.
      */
-    suspend fun matchSome(until: Long, stopped: () -> Boolean, progress: suspend (Int, Int) -> Unit): Boolean = matching.withLock { withContext(Dispatchers.IO) {
+    suspend fun matchSome(until: Long, stopped: () -> Boolean, progress: suspend (Int, Int) -> Unit): MatchRun = matching.withLock { withContext(Dispatchers.IO) {
         val dao = c.db.imports()
         val week = System.currentTimeMillis() - WEEK_MS
         val total = dao.toMatchCount(week)
@@ -424,16 +424,20 @@ class HistoryImports(private val c: AppContainer) {
                     importer.applyMatch(m, result)
                     done++
                 }
-                // Offline or refused a few times running: stop for now, WorkManager tries again later.
-                if (failures >= AT_ONCE * 3) return@withContext false
+                // Offline or refused a few times running: stop for now, tried again a good while later (not in the
+                // half minute a run that only ran out of time waits).
+                if (failures >= AT_ONCE * 3) return@withContext MatchRun.REFUSED
                 progress(done, total)
                 delay(PAUSE_MS)
                 if (System.currentTimeMillis() >= until || stopped()) break
             }
         }
         runCatching { applyLibraryNow() }.onFailure { AudioDiagnostics.log("imports", "library: $it") }
-        dao.toMatchCount(week) == 0
+        if (dao.toMatchCount(week) == 0) MatchRun.DONE else MatchRun.MORE
     } }
+
+    /** How a [matchSome] run ended: all matched, more left (its time ran out), or searches failing (offline, refused). */
+    enum class MatchRun { DONE, MORE, REFUSED }
 
     /** Songs, albums and artists of the library job, as far as matching has got. */
     suspend fun applyLibrary() = matching.withLock { applyLibraryNow() }

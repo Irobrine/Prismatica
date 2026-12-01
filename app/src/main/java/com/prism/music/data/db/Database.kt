@@ -670,8 +670,11 @@ interface LyricsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(e: LyricsEntity)
 
-    /** Forgets cached "not found" answers so they're looked up again. */
-    @Query("DELETE FROM lyrics WHERE content = ''")
+    /**
+     * Forgets cached "not found" answers more than a day old (fetchedAt is in milliseconds). A look-up asks again after
+     * a day anyway; a newer miss is kept, so each start doesn't ask every source again for every song without lyrics.
+     */
+    @Query("DELETE FROM lyrics WHERE content = '' AND fetchedAt < CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 86400000")
     suspend fun clearMisses()
 }
 

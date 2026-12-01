@@ -61,6 +61,8 @@ class LosslessSync(private val context: Context, private val c: AppContainer) {
 
     private val mutex = Mutex()
     private var pending: Job? = null
+    /** The media index ([com.prism.music.data.local.MediaGeneration]) and kinds of the last scan that read everything. */
+    private var lastScan: Pair<String, OwnFiles.Kinds>? = null
 
     /** Which files sync looks at now: lossless ones (lossless playback + its file access) and your own lossy ones (#314). */
     private fun kinds(): OwnFiles.Kinds = OwnFiles.kinds(c.settings.current)
@@ -102,12 +104,21 @@ class LosslessSync(private val context: Context, private val c: AppContainer) {
     suspend fun sync(lookUp: Boolean = true) = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!enabled()) {
+                lastScan = null
                 c.localLossless.linked = emptyMap()
                 _songs.value = emptyMap()
                 return@withLock
             }
             val kinds = kinds()
-            c.localLossless.scan(lossless = kinds.lossless, lossy = kinds.lossy)
+            // The phone's files are read again only when Android's media index has changed since the last whole read
+            // (Android 11+): its watcher's "something changed" and the job every few hours used to mean a new scan each
+            // time. What's to look up below still is, from the files read last.
+            val marker = com.prism.music.data.local.MediaGeneration.of(context)
+            if (marker == null || lastScan != marker to kinds) {
+                lastScan = null
+                c.localLossless.scan(lossless = kinds.lossless, lossy = kinds.lossy)
+                if (marker != null && c.localLossless.allRead) lastScan = marker to kinds
+            }
             val tracks = c.localLossless.tracks
             val present = tracks.map { it.key }.toSet()
             // Files that are gone take their song out of Downloads. Only the kinds this scan looked for: your own files'

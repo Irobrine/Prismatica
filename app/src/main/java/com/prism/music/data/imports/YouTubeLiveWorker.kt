@@ -34,10 +34,14 @@ class YouTubeLiveWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val NAME = "youtube_live"
         const val HOURS = 3L
 
+        /**
+         * Every few hours on any network, not while the battery is low. UPDATE, not KEEP: a job scheduled by an earlier
+         * version takes the battery rule too, keeping its place in the schedule.
+         */
         fun schedule(context: Context) {
-            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                NAME, ExistingPeriodicWorkPolicy.KEEP,
+                NAME, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<YouTubeLiveWorker>(HOURS, TimeUnit.HOURS).setConstraints(constraints).build(),
             )
         }

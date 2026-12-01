@@ -323,12 +323,16 @@ class ReleaseRadar(private val c: AppContainer) {
             return age in -7..days
         }
 
-        /** Every three days, on any network (an artist page is small), and once soon after start-up when it's due. */
+        /**
+         * Every three days, on any network (an artist page is small), not while the battery is low, and once soon after
+         * start-up when it's due. UPDATE, not KEEP: a job scheduled by an earlier version takes the battery rule too,
+         * keeping its place in the schedule.
+         */
         fun schedule(context: Context) {
             val wm = WorkManager.getInstance(context)
-            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()
             wm.enqueueUniquePeriodicWork(
-                "release_radar", ExistingPeriodicWorkPolicy.KEEP,
+                "release_radar", ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<ReleaseRadarWorker>(3, TimeUnit.DAYS).setConstraints(net).build(),
             )
         }

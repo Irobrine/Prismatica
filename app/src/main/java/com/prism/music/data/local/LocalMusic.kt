@@ -67,6 +67,11 @@ class LocalMusic(
     private var watching = false
     // One at a time, so the last one asked for is the last one shown (a folder ticked while another scan is running).
     private val scanning = Mutex()
+    /** The media index ([MediaGeneration]) and folders left out at the last whole scan; null: none to go by. */
+    private var lastScan: Pair<String, Set<String>>? = null
+    /** Whether each album has artwork ([artFor]), kept from scan to scan while the media index hasn't changed. */
+    private val albumArt = HashMap<Long, String?>()
+    private var albumArtAt: String? = null
 
     fun hasPermission() = context.checkSelfPermission(LocalLossless.permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
@@ -89,14 +94,15 @@ class LocalMusic(
 
     /** Scans now, then again whenever Android's music files change. */
     fun start() {
-        scope.launch { scan() }
+        // Unchanged since a read with no screen (AppContainer) and it isn't read again.
+        scope.launch { scan(ifChanged = true) }
         if (watching) return
         watching = true
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 // Copying an album fires a burst of changes: wait for it to settle, then scan once.
                 pending?.cancel()
-                pending = scope.launch { delay(5_000); scan() }
+                pending = scope.launch { delay(5_000); scan(ifChanged = true) }
             }
         }
         runCatching { context.contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer) }
@@ -108,12 +114,32 @@ class LocalMusic(
         pending = scope.launch { scan() }
     }
 
-    suspend fun scan() = scanning.withLock { scanNow() }
+    /**
+     * [ifChanged]: only if Android's media index changed since the last scan (Android 11+; always below). Android's
+     * "something changed" comes for a play count or a cover as much as for new files, and each meant a whole scan.
+     */
+    suspend fun scan(ifChanged: Boolean = false) = scanning.withLock { scanNow(ifChanged) }
 
-    private suspend fun scanNow() = withContext(Dispatchers.IO) {
-        if (!hasPermission()) { _scanned.value = false; return@withContext }
-        val out = ArrayList<Track>()
+    /**
+     * Reads the phone's files now unless a scan has already read them. For what needs them in a run with no screen (a
+     * scheduled job, the playback service): the scan at start-up and the watching wait for a screen (AppContainer).
+     */
+    suspend fun ensureScanned() {
+        if (_scanned.value || !hasPermission()) return
+        scanning.withLock { if (!_scanned.value) scanNow(ifChanged = false) }
+    }
+
+    private suspend fun scanNow(ifChanged: Boolean) = withContext(Dispatchers.IO) {
+        if (!hasPermission()) { _scanned.value = false; lastScan = null; return@withContext }
         val skips = skipFolders()
+        val marker = MediaGeneration.of(context)
+        if (ifChanged && marker != null && _scanned.value && lastScan == marker to skips) {
+            Log.d(TAG, "music files unchanged, not scanned again")
+            return@withContext
+        }
+        lastScan = null
+        var read = true
+        val out = ArrayList<Track>()
         val inFolders = HashMap<String, Int>()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
@@ -134,7 +160,9 @@ class LocalMusic(
             "(${MediaStore.Audio.Media.DURATION} >= ? OR ${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} = 0)"
         // Whether each album has artwork, looked at once per album (asking for art that isn't there fails every time the
         // notification or a list asks, so songs without any get none).
-        val art = HashMap<Long, String?>()
+        // Asked again once the index has changed (an album's artwork may have come or gone), or below Android 11 each scan.
+        if (marker == null || marker != albumArtAt) { albumArt.clear(); albumArtAt = marker }
+        val art = albumArt
         fun artFor(albumId: Long): String? = if (albumId <= 0) null else art.getOrPut(albumId) {
             val uri = "content://media/external/audio/albumart/$albumId"
             uri.takeIf { runCatching { context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.close() != null }.getOrDefault(false) }
@@ -169,7 +197,7 @@ class LocalMusic(
                     folderName(c.getString(11))?.let { folders[id] = it }
                 }
             }
-        }.onFailure { Log.w(TAG, "scan failed", it) }
+        }.onFailure { read = false; Log.w(TAG, "scan failed", it) }
         _folders.value = inFolders
         // Songs whose "album" is only their folder's name (no album tag): shown without an album, and never given
         // another file's cover as "the album's" (#143: M4As in a "Quick Share" folder all showing one song's cover).
@@ -198,6 +226,8 @@ class LocalMusic(
             else artFor(t.albumId)?.let { t.copy(song = t.song.copy(thumbnail = it)) } ?: t
         }
         if (rest != filled) publish(rest)
+        // Only a scan that read the index counts: one that failed is done again at the next change.
+        if (read && marker != null) lastScan = marker to skips
     }
 
     private fun publish(tracks: List<Track>) {

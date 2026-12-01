@@ -3,6 +3,7 @@ package com.prism.music.analysis
 import android.content.Context
 import android.os.PowerManager
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -71,6 +72,8 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private const val DAILY = "sound_analysis"
         /** A run's length: WorkManager stops a job at ten minutes. */
         private const val MAX_MINUTES = 9
+        /** How much longer each retry waits (WorkManager's own backoff is 30 seconds, doubling). */
+        private const val RETRY_MINUTES = 30L
 
         /** Only while nobody's using the phone: the screen off and nothing playing (as DJ mode's pre-scan). */
         internal fun mayRun(screenOn: Boolean, playing: Boolean) = !screenOn && !playing
@@ -85,6 +88,8 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val played = runCatching { c.db.plays().mostPlayedIds(since, 5_000) }.getOrDefault(emptyList())
             val liked = runCatching { c.db.songs().liked().map { it.id } }.getOrDefault(emptyList())
             val downloaded = c.downloads.completedSongs().map { it.id }
+            // A job's run may be the only thing Prism is doing: its files aren't read until something asks.
+            runCatching { c.localMusic.ensureScanned() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             val local = c.localMusic.tracks.value.map { it.song.id }
             return (played + liked + downloaded + local).distinct()
                 .filter { it.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) || c.availableOffline(it) }
@@ -101,6 +106,10 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val req = PeriodicWorkRequestBuilder<AnalysisWorker>(1, TimeUnit.DAYS)
                 .setConstraints(Constraints.Builder().setRequiresCharging(prefs.charging).setRequiresBatteryNotLow(true).build())
                 .addTag(if (prefs.charging) "charging" else "battery")
+                // A run that finds the phone in use, or runs out of time, asks to go again: half an hour later, then an
+                // hour, and so on, rather than WorkManager's 30 s doubling, which woke the phone over and over while
+                // someone was using it.
+                .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
                 .build()
             wm.enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
