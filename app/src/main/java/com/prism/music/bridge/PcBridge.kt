@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -166,6 +167,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         jobs = emptyList()
         player?.removeListener(listener)
         link.stop(BridgeProtocol.BYE_SHUTDOWN)
+        doorbell?.stop()
+        doorbell = null
         setRouting(false)
         resume.cancel()
         player = null
@@ -173,6 +176,9 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     }
 
     private var lists: BridgeLists? = null
+
+    /** Listening for the PC's Reconnect while the bridge is on. */
+    private var doorbell: Doorbell? = null
 
     /** The bridge is on with a PC picked (the setting). */
     private var wanted = false
@@ -194,9 +200,15 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             resume.cancel()
             leave()
             link.stop()
+            doorbell?.stop()
+            doorbell = null
             return
         }
         link.start(BluetoothPc(address, name.ifBlank { address }))
+        if (doorbell?.address != address) {
+            doorbell?.stop()
+            doorbell = Doorbell(address)
+        }
     }
 
     /** Back to the phone on purpose: no pause, no resume. */
@@ -459,7 +471,55 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         }
     }
 
+    /**
+     * The PC's Reconnect (docs/pc-bridge.md, "Reconnecting from the PC"): while the bridge is on, the phone listens on
+     * [BridgeProtocol.DOORBELL_UUID]. The PC picked knocking there (connecting and hanging up) has the phone call it now,
+     * also after a Disconnect on the PC, which otherwise leaves the phone waiting to be asked. Nothing is read from it:
+     * the connection itself stays the phone's call, as always. Another device knocking is ignored.
+     */
+    private inner class Doorbell(val address: String) {
+        @Volatile private var running = true
+        @Volatile private var server: BluetoothServerSocket? = null
+        private val thread = Thread({ loop() }, "PrismBridgeDoorbell").apply { isDaemon = true; start() }
+
+        @SuppressLint("MissingPermission")
+        private fun loop() {
+            while (running) {
+                try {
+                    val a = adapter()
+                    if (!permitted() || a == null || !a.isEnabled) { pause(DOORBELL_RETRY_MS); continue }
+                    val s = a.listenUsingRfcommWithServiceRecord("Prismatica PC bridge: reconnect", BridgeProtocol.DOORBELL_UUID)
+                    server = s
+                    if (!running) return
+                    while (running) {
+                        val knock = s.accept()
+                        val from = runCatching { knock.remoteDevice?.address }.getOrNull()
+                        runCatching { knock.close() }
+                        if (!from.equals(address, ignoreCase = true)) continue
+                        AudioDiagnostics.log("bridge", "the PC asks the phone to connect")
+                        if (!link.ready.value) link.retryNow()
+                    }
+                } catch (e: Exception) {
+                    // Bluetooth turned off, or stopped: listened for again a little later.
+                    if (running) pause(DOORBELL_RETRY_MS)
+                } finally {
+                    runCatching { server?.close() }
+                    server = null
+                }
+            }
+        }
+
+        fun stop() {
+            running = false
+            runCatching { server?.close() }
+            thread.interrupt()
+        }
+
+        private fun pause(ms: Long) = try { Thread.sleep(ms) } catch (_: InterruptedException) { }
+    }
+
     private companion object {
+        const val DOORBELL_RETRY_MS = 10_000L
         const val NOW_PLAYING_EVERY_MS = 10_000L
         const val RECONCILE_EVERY_MS = 5_000L
         /** Changes of the queue that come together (a jump moves the place and the order) go as one, this soon. */

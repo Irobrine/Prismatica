@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using Microsoft.Win32;
+using PrismaticaBridge.Core;
 using PrismaticaBridge.Core.Protocol;
 using PrismaticaBridge.Core.Session;
 using PrismaticaBridge.Core.Streams;
@@ -44,6 +45,8 @@ internal sealed class MainForm : Form
     private readonly QueueSection _queue = new QueueSection().WithRole(ThemeRole.Surface);
     private readonly LibrarySection _library;
     private readonly Button _disconnect = new() { Text = "Disconnect", AutoSize = true };
+    /// <summary>Reconnect's progress ("Asking the phone to connect…", or why it didn't); hidden when there's nothing to say.</summary>
+    private readonly WrapLabel _reconnectStatus = new WrapLabel().WithRole(ThemeRole.Muted);
     private readonly Button _btSettings = new() { Text = "Open Bluetooth settings", AutoSize = true };
     private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
     private readonly CheckBox _accept = new() { Text = "Accept connections", AutoSize = true };
@@ -141,6 +144,8 @@ internal sealed class MainForm : Form
         buttons.Controls.Add(_disconnect);
         buttons.Controls.Add(_btSettings);
         column.Add(buttons, gapLogical: 10);
+        column.Add(_reconnectStatus, gapLogical: 2);
+        column.SetItemVisible(_reconnectStatus, false);
         column.Add(new WrapLabel
         {
             Text = "The phone and this PC must be paired once in Bluetooth settings (on either device). " +
@@ -150,6 +155,7 @@ internal sealed class MainForm : Form
         checks.Controls.Add(_accept);
         checks.Controls.Add(_autostart);
         column.Add(checks, gapLogical: 8);
+        column.Add(BuildTraySettings(), gapLogical: 6);
         column.Add(new WrapLabel { Text = Core.Shortcuts.Hint }.WithRole(ThemeRole.Muted), gapLogical: 8);
         // Stacked, or the queue beside the rest when the window is landscape (RootLayout).
         _root = new RootLayout(column, _library) { Dock = DockStyle.Fill };
@@ -171,7 +177,13 @@ internal sealed class MainForm : Form
             _app.SendCommand(BridgeCommand.SeekBy, _seekByPendingMs);
             _seekByPendingMs = 0;
         };
-        _disconnect.Click += (_, _) => _app.Disconnect();
+        // Disconnect while a phone is connected; Reconnect (ring the last phone) when none is.
+        _disconnect.Click += (_, _) => DisconnectOrReconnect();
+        _app.Reconnector.Changed += () =>
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            try { BeginInvoke(OnReconnectChanged); } catch (InvalidOperationException) { /* closing */ }
+        };
         _btSettings.Click += (_, _) => OpenBluetoothSettings();
 
         _shuffle.Click += (_, _) => _app.SendCommand(BridgeCommand.Shuffle);
@@ -203,12 +215,42 @@ internal sealed class MainForm : Form
         _menu.Items.Add(_trayNext);
         _menu.Items.Add(_trayPrevious);
         _menu.Items.Add(new ToolStripSeparator());
-        _trayDisconnect = new ToolStripMenuItem("Disconnect", null, (_, _) => _app.Disconnect());
+        _trayDisconnect = new ToolStripMenuItem("Disconnect", null, (_, _) => DisconnectOrReconnect());
         _menu.Items.Add(_trayDisconnect);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Exit", null, (_, _) => ExitApp());
         _tray = new NotifyIcon { Icon = Icon, Text = "Prismatica Bridge", ContextMenuStrip = _menu, Visible = trayIcon };
-        _tray.DoubleClick += (_, _) => ShowWindow();
+        // Clicks on the icon: what the settings say (a single click waits to see if it's a double click, when that
+        // does something).
+        _trayClicks.SingleClick = app.Settings.Tray.SingleClick;
+        _trayClicks.DoubleClick = app.Settings.Tray.DoubleClick;
+        _trayClicks.Fire += RunTrayAction;
+        _tray.MouseClick += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return; // the right button opens the menu
+            _trayClicks.Click(_sw.ElapsedMilliseconds);
+            if (_trayClicks.PendingDueMs is not null)
+            {
+                _trayClickTimer.Stop();
+                _trayClickTimer.Interval = _trayClicks.DoubleClickMs + 10;
+                _trayClickTimer.Start();
+            }
+        };
+        _tray.MouseDoubleClick += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            _trayClickTimer.Stop();
+            _trayClicks.DoubleClickAt(_sw.ElapsedMilliseconds);
+        };
+        _trayClickTimer.Tick += (_, _) =>
+        {
+            _trayClickTimer.Stop();
+            _trayClicks.Tick(_sw.ElapsedMilliseconds);
+        };
+        _library.Lists.ShuffleRequested += id =>
+        {
+            if (!_app.ShuffleList(id)) Notify("No phone connected.");
+        };
 
         _app.VolumeObserved += percent => BeginInvokeSafe(() =>
         {
@@ -296,6 +338,229 @@ internal sealed class MainForm : Form
         _seekSentWith = _nowPlaying?.Message;
         _seekSentAtMs = _sw.ElapsedMilliseconds;
         ShowNowPlaying(force: false);
+    }
+
+    // ---- The tray icon's clicks ----
+
+    private readonly TrayClickDispatcher _trayClicks = new(SystemInformation.DoubleClickTime);
+    private readonly System.Windows.Forms.Timer _trayClickTimer = new();
+    private readonly ComboBox _traySingle = TrayCombo();
+    private readonly ComboBox _trayDouble = TrayCombo();
+    private readonly ComboBox _trayPlaylist = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(3, 3, 12, 3) };
+    private readonly Label _trayPlaylistLabel = new() { Text = "Playlist", AutoSize = true, Margin = new Padding(3, 7, 3, 0) };
+    private FlowLayoutPanel? _trayPlaylistPair;
+    private bool _trayPlaylistShown, _trayPlaylistOn;
+    private BridgeSnapshot? _lastSnap;
+    private string _playlistChoices = "";
+    private bool _fillingTray;
+
+    /// <summary>An action shown by name in the tray dropdowns.</summary>
+    private sealed record ActionChoice(TrayAction Action)
+    {
+        public override string ToString() => TrayClickSettings.Describe(Action);
+    }
+
+    /// <summary>A playlist to shuffle from the tray: by id, with its title (and whether the phone has it now).</summary>
+    private sealed record PlaylistChoice(string Id, string Title, bool OnPhone)
+    {
+        public override string ToString() => OnPhone ? Title : $"{Title} (not on the phone now)";
+    }
+
+    private static ComboBox TrayCombo()
+    {
+        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, Margin = new Padding(3, 3, 12, 3) };
+        foreach (var a in Enum.GetValues<TrayAction>()) box.Items.Add(new ActionChoice(a));
+        return box;
+    }
+
+    /// <summary>The tray settings row: what a click and a double click on the icon do, and the playlist to shuffle.</summary>
+    private Control BuildTraySettings()
+    {
+        // Each label stays with its dropdown: the pairs wrap, not the words.
+        var row = new FlowLayoutPanel { WrapContents = true, Margin = new Padding(0) };
+        static FlowLayoutPanel Pair(Control label, Control box)
+        {
+            var pair = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            pair.Controls.Add(label);
+            pair.Controls.Add(box);
+            return pair;
+        }
+        row.Controls.Add(Pair(new Label { Text = "Tray icon: click", AutoSize = true, Margin = new Padding(3, 7, 3, 0) }, _traySingle));
+        row.Controls.Add(Pair(new Label { Text = "Double-click", AutoSize = true, Margin = new Padding(3, 7, 3, 0) }, _trayDouble));
+        _trayPlaylistPair = Pair(_trayPlaylistLabel, _trayPlaylist);
+        row.Controls.Add(_trayPlaylistPair);
+
+        var tray = _app.Settings.Tray;
+        _fillingTray = true;
+        _traySingle.SelectedIndex = (int)tray.SingleClick;
+        _trayDouble.SelectedIndex = (int)tray.DoubleClick;
+        _fillingTray = false;
+        FillPlaylistChoices(null);
+        ShowPlaylistPicker();
+        _traySingle.SelectedIndexChanged += (_, _) => TraySettingsChanged();
+        _trayDouble.SelectedIndexChanged += (_, _) => TraySettingsChanged();
+        _trayPlaylist.SelectedIndexChanged += (_, _) =>
+        {
+            if (_fillingTray || _trayPlaylist.SelectedItem is not PlaylistChoice p) return;
+            _app.Settings.Tray.PlaylistId = p.Id;
+            _app.Settings.Tray.PlaylistTitle = p.Title;
+            _app.SaveSettings();
+        };
+        _tips.SetToolTip(_traySingle, "What a click on the tray icon does");
+        _tips.SetToolTip(_trayDouble, "What a double click on the tray icon does");
+        return row;
+    }
+
+    private void TraySettingsChanged()
+    {
+        if (_fillingTray) return;
+        var tray = _app.Settings.Tray;
+        if (_traySingle.SelectedItem is ActionChoice s) tray.SingleClick = s.Action;
+        if (_trayDouble.SelectedItem is ActionChoice d) tray.DoubleClick = d.Action;
+        _trayClicks.SingleClick = tray.SingleClick;
+        _trayClicks.DoubleClick = tray.DoubleClick;
+        ShowPlaylistPicker();
+        _app.SaveSettings();
+    }
+
+    /// <summary>The playlist picker shows only when a click shuffles a playlist.</summary>
+    private void ShowPlaylistPicker()
+    {
+        var tray = _app.Settings.Tray;
+        bool show = tray.SingleClick == TrayAction.ShufflePlaylist || tray.DoubleClick == TrayAction.ShufflePlaylist;
+        // Tracked here: Visible reads false for everything until the window shows.
+        if (_trayPlaylistPair is null || (_trayPlaylistShown && _trayPlaylistOn == show)) return;
+        _trayPlaylistShown = true;
+        _trayPlaylistOn = show;
+        _trayPlaylistPair.Visible = show;
+        _trayPlaylistPair.Parent?.PerformLayout();
+        _column.ItemChanged();
+    }
+
+    /// <summary>
+    /// The playlists to pick from: the phone's (when connected), and the one picked before even if the phone doesn't
+    /// have it now (named from the settings). Refilled only when that changes.
+    /// </summary>
+    private void FillPlaylistChoices(CatalogSnapshot? catalog)
+    {
+        var tray = _app.Settings.Tray;
+        var choices = (catalog?.Lists ?? Array.Empty<ListEntry>()).Where(l => l.Kind == ListKind.Playlist)
+            .Select(l => new PlaylistChoice(l.Id, l.Title, true)).ToList();
+        if (tray.PlaylistId is { } saved && !choices.Any(c => c.Id == saved))
+            choices.Insert(0, new PlaylistChoice(saved, tray.PlaylistTitle ?? saved, false));
+        string signature = string.Join("\n", choices.Select(c => $"{c.Id}\t{c}"));
+        if (signature == _playlistChoices) return;
+        _playlistChoices = signature;
+        _fillingTray = true;
+        try
+        {
+            _trayPlaylist.Items.Clear();
+            foreach (var c in choices) _trayPlaylist.Items.Add(c);
+            int at = choices.FindIndex(c => c.Id == tray.PlaylistId);
+            _trayPlaylist.SelectedIndex = at;
+            if (_trayPlaylist.Items.Count == 0) _trayPlaylist.Items.Add("(connect the phone to pick one)");
+        }
+        finally
+        {
+            _fillingTray = false;
+        }
+    }
+
+    /// <summary>For tools/ScreenshotForm: the tray settings as if picked (the playlist picker showing).</summary>
+    internal void PreviewTraySettings(TrayAction single, TrayAction @double)
+    {
+        _traySingle.SelectedIndex = (int)single;
+        _trayDouble.SelectedIndex = (int)@double;
+    }
+
+    /// <summary>A short note from the tray icon (and the log), e.g. why a click did nothing.</summary>
+    private void Notify(string text)
+    {
+        _app.Log.Info("tray: " + text);
+        try { if (_tray.Visible) _tray.ShowBalloonTip(3000, "Prismatica Bridge", text, ToolTipIcon.Info); }
+        catch (Exception) { /* no balloons: the log has it */ }
+    }
+
+    /// <summary>Carries out what a click on the tray icon is set to do.</summary>
+    private void RunTrayAction(TrayAction action)
+    {
+        bool connected = _lastSnap?.Connected == true;
+        switch (action)
+        {
+            case TrayAction.DoNothing:
+                break;
+            case TrayAction.ShowWindow:
+                ShowWindow();
+                break;
+            case TrayAction.ShowHideWindow:
+                if (Visible && WindowState != FormWindowState.Minimized) Hide();
+                else ShowWindow();
+                break;
+            case TrayAction.PlayPause or TrayAction.Previous or TrayAction.Next:
+                if (!connected) { Notify("No phone connected."); break; }
+                _app.SendCommand(action switch
+                {
+                    TrayAction.PlayPause => BridgeCommand.PlayPause,
+                    TrayAction.Previous => BridgeCommand.Previous,
+                    _ => BridgeCommand.Next,
+                });
+                break;
+            case TrayAction.ShuffleLikedSongs or TrayAction.ShuffleDownloads or TrayAction.ShuffleLocalFiles:
+            {
+                var kind = action switch
+                {
+                    TrayAction.ShuffleLikedSongs => ListKind.LibrarySongs,
+                    TrayAction.ShuffleDownloads => ListKind.Downloads,
+                    _ => ListKind.LocalFiles,
+                };
+                if (!connected) { Notify("No phone connected."); break; }
+                var list = _lastSnap?.Lists?.Lists.FirstOrDefault(l => l.Kind == kind);
+                if (list?.Id is not { } id) { Notify($"The phone has no {TrayClickSettings.Describe(action)[8..]} list."); break; }
+                _app.ShuffleList(id);
+                break;
+            }
+            case TrayAction.ShufflePlaylist:
+            {
+                var tray = _app.Settings.Tray;
+                if (tray.PlaylistId is not { } id) { Notify("No playlist picked to shuffle (settings, under the tray icon)."); break; }
+                if (!connected) { Notify("No phone connected."); break; }
+                if (_lastSnap?.Lists?.Lists.Any(l => l.Id == id) != true)
+                {
+                    Notify($"“{tray.PlaylistTitle ?? id}” isn't on the phone now.");
+                    break;
+                }
+                _app.ShuffleList(id);
+                break;
+            }
+            case TrayAction.DisconnectReconnect:
+                if (!connected && !BluetoothAddress.TryParse(_app.Settings.LastPhoneAddress, out _))
+                    Notify("No phone to call yet: waiting for one to connect.");
+                DisconnectOrReconnect();
+                break;
+        }
+    }
+
+    /// <summary>The Disconnect/Reconnect button (and tray item and action): disconnect a connected phone, else reconnect.</summary>
+    private void DisconnectOrReconnect()
+    {
+        if (_app.GetSnapshot().Connected)
+        {
+            _app.Disconnect();
+        }
+        else
+        {
+            _app.Reconnect();
+            _accept.Checked = _app.Settings.AcceptConnections; // Reconnect turns accepting back on
+        }
+        RefreshStatus();
+    }
+
+    /// <summary>Reconnect's state changed (any thread, posted here): the button and status line; a failure noted from the tray too.</summary>
+    private void OnReconnectChanged()
+    {
+        RefreshStatus();
+        if (_app.Reconnector.Status == ReconnectStatus.Failed && (!Visible || WindowState == FormWindowState.Minimized))
+            Notify(PhoneReconnector.FailedText);
     }
 
     /// <summary>The control that has the focus, down through nested containers.</summary>
@@ -512,6 +777,7 @@ internal sealed class MainForm : Form
             _timer.Dispose();
             _saveTimer.Dispose();
             _seekByTimer.Dispose();
+            _trayClickTimer.Dispose();
             _tips.Dispose();
             _tray.Dispose();
             _menu.Dispose();
@@ -540,6 +806,8 @@ internal sealed class MainForm : Form
     internal void RefreshStatus()
     {
         var snap = _app.GetSnapshot();
+        _lastSnap = snap;
+        FillPlaylistChoices(snap.Connected ? snap.Lists : null);
 
         _bluetooth.Text = "Bluetooth: " + DescribeListener(_app.BluetoothHost, unavailable: "no Bluetooth adapter, or Bluetooth is off (retrying)");
         if (_app.TcpHost is { } tcp)
@@ -549,8 +817,27 @@ internal sealed class MainForm : Form
         }
 
         _phone.Text = snap.Connected ? $"Connected to {Fallback(snap.PhoneName, "phone")}" : "Waiting for phone";
-        _disconnect.Enabled = snap.Connected;
-        _trayDisconnect.Enabled = snap.Connected;
+        // Disconnect while connected; Reconnect otherwise, when a phone is known (it connected over Bluetooth before).
+        bool canReconnect = !snap.Connected && _app.CanReconnect;
+        string connectText = snap.Connected ? "Disconnect" : "Reconnect";
+        if (_disconnect.Text != connectText)
+        {
+            _disconnect.Text = connectText;
+            _disconnect.Parent?.PerformLayout();
+        }
+        _disconnect.Enabled = snap.Connected || canReconnect;
+        _trayDisconnect.Text = connectText;
+        _trayDisconnect.Enabled = snap.Connected || canReconnect;
+        string connectTip = snap.Connected ? "Disconnect the phone (it waits until it's asked to connect again)"
+            : _app.Settings.LastPhoneAddress is null ? "No phone to call yet: one must connect over Bluetooth once"
+            : $"Ask {Fallback(_app.Settings.LastPhoneName, "the phone")} to connect again";
+        if (_tips.GetToolTip(_disconnect) != connectTip) _tips.SetToolTip(_disconnect, connectTip);
+        string? reconnectText = snap.Connected ? null : _app.Reconnector.StatusText;
+        if (_reconnectStatus.Text != (reconnectText ?? ""))
+        {
+            _reconnectStatus.Text = reconnectText ?? "";
+            _column.SetItemVisible(_reconnectStatus, reconnectText is not null);
+        }
 
         var output = _app.CurrentOutput;
         _output.Text = output.SampleRate > 0

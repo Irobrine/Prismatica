@@ -14,6 +14,8 @@ import java.util.UUID
 object BridgeProtocol {
     const val VERSION = 1
     val SERVICE_UUID: UUID = UUID.fromString("b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a7")
+    /** The phone's doorbell: the PC knocks here to have the phone call it now (docs/pc-bridge.md, "Reconnecting from the PC"). */
+    val DOORBELL_UUID: UUID = UUID.fromString("b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a8")
     const val SERVICE_NAME = "Prismatica Audio Bridge"
     const val TCP_PORT = 47820
     const val MAX_PAYLOAD = 4 shl 20
@@ -45,6 +47,7 @@ object BridgeProtocol {
     const val LYRICS_REQUEST = 0x35
     const val LYRICS = 0x36
     const val OPEN = 0x37
+    const val LYRICS_EXTRA = 0x38
     const val LIST_SONGS = 1
     const val LIST_DOWNLOADS = 2
     const val LIST_LOCAL = 3

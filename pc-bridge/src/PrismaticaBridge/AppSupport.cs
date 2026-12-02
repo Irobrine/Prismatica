@@ -78,6 +78,13 @@ internal sealed class AppSettings
     public int? WindowHeight { get; set; }
     public bool WindowMaximized { get; set; }
 
+    /// <summary>What clicking and double-clicking the tray icon do (defaults: nothing, show the window).</summary>
+    public TrayClickSettings Tray { get; set; } = new();
+
+    /// <summary>The phone that last connected over Bluetooth ("AA:BB:CC:DD:EE:FF") and its name: Reconnect calls it.</summary>
+    public string? LastPhoneAddress { get; set; }
+    public string? LastPhoneName { get; set; }
+
     /// <summary>The slider position (always set after <see cref="Load"/>).</summary>
     [JsonIgnore]
     public int Percent => VolumePercent ?? VolumeCurve.DefaultPercent;
@@ -103,6 +110,7 @@ internal sealed class AppSettings
                     bool migrate = s.VolumePercent is null;
                     float? legacy = s.Volume;
                     s.SetPercent(VolumeCurve.FromSettings(s.VolumePercent, legacy));
+                    s.Tray = (s.Tray ?? new TrayClickSettings()).Sanitized(); // missing or unknown: the defaults
                     if (migrate)
                     {
                         // Once: the old file stored the linear slider, i.e. the session scalar. Keep its loudness.
@@ -122,17 +130,23 @@ internal sealed class AppSettings
         return fresh;
     }
 
+    private static readonly object SaveLock = new();
+
+    /// <summary>Writes the file. Any thread (the UI, the volume mixer's, a connection's): one at a time.</summary>
     public void Save(IBridgeLog log)
     {
-        try
+        lock (SaveLock)
         {
-            string tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(tmp, FilePath, overwrite: true);
-        }
-        catch (Exception e)
-        {
-            log.Warn($"saving settings failed: {e.Message}");
+            try
+            {
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(tmp, FilePath, overwrite: true);
+            }
+            catch (Exception e)
+            {
+                log.Warn($"saving settings failed: {e.Message}");
+            }
         }
     }
 }

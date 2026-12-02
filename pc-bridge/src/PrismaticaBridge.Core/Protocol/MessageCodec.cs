@@ -127,6 +127,25 @@ public static class MessageCodec
             case OpenMessage m:
                 w.Str(m.ListId); w.U32(m.Position); w.Str(m.Key);
                 break;
+            case LyricsExtraMessage m:
+                w.Str(m.SongId); w.U8((byte)m.Mode); w.U8(m.Over ? (byte)1 : (byte)0);
+                w.U16((ushort)m.Romanized.Count);
+                foreach (var r in m.Romanized)
+                {
+                    w.U16(r.Line); w.Str(r.Text);
+                    WriteWords(w, r.Words);
+                    WriteWords(w, r.Background);
+                }
+                w.U16((ushort)m.Furigana.Count);
+                foreach (var f in m.Furigana)
+                {
+                    w.U16(f.Line); w.U16((ushort)f.Spans.Count);
+                    foreach (var s in f.Spans)
+                    {
+                        w.U16(s.Start); w.U16(s.End); w.Str(s.Reading);
+                    }
+                }
+                break;
             case LyricsRequestMessage m:
                 w.Str(m.SongId);
                 break;
@@ -367,6 +386,38 @@ public static class MessageCodec
                     return r.Remaining > 0 ? s with { Pill = r.Str() } : s;
                 }
                 case MessageType.Open: return new OpenMessage(r.Str(), r.U32(), r.Str());
+                case MessageType.LyricsExtra:
+                {
+                    string songId = r.Str();
+                    var mode = (RomanizationMode)r.U8();
+                    bool over = r.U8() == 1;
+                    int nr = r.U16();
+                    // A romanized line is at least 8 bytes (line, an empty text, two empty word lists).
+                    if ((long)nr * 8 > r.Remaining) throw new ProtocolException("LYRICS_EXTRA romanized line count exceeds payload");
+                    var romanized = new RomanizedLine[nr];
+                    for (int i = 0; i < nr; i++)
+                    {
+                        ushort line = r.U16();
+                        string text = r.Str();
+                        var words = ReadWords(ref r);
+                        var background = ReadWords(ref r);
+                        romanized[i] = new RomanizedLine(line, text, words, background);
+                    }
+                    int nf = r.U16();
+                    // A furigana line is at least 4 bytes (line, span count); a span at least 6.
+                    if ((long)nf * 4 > r.Remaining) throw new ProtocolException("LYRICS_EXTRA furigana line count exceeds payload");
+                    var furigana = new FuriganaLine[nf];
+                    for (int i = 0; i < nf; i++)
+                    {
+                        ushort line = r.U16();
+                        int ns = r.U16();
+                        if ((long)ns * 6 > r.Remaining) throw new ProtocolException("LYRICS_EXTRA span count exceeds payload");
+                        var spans = new FuriganaSpan[ns];
+                        for (int k = 0; k < ns; k++) spans[k] = new FuriganaSpan(r.U16(), r.U16(), r.Str());
+                        furigana[i] = new FuriganaLine(line, spans);
+                    }
+                    return new LyricsExtraMessage(songId, mode, over, romanized, furigana);
+                }
                 case MessageType.LyricsRequest: return new LyricsRequestMessage(r.Str());
                 case MessageType.Lyrics:
                 {

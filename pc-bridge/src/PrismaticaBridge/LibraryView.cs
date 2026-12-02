@@ -556,7 +556,14 @@ internal sealed class ListPage : Panel
         _empty.WithRole(ThemeRole.Muted);
         Controls.Add(_title);
         Controls.Add(_count);
+        Controls.Add(ShuffleButton);
         Controls.Add(FilterBox);
+        // Shuffle the whole list, as its Shuffle button in Prismatica does (a list's page, not search results).
+        ShuffleButton.Visible = header && filterable;
+        ShuffleButton.Click += (_, _) =>
+        {
+            if (List.List is { } l) ShuffleRequested?.Invoke(l.Id);
+        };
         Controls.Add(List);
         Controls.Add(_empty);
         _empty.BringToFront();
@@ -624,6 +631,15 @@ internal sealed class ListPage : Panel
 
     /// <summary>Search inside the list (shown when the page is filterable).</summary>
     public TextBox FilterBox { get; } = new() { BorderStyle = BorderStyle.FixedSingle };
+
+    /// <summary>Shuffle the whole list (in the header row, beside the title and count).</summary>
+    public Button ShuffleButton { get; } = new() { Text = "Shuffle", AutoSize = true, Enabled = false, TabStop = false };
+
+    /// <summary>Shuffle a whole list: its id.</summary>
+    public event Action<string>? ShuffleRequested;
+
+    /// <summary>A phone is connected (the Shuffle button works only then).</summary>
+    public bool Connected { get; set; }
 
     /// <summary>Wants positions of a list from the phone (list id, first, last).</summary>
     public event Action<string, int, int>? RequestRange;
@@ -695,6 +711,8 @@ internal sealed class ListPage : Panel
             ? filtered ? (list.Count == 1 ? "1 match" : $"{list.Count:N0} matches") : (list.Count == 1 ? "1 song" : $"{list.Count:N0} songs")
             : "";
         bool empty = list is not { Known: true } || list.Count == 0;
+        // Shuffle needs a phone and a list that isn't known to be empty (filtered to nothing still shuffles the whole list).
+        ShuffleButton.Enabled = Connected && list is not null && !(list is { Known: true, Count: 0, Filter.Length: 0 });
         _empty.Visible = empty;
         if (empty)
             _empty.Text = list is not { Known: true } ? (filtered ? "Searching…" : "Loading…")
@@ -734,11 +752,16 @@ internal sealed class ListPage : Panel
         {
             var t = _title.PreferredSize;
             var c = _count.PreferredSize;
-            int lineH = Math.Max(t.Height, c.Height);
-            int titleW = Math.Min(t.Width, Math.Max(0, w - c.Width - Px(6)));
-            _title.SetBounds(x, y + lineH - t.Height, titleW, t.Height);
-            _count.SetBounds(x + titleW + Px(6), y + lineH - c.Height, Math.Min(c.Width, Math.Max(0, w - titleW - Px(6))), c.Height);
-            y += HeaderHeight;
+            // The Shuffle button at the row's right end; the title and count share what's left.
+            var b = ShuffleButton.Visible ? ShuffleButton.GetPreferredSize(Size.Empty) : Size.Empty;
+            int textW = Math.Max(0, w - (b.Width > 0 ? b.Width + Px(10) : 0));
+            int lineH = Math.Max(Math.Max(t.Height, c.Height), b.Height);
+            int titleW = Math.Min(t.Width, Math.Max(0, textW - c.Width - Px(6)));
+            int baseline = y + (lineH + Math.Max(t.Height, c.Height)) / 2;
+            _title.SetBounds(x, baseline - t.Height, titleW, t.Height);
+            _count.SetBounds(x + titleW + Px(6), baseline - c.Height, Math.Min(c.Width, Math.Max(0, textW - titleW - Px(6))), c.Height);
+            if (b.Width > 0) ShuffleButton.SetBounds(x + w - b.Width, y, b.Width, b.Height);
+            y += lineH + Px(6);
         }
         if (_filterable)
         {
@@ -896,7 +919,8 @@ internal sealed class LyricsView : Control
     private long _userScrolledAtMs = long.MinValue / 2;
     private float _scale = 1f;
     private readonly List<Font> _fonts = new();
-    private Font? _lineFont, _currentFont, _backgroundFont;
+    private Font? _lineFont, _currentFont, _backgroundFont, _romFont, _romCurrentFont, _romBackgroundFont;
+    private LyricsExtraMessage? _extra;
     private int _fontDpi;
     private float _fontScale;
     private LyricsLayout? _layout;
@@ -933,7 +957,7 @@ internal sealed class LyricsView : Control
     /// What to show: the lyrics (or null with a message: "Loading lyrics…", "No lyrics for this song", "Nothing
     /// playing"), and the clock: the position now and whether it moves.
     /// </summary>
-    public void Show(LyricsMessage? lyrics, string message, long positionMs, bool advancing)
+    public void Show(LyricsMessage? lyrics, LyricsExtraMessage? extra, string message, long positionMs, bool advancing)
     {
         if (!ReferenceEquals(lyrics, _lyrics))
         {
@@ -942,6 +966,12 @@ internal sealed class LyricsView : Control
             _shownLine = -2;
             _scroll = 0;
             _snapScroll = true;
+        }
+        // Romanization and furigana (as the phone shows them): a new set lays the lines out again.
+        if (!ReferenceEquals(extra, _extra))
+        {
+            _extra = lyrics is not null && extra?.SongId == lyrics.SongId ? extra : null;
+            _layout = null;
         }
         _message = lyrics is null ? message : "";
         _basePositionMs = positionMs;
@@ -976,6 +1006,7 @@ internal sealed class LyricsView : Control
         if (_lineFont is not null && _fontDpi == DeviceDpi && Math.Abs(_fontScale - _scale) < 0.001f) return;
         foreach (var f in _fonts) f.Dispose();
         _fonts.Clear();
+        _readingFonts.Clear();
         string family = Font.FontFamily.Name;
         // Font points are drawn at the system DPI; follow the font WinForms gave this control at its DPI.
         float basePt = Font.SizeInPoints;
@@ -983,6 +1014,10 @@ internal sealed class LyricsView : Control
         _lineFont = Make(basePt * 1.35f * _scale, FontStyle.Regular);
         _currentFont = Make(basePt * 1.6f * _scale, FontStyle.Bold);
         _backgroundFont = Make(basePt * 1.05f * _scale, FontStyle.Italic);
+        // The romanization beside a line: about 0.6 of the line's size.
+        _romFont = Make(basePt * 1.35f * 0.6f * _scale, FontStyle.Regular);
+        _romCurrentFont = Make(basePt * 1.6f * 0.6f * _scale, FontStyle.Regular);
+        _romBackgroundFont = Make(basePt * 1.05f * 0.6f * _scale, FontStyle.Italic);
         _fontDpi = DeviceDpi;
         _fontScale = _scale;
         _layout = null;
@@ -990,11 +1025,37 @@ internal sealed class LyricsView : Control
 
     // ---- Layout: each line's words placed on wrapped rows, the current line in its larger font ----
 
+    /// <summary>What a placed word is: the line's own, its backing vocals, its romanization or the romanization's backing vocals.</summary>
+    private enum WordKind { Main, Background, Roman, RomanBackground }
+
     /// <summary>
-    /// A word where it is drawn. <see cref="PartEdges"/>: for a word timed in parts, where each part starts and ends
-    /// across the drawn word (parts + 1 offsets from its left edge, measured with its font), for the fill by parts.
+    /// A word where it is drawn. <see cref="Index"/>: its index in its timed word list (-1: not timed by word).
+    /// <see cref="PartEdges"/>: for a word timed in parts, where each part starts and ends across the drawn word (parts +
+    /// 1 offsets from its left edge, measured with its font), for the fill by parts. <see cref="CharStart"/>: where the
+    /// drawn (trimmed) word starts in the line's text (-1: not found), for placing furigana.
     /// </summary>
-    private sealed record PlacedWord(int Index, string Text, RectangleF Box, bool Background, float[]? PartEdges = null);
+    private sealed record PlacedWord(int Index, string Text, RectangleF Box, WordKind Kind, float[]? PartEdges = null, int CharStart = -1);
+
+    /// <summary>A furigana reading placed over its run: its text, its box (as wide as the text), its font, and the run's characters [Start, End).</summary>
+    private sealed record PlacedReading(string Text, RectangleF Box, Font Font, int Start, int End);
+
+    /// <summary>
+    /// A line as drawn: its text and timed words (the romanized ones when romanization is shown instead), the romanized
+    /// line shown beside it, and its furigana (none when romanization is shown instead).
+    /// </summary>
+    private sealed record LineModel(string Text, IReadOnlyList<LyricWord> Words, IReadOnlyList<LyricWord> Background,
+        RomanizedLine? Beside, IReadOnlyList<FuriganaSpan> Furigana, bool WordSynced);
+
+    /// <summary>
+    /// A line's layout. <see cref="CharWord"/>/<see cref="CharInWord"/>: for each character of the line's text, the timed
+    /// word it is in and where in that word's text (-1: none), so a reading can fill as its characters are sung.
+    /// </summary>
+    private sealed record LineLayout(float Top, float Height, List<PlacedWord> Words, List<PlacedReading> Readings, LineModel Model,
+        int[] CharWord, int[] CharInWord);
+
+    private sealed record LyricsLayout(int Width, int Current, List<LineLayout> Lines, float Height);
+
+    private static string[] WordsOf(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
     /// The x offset of each part boundary in the drawn (trimmed) word: the width of the text before it, measured as
@@ -1017,11 +1078,35 @@ internal sealed class LyricsView : Control
         return edges;
     }
 
-    private sealed record LineLayout(float Top, float Height, List<PlacedWord> Words);
+    /// <summary>What line <paramref name="i"/> shows, with the phone's romanization and furigana settings applied.</summary>
+    private LineModel ModelOf(int i)
+    {
+        var lyrics = _lyrics!;
+        var line = lyrics.Lines[i];
+        var extra = _extra;
+        var rom = extra?.RomanizedOf(i);
+        bool byWord = lyrics.Kind == LyricsKind.SyncedByWord;
+        if (extra?.Mode == RomanizationMode.Instead && rom is not null)
+            return new LineModel(rom.Text, rom.Words, rom.Background, null, Array.Empty<FuriganaSpan>(), byWord && rom.Words.Count > 0);
+        var beside = extra?.Mode == RomanizationMode.Beside ? rom : null;
+        var furigana = extra is { Mode: not RomanizationMode.Instead } ? extra.FuriganaOf(i) : Array.Empty<FuriganaSpan>();
+        return new LineModel(line.Text, line.Words, line.Background, beside, furigana, byWord && line.Words.Count > 0);
+    }
 
-    private sealed record LyricsLayout(int Width, int Current, List<LineLayout> Lines, float Height);
+    private readonly Dictionary<int, Font> _readingFonts = new();
 
-    private static string[] WordsOf(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    /// <summary>A furigana font of about <paramref name="points"/> (cached in half points).</summary>
+    private Font ReadingFont(float points)
+    {
+        int key = (int)Math.Round(points * 2);
+        if (!_readingFonts.TryGetValue(key, out var f))
+        {
+            f = new Font(Font.FontFamily.Name, Math.Max(4f, key / 2f), FontStyle.Regular);
+            _readingFonts[key] = f;
+            _fonts.Add(f);
+        }
+        return f;
+    }
 
     private LyricsLayout BuildLayout(Graphics g, int width, int current)
     {
@@ -1033,39 +1118,152 @@ internal sealed class LyricsView : Control
         const TextFormatFlags measure = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
         for (int i = 0; i < lyrics.Lines.Count; i++)
         {
+            var model = ModelOf(i);
             var line = lyrics.Lines[i];
-            var font = i == current && Synced ? _currentFont! : _lineFont!;
+            bool isCurrent = i == current && Synced;
+            var font = isCurrent ? _currentFont! : _lineFont!;
+            var romFont = isCurrent ? _romCurrentFont! : _romFont!;
             float space = TextRenderer.MeasureText(g, " ", font, Size.Empty, measure).Width * 0.6f + Px(2);
             var placed = new List<PlacedWord>();
-            float top = y, x = 0, rowH = font.GetHeight(g);
-            bool wordSynced = lyrics.Kind == LyricsKind.SyncedByWord && line.Words.Count > 0;
-            var words = wordSynced ? line.Words.Select(w => w.Text.Trim()).ToArray() : WordsOf(line.Text);
-            if (words.Length == 0) words = new[] { line.Flags.HasFlag(LyricLineFlags.Gap) ? "♪" : " " };
-            for (int w = 0; w < words.Length; w++)
+            float top = y;
+
+            // Words on rows that wrap at the width; each row may get room above it (for furigana).
+            float PlaceRow(IReadOnlyList<string> texts, Func<int, int> index, Func<int, LyricWord?> word, Font f, WordKind kind,
+                float startY, float roomAbove, float gap, Func<int, int>? charStart = null)
             {
-                float ww = TextRenderer.MeasureText(g, words[w], font, Size.Empty, measure).Width;
-                if (x > 0 && x + ww > maxW) { x = 0; y += rowH; }
-                var edges = wordSynced ? MeasurePartEdges(g, line.Words[w], font, measure) : null;
-                placed.Add(new PlacedWord(wordSynced ? w : -1, words[w], new RectangleF(padX + x, y, ww, rowH), false, edges));
-                x += ww + space;
-            }
-            y += rowH;
-            if (line.Background.Count > 0)
-            {
-                var bf = _backgroundFont!;
-                float bh = bf.GetHeight(g), bx = 0, bspace = space * 0.8f;
-                y += Px(2);
-                for (int w = 0; w < line.Background.Count; w++)
+                float rowH = f.GetHeight(g), x = 0, rowTop = startY + roomAbove;
+                for (int w = 0; w < texts.Count; w++)
                 {
-                    string t = line.Background[w].Text.Trim();
-                    float ww = TextRenderer.MeasureText(g, t, bf, Size.Empty, measure).Width;
-                    if (bx > 0 && bx + ww > maxW) { bx = 0; y += bh; }
-                    placed.Add(new PlacedWord(w, t, new RectangleF(padX + bx, y, ww, bh), true, MeasurePartEdges(g, line.Background[w], bf, measure)));
-                    bx += ww + bspace;
+                    float ww = TextRenderer.MeasureText(g, texts[w], f, Size.Empty, measure).Width;
+                    if (x > 0 && x + ww > maxW) { x = 0; rowTop += rowH + roomAbove; }
+                    var lw = word(w);
+                    placed.Add(new PlacedWord(index(w), texts[w], new RectangleF(padX + x, rowTop, ww, rowH), kind,
+                        lw is { } timed ? MeasurePartEdges(g, timed, f, measure) : null, charStart?.Invoke(w) ?? -1));
+                    x += ww + gap;
                 }
-                y += bh;
+                return rowTop + rowH;
             }
-            lines.Add(new LineLayout(top, y - top, placed));
+
+            void PlaceRomanized(RomanizedLine rom)
+            {
+                bool timed = model.WordSynced && rom.Words.Count > 0 && lyrics.Kind == LyricsKind.SyncedByWord;
+                var texts = rom.Words.Count > 0 ? rom.Words.Select(w => w.Text.Trim()).ToArray() : WordsOf(rom.Text);
+                if (texts.Length == 0) return;
+                float romSpace = TextRenderer.MeasureText(g, " ", romFont, Size.Empty, measure).Width * 0.6f + Px(1);
+                y = PlaceRow(texts, w => timed ? w : -1, _ => null, romFont, WordKind.Roman, y, 0, romSpace);
+                if (rom.Background.Count > 0)
+                {
+                    y += Px(1);
+                    var bf = _romBackgroundFont!;
+                    y = PlaceRow(rom.Background.Select(w => w.Text.Trim()).ToArray(), w => w, _ => null, bf, WordKind.RomanBackground, y, 0, romSpace * 0.8f);
+                }
+            }
+
+            // The romanization over the line.
+            if (model.Beside is { } over && _extra!.Over)
+            {
+                PlaceRomanized(over);
+                y += Px(model.Furigana.Count > 0 ? 4 : 1); // clear of the furigana under it
+            }
+
+            // The line itself: its timed words (or its text's), with room above each row for furigana.
+            var mainTexts = model.WordSynced ? model.Words.Select(w => w.Text.Trim()).ToArray() : WordsOf(model.Text);
+            if (mainTexts.Length == 0) mainTexts = new[] { line.Flags.HasFlag(LyricLineFlags.Gap) ? "♪" : " " };
+            // Where each drawn word starts in the line's text (in order), for the furigana over it.
+            var starts = new int[mainTexts.Length];
+            int cursor = 0;
+            for (int w = 0; w < mainTexts.Length; w++)
+            {
+                int at = mainTexts[w].Length == 0 ? -1 : model.Text.IndexOf(mainTexts[w], cursor, StringComparison.Ordinal);
+                starts[w] = at;
+                if (at >= 0) cursor = at + mainTexts[w].Length;
+            }
+            float readingPt = font.SizeInPoints * 0.45f;
+            float roomAbove = model.Furigana.Count > 0 ? ReadingFont(readingPt).GetHeight(g) + Px(1) : 0;
+            int firstMain = placed.Count;
+            y = PlaceRow(mainTexts, w => model.WordSynced ? w : -1, w => model.WordSynced ? model.Words[w] : null, font, WordKind.Main,
+                y, roomAbove, space, w => starts[w]);
+            var mainWords = placed.GetRange(firstMain, placed.Count - firstMain);
+
+            // Each character of the text: the timed word it's in (for a reading's fill).
+            var charWord = new int[model.Text.Length];
+            var charInWord = new int[model.Text.Length];
+            Array.Fill(charWord, -1);
+            if (model.WordSynced)
+            {
+                for (int w = 0; w < mainWords.Count; w++)
+                {
+                    var pw = mainWords[w];
+                    if (pw.CharStart < 0 || pw.Index < 0) continue;
+                    int lead = model.Words[pw.Index].Text.Length - model.Words[pw.Index].Text.TrimStart().Length;
+                    for (int k = 0; k < pw.Text.Length && pw.CharStart + k < charWord.Length; k++)
+                    {
+                        charWord[pw.CharStart + k] = pw.Index;
+                        charInWord[pw.CharStart + k] = lead + k;
+                    }
+                }
+            }
+
+            // Furigana: each reading over its run, on the row (or rows) the run lands on, shrunk to fit its width.
+            var readings = new List<PlacedReading>();
+            foreach (var span in model.Furigana)
+            {
+                if (span.End <= span.Start || span.End > model.Text.Length || span.Reading.Length == 0) continue;
+                // The run's pieces in the drawn words, grouped by row.
+                var pieces = new List<(float Row, float X0, float X1, int From, int To, Font F)>();
+                foreach (var pw in mainWords)
+                {
+                    if (pw.CharStart < 0) continue;
+                    int a = Math.Max(span.Start, pw.CharStart), b = Math.Min(span.End, pw.CharStart + pw.Text.Length);
+                    if (a >= b) continue;
+                    float Width(int k) => k <= 0 ? 0 : TextRenderer.MeasureText(g, pw.Text[..k], font, Size.Empty, measure).Width;
+                    pieces.Add((pw.Box.Y, pw.Box.X + Width(a - pw.CharStart), pw.Box.X + Width(b - pw.CharStart), a, b, font));
+                }
+                if (pieces.Count == 0) continue;
+                var rows = pieces.GroupBy(p => p.Row).ToList();
+                int total = span.End - span.Start, given = 0;
+                for (int r = 0; r < rows.Count; r++)
+                {
+                    var row = rows[r];
+                    float x0 = row.Min(p => p.X0), x1 = row.Max(p => p.X1);
+                    int from = row.Min(p => p.From), to = row.Max(p => p.To);
+                    // A run split over rows: its reading split in proportion to the characters on each.
+                    int take = r == rows.Count - 1 ? span.Reading.Length - given
+                        : (int)Math.Round(span.Reading.Length * (double)(to - from) / total);
+                    take = Math.Clamp(take, 0, span.Reading.Length - given);
+                    if (take == 0) continue;
+                    string text = span.Reading.Substring(given, take);
+                    given += take;
+                    var rf = ReadingFont(readingPt);
+                    float tw = TextRenderer.MeasureText(g, text, rf, Size.Empty, measure).Width;
+                    float fit = 0.92f * Math.Max(1, x1 - x0);
+                    if (tw > fit)
+                    {
+                        rf = ReadingFont(Math.Max(readingPt * 0.55f, readingPt * fit / tw));
+                        tw = TextRenderer.MeasureText(g, text, rf, Size.Empty, measure).Width;
+                    }
+                    float rh = rf.GetHeight(g);
+                    float cx = (x0 + x1) / 2;
+                    readings.Add(new PlacedReading(text, new RectangleF(cx - tw / 2, row.Key - rh - Px(1), tw, rh), rf, from, to));
+                }
+            }
+
+            // Backing vocals under the line.
+            if (model.Background.Count > 0)
+            {
+                y += Px(2);
+                y = PlaceRow(model.Background.Select(w => w.Text.Trim()).ToArray(), w => w, w => model.Background[w], _backgroundFont!,
+                    WordKind.Background, y, 0, space * 0.8f);
+            }
+
+            // The romanization under the line.
+            if (model.Beside is { } under && !_extra!.Over)
+            {
+                y += Px(1);
+                PlaceRomanized(under);
+            }
+
+            lines.Add(new LineLayout(top, y - top, placed, readings, model, charWord, charInWord));
             y += Px(i == current ? 14 : 10);
         }
         return new LyricsLayout(width, current, lines, y + Px(16));
@@ -1107,6 +1305,7 @@ internal sealed class LyricsView : Control
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
         long t = position - _lyrics.OffsetMs;
+        bool byWord = _lyrics.Kind == LyricsKind.SyncedByWord;
         for (int i = 0; i < layout.Lines.Count; i++)
         {
             var ll = layout.Lines[i];
@@ -1114,42 +1313,64 @@ internal sealed class LyricsView : Control
             if (top > Height || top + ll.Height < 0) continue;
             bool isCurrent = i == current;
             bool sung = Synced && current >= 0 && (i < current || isCurrent && at.InGap);
-            var line = _lyrics.Lines[i];
+            bool filling = isCurrent && !at.InGap && byWord; // karaoke on this line now
+            var model = ll.Model;
             Color baseColor = !Synced ? p.Text : sung ? Theme.Blend(p.Muted, BackColor, 0.55) : isCurrent ? p.Text : p.Muted;
             if (isCurrent && !at.InGap && _lyrics.Kind == LyricsKind.SyncedByLine) baseColor = p.Accent;
+            // The romanization: the secondary colour (dimmer once sung).
+            Color romColor = sung ? Theme.Blend(p.Muted, BackColor, 0.5) : p.Muted;
             var font = isCurrent && Synced ? _currentFont! : _lineFont!;
+            var romFont = isCurrent && Synced ? _romCurrentFont! : _romFont!;
             foreach (var w in ll.Words)
             {
                 var box = w.Box;
                 box.Offset(0, -_scroll);
                 var r = Rectangle.Round(box);
-                var f = w.Background ? _backgroundFont! : font;
-                Color c = w.Background ? Theme.Blend(baseColor, BackColor, 0.7) : baseColor;
-                TextRenderer.DrawText(g, w.Text, f, r, c, flags);
-                // Karaoke: the sung part of each word of the current line, in the accent.
-                if (isCurrent && !at.InGap && _lyrics.Kind == LyricsKind.SyncedByWord && w.Index >= 0)
+                (Font f, Color c, IReadOnlyList<LyricWord>? timed, Color accent) = w.Kind switch
                 {
-                    var words = w.Background ? line.Background : line.Words;
-                    if (w.Index >= words.Count) continue;
-                    Color accent = w.Background ? Theme.Blend(p.Accent, BackColor, 0.75) : p.Accent;
-                    if (w.PartEdges is { } edges)
+                    WordKind.Background => (_backgroundFont!, Theme.Blend(baseColor, BackColor, 0.7), model.Background, Theme.Blend(p.Accent, BackColor, 0.75)),
+                    WordKind.Roman => (romFont, romColor, model.Beside?.Words, p.Accent),
+                    WordKind.RomanBackground => (_romBackgroundFont!, Theme.Blend(romColor, BackColor, 0.7), model.Beside?.Background, Theme.Blend(p.Accent, BackColor, 0.75)),
+                    _ => (font, baseColor, model.Words, p.Accent),
+                };
+                TextRenderer.DrawText(g, w.Text, f, r, c, flags);
+                // Karaoke: the sung part of each word of the current line, in the accent (the romanization by its own words).
+                if (!filling || w.Index < 0 || timed is null || w.Index >= timed.Count) continue;
+                if (w.PartEdges is { } edges)
+                {
+                    // Timed in parts (Japanese, Chinese): each part's own characters fill as that part is sung.
+                    var progress = LyricsTiming.PartProgress(timed[w.Index], t);
+                    for (int k = 0; k < progress.Count && k + 1 < edges.Length; k++)
                     {
-                        // Timed in parts (Japanese, Chinese): each part's own characters fill as that part is sung.
-                        var progress = LyricsTiming.PartProgress(words[w.Index], t);
-                        for (int k = 0; k < progress.Count && k + 1 < edges.Length; k++)
-                        {
-                            float fr = progress[k].Fraction;
-                            if (fr <= 0) continue;
-                            float x0 = edges[k], x1 = edges[k + 1];
-                            FillClipped(g, w.Text, f, r, accent, flags,
-                                new RectangleF(r.X + x0, r.Y, (x1 - x0) * fr, r.Height));
-                        }
-                        continue;
+                        float fr = progress[k].Fraction;
+                        if (fr <= 0) continue;
+                        float x0 = edges[k], x1 = edges[k + 1];
+                        FillClipped(g, w.Text, f, r, accent, flags, new RectangleF(r.X + x0, r.Y, (x1 - x0) * fr, r.Height));
                     }
-                    float fraction = LyricsTiming.WordFraction(words[w.Index], t);
-                    if (fraction <= 0) continue;
-                    FillClipped(g, w.Text, f, r, accent, flags, new RectangleF(r.X, r.Y, r.Width * fraction, r.Height));
+                    continue;
                 }
+                float fraction = LyricsTiming.WordFraction(timed[w.Index], t);
+                if (fraction <= 0) continue;
+                FillClipped(g, w.Text, f, r, accent, flags, new RectangleF(r.X, r.Y, r.Width * fraction, r.Height));
+            }
+
+            // Furigana over their runs: the line's colour, filling as the run's characters are sung.
+            foreach (var reading in ll.Readings)
+            {
+                var box = reading.Box;
+                box.Offset(0, -_scroll);
+                var r = Rectangle.Round(box);
+                r.Width += 1; // the measured width, rounded down, must not clip the last character
+                TextRenderer.DrawText(g, reading.Text, reading.Font, r, Theme.Blend(baseColor, BackColor, 0.85), flags);
+                if (!filling) continue;
+                float sungChars = 0;
+                for (int c = reading.Start; c < reading.End; c++)
+                {
+                    int word = ll.CharWord[c];
+                    if (word >= 0 && word < model.Words.Count) sungChars += LyricsTiming.CharacterFill(model.Words[word], ll.CharInWord[c], t);
+                }
+                float fill = sungChars / Math.Max(1, reading.End - reading.Start);
+                if (fill > 0) FillClipped(g, reading.Text, reading.Font, r, p.Accent, flags, new RectangleF(r.X, r.Y, r.Width * fill, r.Height));
             }
         }
 
@@ -1430,6 +1651,7 @@ internal sealed class LibrarySection : Panel, IColumnFill
     public void ShowState(BridgeSnapshot snap)
     {
         _catalog = snap.Connected ? snap.Lists : null;
+        Lists.Connected = snap.Connected;
         UpdateTabs();
         if (_catalog is { } cat)
         {
@@ -1461,7 +1683,7 @@ internal sealed class LibrarySection : Panel, IColumnFill
         string songId = np?.Message.SongId ?? "";
         bool matches = lyrics is not null && (songId.Length == 0 || lyrics.SongId == songId);
         string message = np is null || np.Message.IsEmpty ? "Nothing playing" : "Loading lyrics…";
-        Lyrics.Show(matches ? lyrics : null, message, np?.PositionMs ?? 0, np?.Advancing == true);
+        Lyrics.Show(matches ? lyrics : null, matches ? snap.LyricsExtra : null, message, np?.PositionMs ?? 0, np?.Advancing == true);
     }
 
     protected override void OnVisibleChanged(EventArgs e)

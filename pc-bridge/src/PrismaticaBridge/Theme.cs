@@ -169,6 +169,12 @@ internal static class Theme
                 lyrics.ForeColor = p.Text;
                 lyrics.Invalidate();
                 break;
+            case ComboBox combo:
+                // The system's drop-down is light; a flat one takes the palette.
+                combo.FlatStyle = p.Dark ? FlatStyle.Flat : FlatStyle.Standard;
+                combo.BackColor = p.Dark ? p.ButtonBack : SystemColors.Window;
+                combo.ForeColor = p.Dark ? p.Text : SystemColors.WindowText;
+                break;
             case TextBox box:
                 // A flat box: a step off the surface it sits on, with the palette's text.
                 box.BackColor = p.Dark ? Blend(Color.White, back, 0.06) : Color.White;

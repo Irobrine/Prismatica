@@ -71,6 +71,30 @@ class BridgeLyricsTest {
         assertEquals(0, b.remaining())
     }
 
+    /** LYRICS_EXTRA: the romanized lines with their words, then furigana spans within the text the PC has. */
+    @Test fun romanizationAndFurigana() {
+        val lines = listOf(LyricLine(1000, "君の名前", endMs = 2000), LyricLine(2000, "la", endMs = 3000))
+        val roman = listOf(LyricLine(1000, "kimi no namae", endMs = 2000, words = listOf(LyricWord(1000, 1500, "kimi no "), LyricWord(1500, 2000, "namae"))), null)
+        val ruby = listOf(listOf(com.prism.music.data.lyrics.RubySpan(0, 1, "きみ"), com.prism.music.data.lyrics.RubySpan(2, 4, "なまえ"), com.prism.music.data.lyrics.RubySpan(3, 9, "x")), emptyList())
+        val b = read(BridgeLists.encodeExtras("jp", lines, com.prism.music.data.prefs.RomanizeMode.UNDER, true, roman, ruby))
+        assertEquals("jp", b.str()); assertEquals(1, b.get().toInt()); assertEquals(1, b.get().toInt())
+        assertEquals(1, b.short.toInt())
+        assertEquals(0, b.short.toInt()); assertEquals("kimi no namae", b.str())
+        assertEquals(2, b.short.toInt())
+        assertEquals(1000, b.int); assertEquals(1500, b.int); assertEquals("kimi no ", b.str())
+        assertEquals(1500, b.int); assertEquals(2000, b.int); assertEquals("namae", b.str())
+        assertEquals(0, b.short.toInt())
+        // Furigana: line 0's two spans (the one past the text is left out).
+        assertEquals(1, b.short.toInt())
+        assertEquals(0, b.short.toInt()); assertEquals(2, b.short.toInt())
+        assertEquals(0, b.short.toInt()); assertEquals(1, b.short.toInt()); assertEquals("きみ", b.str())
+        assertEquals(2, b.short.toInt()); assertEquals(4, b.short.toInt()); assertEquals("なまえ", b.str())
+        assertEquals(0, b.remaining())
+        // Romanization off: no lines, the furigana still.
+        val off = read(BridgeLists.encodeExtras("jp", lines, com.prism.music.data.prefs.RomanizeMode.OFF, false, roman, null))
+        off.str(); assertEquals(0, off.get().toInt()); off.get(); assertEquals(0, off.short.toInt()); assertEquals(0, off.short.toInt()); assertEquals(0, off.remaining())
+    }
+
     /** Line-synced, plain and none: kinds 2, 1 and 0 (none has no lines). A line without an end says 0. */
     @Test fun kinds() {
         val lines = listOf(LyricLine(500, "One"), LyricLine(1500, "Two"))

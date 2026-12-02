@@ -12,6 +12,36 @@ public readonly record struct LyricsPosition(int Line, bool InGap, float[] Words
     public static readonly LyricsPosition BeforeStart = new(-1, false, Array.Empty<float>(), Array.Empty<float>());
 }
 
+/// <summary>
+/// The lyrics a connection has and their extras (romanization, furigana). The extras belong to a song id: they may
+/// come before or after that song's LYRICS and are used (<see cref="CurrentExtra"/>) only once both are there for the
+/// same song; LYRICS for another song drop extras of a song that isn't it; a new LYRICS for the same song keeps them
+/// until new extras arrive. Not thread-safe: the owner locks.
+/// </summary>
+public sealed class LyricsState
+{
+    public LyricsMessage? Lyrics { get; private set; }
+    public LyricsExtraMessage? Extra { get; private set; }
+
+    public void Apply(LyricsMessage lyrics)
+    {
+        if (Extra is not null && Extra.SongId != lyrics.SongId) Extra = null;
+        Lyrics = lyrics;
+    }
+
+    /// <summary>Kept even before its song's LYRICS (it may come first); it replaces earlier extras.</summary>
+    public void Apply(LyricsExtraMessage extra) => Extra = extra;
+
+    /// <summary>The extras of the lyrics there now, or null.</summary>
+    public LyricsExtraMessage? CurrentExtra => Lyrics is not null && Extra is not null && Extra.SongId == Lyrics.SongId ? Extra : null;
+
+    public void Clear()
+    {
+        Lyrics = null;
+        Extra = null;
+    }
+}
+
 /// <summary>Where a position falls in synced lyrics. Pure: the window calls it with its own clock's position.</summary>
 public static class LyricsTiming
 {
@@ -51,6 +81,28 @@ public static class LyricsTiming
             return word.Text.Length == 0 ? 1f : sung / word.Text.Length;
         }
         return Fraction(word.StartMs, word.EndMs, t);
+    }
+
+    /// <summary>
+    /// How much of one character of a word is sung at <paramref name="t"/> (without the offset), 0..1: the word's fill
+    /// running across its characters left to right (in a part, across that part's own characters by its progress). For
+    /// furigana: the reading over a run fills as the run's characters are sung.
+    /// </summary>
+    public static float CharacterFill(LyricWord word, int index, long t)
+    {
+        if (index < 0 || index >= word.Text.Length) return 0f;
+        if (word.Parts is { Count: > 0 } parts && LyricWord.PartsFit(word.Text, parts))
+        {
+            int start = 0;
+            foreach (var part in parts)
+            {
+                if (index < start + part.Length)
+                    return Math.Clamp(PartFraction(part, t) * part.Length - (index - start), 0f, 1f);
+                start += part.Length;
+            }
+            return 0f;
+        }
+        return Math.Clamp(WordFraction(word, t) * word.Text.Length - index, 0f, 1f);
     }
 
     /// <summary>How much of one part is sung at <paramref name="t"/> (without the offset): its characters fill by this.</summary>

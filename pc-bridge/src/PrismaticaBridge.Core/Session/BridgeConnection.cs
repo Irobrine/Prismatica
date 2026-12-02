@@ -73,8 +73,8 @@ internal sealed class BridgeConnection
     /// <summary>The phone's lists (LISTS), what's loaded of each, and the search.</summary>
     public ListCatalog Lists { get; } = new();
 
-    /// <summary>The latest LYRICS; whether the PC wants lyrics now (the last LYRICS_REQUEST sent).</summary>
-    public LyricsMessage? Lyrics;
+    /// <summary>The latest LYRICS and its extras (guarded by the server's lock); whether the PC wants lyrics now.</summary>
+    public LyricsState Lyrics { get; } = new();
     public bool? LyricsWanted;
 
     /// <summary>Whether any stream is actually playing (reported PLAYING: not buffering, starved, paused or stalled).</summary>

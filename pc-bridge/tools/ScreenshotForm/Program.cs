@@ -12,6 +12,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using PrismaticaBridge;
+using PrismaticaBridge.Core;
 using PrismaticaBridge.Core.Protocol;
 using PrismaticaBridge.Core.Session;
 using PrismaticaBridge.Core.Streams;
@@ -43,6 +44,9 @@ var longSong = new NowPlayingMessage(
 var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size)[]
 {
     ("normal-disconnected", null, null, null),
+    // Not connected, a phone known from before: Reconnect; and after ringing it without an answer.
+    ("normal-reconnect", null, null, null),
+    ("normal-reconnect-failed", null, null, null),
     ("normal-playing", playing, null, null),
     ("normal-noqueue", playing, null, null), // connected, no QUEUE from the phone (an older Prismatica)
     ("tall-playing", playing, null, new Size(560, 1000)),
@@ -77,10 +81,18 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("lib-search-pills", playing, null, null),
     ("land-lib-search-pills", playing, null, new Size(1200, 700)),
     ("lib-filter", playing, null, null),
+    // A playlist with its Shuffle button, and the tray click settings with the playlist picker (a tall window: all of it).
+    ("land-lib-shuffle", playing, null, new Size(1200, 760)),
+    ("lib-tray-settings", playing, null, new Size(560, 1240)),
     ("land-lib-filter", playing, null, new Size(1200, 700)),
     // A Japanese line timed by character, at 83 s in the middle of 名前を (名 sung, 前 half, を not yet).
     ("lib-lyrics-japanese", playing, null, null),
     ("land-lyrics-japanese", playing, null, new Size(1200, 700)),
+    // With the phone's romanization and furigana: romaji under the line, over it, and instead of it.
+    ("lib-lyrics-japanese-under", playing, null, null),
+    ("land-lyrics-japanese-under", playing, null, new Size(1200, 700)),
+    ("land-lyrics-japanese-over", playing, null, new Size(1200, 700)),
+    ("land-lyrics-japanese-instead", playing, null, new Size(1200, 700)),
 };
 string? only = Environment.GetEnvironmentVariable("SCREENSHOT_ONLY"); // e.g. "wide" to render matching scenes only
 if (only is not null) scenes = scenes.Where(s => s.Name.Contains(only)).ToArray();
@@ -210,6 +222,26 @@ static LyricsMessage JapaneseLyrics()
     return baseLyrics with { Lines = lines };
 }
 
+// JapaneseLyrics' extras: romaji timed by the original's words (at 83.0 s "namae wo" is half sung), furigana over
+// 君, 名前, 呼 (line 4) and 夜空, 光, 星 (line 5).
+static LyricsExtraMessage JapaneseExtra(RomanizationMode mode, bool over)
+{
+    var romanized = new[]
+    {
+        new RomanizedLine(3, "kimi no namae wo yonde",
+            new[] { new LyricWord(81_600, 82_400, "kimi no"), new LyricWord(82_400, 83_600, "namae wo"), new LyricWord(83_600, 84_400, "yonde") },
+            Array.Empty<LyricWord>()),
+        new RomanizedLine(4, "yozora ni hikaru hoshi no you ni",
+            new[] { new LyricWord(84_600, 87_400, "yozora ni hikaru hoshi no you ni") }, Array.Empty<LyricWord>()),
+    };
+    var furigana = new[]
+    {
+        new FuriganaLine(3, new[] { new FuriganaSpan(0, 1, "きみ"), new FuriganaSpan(2, 4, "なまえ"), new FuriganaSpan(5, 6, "よ") }),
+        new FuriganaLine(4, new[] { new FuriganaSpan(0, 2, "よぞら"), new FuriganaSpan(3, 4, "ひか"), new FuriganaSpan(5, 6, "ほし") }),
+    };
+    return new LyricsExtraMessage("", mode, over, romanized, furigana);
+}
+
 void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnection phone)
 {
     var library = form.LibraryForTools;
@@ -235,6 +267,19 @@ void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnectio
         library.Lists.FilterBox.Text = "night";
         library.Lists.FilterBox.Focus();
         library.Lists.FilterBox.SelectionStart = library.Lists.FilterBox.Text.Length;
+    }
+    else if (scene.Contains("shuffle"))
+    {
+        phone.SendAndWait(s => s.Lists?.DataOf("pl:2")?.Items.Count == 40, ListData("pl:2", 230, 40));
+        library.SelectPlaylist("pl:2");
+    }
+    else if (scene.Contains("tray"))
+    {
+        // Click: shuffle a playlist (picked: Focus); double-click: show/hide.
+        host.Settings.Tray.PlaylistId = "pl:2";
+        host.Settings.Tray.PlaylistTitle = "Focus";
+        form.RefreshStatus();
+        form.PreviewTraySettings(TrayAction.ShufflePlaylist, TrayAction.ShowHideWindow);
     }
     else if (scene.Contains("songs") || scene.Contains("tabs"))
     {
@@ -262,6 +307,12 @@ void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnectio
         var kind = scene.Contains("plain") ? LyricsKind.Plain : scene.Contains("line") ? LyricsKind.SyncedByLine : LyricsKind.SyncedByWord;
         var lyrics = scene.Contains("japanese") ? JapaneseLyrics() : SceneLyrics(kind);
         phone.SendAndWait(s => s.Lyrics is not null, lyrics);
+        if (scene.Contains("japanese-"))
+        {
+            // Romanization and furigana as the phone shows them: under / over / instead of the line.
+            var mode = scene.Contains("instead") ? RomanizationMode.Instead : RomanizationMode.Beside;
+            phone.SendAndWait(s => s.LyricsExtra is not null, JapaneseExtra(mode, scene.Contains("over")));
+        }
         library.Select("lyrics");
     }
     for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
@@ -281,6 +332,12 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
         Location = new Point(-32000, -32000),
         ShowInTaskbar = false,
     };
+    if (scene.Contains("reconnect"))
+    {
+        host.Settings.LastPhoneAddress = "A4:C3:F0:12:34:56";
+        host.Settings.LastPhoneName = "Pixel 9 Pro";
+        if (scene.Contains("failed")) host.Reconnector.RingAsync(host.Settings.LastPhoneAddress).GetAwaiter().GetResult();
+    }
     form.Show();
     for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
     if (size is { } z) form.Size = new Size(z.Width * form.DeviceDpi / 96, z.Height * form.DeviceDpi / 96);
@@ -389,6 +446,12 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public void Search(string query, string? pill = null) => _server.Search(query, pill);
     public void SetListFilter(string listId, string filter) => _server.SetListFilter(listId, filter);
     public void OpenPage(string listId, int position, string key) => _server.OpenPage(listId, position, key);
+    public bool ShuffleList(string listId) => _server.PlayFromList(listId, 0, "", PlayHow.ShuffleList);
+    public void Reconnect() => Settings.AcceptConnections = true;
+    // The doorbell never answers here (no Bluetooth in a screenshot): the "failed" scene shows that status.
+    public PhoneReconnector Reconnector { get; } =
+        new((_, _) => Task.FromException(new IOException("no Bluetooth here")), NullBridgeLog.Instance, timeoutMs: 2000);
+    public bool CanReconnect => PhoneReconnector.CanReconnect(_server.IsConnected, Settings.LastPhoneAddress, Reconnector.Status);
     public void SetLyricsWanted(bool wanted, string songId) => _server.SetLyricsWanted(wanted, songId);
     public void Dispose() => BluetoothHost.Dispose();
 }

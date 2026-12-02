@@ -38,6 +38,8 @@ public enum MessageType : byte
     Lyrics = 0x36,
     /// <summary>PC → phone: open a page from a list (an album, artist, playlist or show found by search).</summary>
     Open = 0x37,
+    /// <summary>Phone → PC: a song's romanization and furigana, as the phone shows them.</summary>
+    LyricsExtra = 0x38,
     StreamAudio = 0x11,
     StreamPlay = 0x12,
     StreamPause = 0x13,
@@ -138,6 +140,8 @@ public enum PlayHow : byte
     PlayNext = 1,
     /// <summary>Add it to the end of the queue.</summary>
     AddToQueue = 2,
+    /// <summary>Shuffle the whole list, as its Shuffle button does (position 0, empty key; the phone loads it first if needed).</summary>
+    ShuffleList = 3,
 }
 
 public static class ProtocolConstants
@@ -151,6 +155,8 @@ public static class ProtocolConstants
     public const int TcpPort = 47820;
     public static readonly Guid ServiceUuid = new("b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a7");
     public const string ServiceName = "Prismatica Audio Bridge";
+    /// <summary>The phone's doorbell (RFCOMM): the PC connecting there and hanging up has the phone connect now.</summary>
+    public static readonly Guid DoorbellUuid = new("b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a8");
     public static ReadOnlySpan<byte> Magic => "PRSM"u8;
 }
 
@@ -414,6 +420,61 @@ public sealed record LyricLine(uint StartMs, uint EndMs, string Text, LyricLineF
         Words.SequenceEqual(other.Words) && Background.SequenceEqual(other.Background);
 
     public override int GetHashCode() => HashCode.Combine(StartMs, EndMs, Text);
+}
+
+/// <summary>How the phone shows romanization (LYRICS_EXTRA).</summary>
+public enum RomanizationMode : byte
+{
+    None = 0,
+    /// <summary>The romanized line shown beside the line (under it, or over it with <see cref="LyricsExtraMessage.Over"/>).</summary>
+    Beside = 1,
+    /// <summary>The romanized line shown instead of it (then no furigana).</summary>
+    Instead = 2,
+}
+
+/// <summary>A line's romanization: its text and words (timed as the original's: they're sung as it is).</summary>
+public sealed record RomanizedLine(ushort Line, string Text, IReadOnlyList<LyricWord> Words, IReadOnlyList<LyricWord> Background)
+{
+    public bool Equals(RomanizedLine? other) =>
+        other is not null && Line == other.Line && Text == other.Text && Words.SequenceEqual(other.Words) && Background.SequenceEqual(other.Background);
+
+    public override int GetHashCode() => HashCode.Combine(Line, Text);
+}
+
+/// <summary>A reading over the characters [<see cref="Start"/>, <see cref="End"/>) of a line's text as LYRICS sent it (a kanji run).</summary>
+public readonly record struct FuriganaSpan(ushort Start, ushort End, string Reading);
+
+/// <summary>The furigana of one line.</summary>
+public sealed record FuriganaLine(ushort Line, IReadOnlyList<FuriganaSpan> Spans)
+{
+    public bool Equals(FuriganaLine? other) => other is not null && Line == other.Line && Spans.SequenceEqual(other.Spans);
+
+    public override int GetHashCode() => HashCode.Combine(Line, Spans.Count);
+}
+
+/// <summary>
+/// LYRICS_EXTRA: romanization (how it's shown, and per line its text and words) and furigana (per line, readings over
+/// character ranges), worked out by the phone as it shows them, for <see cref="SongId"/>'s lyrics.
+/// </summary>
+public sealed record LyricsExtraMessage(
+    string SongId,
+    RomanizationMode Mode,
+    bool Over,
+    IReadOnlyList<RomanizedLine> Romanized,
+    IReadOnlyList<FuriganaLine> Furigana) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LyricsExtra;
+
+    public bool Equals(LyricsExtraMessage? other) =>
+        other is not null && SongId == other.SongId && Mode == other.Mode && Over == other.Over &&
+        Romanized.SequenceEqual(other.Romanized) && Furigana.SequenceEqual(other.Furigana);
+
+    public override int GetHashCode() => HashCode.Combine(SongId, Mode, Romanized.Count, Furigana.Count);
+
+    public RomanizedLine? RomanizedOf(int line) => Romanized.FirstOrDefault(r => r.Line == line);
+
+    public IReadOnlyList<FuriganaSpan> FuriganaOf(int line) =>
+        Furigana.FirstOrDefault(f => f.Line == line)?.Spans ?? Array.Empty<FuriganaSpan>();
 }
 
 /// <summary>LYRICS: <see cref="OffsetMs"/> (the listener's lyric shift) is added to every line and word time.</summary>

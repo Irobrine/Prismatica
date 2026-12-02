@@ -4,7 +4,15 @@ import com.prism.music.AppContainer
 import com.prism.music.R
 import com.prism.music.data.ExplicitFilter
 import com.prism.music.data.PrismLibrary
+import com.prism.music.data.ModelStore
 import com.prism.music.data.SongMetadata
+import com.prism.music.data.lyrics.LyricLine
+import com.prism.music.data.lyrics.LyricWord
+import com.prism.music.data.lyrics.Lyrics
+import com.prism.music.data.lyrics.RubySpan
+import com.prism.music.data.lyrics.SourceFurigana
+import com.prism.music.data.lyrics.roman.Script
+import com.prism.music.data.prefs.RomanizeMode
 import com.prism.music.data.innertube.SearchFilter
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.ArtistItem
@@ -26,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
@@ -85,6 +94,12 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
                 merge(lib.likedShown, c.downloadState, c.localMusic.tracks, pl.lists, pl.playlists, lib.playlists)
                     .debounce(CATALOG_DEBOUNCE_MS)
                     .collect { rebuild() }
+            },
+            // Romanization and furigana follow the phone's settings (and its pick for the song, and a dictionary coming).
+            scope.launch {
+                combine(c.settings.flow, c.romanizer.overrides, c.models.states) { _, _, _ -> }
+                    .debounce(EXTRAS_DEBOUNCE_MS)
+                    .collect { extrasChanged() }
             },
         )
     }
@@ -248,6 +263,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         val key = p.str() ?: return
         val how = if (p.hasRemaining()) p.get().toInt() and 0xFF else 0
         val e = entries[id] ?: return
+        if (how == 3) { shuffle(e); return }
         val rows = e.songs ?: return
         val row = rows.firstOrNull { it.id == key } ?: return
         if (row !is SongItem) { open(e, row); return }
@@ -260,6 +276,21 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             1 -> pc.playNext(songs[at])
             2 -> pc.addToQueue(songs[at])
             else -> pc.playQueue(songs.take(PLAY_LIMIT), at.coerceAtMost(PLAY_LIMIT - 1), e.source())
+        }
+    }
+
+    /** COMMAND 12, how 3: the whole list shuffled, as its Shuffle button in Prismatica does (loaded first if need be). */
+    private fun shuffle(e: Entry) {
+        scope.launch {
+            val fresh = e.songs?.takeIf { e.id == SEARCH || e.id == OPENED || System.currentTimeMillis() - e.loadedAt < FRESH_MS }
+            val rows = fresh ?: runCatching { e.load() }.getOrElse { emptyList() }.also { loaded ->
+                if (e.songs?.map { it.id } != loaded.map { it.id }) e.version = (e.version + 1) and 0xFFFF_FFFFL
+                e.songs = loaded
+                e.loadedAt = System.currentTimeMillis()
+            }
+            val songs = rows.filterIsInstance<SongItem>().map { it.song }
+            AudioDiagnostics.log("bridge", "the PC shuffles ${e.id} (${songs.size} songs)")
+            if (songs.isNotEmpty()) c.player.playQueue(songs, 0, e.source(), shuffle = true)
         }
     }
 
@@ -347,9 +378,60 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             val cached = lyricsCache?.takeIf { it.first == song.id }
             val lyrics = cached?.second ?: if (song.isEpisode || song.isLive) null else withContext(Dispatchers.IO) {
                 withTimeoutOrNull(20_000) { runCatching { c.lyrics.auto(song) }.getOrNull() }
-            }
+            }?.let(::cleaned)
             if (lyrics != null || cached == null) lyricsCache = song.id to lyrics
             link.sendQueueItems(listOf(encodeLyrics(song.id, lyrics, c.player.lyricShift.value)))
+            sendExtras(song, lyrics, force = true)
+        }
+    }
+
+    /** The lines as the phone draws them: a source's parenthesized readings become furigana (as LyricsState.lines). */
+    private fun cleaned(l: Lyrics): Lyrics = l.copy(lines = l.lines.map { line -> SourceFurigana.of(line.text)?.cleanLine(line) ?: line })
+
+    private var extrasJob: Job? = null
+    private var extrasKey: List<Any?>? = null
+
+    /** A setting for romanization or furigana changed: the lyrics on the PC get them again, as the phone now shows them. */
+    private fun extrasChanged() {
+        if (!lyricsWanted) return
+        val song = c.player.currentSong.value ?: return
+        val cached = lyricsCache?.takeIf { it.first == song.id } ?: return
+        sendExtras(song, cached.second)
+    }
+
+    /**
+     * The romanized lines and the furigana the phone shows with [lyrics] (its settings, its pick for this song), worked
+     * out by the phone's own romanizer and sent after the lyrics as LYRICS_EXTRA; again when what they depend on changes.
+     */
+    private fun sendExtras(song: Song, lyrics: Lyrics?, force: Boolean = false) {
+        val s = c.settings.current
+        val override = c.romanizer.overrides.value[song.id]
+        val mode = when (override) {
+            false -> RomanizeMode.OFF
+            true -> if (s.romanize == RomanizeMode.OFF) RomanizeMode.UNDER else s.romanize
+            null -> s.romanize
+        }
+        // Scripts of the phone's own language are left as they are, unless asked for (all songs, or this one).
+        val skip = if (s.romanizeAll || override == true) emptySet() else Script.native(java.util.Locale.getDefault().language)
+        val models = c.models.states.value
+        val jaReady = models[ModelStore.Model.JAPANESE] == ModelStore.State.Ready || models[ModelStore.Model.SUDACHI] == ModelStore.State.Ready
+        val furiganaOn = s.lyricsFurigana
+        val key = listOf(song.id, lyrics, mode, skip, jaReady, furiganaOn, s.lyricsFuriganaParts, s.lyricsExtraPlace, c.romanizer.furiganaReady)
+        if (!force && key == extrasKey) return
+        extrasKey = key
+        extrasJob?.cancel()
+        val lines = lyrics?.lines.orEmpty()
+        val above = s.lyricsExtraPlace == com.prism.music.data.prefs.LyricsExtraPlace.ABOVE
+        extrasJob = scope.launch {
+            val roman = if (mode == RomanizeMode.OFF || lines.isEmpty() || lines.none { (Script.foreignIn(it.text) - skip).isNotEmpty() }) null
+            else runCatching { c.romanizer.romanize(song.id, lines, skip, network = c.network.online.value, title = song.title) }
+                .getOrNull()?.takeIf { r -> r.any { it != null } }
+            // Furigana: a Japanese song (kana in its title or words) with kanji or numbers, and a dictionary on the phone.
+            val japanese = Script.KANA in Script.foreignIn(song.title) || lines.any { Script.KANA in Script.foreignIn(it.text) }
+            val readable = lines.any { l -> l.text.any { ch -> ch.isDigit() || Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HAN } }
+            val ruby = if (!furiganaOn || !japanese || !readable || !c.romanizer.furiganaReady) null
+            else runCatching { c.romanizer.furigana(lines) }.getOrNull()
+            link.sendQueueItems(listOf(encodeExtras(song.id, lines, if (roman == null) RomanizeMode.OFF else mode, above, roman, ruby)))
         }
     }
 
@@ -367,6 +449,39 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         const val SEARCH = "search"
         const val OPENED = "open"
         private const val CATALOG_DEBOUNCE_MS = 1_000L
+        private const val EXTRAS_DEBOUNCE_MS = 300L
+
+        /**
+         * LYRICS_EXTRA (docs/pc-bridge.md): how romanization shows (0 not, 1 beside the line, 2 instead of it), where (0 under,
+         * 1 over), the romanized lines with their words' timings, and the furigana: readings over ranges of a line's text as
+         * LYRICS sent it (UTF-16 units).
+         */
+        internal fun encodeExtras(songId: String, lines: List<LyricLine>, mode: RomanizeMode, above: Boolean, roman: List<LyricLine?>?, ruby: List<List<RubySpan>>?): ByteArray {
+            val m = MessageWriter(256).begin(BridgeProtocol.LYRICS_EXTRA).str(songId)
+                .u8(when (mode) { RomanizeMode.OFF -> 0; RomanizeMode.UNDER -> 1; RomanizeMode.INSTEAD -> 2 }).u8(if (above) 1 else 0)
+            fun words(ws: List<LyricWord>) {
+                m.u16(ws.size.coerceAtMost(0xFFFF))
+                for (w in ws.take(0xFFFF)) m.u32(w.startMs.coerceAtLeast(0).toInt()).u32(w.endMs.coerceAtLeast(0).toInt()).str(w.text.take(200))
+            }
+            val r = if (mode == RomanizeMode.OFF) emptyList() else roman.orEmpty().withIndex().filter { it.value != null && it.index < 0xFFFF }
+            m.u16(r.size)
+            for ((i, l) in r) {
+                m.u16(i).str(l!!.text.take(1000))
+                words(l.words)
+                words(l.background)
+            }
+            // Only readings over text the PC has (LYRICS sends at most 1000 units of a line).
+            val f = ruby.orEmpty().withIndex().mapNotNull { (i, spans) ->
+                val len = lines.getOrNull(i)?.text?.length?.coerceAtMost(1000) ?: return@mapNotNull null
+                spans.filter { it.start in 0 until it.end && it.end <= len && it.reading.isNotEmpty() }.takeIf { it.isNotEmpty() && i < 0xFFFF }?.let { i to it }
+            }
+            m.u16(f.size)
+            for ((i, spans) in f) {
+                m.u16(i).u16(spans.size.coerceAtMost(0xFFFF))
+                for (sp in spans.take(0xFFFF)) m.u16(sp.start).u16(sp.end).str(sp.reading.take(100))
+            }
+            return m.finish().toArray()
+        }
         /** A list loaded this recently answers from memory (search results always do). */
         private const val FRESH_MS = 30_000L
         /** Played from the PC, a list queues at most this many songs (as the app queues a playlist). */

@@ -2,8 +2,10 @@
 //
 //   dotnet run --project tools/FakePhone -- [--host 127.0.0.1] [--port 47820] [--seconds 4] [--rate 44100]
 //                                           [--bits 16] [--channels 2] [--level -30] [--wav file.wav]
-//                                           [--capture DIR] [--opus [kbps]]
+//                                           [--capture DIR] [--opus [kbps]] [--romaji none|under|over|instead]
 //
+// --romaji: how the Japanese lyric line's romanization is shown (LYRICS_EXTRA, sent after LYRICS with furigana over
+// 君, 名前 and 呼): under the line (the default), over it, instead of it (no furigana), or none (furigana only).
 // It makes a quiet test tone (default -30 dBFS, 4 s) or reads a 16/24-bit PCM WAV, encodes it with ffmpeg (fixed block
 // size), rewrites every frame to blocking strategy 1 with the sample number in the header (as the phone sends), then:
 // HELLO, STREAM_OPEN, ~1.5 s of audio, PLAY, the rest paced against the PC's STATUS, DRAIN, waits for ENDED,
@@ -26,6 +28,7 @@ int rate = 44100, bits = 16, channels = 2;
 double levelDb = -30;
 string? wavPath = null, captureDir = null;
 int opusKbps = 0; // 0 = FLAC
+string romaji = "under"; // the Japanese line's romanization (LYRICS_EXTRA): none, under, over or instead
 for (int i = 0; i < args.Length; i++)
 {
     string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
@@ -46,6 +49,10 @@ for (int i = 0; i < args.Length; i++)
         case "--level": levelDb = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
         case "--wav": wavPath = Next(); break;
         case "--capture": captureDir = Next(); break;
+        case "--romaji":
+            romaji = Next();
+            if (romaji is not ("none" or "under" or "over" or "instead")) { Console.Error.WriteLine("--romaji: none, under, over or instead"); return 2; }
+            break;
         default: Console.Error.WriteLine($"unknown option {args[i]}"); return 2;
     }
 }
@@ -440,6 +447,31 @@ try
         var lyrics = FakeLyrics();
         Send(lyrics);
         Log($"-> LYRICS \"{lyrics.SongId}\", {lyrics.Lines.Count} lines synced by word");
+        var extra = FakeLyricsExtra(lyrics);
+        Send(extra);
+        Log($"-> LYRICS_EXTRA \"{extra.SongId}\", romanization {extra.Mode}{(extra.Over ? " (over)" : "")}, " +
+            $"{extra.Romanized.Count} romanized line(s), furigana on {extra.Furigana.Count} line(s)");
+    }
+
+    /// <summary>
+    /// The Japanese line's extras, as the phone would work them out: romaji timed word by word like the original's words
+    /// (kimi no / namae wo / yonde), and furigana over 君, 名前 and 呼 (indexes in "君の名前を呼んで").
+    /// </summary>
+    LyricsExtraMessage FakeLyricsExtra(LyricsMessage lyrics)
+    {
+        const int line = 5;
+        var words = lyrics.Lines[line].Words;
+        string[] roman = { "kimi no", "namae wo", "yonde" };
+        var romanWords = words.Select((w, k) => new LyricWord(w.StartMs, w.EndMs, roman[k])).ToArray();
+        var mode = romaji switch { "none" => RomanizationMode.None, "instead" => RomanizationMode.Instead, _ => RomanizationMode.Beside };
+        var romanized = mode == RomanizationMode.None
+            ? Array.Empty<RomanizedLine>()
+            : new[] { new RomanizedLine(line, string.Join(" ", roman), romanWords, Array.Empty<LyricWord>()) };
+        var furigana = new[]
+        {
+            new FuriganaLine(line, new[] { new FuriganaSpan(0, 1, "きみ"), new FuriganaSpan(2, 4, "なまえ"), new FuriganaSpan(5, 6, "よ") }),
+        };
+        return new LyricsExtraMessage(lyrics.SongId, mode, romaji == "over", romanized, furigana);
     }
 
     /// <summary>The messages of the library features, wherever they arrive. True if handled.</summary>
@@ -498,6 +530,11 @@ try
         if (c.Command == BridgeCommand.PlayFromList)
         {
             Log($"<- COMMAND 12 (PlayFromList) \"{c.ListId}\" position {c.Argument}, key \"{c.Uid}\", {c.How}");
+            if (c.How == PlayHow.ShuffleList)
+            {
+                Log($"   shuffling the whole list \"{c.ListId}\" ({ListCount(c.ListId)} songs)");
+                return;
+            }
             if (c.How != PlayHow.PlayList) return; // play next / add to queue: nothing to show here
             // The phone finds the song by its key (a filtered list's positions differ from the whole list's).
             var picked = int.TryParse(c.Uid.Split(':').LastOrDefault(), out int at) ? ListSong(c.ListId, at) : ListSong(c.ListId, (int)c.Argument);

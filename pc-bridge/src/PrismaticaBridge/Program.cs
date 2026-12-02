@@ -52,6 +52,21 @@ internal interface IBridgeHost
     /// <summary>Opens a page found in a list (OPEN).</summary>
     void OpenPage(string listId, int position, string key);
 
+    /// <summary>Shuffles a whole list (COMMAND 12, how 3). False when no phone is connected.</summary>
+    bool ShuffleList(string listId);
+
+    /// <summary>
+    /// Has the last phone connect again (also after a Disconnect): accepting connections turned back on if it was off,
+    /// then the phone's doorbell rung (off the UI thread, ~10 s at most). <see cref="Reconnector"/> has the outcome.
+    /// </summary>
+    void Reconnect();
+
+    /// <summary>Reconnect's state and status line.</summary>
+    PhoneReconnector Reconnector { get; }
+
+    /// <summary>Whether Reconnect can be pressed now (no phone connected, one known, not asking already).</summary>
+    bool CanReconnect { get; }
+
     /// <summary>Whether lyrics are shown (LYRICS_REQUEST when that changes).</summary>
     void SetLyricsWanted(bool wanted, string songId);
 }
@@ -67,6 +82,8 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
         Engine = new AudioEngine(log, VolumeCurve.ToScalar(settings.Percent));
         Server = new BridgeServer(new BridgeServerOptions { PcName = Environment.MachineName, AppVersion = version }, Engine, log: log);
         Engine.OutputChanged += Server.NotifyOutputChanged;
+        Reconnector = new PhoneReconnector((address, token) => Task.Run(() => RingWhenListening(address, token), token), log);
+        Server.PhoneConnected += OnPhoneConnected;
         Engine.VolumeObserved += v =>
         {
             // The Volume Mixer sets the scalar; the slider shows it through the curve (the next start applies the
@@ -119,6 +136,59 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     public void Search(string query, string? pill = null) => Server.Search(query, pill);
 
     public void SetListFilter(string listId, string filter) => Server.SetListFilter(listId, filter);
+
+    public bool ShuffleList(string listId) => Server.PlayFromList(listId, 0, "", PlayHow.ShuffleList);
+
+    public PhoneReconnector Reconnector { get; }
+
+    /// <summary>A phone connected: remember it (over Bluetooth) for Reconnect; a Reconnect under way is done.</summary>
+    private void OnPhoneConnected(string name, string remote)
+    {
+        Reconnector.OnConnected();
+        if (BluetoothAddress.FromRemote(remote) is not { } address) return; // over TCP: nothing to call back
+        if (address == Settings.LastPhoneAddress && name == Settings.LastPhoneName) return;
+        Settings.LastPhoneAddress = address;
+        Settings.LastPhoneName = name;
+        Settings.Save(Log);
+        Log.Info($"reconnect: the phone to call back is now \"{name}\" ({address})");
+    }
+
+    /// <summary>
+    /// The doorbell, once this PC is listening on Bluetooth (just turned back on, it may still be setting up): the phone
+    /// connects as soon as it's rung, so the listener must be there first. Counted in the reconnector's timeout.
+    /// </summary>
+    private void RingWhenListening(ulong address, CancellationToken token)
+    {
+        while (BluetoothHost.State == ListenerState.Starting && !token.IsCancellationRequested)
+            token.WaitHandle.WaitOne(100);
+        if (BluetoothHost.State != ListenerState.Listening)
+            Log.Warn($"reconnect: the Bluetooth listener is {BluetoothHost.State} ({BluetoothHost.Detail}); ringing anyway");
+        PhoneDoorbell.Ring(address, token);
+    }
+
+    public bool CanReconnect => PhoneReconnector.CanReconnect(Server.IsConnected, Settings.LastPhoneAddress, Reconnector.Status);
+
+    public void Reconnect()
+    {
+        // What keeps the phone out on the PC: "Accept connections" off. Disconnect (BYE 1) leaves nothing here; the
+        // phone waits to be asked, which the doorbell does.
+        if (!Settings.AcceptConnections)
+        {
+            Log.Info("reconnect: accepting connections again");
+            SetAcceptConnections(true);
+        }
+        if (Server.IsConnected)
+        {
+            Log.Info("reconnect: a phone is connected already");
+            return;
+        }
+        if (!BluetoothAddress.TryParse(Settings.LastPhoneAddress, out _))
+        {
+            Log.Info("reconnect: no phone has connected over Bluetooth yet; waiting for one to connect");
+            return;
+        }
+        _ = Reconnector.RingAsync(Settings.LastPhoneAddress!); // off the UI thread; logs and reports its outcome
+    }
 
     public void OpenPage(string listId, int position, string key)
     {

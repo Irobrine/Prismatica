@@ -42,7 +42,8 @@ public sealed record BridgeSnapshot(
     NowPlayingSnapshot? NowPlaying = null,
     QueueSnapshot? Queue = null,
     CatalogSnapshot? Lists = null,
-    LyricsMessage? Lyrics = null);
+    LyricsMessage? Lyrics = null,
+    LyricsExtraMessage? LyricsExtra = null);
 
 /// <summary>
 /// The PC side of the protocol (docs/pc-bridge.md, "Session" and "Streams"), independent of transport and audio API.
@@ -80,6 +81,9 @@ public sealed class BridgeServer : IDisposable
 
     /// <summary>Raised (on any thread) when the current connection or the set of streams changes.</summary>
     public event Action? Changed;
+
+    /// <summary>A phone said HELLO and is the connection now: its name and where it connected from (e.g. "Bluetooth AA:BB:…"). Any thread.</summary>
+    public event Action<string, string>? PhoneConnected;
 
     public BridgeServerOptions Options => _options;
 
@@ -170,7 +174,7 @@ public sealed class BridgeServer : IDisposable
         conn.Lists.Clear();
         lock (_lock)
         {
-            conn.Lyrics = null;
+            conn.Lyrics.Clear();
             conn.LyricsWanted = null;
         }
         _log.Info($"connection #{conn.Id} ended: {reason}");
@@ -229,7 +233,11 @@ public sealed class BridgeServer : IDisposable
                 if (conn.Lists.Apply(listItems)) RaiseChanged();
                 break;
             case LyricsMessage lyrics:
-                lock (_lock) conn.Lyrics = lyrics;
+                lock (_lock) conn.Lyrics.Apply(lyrics);
+                RaiseChanged();
+                break;
+            case LyricsExtraMessage extra:
+                lock (_lock) conn.Lyrics.Apply(extra);
                 RaiseChanged();
                 break;
             case ByeMessage bye:
@@ -287,6 +295,8 @@ public sealed class BridgeServer : IDisposable
         _log.Info($"connection #{conn.Id}: HELLO from \"{hello.PhoneName}\" (Prismatica {hello.AppVersion})");
         conn.Send(new WelcomeMessage(ProtocolConstants.Version, 0, _options.MaxBufferMs, _options.PcName, _options.AppVersion));
         conn.Send(MakeOutputMessage());
+        try { PhoneConnected?.Invoke(hello.PhoneName, conn.Transport.RemoteDescription); }
+        catch (Exception e) { _log.Error("PhoneConnected handler failed", e); }
         RaiseChanged();
     }
 
@@ -794,10 +804,15 @@ public sealed class BridgeServer : IDisposable
         var queue = current.Queue.Snapshot;
         var lists = current.Lists.Snapshot(_clock.NowMs);
         LyricsMessage? lyrics;
-        lock (_lock) lyrics = current.Lyrics;
+        LyricsExtraMessage? lyricsExtra;
+        lock (_lock)
+        {
+            lyrics = current.Lyrics.Lyrics;
+            lyricsExtra = current.Lyrics.CurrentExtra;
+        }
         StreamSnapshot[] streams;
         lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();
-        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue, lists, lyrics);
+        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue, lists, lyrics, lyricsExtra);
     }
 
     private void RaiseChanged()
