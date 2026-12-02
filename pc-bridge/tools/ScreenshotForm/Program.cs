@@ -13,6 +13,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using PrismaticaBridge;
 using PrismaticaBridge.Core;
+using PrismaticaBridge.Core.Theming;
 using PrismaticaBridge.Core.Protocol;
 using PrismaticaBridge.Core.Session;
 using PrismaticaBridge.Core.Streams;
@@ -99,6 +100,15 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("land-lyrics-japanese-under", playing, null, new Size(1200, 700)),
     ("land-lyrics-japanese-over", playing, null, new Size(1200, 700)),
     ("land-lyrics-japanese-instead", playing, null, new Size(1200, 700)),
+    // Colour schemes (Prism is every other scene): Kanagawa Wave / Dragon in dark, Lotus in light; the window and a
+    // library tab. A dropdown open (the colour scheme's), in Prism and Kanagawa.
+    ("scheme-kanagawa-wave", playing, null, null),
+    ("scheme-kanagawa-dragon", playing, null, null),
+    ("land-lib-songs-kanagawa-wave", playing, null, new Size(1200, 760)),
+    ("land-lib-songs-kanagawa-dragon", playing, null, new Size(1200, 760)),
+    ("land-lib-songs-prism", playing, null, new Size(1200, 760)),
+    ("tall-dropdown", playing, null, new Size(560, 1240)),
+    ("tall-dropdown-kanagawa-wave", playing, null, new Size(560, 1240)),
 };
 string? only = Environment.GetEnvironmentVariable("SCREENSHOT_ONLY"); // e.g. "wide" to render matching scenes only
 if (only is not null) scenes = scenes.Where(s => s.Name.Contains(only)).ToArray();
@@ -363,6 +373,9 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
     using var host = new FakeHost(server);
     using var phone = song is null ? null : FakePhoneConnection.Connect(server, song, withQueue: !scene.Contains("noqueue"));
 
+    // Colour schemes: Kanagawa (Lotus in the light pass; Wave or Dragon in the dark one).
+    if (scene.Contains("kanagawa"))
+        host.Settings.Colors = new ColorSchemeChoice { Scheme = ColorSchemes.KanagawaId, DarkVariant = scene.Contains("dragon") ? "dragon" : "wave" }.Sanitized();
     using var form = new MainForm(host, trayIcon: false)
     {
         StartPosition = FormStartPosition.Manual,
@@ -406,11 +419,54 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
     form.Refresh(); // paint everything that just moved, before the capture
     for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
     using var bmp = Snapshot(form);
+    if (scene.Contains("dropdown")) DrawOpenDropDown(bmp, form, form.TraySingleForTools);
     int percent = (int)Math.Round(form.DeviceDpi * 100 / 96.0);
     string path = Path.Combine(outDir, $"{percent}-{(dark ? "dark" : "light")}-{scene}.png");
     bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     form.Hide();
     return $"{path} ({bmp.Width}x{bmp.Height}, client {form.ClientSize.Width}x{form.ClientSize.Height}, dpi {form.DeviceDpi}; {form.LayoutReport})";
+}
+
+// A dropdown's popup is its own window (it can't be in the window's snapshot, and off screen it would be moved onto
+// it): its list control is drawn here under the dropdown, rounded and with a soft shadow, as DWM shows it.
+static void DrawOpenDropDown(Bitmap bmp, Form form, ThemedComboBox box)
+{
+    using var popup = new ThemedComboBox.DropDownPopup(box);
+    var size = popup.View.Measure();
+    using var list = new Bitmap(size.Width, size.Height);
+    popup.View.DrawToBitmap(list, new Rectangle(Point.Empty, size));
+    GetWindowRect(form.Handle, out var wr);
+    var at = box.PointToScreen(new Point(0, box.Height + (int)Math.Round(2 * box.DeviceDpi / 96f)));
+    float x = at.X - wr.Left, y = at.Y - wr.Top, radius = 8 * box.DeviceDpi / 96f;
+    // No room under it (as at the bottom of a screen): over it, as the popup opens then.
+    if (y + size.Height > bmp.Height - 8)
+        y = box.PointToScreen(Point.Empty).Y - wr.Top - size.Height - (int)Math.Round(2 * box.DeviceDpi / 96f);
+    using var g = Graphics.FromImage(bmp);
+    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+    for (int k = 6; k >= 1; k--)
+    {
+        using var shadow = new SolidBrush(Color.FromArgb(10, 0, 0, 0));
+        using var sp = RoundedPath(new RectangleF(x - k + 1, y - k + 3, size.Width + 2 * k - 2, size.Height + 2 * k - 2), radius + k);
+        g.FillPath(shadow, sp);
+    }
+    using var texture = new TextureBrush(list);
+    texture.TranslateTransform(x, y);
+    using var path = RoundedPath(new RectangleF(x, y, size.Width, size.Height), radius);
+    g.FillPath(texture, path);
+    using var edge = new Pen(Color.FromArgb(box.Palette.Dark ? 60 : 30, box.Palette.Dark ? Color.White : Color.Black));
+    g.DrawPath(edge, path);
+}
+
+static System.Drawing.Drawing2D.GraphicsPath RoundedPath(RectangleF r, float radius)
+{
+    var p = new System.Drawing.Drawing2D.GraphicsPath();
+    float d = radius * 2;
+    p.AddArc(r.X, r.Y, d, d, 180, 90);
+    p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+    p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+    p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+    p.CloseFigure();
+    return p;
 }
 
 static Bitmap Snapshot(Form form)

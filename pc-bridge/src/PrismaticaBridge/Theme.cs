@@ -1,3 +1,4 @@
+global using PrismaticaBridge.Core.Theming;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
@@ -17,63 +18,30 @@ internal enum ThemeRole
     AccentButton,
 }
 
-internal sealed record Palette(
-    bool Dark,
-    Color Background,
-    Color Surface,
-    Color Text,
-    Color Muted,
-    Color Accent,
-    Color OnAccent,
-    Color Border,
-    Color ButtonBack,
-    Color ButtonHover,
-    Color ButtonPressed,
-    Color Track)
-{
-    /// <summary>The accent mixed over the surface: a toggle that is on.</summary>
-    public Color AccentTint => Theme.Blend(Accent, Surface, Dark ? 0.28 : 0.16);
-}
-
 /// <summary>
-/// Light and dark looks, following Windows' app theme (Settings → Personalization → Colors → "Choose your app mode").
-/// Applied recursively to a control tree, to the title bar (DWM) and to context menus.
+/// Light and dark looks, following Windows' app theme (Settings → Personalization → Colors → "Choose your app mode"),
+/// in the colour scheme chosen (<see cref="Scheme"/>; the palettes are data in Core's ColorSchemes). Applied
+/// recursively to a control tree, to the title bar (DWM) and to context menus.
 /// </summary>
 internal static class Theme
 {
-    public static readonly Palette Light = new(
-        Dark: false,
-        Background: Color.FromArgb(0xF3, 0xF3, 0xF3),
-        Surface: Color.White,
-        Text: Color.FromArgb(0x1B, 0x1B, 0x1B),
-        Muted: Color.FromArgb(0x5F, 0x5F, 0x5F),
-        Accent: Color.FromArgb(0x63, 0x45, 0xE6),
-        OnAccent: Color.White,
-        Border: Color.FromArgb(0xD1, 0xD1, 0xD1),
-        ButtonBack: Color.FromArgb(0xFB, 0xFB, 0xFB),
-        ButtonHover: Color.FromArgb(0xEA, 0xEA, 0xEA),
-        ButtonPressed: Color.FromArgb(0xDD, 0xDD, 0xDD),
-        Track: Color.FromArgb(0xD6, 0xD6, 0xD6));
+    /// <summary>Prism's light palette (a control's look before the window themes it).</summary>
+    public static Palette Light => ColorSchemes.Prism.Light;
 
-    public static readonly Palette Dark = new(
-        Dark: true,
-        Background: Color.FromArgb(0x20, 0x20, 0x20),
-        Surface: Color.FromArgb(0x2B, 0x2B, 0x2B),
-        Text: Color.FromArgb(0xF3, 0xF3, 0xF3),
-        Muted: Color.FromArgb(0xA0, 0xA0, 0xA0),
-        Accent: Color.FromArgb(0x7C, 0x5C, 0xFF),
-        OnAccent: Color.White,
-        Border: Color.FromArgb(0x5A, 0x5A, 0x5A),
-        ButtonBack: Color.FromArgb(0x2D, 0x2D, 0x2D),
-        ButtonHover: Color.FromArgb(0x3C, 0x3C, 0x3C),
-        ButtonPressed: Color.FromArgb(0x48, 0x48, 0x48),
-        Track: Color.FromArgb(0x4A, 0x4A, 0x4A));
+    /// <summary>Prism's dark palette.</summary>
+    public static Palette Dark => ColorSchemes.Prism.DarkVariants[0].Palette;
 
     /// <summary>Overrides Windows' setting (tools/ScreenshotForm draws both looks).</summary>
     public static bool? ForcedDark { get; set; }
 
-    /// <summary>The palette for Windows' current app mode.</summary>
-    public static Palette Current => (ForcedDark ?? WindowsUsesDarkApps()) ? Dark : Light;
+    /// <summary>The colour scheme (and dark variant) chosen in the settings.</summary>
+    public static ColorSchemeChoice Scheme { get; set; } = new();
+
+    /// <summary>Whether the app is dark now (Windows' app mode, unless forced).</summary>
+    public static bool IsDark => ForcedDark ?? WindowsUsesDarkApps();
+
+    /// <summary>The palette for Windows' current app mode in the chosen scheme.</summary>
+    public static Palette Current => ColorSchemes.PaletteFor(Scheme, IsDark);
 
     /// <summary>HKCU\...\Themes\Personalize AppsUseLightTheme = 0 means dark. Missing or unreadable: light.</summary>
     public static bool WindowsUsesDarkApps()
@@ -97,10 +65,7 @@ internal static class Theme
         return control;
     }
 
-    public static Color Blend(Color top, Color bottom, double amount) => Color.FromArgb(
-        (int)Math.Round(top.R * amount + bottom.R * (1 - amount)),
-        (int)Math.Round(top.G * amount + bottom.G * (1 - amount)),
-        (int)Math.Round(top.B * amount + bottom.B * (1 - amount)));
+    public static Color Blend(Color top, Color bottom, double amount) => ColorMath.Blend(top, bottom, amount);
 
     /// <summary>Colours <paramref name="root"/> and everything in it.</summary>
     public static void Apply(Control root, Palette p) => Apply(root, p, onSurface: false);
@@ -169,6 +134,13 @@ internal static class Theme
                 lyrics.ForeColor = p.Text;
                 lyrics.Invalidate();
                 break;
+            case ThemedComboBox dropdown:
+                dropdown.Palette = p;
+                dropdown.OuterColor = back;
+                dropdown.BackColor = back;
+                dropdown.ForeColor = p.Text;
+                dropdown.Invalidate();
+                break;
             case ComboBox combo:
                 // The system's drop-down is light; a flat one takes the palette.
                 combo.FlatStyle = p.Dark ? FlatStyle.Flat : FlatStyle.Standard;
@@ -177,7 +149,7 @@ internal static class Theme
                 break;
             case TextBox box:
                 // A flat box: a step off the surface it sits on, with the palette's text.
-                box.BackColor = p.Dark ? Blend(Color.White, back, 0.06) : Color.White;
+                box.BackColor = p.Dark ? Blend(Color.White, back, 0.06) : Blend(Color.White, p.ButtonBack, 0.5);
                 box.ForeColor = p.Text;
                 box.BorderStyle = BorderStyle.FixedSingle;
                 break;
@@ -198,6 +170,11 @@ internal static class Theme
 
     private static void StyleButton(Button b, Palette p, ThemeRole role, Color back)
     {
+        if (b is RoundButton rb)
+        {
+            StyleRoundButton(rb, p, role, back);
+            return;
+        }
         switch (role)
         {
             case ThemeRole.IconButton:
@@ -240,6 +217,45 @@ internal static class Theme
         }
     }
 
+    /// <summary>
+    /// A rounded button: transport glyphs on the surface (hover a rounded step off it), the accent-filled play button
+    /// (rounder), and the plain ones raised with a 1 px edge, all in the palette (light mode too).
+    /// </summary>
+    private static void StyleRoundButton(RoundButton b, Palette p, ThemeRole role, Color back)
+    {
+        b.OuterColor = back;
+        b.FocusColor = p.Text;
+        b.DisabledForeColor = Blend(p.Muted, back, 0.6);
+        switch (role)
+        {
+            case ThemeRole.IconButton:
+                b.Radius = 8;
+                b.BackColor = back;
+                b.ForeColor = p.Text;
+                b.TintColor = p.Text;
+                b.BorderColor = Color.Empty;
+                b.AccentFill = false;
+                break;
+            case ThemeRole.AccentButton:
+                b.Radius = 12;
+                b.BackColor = b.Enabled ? p.Accent : p.ButtonBack;
+                b.ForeColor = p.OnAccent;
+                b.TintColor = p.OnAccent;
+                b.BorderColor = Color.Empty;
+                b.AccentFill = true;
+                break;
+            default:
+                b.Radius = 8;
+                b.BackColor = p.ButtonBack;
+                b.ForeColor = p.Text;
+                b.TintColor = p.Text;
+                b.BorderColor = p.Border;
+                b.AccentFill = false;
+                break;
+        }
+        b.Invalidate();
+    }
+
     // ---- Title bar ----
 
     private const int DwmwaUseImmersiveDarkMode = 20;
@@ -248,8 +264,17 @@ internal static class Theme
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
+    private const int DwmwaCaptionColor = 35, DwmwaTextColor = 36;
+    private const int DwmwaColorDefault = unchecked((int)0xFFFFFFFF);
+
     /// <summary>Dark or light title bar (Windows 10 1809+; ignored where unsupported). Needs the window's handle.</summary>
-    public static void ApplyTitleBar(Form form, bool dark)
+    public static void ApplyTitleBar(Form form, bool dark) => ApplyTitleBar(form, dark, null);
+
+    /// <summary>
+    /// Dark or light title bar; with a palette other than Prism's, in its window colour and text (Windows 11; older
+    /// Windows keep the plain dark or light one).
+    /// </summary>
+    public static void ApplyTitleBar(Form form, bool dark, Palette? palette)
     {
         if (!form.IsHandleCreated) return;
         int on = dark ? 1 : 0;
@@ -257,12 +282,20 @@ internal static class Theme
         {
             if (DwmSetWindowAttribute(form.Handle, DwmwaUseImmersiveDarkMode, ref on, sizeof(int)) != 0)
                 DwmSetWindowAttribute(form.Handle, DwmwaUseImmersiveDarkModeBefore20H1, ref on, sizeof(int));
+            bool own = palette is not null && palette != Light && palette != Dark;
+            int caption = own ? ColorRef(palette!.Background) : DwmwaColorDefault;
+            int text = own ? ColorRef(palette!.Text) : DwmwaColorDefault;
+            DwmSetWindowAttribute(form.Handle, DwmwaCaptionColor, ref caption, sizeof(int));
+            DwmSetWindowAttribute(form.Handle, DwmwaTextColor, ref text, sizeof(int));
         }
         catch (Exception)
         {
             // dwmapi missing or the attribute unknown: keep the default title bar.
         }
     }
+
+    /// <summary>A COLORREF (0x00BBGGRR).</summary>
+    private static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
     // ---- Scrollbars ----
 

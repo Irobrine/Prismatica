@@ -44,10 +44,10 @@ internal sealed class MainForm : Form
     private readonly NowPlayingCard _card;
     private readonly QueueSection _queue = new QueueSection().WithRole(ThemeRole.Surface);
     private readonly LibrarySection _library;
-    private readonly Button _disconnect = new() { Text = "Disconnect", AutoSize = true };
+    private readonly Button _disconnect = new RoundButton { Text = "Disconnect", AutoSize = true };
     /// <summary>Reconnect's progress ("Asking the phone to connect…", or why it didn't); hidden when there's nothing to say.</summary>
     private readonly WrapLabel _reconnectStatus = new WrapLabel().WithRole(ThemeRole.Muted);
-    private readonly Button _btSettings = new() { Text = "Open Bluetooth settings", AutoSize = true };
+    private readonly Button _btSettings = new RoundButton { Text = "Open Bluetooth settings", AutoSize = true };
     private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
     private readonly CheckBox _accept = new() { Text = "Accept connections", AutoSize = true };
     private readonly ContextMenuStrip _menu = new();
@@ -81,6 +81,9 @@ internal sealed class MainForm : Form
     public MainForm(IBridgeHost app, bool trayIcon = true)
     {
         _app = app;
+        // The colour scheme chosen, before anything takes its colours.
+        Theme.Scheme = app.Settings.Colors;
+        _palette = Theme.Current;
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -155,7 +158,8 @@ internal sealed class MainForm : Form
         checks.Controls.Add(_accept);
         checks.Controls.Add(_autostart);
         column.Add(checks, gapLogical: 8);
-        column.Add(BuildTraySettings(), gapLogical: 6);
+        column.Add(BuildSchemeSettings(), gapLogical: 6);
+        column.Add(BuildTraySettings(), gapLogical: 2);
         column.Add(new WrapLabel { Text = Core.Shortcuts.Hint }.WithRole(ThemeRole.Muted), gapLogical: 8);
         // Stacked, or the queue beside the rest when the window is landscape (RootLayout).
         _root = new RootLayout(column, _library) { Dock = DockStyle.Fill };
@@ -342,10 +346,10 @@ internal sealed class MainForm : Form
     // two quick presses on it come well within 300.
     private readonly TrayClickDispatcher _trayClicks = new(Math.Min(SystemInformation.DoubleClickTime, 300));
     private readonly System.Windows.Forms.Timer _trayClickTimer = new();
-    private readonly ComboBox _traySingle = TrayCombo();
-    private readonly ComboBox _trayDouble = TrayCombo();
-    private readonly ComboBox _trayPlaylist = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(3, 3, 12, 3) };
-    private readonly Label _trayPlaylistLabel = new() { Text = "Playlist", AutoSize = true, Margin = new Padding(3, 7, 3, 0) };
+    private readonly ThemedComboBox _traySingle = TrayCombo();
+    private readonly ThemedComboBox _trayDouble = TrayCombo();
+    private readonly ThemedComboBox _trayPlaylist = new() { Width = 200, Margin = new Padding(3, 3, 12, 3) };
+    private readonly Label _trayPlaylistLabel = new() { Text = "Playlist" };
     private FlowLayoutPanel? _trayPlaylistPair;
     private bool _trayPlaylistShown, _trayPlaylistOn;
     private BridgeSnapshot? _lastSnap;
@@ -364,27 +368,132 @@ internal sealed class MainForm : Form
         public override string ToString() => OnPhone ? Title : $"{Title} (not on the phone now)";
     }
 
-    private static ComboBox TrayCombo()
+    private static ThemedComboBox TrayCombo()
     {
-        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, Margin = new Padding(3, 3, 12, 3) };
+        var box = new ThemedComboBox { Width = 190, Margin = new Padding(3, 3, 12, 3) };
         foreach (var a in Enum.GetValues<TrayAction>()) box.Items.Add(new ActionChoice(a));
         return box;
     }
 
+    /// <summary>
+    /// A label and its dropdown, kept together (rows of them wrap as pairs, not words); the label as tall as the
+    /// dropdown with its text centred, so they line up.
+    /// </summary>
+    private static FlowLayoutPanel Pair(Label label, Control box)
+    {
+        label.AutoSize = true;
+        label.TextAlign = ContentAlignment.MiddleLeft;
+        label.Margin = new Padding(3, box.Margin.Top, 3, box.Margin.Bottom);
+        label.MinimumSize = new Size(0, box.Height);
+        box.SizeChanged += (_, _) => label.MinimumSize = new Size(0, box.Height);
+        var pair = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        pair.Controls.Add(label);
+        pair.Controls.Add(box);
+        return pair;
+    }
+
+    // ---- Colour scheme ----
+
+    private readonly ThemedComboBox _scheme = new() { Width = 150, Margin = new Padding(3, 3, 12, 3) };
+    private readonly ThemedComboBox _darkVariant = new() { Width = 120, Margin = new Padding(3, 3, 12, 3) };
+    private FlowLayoutPanel? _darkVariantPair;
+    private bool _fillingScheme;
+
+    private sealed record SchemeItem(ColorScheme Scheme)
+    {
+        public override string ToString() => Scheme.Name;
+    }
+
+    private sealed record VariantItem(DarkVariant Variant)
+    {
+        public override string ToString() => Variant.Name;
+    }
+
+    /// <summary>
+    /// The colour scheme (Prism, Kanagawa…) and, for a scheme with more than one dark look, which the dark mode uses
+    /// (the light mode has one). Saved with the settings and applied at once.
+    /// </summary>
+    private Control BuildSchemeSettings()
+    {
+        var row = new FlowLayoutPanel { WrapContents = true, Margin = new Padding(0) };
+        foreach (var s in ColorSchemes.All) _scheme.Items.Add(new SchemeItem(s));
+        row.Controls.Add(Pair(new Label { Text = "Color scheme" }, _scheme));
+        _darkVariantPair = Pair(new Label { Text = "Dark variant" }, _darkVariant);
+        row.Controls.Add(_darkVariantPair);
+        FillSchemeChoices();
+        _scheme.SelectedIndexChanged += (_, _) =>
+        {
+            if (_fillingScheme || _scheme.SelectedItem is not SchemeItem s) return;
+            _app.Settings.Colors = new ColorSchemeChoice { Scheme = s.Scheme.Id }.Sanitized();
+            SchemeChanged();
+        };
+        _darkVariant.SelectedIndexChanged += (_, _) =>
+        {
+            if (_fillingScheme || _darkVariant.SelectedItem is not VariantItem v) return;
+            _app.Settings.Colors = new ColorSchemeChoice { Scheme = _app.Settings.Colors.Scheme, DarkVariant = v.Variant.Id }.Sanitized();
+            SchemeChanged();
+        };
+        _tips.SetToolTip(_scheme, "The app's colours, like the phone's color schemes");
+        _tips.SetToolTip(_darkVariant, "Which of the scheme's dark looks the dark mode uses (the light mode has one)");
+        return row;
+    }
+
+    /// <summary>The dropdowns showing the setting; the dark variant only for a scheme that has several.</summary>
+    private void FillSchemeChoices()
+    {
+        var choice = _app.Settings.Colors;
+        var scheme = choice.SchemeInfo;
+        _fillingScheme = true;
+        try
+        {
+            _scheme.SelectedIndex = Math.Max(0, ColorSchemes.All.ToList().FindIndex(s => s.Id == scheme.Id));
+            _darkVariant.Items.Clear();
+            foreach (var v in scheme.DarkVariants) _darkVariant.Items.Add(new VariantItem(v));
+            _darkVariant.SelectedIndex = Math.Max(0, scheme.DarkVariants.ToList().FindIndex(v => v.Id == choice.DarkVariant));
+        }
+        finally
+        {
+            _fillingScheme = false;
+        }
+        // Tracked here: Visible reads false for everything until the window shows.
+        bool variants = scheme.DarkVariants.Count > 1;
+        if (_darkVariantPair is null || _darkVariantOn == variants) return;
+        _darkVariantOn = variants;
+        _darkVariantPair.Visible = variants;
+        _darkVariantPair.Parent?.PerformLayout();
+        _column.ItemChanged();
+    }
+
+    private bool? _darkVariantOn;
+
+    private void SchemeChanged()
+    {
+        FillSchemeChoices();
+        _app.SaveSettings();
+        _app.Log.Info($"colour scheme: {_app.Settings.Colors.SchemeInfo.Name} (dark: {_app.Settings.Colors.DarkVariant})");
+        Theme.Scheme = _app.Settings.Colors;
+        ApplyTheme();
+    }
+
+    /// <summary>For tools/ScreenshotForm: a scheme as if picked.</summary>
+    internal void PreviewScheme(ColorSchemeChoice choice)
+    {
+        _app.Settings.Colors = choice.Sanitized();
+        Theme.Scheme = _app.Settings.Colors;
+        FillSchemeChoices();
+        ApplyTheme();
+    }
+
+    /// <summary>For tools/ScreenshotForm: the colour scheme dropdown and the tray click one (drawn open).</summary>
+    internal ThemedComboBox SchemeBoxForTools => _scheme;
+    internal ThemedComboBox TraySingleForTools => _traySingle;
+
     /// <summary>The tray settings row: what a click and a double click on the icon do, and the playlist to shuffle.</summary>
     private Control BuildTraySettings()
     {
-        // Each label stays with its dropdown: the pairs wrap, not the words.
         var row = new FlowLayoutPanel { WrapContents = true, Margin = new Padding(0) };
-        static FlowLayoutPanel Pair(Control label, Control box)
-        {
-            var pair = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            pair.Controls.Add(label);
-            pair.Controls.Add(box);
-            return pair;
-        }
-        row.Controls.Add(Pair(new Label { Text = "Tray icon: click", AutoSize = true, Margin = new Padding(3, 7, 3, 0) }, _traySingle));
-        row.Controls.Add(Pair(new Label { Text = "Double-click", AutoSize = true, Margin = new Padding(3, 7, 3, 0) }, _trayDouble));
+        row.Controls.Add(Pair(new Label { Text = "Tray icon: click" }, _traySingle));
+        row.Controls.Add(Pair(new Label { Text = "Double-click" }, _trayDouble));
         _trayPlaylistPair = Pair(_trayPlaylistLabel, _trayPlaylist);
         row.Controls.Add(_trayPlaylistPair);
 
@@ -632,7 +741,7 @@ internal sealed class MainForm : Form
     {
         _palette = Theme.Current;
         Theme.Apply(this, _palette);
-        Theme.ApplyTitleBar(this, _palette.Dark);
+        Theme.ApplyTitleBar(this, _palette.Dark, _palette);
         Theme.ApplyMenu(_menu, _palette);
         foreach (var m in _library.Menus) Theme.ApplyMenu(m, _palette);
         ShowNowPlaying(force: true);
@@ -715,7 +824,7 @@ internal sealed class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        Theme.ApplyTitleBar(this, _palette.Dark);
+        Theme.ApplyTitleBar(this, _palette.Dark, _palette);
     }
 
     private void BeginInvokeSafe(Action action)
@@ -1005,7 +1114,7 @@ internal sealed class MainForm : Form
 
     private static Button TransportButton(string glyph, string words, bool main = false)
     {
-        var b = new Button { Margin = new Padding(main ? 10 : 4, 0, main ? 10 : 4, 0), TabStop = true, UseMnemonic = false }
+        var b = new RoundButton { Margin = new Padding(main ? 10 : 4, 0, main ? 10 : 4, 0), TabStop = true, UseMnemonic = false }
             .WithRole(main ? ThemeRole.AccentButton : ThemeRole.IconButton);
         if (IconFont is not null)
         {

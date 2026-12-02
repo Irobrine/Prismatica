@@ -81,6 +81,9 @@ internal sealed class AppSettings
     /// <summary>What clicking and double-clicking the tray icon do (defaults: nothing, show the window).</summary>
     public TrayClickSettings Tray { get; set; } = new();
 
+    /// <summary>The colour scheme and its dark variant (default: Prism).</summary>
+    public ColorSchemeChoice Colors { get; set; } = new();
+
     /// <summary>The phone that last connected over Bluetooth ("AA:BB:CC:DD:EE:FF") and its name: Reconnect calls it.</summary>
     public string? LastPhoneAddress { get; set; }
     public string? LastPhoneName { get; set; }
@@ -111,6 +114,7 @@ internal sealed class AppSettings
                     float? legacy = s.Volume;
                     s.SetPercent(VolumeCurve.FromSettings(s.VolumePercent, legacy));
                     s.Tray = (s.Tray ?? new TrayClickSettings()).Sanitized(); // missing or unknown: the defaults
+                    s.Colors = (s.Colors ?? new ColorSchemeChoice()).Sanitized();
                     if (migrate)
                     {
                         // Once: the old file stored the linear slider, i.e. the session scalar. Keep its loudness.

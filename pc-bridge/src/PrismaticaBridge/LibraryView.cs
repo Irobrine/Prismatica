@@ -644,7 +644,7 @@ internal sealed class ListPage : Panel
     public TextBox FilterBox { get; } = new() { BorderStyle = BorderStyle.FixedSingle };
 
     /// <summary>Shuffle the whole list (in the header row, beside the title and count).</summary>
-    public Button ShuffleButton { get; } = new() { Text = "Shuffle", AutoSize = true, Enabled = false, TabStop = false };
+    public Button ShuffleButton { get; } = new RoundButton { Text = "Shuffle", AutoSize = true, Enabled = false, TabStop = false };
 
     /// <summary>Shuffle a whole list: its id.</summary>
     public event Action<string>? ShuffleRequested;
