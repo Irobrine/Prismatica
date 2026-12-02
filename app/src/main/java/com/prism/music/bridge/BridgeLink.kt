@@ -336,7 +336,7 @@ class BridgeLink(
             writer.join(2_000)
             reader.join(2_000)
             lock.withLock {
-                for (s in streams.values) s.dead = true
+                for (s in streams.values) { s.dead = true; s.encoder.release() }
                 streams.clear()
                 wake.signalAll()
             }
@@ -524,7 +524,7 @@ class BridgeLink(
                             } else null
                             runCatching { onCommand?.invoke(cmd, arg, uid) }
                         }
-                        BridgeProtocol.LIST_REQUEST, BridgeProtocol.SEARCH, BridgeProtocol.LYRICS_REQUEST -> if (greeted) {
+                        BridgeProtocol.LIST_REQUEST, BridgeProtocol.SEARCH, BridgeProtocol.LYRICS_REQUEST, BridgeProtocol.OPEN -> if (greeted) {
                             val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
                             runCatching { onListMessage?.invoke(type, copy) }
                         }
@@ -803,6 +803,8 @@ class LinkStream internal constructor(
         if (closed) {
             if (closeSent) return null
             closeSent = true
+            // Done with: the encoder lets go here, on the writer thread, where nothing can be encoding with it.
+            encoder.release()
             return MessageWriter(16).begin(BridgeProtocol.STREAM_CLOSE).u32(id).finish().toArray()
         }
         pendingGain?.let { g ->

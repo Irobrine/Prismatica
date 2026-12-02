@@ -1,5 +1,6 @@
 package com.prism.music.bridge
 
+import com.prism.music.playback.AudioDiagnostics
 import io.github.jaredmdobson.concentus.OpusApplication
 import io.github.jaredmdobson.concentus.OpusEncoder
 import io.github.jaredmdobson.concentus.OpusSignal
@@ -31,6 +32,9 @@ internal interface StreamEncoder {
     /** Audio is held back (Opus, short of a packet), so the end of the stream still has something to send. */
     val holding: Boolean get() = false
 
+    /** Lets go of what the encoder holds (Android's encoder). Writer thread, once the stream is done with. */
+    fun release() {}
+
     companion object {
         /** Opus at [opusKbps] for 1–2 channels, else FLAC (lossless, and the only choice for more channels). */
         fun of(sampleRate: Int, channels: Int, bits: Int, opusKbps: Int): StreamEncoder =
@@ -58,20 +62,21 @@ internal class FlacStreamEncoder(sampleRate: Int, channels: Int, bits: Int) : St
 }
 
 /**
- * The low bitrate mode: Opus at [kbps] (constrained VBR), 20 ms packets, at 48 kHz (a song at another rate is
- * resampled first, [SincResampler]). Frame counts follow docs/pc-bridge.md, "Opus streams": each message says how many
- * frames the stream has once it's decoded (after the encoder's look-ahead, its pre-skip), so the PC never plays the last
- * packet's padding and its count of received frames matches what was handed over exactly.
+ * The low bitrate mode: Opus at [kbps], at 48 kHz (a song at another rate is resampled first, [SincResampler]). Frame
+ * counts follow docs/pc-bridge.md, "Opus streams": each message says how many frames the stream has once it's decoded
+ * (after the encoder's look-ahead, its pre-skip), so the PC never plays the last packet's padding and its count of
+ * received frames matches what was handed over exactly. The packets come from Android's own encoder where there is one
+ * ([MediaCodecOpus]: native, it makes no garbage), else from Concentus ([ConcentusOpus], pure Java, which allocated about
+ * 7 MB a second of audio: enough collecting to make the phone's animations stutter).
  */
-internal class OpusStreamEncoder(private val sourceRate: Int, private val channels: Int, private val bits: Int, kbps: Int) : StreamEncoder {
-    private val encoder = OpusEncoder(RATE, channels, OpusApplication.OPUS_APPLICATION_AUDIO).apply {
-        setBitrate(kbps * 1000)
-        setUseVBR(true)
-        setUseConstrainedVBR(true)
-        setSignalType(OpusSignal.OPUS_SIGNAL_MUSIC)
-        setComplexity(COMPLEXITY)
-    }
-    private val preSkip = encoder.lookahead
+internal class OpusStreamEncoder(
+    private val sourceRate: Int,
+    private val channels: Int,
+    private val bits: Int,
+    kbps: Int,
+    private val packets: OpusPackets = OpusPackets.create(channels, kbps),
+) : StreamEncoder {
+    private val preSkip = packets.preSkip
     private val resampler = if (sourceRate == RATE) null else SincResampler(sourceRate, RATE, channels)
     override val codec = BridgeProtocol.CODEC_OPUS
     override val wireRate = RATE
@@ -79,22 +84,32 @@ internal class OpusStreamEncoder(private val sourceRate: Int, private val channe
     /** 48 kHz frames waiting for a whole packet. */
     private var pending = ShortArray(PACKET * channels * 4)
     private var pendingFrames = 0
-    /** Real (not padding) 48 kHz frames produced so far, and packets encoded. */
+    /** Real (not padding) 48 kHz frames produced so far, and the frames the packets sent decode to. */
     private var produced = 0L
-    private var packets = 0L
+    private var packetFrames = 0L
     /** Frames announced to the PC so far (the next message's first frame). */
     private var announced = 0L
-    private val packet = ByteArray(MAX_PACKET)
-    private val packetBuf = ShortArray(PACKET * channels)
+    private val chunk = ShortArray(PACKET * channels)
     private var resampled = FloatArray(0)
+    private var finished = false
+    private var msgOut: MessageWriter? = null
+    private var count = 0
+    private val sink: (ByteArray, Int) -> Unit = { data, len ->
+        msgOut!!.u16(len).bytes(data, 0, len)
+        packetFrames += OpusPackets.frames(data, len)
+        count++
+    }
 
     override fun openExtra(m: MessageWriter) {
         m.u32(preSkip)
     }
 
-    override val holding: Boolean get() = pendingFrames > 0 || (resampler?.holding ?: false)
+    override val holding: Boolean get() = pendingFrames > 0 || (resampler?.holding ?: false) || packets.holding
+
+    override fun release() = packets.release()
 
     override fun encode(id: Int, samples: IntArray, frames: Int, last: Boolean, msg: MessageWriter): Boolean {
+        if (finished) return false
         val shift = if (bits > 16) bits - 16 else 0
         if (resampler == null) {
             ensure(pendingFrames + frames)
@@ -113,38 +128,40 @@ internal class OpusStreamEncoder(private val sourceRate: Int, private val channe
             pendingFrames += n
             produced += n
         }
-        val packetsBefore = packets
         msg.begin(BridgeProtocol.STREAM_AUDIO).u32(id).u64(announced)
         val countAt = msg.size
         msg.u32(0).u16(0)
         val packetCountAt = msg.size - 2
-        var count = 0
-        // Whole packets; at the end, the rest padded with silence, and then silence until the decoded stream (which lags
-        // by the pre-skip) has reached the last real frame.
-        while (pendingFrames >= PACKET || (last && (pendingFrames > 0 || packets * PACKET - preSkip < produced))) {
-            val take = minOf(PACKET, pendingFrames)
-            System.arraycopy(pending, 0, packetBuf, 0, take * channels)
-            if (take < PACKET) packetBuf.fill(0, take * channels, PACKET * channels)
-            System.arraycopy(pending, take * channels, pending, 0, (pendingFrames - take) * channels)
-            pendingFrames -= take
-            val len = encoder.encode(packetBuf, 0, PACKET, packet, 0, MAX_PACKET)
-            msg.u16(len).bytes(packet, 0, len)
-            packets++
-            count++
+        msgOut = msg
+        count = 0
+        while (pendingFrames >= PACKET) feed(PACKET)
+        if (last) {
+            // The rest, padded with silence; then silence until what's decoded (it lags by the pre-skip) reaches the last
+            // real frame, counting what the encoder still holds; then everything inside it comes out.
+            if (pendingFrames > 0) feed(pendingFrames)
+            var fed = packetFrames + packets.heldFrames
+            while (fed - preSkip < produced) { chunk.fill(0); packets.encode(chunk, PACKET, sink); fed += PACKET }
+            packets.finish(sink)
+            finished = true
         }
-        if (count == 0) {
-            // Nothing whole yet: the message is dropped (the writer sends nothing).
-            return false
-        }
-        val decoded = (packets * PACKET - preSkip).coerceAtLeast(0)
+        msgOut = null
+        if (count == 0) return false
+        val decoded = (packetFrames - preSkip).coerceAtLeast(0)
         val upTo = if (last) produced else minOf(decoded, produced)
-        val frameCount = upTo - announced
-        msg.patchU32(countAt, frameCount.toInt())
+        msg.patchU32(countAt, (upTo - announced).toInt())
         msg.patchU16(packetCountAt, count)
         msg.finish()
         announced = upTo
-        check(packets > packetsBefore)
         return true
+    }
+
+    /** Encodes the first [frames] pending frames (padded to a packet with silence). */
+    private fun feed(frames: Int) {
+        System.arraycopy(pending, 0, chunk, 0, frames * channels)
+        if (frames < PACKET) chunk.fill(0, frames * channels, PACKET * channels)
+        System.arraycopy(pending, frames * channels, pending, 0, (pendingFrames - frames) * channels)
+        pendingFrames -= frames
+        packets.encode(chunk, PACKET, sink)
     }
 
     private fun ensure(frames: Int) {
@@ -158,10 +175,169 @@ internal class OpusStreamEncoder(private val sourceRate: Int, private val channe
         /** 20 ms. */
         const val PACKET = 960
         const val MAX_PACKET = 1275 * 3
-        /** libopus' default is 10; 8 keeps the pure-Java encoder light on a phone with little loss at these rates. */
-        const val COMPLEXITY = 8
         /** The rates the setting offers, in kbit/s (0 is lossless). */
         val CHOICES = listOf(0, 320, 256, 192, 128)
+    }
+}
+
+/** Where Opus packets come from: 48 kHz PCM in ([encode]), packets out to a sink, in order. Writer thread only. */
+internal interface OpusPackets {
+    /** Decoded frames to drop at the stream's start (the encoder's look-ahead). */
+    val preSkip: Int
+    /** Frames taken in whose packets haven't come out yet. */
+    val heldFrames: Long get() = 0
+    val holding: Boolean get() = heldFrames > 0
+    /** Encodes [frames] frames (interleaved 16-bit); packets come out to [sink] now or with later calls. */
+    fun encode(pcm: ShortArray, frames: Int, sink: (ByteArray, Int) -> Unit)
+    /** No more input: everything still inside comes out. */
+    fun finish(sink: (ByteArray, Int) -> Unit) {}
+    fun release() {}
+
+    companion object {
+        /** Android's encoder (10+) where it can be made, else Concentus. */
+        fun create(channels: Int, kbps: Int): OpusPackets =
+            (if (android.os.Build.VERSION.SDK_INT >= 29) runCatching { MediaCodecOpus(channels, kbps) }.getOrNull() else null)
+                ?: ConcentusOpus(channels, kbps)
+
+        /** How many 48 kHz frames an Opus packet decodes to (from its TOC byte, RFC 6716 3.1). */
+        fun frames(p: ByteArray, len: Int): Int {
+            if (len < 1) return 0
+            val toc = p[0].toInt() and 0xFF
+            val config = toc shr 3
+            val perFrame = when {
+                config < 12 -> intArrayOf(480, 960, 1920, 2880)[config and 3]
+                config < 16 -> intArrayOf(480, 960)[config and 1]
+                else -> intArrayOf(120, 240, 480, 960)[config and 3]
+            }
+            val count = when (toc and 3) {
+                0 -> 1
+                1, 2 -> 2
+                else -> if (len >= 2) (p[1].toInt() and 0x3F) else 0
+            }
+            return perFrame * count
+        }
+    }
+}
+
+/** Concentus (pure Java libopus): constrained VBR, 20 ms packets. The fallback: it allocates a lot. */
+internal class ConcentusOpus(channels: Int, kbps: Int) : OpusPackets {
+    private val encoder = OpusEncoder(OpusStreamEncoder.RATE, channels, OpusApplication.OPUS_APPLICATION_AUDIO).apply {
+        setBitrate(kbps * 1000)
+        setUseVBR(true)
+        setUseConstrainedVBR(true)
+        setSignalType(OpusSignal.OPUS_SIGNAL_MUSIC)
+        setComplexity(COMPLEXITY)
+    }
+    override val preSkip = encoder.lookahead
+    private val packet = ByteArray(OpusStreamEncoder.MAX_PACKET)
+
+    override fun encode(pcm: ShortArray, frames: Int, sink: (ByteArray, Int) -> Unit) {
+        val len = encoder.encode(pcm, 0, frames, packet, 0, packet.size)
+        if (len > 0) sink(packet, len)
+    }
+
+    private companion object {
+        /** libopus' default is 10; 8 keeps the pure-Java encoder light on a phone with little loss at these rates. */
+        const val COMPLEXITY = 8
+    }
+}
+
+/**
+ * Android's own Opus encoder (MediaCodec, libopus underneath): native, no garbage. Fed on the link's writer thread, in
+ * the synchronous way; its packets may come out a call or two later, and [finish] empties it.
+ */
+internal class MediaCodecOpus(private val channels: Int, kbps: Int) : OpusPackets {
+    private val codec = android.media.MediaCodec.createEncoderByType(android.media.MediaFormat.MIMETYPE_AUDIO_OPUS).also { c ->
+        try {
+            val f = android.media.MediaFormat.createAudioFormat(android.media.MediaFormat.MIMETYPE_AUDIO_OPUS, OpusStreamEncoder.RATE, channels)
+            f.setInteger(android.media.MediaFormat.KEY_BIT_RATE, kbps * 1000)
+            f.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            f.setInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE, OpusStreamEncoder.PACKET * channels * 2 * 4)
+            c.configure(f, null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE)
+            c.start()
+        } catch (e: Exception) {
+            c.release()
+            throw e
+        }
+    }
+
+    /** libopus' look-ahead for music at 48 kHz (2.5 ms + 4 ms); checked against the encoder's own header when it comes. */
+    override val preSkip = 312
+    private val info = android.media.MediaCodec.BufferInfo()
+    private val out = ByteArray(OpusStreamEncoder.MAX_PACKET)
+    private var inFrames = 0L
+    private var outFrames = 0L
+    private var eos = false
+    private var released = false
+
+    override val heldFrames: Long get() = (inFrames - outFrames).coerceAtLeast(0)
+
+    override fun encode(pcm: ShortArray, frames: Int, sink: (ByteArray, Int) -> Unit) {
+        var off = 0
+        var waits = 0
+        while (off < frames) {
+            val i = codec.dequeueInputBuffer(WAIT_US)
+            if (i < 0) {
+                drain(sink)
+                check(++waits < 200) { "Opus encoder takes no input" }
+                continue
+            }
+            val buf = codec.getInputBuffer(i) ?: continue
+            buf.clear()
+            buf.order(java.nio.ByteOrder.nativeOrder())
+            val n = minOf(frames - off, buf.remaining() / (2 * channels))
+            buf.asShortBuffer().put(pcm, off * channels, n * channels)
+            codec.queueInputBuffer(i, 0, n * 2 * channels, inFrames * 1_000_000L / OpusStreamEncoder.RATE, 0)
+            inFrames += n
+            off += n
+            drain(sink)
+        }
+    }
+
+    override fun finish(sink: (ByteArray, Int) -> Unit) {
+        val i = codec.dequeueInputBuffer(WAIT_US * 50)
+        if (i >= 0) codec.queueInputBuffer(i, 0, 0, inFrames * 1_000_000L / OpusStreamEncoder.RATE, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        var tries = 0
+        while (!eos && tries++ < 200) drain(sink, WAIT_US)
+    }
+
+    private fun drain(sink: (ByteArray, Int) -> Unit, waitUs: Long = 0) {
+        while (true) {
+            val o = codec.dequeueOutputBuffer(info, waitUs)
+            if (o == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
+            if (o < 0) return
+            val buf = codec.getOutputBuffer(o)
+            if (buf != null && info.size > 0) {
+                buf.position(info.offset)
+                val len = minOf(info.size, out.size)
+                buf.get(out, 0, len)
+                if (info.flags and android.media.MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) checkHeader(len)
+                else {
+                    outFrames += OpusPackets.frames(out, len)
+                    sink(out, len)
+                }
+            }
+            codec.releaseOutputBuffer(o, false)
+            if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { eos = true; return }
+        }
+    }
+
+    /** The encoder's OpusHead: its pre-skip should be the one announced; if not, said in the log (a few ms off at most). */
+    private fun checkHeader(len: Int) {
+        if (len < 12 || String(out, 0, 8, Charsets.US_ASCII) != "OpusHead") return
+        val skip = (out[10].toInt() and 0xFF) or ((out[11].toInt() and 0xFF) shl 8)
+        if (skip != preSkip) AudioDiagnostics.log("bridge", "Opus encoder's pre-skip is $skip, not $preSkip")
+    }
+
+    override fun release() {
+        if (released) return
+        released = true
+        runCatching { codec.stop() }
+        runCatching { codec.release() }
+    }
+
+    private companion object {
+        const val WAIT_US = 10_000L
     }
 }
 
