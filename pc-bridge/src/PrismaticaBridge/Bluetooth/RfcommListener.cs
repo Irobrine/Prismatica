@@ -82,6 +82,7 @@ public sealed class RfcommListener : IBridgeListener
     private const int SoBthEncrypt = 0x00000002;
 
     private readonly Socket? _socket;
+    private readonly IBridgeLog _log;
     private readonly List<IntPtr> _allocations = new();
     private WSAQUERYSETW _querySet;
     private bool _registered;
@@ -89,6 +90,7 @@ public sealed class RfcommListener : IBridgeListener
 
     public RfcommListener(IBridgeLog log)
     {
+        _log = log;
         string step = "creating an RFCOMM socket";
         try
         {
@@ -178,13 +180,19 @@ public sealed class RfcommListener : IBridgeListener
         return new SocketTransport(s, remote);
     }
 
+    /// <summary>
+    /// Removes the SDP record and closes the listening socket only. Connections it accepted have their own sockets
+    /// (Winsock: closing a listening socket doesn't close the sockets accept() returned) and are not affected.
+    /// </summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         if (_registered)
         {
             _registered = false;
-            WSASetServiceW(ref _querySet, RnrServiceDelete, 0);
+            // After sleep or a radio restart the record may already be gone; nothing to do about a failure here.
+            if (WSASetServiceW(ref _querySet, RnrServiceDelete, 0) != 0)
+                _log.Info($"RFCOMM: removing the SDP record reported error {Marshal.GetLastPInvokeError()} (it may be gone already)");
         }
         try { _socket?.Dispose(); } catch { /* closing */ }
         foreach (var p in _allocations) Marshal.FreeHGlobal(p);

@@ -80,6 +80,12 @@ public sealed class BridgeServer : IDisposable
 
     public BridgeServerOptions Options => _options;
 
+    /// <summary>A phone has completed HELLO and is the current connection.</summary>
+    public bool IsConnected
+    {
+        get { lock (_lock) return _current is not null; }
+    }
+
     // ---- Connections ----
 
     /// <summary>Takes over an accepted transport: starts its reader and writer threads.</summary>

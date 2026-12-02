@@ -73,17 +73,18 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
         if (!Server.SendCommand(command, argument)) Log.Info($"COMMAND {command} not sent: no phone connected");
     }
 
-    private void StartListening()
+    private void StartListening(string? reason = null)
     {
-        BluetoothHost.Start();
-        TcpHost?.Start();
+        BluetoothHost.Start(reason);
+        TcpHost?.Start(reason);
     }
 
     public void SetAcceptConnections(bool accept)
     {
         Settings.AcceptConnections = accept;
         Settings.Save(Log);
-        if (accept) StartListening();
+        // Turning it back on sets up a new listener (socket and SDP record), so it also renews one that stopped working.
+        if (accept) StartListening("accepting connections turned on");
         else
         {
             // Stopping can wait for the accept thread; keep the UI responsive.
@@ -172,6 +173,8 @@ internal static class Program
         using var app = new BridgeApp(log, settings, tcp);
         using var form = new MainForm(app);
         _ = form.Handle; // create the handle so other threads can BeginInvoke before the window is ever shown
+        // Resume and device changes renew the Bluetooth listener (it can stop accepting silently after sleep).
+        using var watcher = new Bluetooth.SystemWatcher(app.BluetoothHost, log);
 
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         var stopShow = new ManualResetEvent(false);
