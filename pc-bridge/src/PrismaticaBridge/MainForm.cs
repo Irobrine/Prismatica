@@ -225,22 +225,18 @@ internal sealed class MainForm : Form
         _trayClicks.SingleClick = app.Settings.Tray.SingleClick;
         _trayClicks.DoubleClick = app.Settings.Tray.DoubleClick;
         _trayClicks.Fire += RunTrayAction;
-        _tray.MouseClick += (_, e) =>
+        // Presses, timed here (TrayClickDispatcher.Press): the tray's own click and double click events can come in an
+        // order that let a double click do the single click's action too.
+        _tray.MouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return; // the right button opens the menu
-            _trayClicks.Click(_sw.ElapsedMilliseconds);
+            _trayClickTimer.Stop();
+            _trayClicks.Press(_sw.ElapsedMilliseconds);
             if (_trayClicks.PendingDueMs is not null)
             {
-                _trayClickTimer.Stop();
                 _trayClickTimer.Interval = _trayClicks.DoubleClickMs + 10;
                 _trayClickTimer.Start();
             }
-        };
-        _tray.MouseDoubleClick += (_, e) =>
-        {
-            if (e.Button != MouseButtons.Left) return;
-            _trayClickTimer.Stop();
-            _trayClicks.DoubleClickAt(_sw.ElapsedMilliseconds);
         };
         _trayClickTimer.Tick += (_, _) =>
         {
@@ -342,7 +338,9 @@ internal sealed class MainForm : Form
 
     // ---- The tray icon's clicks ----
 
-    private readonly TrayClickDispatcher _trayClicks = new(SystemInformation.DoubleClickTime);
+    // At most 300 ms: Windows' double click time (500 ms by default) made a single click on the icon feel slow, and
+    // two quick presses on it come well within 300.
+    private readonly TrayClickDispatcher _trayClicks = new(Math.Min(SystemInformation.DoubleClickTime, 300));
     private readonly System.Windows.Forms.Timer _trayClickTimer = new();
     private readonly ComboBox _traySingle = TrayCombo();
     private readonly ComboBox _trayDouble = TrayCombo();

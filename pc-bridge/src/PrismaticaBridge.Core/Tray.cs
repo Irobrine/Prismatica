@@ -112,6 +112,25 @@ public sealed class TrayClickDispatcher
     /// <summary>When a single click waiting to see whether a double click follows acts; null when none waits.</summary>
     public long? PendingDueMs => _pendingDueMs;
 
+    private long? _lastPressMs;
+
+    /// <summary>
+    /// The left button went down on the icon: the one entry the window uses. Two presses within the double click time
+    /// are a double click, whatever Windows reports: its tray doesn't always send the double click before the second
+    /// click (the click's own action then came too).
+    /// </summary>
+    public void Press(long nowMs)
+    {
+        if (_lastPressMs is { } last && nowMs - last <= DoubleClickMs)
+        {
+            _lastPressMs = null;
+            DoubleClickAt(nowMs);
+            return;
+        }
+        _lastPressMs = nowMs;
+        Click(nowMs);
+    }
+
     /// <summary>The icon was clicked (left button).</summary>
     public void Click(long nowMs)
     {

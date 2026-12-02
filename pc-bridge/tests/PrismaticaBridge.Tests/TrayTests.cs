@@ -16,6 +16,50 @@ public class TrayClickDispatcherTests
     }
 
     [Fact]
+    public void Presses_TwoQuickOnes_AreOnlyTheDoubleClick()
+    {
+        var (d, fired) = Make(TrayAction.PlayPause, TrayAction.Next);
+        d.Press(1000);
+        d.Press(1300);          // within the double click time: whatever Windows says, it's a double click
+        d.Tick(5000);           // the first press's wait is over: nothing more
+        Assert.Equal(new[] { TrayAction.Next }, fired);
+    }
+
+    [Fact]
+    public void Presses_ASingleOne_ActsAfterTheWait()
+    {
+        var (d, fired) = Make(TrayAction.PlayPause, TrayAction.Next);
+        d.Press(1000);
+        d.Tick(1400);
+        Assert.Empty(fired);
+        d.Tick(1500);
+        Assert.Equal(new[] { TrayAction.PlayPause }, fired);
+    }
+
+    [Fact]
+    public void Presses_SlowOnes_AreTwoClicks_AndAThirdQuickOneStartsAfresh()
+    {
+        var (d, fired) = Make(TrayAction.PlayPause, TrayAction.Next);
+        d.Press(0); d.Tick(600);
+        d.Press(2000); d.Tick(2600);
+        Assert.Equal(new[] { TrayAction.PlayPause, TrayAction.PlayPause }, fired);
+        fired.Clear();
+        d.Press(5000); d.Press(5200); d.Press(5400); // a double click, then the start of another click
+        d.Tick(6000);
+        Assert.Equal(new[] { TrayAction.Next, TrayAction.PlayPause }, fired);
+    }
+
+    [Fact]
+    public void Presses_DoubleDoingNothing_SingleActsAtOnce_AndTheSecondPressNotAgain()
+    {
+        var (d, fired) = Make(TrayAction.PlayPause, TrayAction.DoNothing);
+        d.Press(0);
+        Assert.Equal(new[] { TrayAction.PlayPause }, fired);
+        d.Press(200);
+        Assert.Single(fired);
+    }
+
+    [Fact]
     public void Defaults_AreWhatTheIconAlwaysDid()
     {
         var s = new TrayClickSettings();
