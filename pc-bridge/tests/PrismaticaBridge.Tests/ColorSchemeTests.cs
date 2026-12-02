@@ -44,7 +44,7 @@ public class ColorSchemeSettingsTests
     [Fact]
     public void UnknownValues_FallBack()
     {
-        var unknownScheme = new ColorSchemeChoice { Scheme = "solarized", DarkVariant = "dragon" }.Sanitized();
+        var unknownScheme = new ColorSchemeChoice { Scheme = "monokai", DarkVariant = "dragon" }.Sanitized();
         Assert.Equal(("prism", "dark"), (unknownScheme.Scheme, unknownScheme.DarkVariant));
         var unknownVariant = new ColorSchemeChoice { Scheme = "kanagawa", DarkVariant = "abyss" }.Sanitized();
         Assert.Equal(("kanagawa", "wave"), (unknownVariant.Scheme, unknownVariant.DarkVariant)); // Wave: the default dark
@@ -55,11 +55,11 @@ public class ColorSchemeSettingsTests
     [Fact]
     public void Schemes_AreListedPrismFirst_WithUniqueIds()
     {
-        Assert.Equal(new[] { "prism", "kanagawa" }, ColorSchemes.All.Select(s => s.Id));
+        Assert.Equal(new[] { "prism", "catppuccin", "tokyo_night", "rose_pine", "everforest", "gruvbox", "nord", "dracula", "kanagawa", "solarized", "ayu" }, ColorSchemes.All.Select(s => s.Id));
         Assert.Equal(new[] { "wave", "dragon" }, ColorSchemes.Kanagawa.DarkVariants.Select(v => v.Id));
         Assert.All(ColorSchemes.All, s =>
         {
-            Assert.False(s.Light.Dark);
+            Assert.All(s.LightVariants, v => Assert.False(v.Palette.Dark));
             Assert.All(s.DarkVariants, v => Assert.True(v.Palette.Dark));
         });
     }
@@ -133,5 +133,29 @@ public class PaletteMappingTests
         Assert.Equal(Color.FromArgb(0x63, 0x45, 0xE6), ColorSchemes.Prism.Light.Accent);
         Assert.Equal(Color.FromArgb(0x20, 0x20, 0x20), ColorSchemes.Prism.DarkVariants[0].Palette.Background);
         Assert.Equal(Color.FromArgb(0x7C, 0x5C, 0xFF), ColorSchemes.Prism.DarkVariants[0].Palette.Accent);
+    }
+
+    [Fact]
+    public void PhoneSchemes_HaveThePhonesDefaultsAndValues()
+    {
+        Assert.Equal("mocha", ColorSchemes.Catppuccin.DarkVariants[0].Id);
+        Assert.Equal("latte", ColorSchemes.Catppuccin.LightVariants[0].Id);
+        Assert.Equal("day", ColorSchemes.TokyoNight.LightVariants[0].Id);
+        Assert.Equal("night", ColorSchemes.TokyoNight.DarkVariants[0].Id);
+        Assert.Equal("dracula", ColorSchemes.Dracula.DarkVariants[0].Id);
+        Assert.Equal("alucard", ColorSchemes.Dracula.LightVariants[0].Id);
+        Assert.Equal(ColorMath.Rgb(0x1E1E2E), ColorSchemes.CatppuccinMocha.Background);
+        Assert.Equal(ColorMath.Rgb(0xCBA6F7), ColorSchemes.CatppuccinMocha.Accent);
+        Assert.Equal(27, ColorSchemes.All.Skip(1).Sum(s => s.LightVariants.Count + s.DarkVariants.Count));
+    }
+
+    [Fact]
+    public void LightVariant_IsKept_AndUnknownFallsBack()
+    {
+        var c = new ColorSchemeChoice { Scheme = ColorSchemes.TokyoNightId, LightVariant = "nope", DarkVariant = "storm" }.Sanitized();
+        Assert.Equal("day", c.LightVariant);
+        Assert.Equal("storm", c.DarkVariant);
+        Assert.Equal(ColorSchemes.TokyoNightStorm.ToPalette(), ColorSchemes.PaletteFor(c, dark: true));
+        Assert.Equal(ColorSchemes.TokyoNightDay.ToPalette(), ColorSchemes.PaletteFor(c, dark: false));
     }
 }

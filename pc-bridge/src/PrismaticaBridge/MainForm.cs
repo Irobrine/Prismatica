@@ -396,7 +396,8 @@ internal sealed class MainForm : Form
 
     private readonly ThemedComboBox _scheme = new() { Width = 150, Margin = new Padding(3, 3, 12, 3) };
     private readonly ThemedComboBox _darkVariant = new() { Width = 120, Margin = new Padding(3, 3, 12, 3) };
-    private FlowLayoutPanel? _darkVariantPair;
+    private readonly ThemedComboBox _lightVariant = new() { Width = 120, Margin = new Padding(3, 3, 12, 3) };
+    private FlowLayoutPanel? _darkVariantPair, _lightVariantPair;
     private bool _fillingScheme;
 
     private sealed record SchemeItem(ColorScheme Scheme)
@@ -418,6 +419,8 @@ internal sealed class MainForm : Form
         var row = new FlowLayoutPanel { WrapContents = true, Margin = new Padding(0) };
         foreach (var s in ColorSchemes.All) _scheme.Items.Add(new SchemeItem(s));
         row.Controls.Add(Pair(new Label { Text = "Color scheme" }, _scheme));
+        _lightVariantPair = Pair(new Label { Text = "Light variant" }, _lightVariant);
+        row.Controls.Add(_lightVariantPair);
         _darkVariantPair = Pair(new Label { Text = "Dark variant" }, _darkVariant);
         row.Controls.Add(_darkVariantPair);
         FillSchemeChoices();
@@ -430,11 +433,20 @@ internal sealed class MainForm : Form
         _darkVariant.SelectedIndexChanged += (_, _) =>
         {
             if (_fillingScheme || _darkVariant.SelectedItem is not VariantItem v) return;
-            _app.Settings.Colors = new ColorSchemeChoice { Scheme = _app.Settings.Colors.Scheme, DarkVariant = v.Variant.Id }.Sanitized();
+            var c = _app.Settings.Colors;
+            _app.Settings.Colors = new ColorSchemeChoice { Scheme = c.Scheme, LightVariant = c.LightVariant, DarkVariant = v.Variant.Id }.Sanitized();
+            SchemeChanged();
+        };
+        _lightVariant.SelectedIndexChanged += (_, _) =>
+        {
+            if (_fillingScheme || _lightVariant.SelectedItem is not VariantItem v) return;
+            var c = _app.Settings.Colors;
+            _app.Settings.Colors = new ColorSchemeChoice { Scheme = c.Scheme, DarkVariant = c.DarkVariant, LightVariant = v.Variant.Id }.Sanitized();
             SchemeChanged();
         };
         _tips.SetToolTip(_scheme, "The app's colours, like the phone's color schemes");
-        _tips.SetToolTip(_darkVariant, "Which of the scheme's dark looks the dark mode uses (the light mode has one)");
+        _tips.SetToolTip(_darkVariant, "Which of the scheme's dark looks the dark mode uses");
+        _tips.SetToolTip(_lightVariant, "Which of the scheme's light looks the light mode uses");
         return row;
     }
 
@@ -450,27 +462,32 @@ internal sealed class MainForm : Form
             _darkVariant.Items.Clear();
             foreach (var v in scheme.DarkVariants) _darkVariant.Items.Add(new VariantItem(v));
             _darkVariant.SelectedIndex = Math.Max(0, scheme.DarkVariants.ToList().FindIndex(v => v.Id == choice.DarkVariant));
+            _lightVariant.Items.Clear();
+            foreach (var v in scheme.LightVariants) _lightVariant.Items.Add(new VariantItem(v));
+            _lightVariant.SelectedIndex = Math.Max(0, scheme.LightVariants.ToList().FindIndex(v => v.Id == choice.LightVariant));
         }
         finally
         {
             _fillingScheme = false;
         }
         // Tracked here: Visible reads false for everything until the window shows.
-        bool variants = scheme.DarkVariants.Count > 1;
-        if (_darkVariantPair is null || _darkVariantOn == variants) return;
-        _darkVariantOn = variants;
-        _darkVariantPair.Visible = variants;
+        bool darks = scheme.DarkVariants.Count > 1, lights = scheme.LightVariants.Count > 1;
+        if (_darkVariantPair is null || _lightVariantPair is null || (_darkVariantOn == darks && _lightVariantOn == lights)) return;
+        _darkVariantOn = darks;
+        _lightVariantOn = lights;
+        _darkVariantPair.Visible = darks;
+        _lightVariantPair.Visible = lights;
         _darkVariantPair.Parent?.PerformLayout();
         _column.ItemChanged();
     }
 
-    private bool? _darkVariantOn;
+    private bool? _darkVariantOn, _lightVariantOn;
 
     private void SchemeChanged()
     {
         FillSchemeChoices();
         _app.SaveSettings();
-        _app.Log.Info($"colour scheme: {_app.Settings.Colors.SchemeInfo.Name} (dark: {_app.Settings.Colors.DarkVariant})");
+        _app.Log.Info($"colour scheme: {_app.Settings.Colors.SchemeInfo.Name} (light: {_app.Settings.Colors.LightVariant}, dark: {_app.Settings.Colors.DarkVariant})");
         Theme.Scheme = _app.Settings.Colors;
         ApplyTheme();
     }

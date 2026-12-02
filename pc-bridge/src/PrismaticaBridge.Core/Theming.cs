@@ -96,26 +96,35 @@ public sealed record SchemeVariant(
         ButtonHover: ColorMath.Blend(Foreground, SurfaceHigh, Dark ? 0.08 : 0.07),
         ButtonPressed: ColorMath.Blend(Foreground, SurfaceHigh, Dark ? 0.16 : 0.14),
         Track: Outline);
+
+    /// <summary>This variant as one of a scheme's choices.</summary>
+    public DarkVariant AsVariant() => new(Id, Name, ToPalette());
 }
 
-/// <summary>A palette to pick for the dark mode (a scheme may have several, like Kanagawa's Wave and Dragon).</summary>
+/// <summary>
+/// One of a scheme's palettes to pick, for the light or the dark mode (a scheme may have several, like Kanagawa's Wave
+/// and Dragon, or Tokyo Night's Day and Light).
+/// </summary>
 public sealed record DarkVariant(string Id, string Name, Palette Palette);
 
-/// <summary>A colour scheme: its light palette and its dark ones (the first is the default).</summary>
-public sealed record ColorScheme(string Id, string Name, Palette Light, IReadOnlyList<DarkVariant> DarkVariants)
+/// <summary>A colour scheme: its light palettes and its dark ones (in each, the first is the default, as on the phone).</summary>
+public sealed record ColorScheme(string Id, string Name, IReadOnlyList<DarkVariant> LightVariants, IReadOnlyList<DarkVariant> DarkVariants)
 {
+    /// <summary>The default light palette.</summary>
+    public Palette Light => LightVariants[0].Palette;
+
+    public DarkVariant LightVariantOf(string? id) => LightVariants.FirstOrDefault(v => v.Id == id) ?? LightVariants[0];
     public DarkVariant DarkVariantOf(string? id) => DarkVariants.FirstOrDefault(v => v.Id == id) ?? DarkVariants[0];
 }
 
-/// <summary>The schemes the app has, as data. More are added here.</summary>
-public static class ColorSchemes
+/// <summary>The schemes the app has, as data: Prism's own here, the phone's in PhoneSchemes.cs (generated from it).</summary>
+public static partial class ColorSchemes
 {
     public const string PrismId = "prism";
-    public const string KanagawaId = "kanagawa";
 
     /// <summary>Prism: the app's own colours (Windows 11's greys with the violet accent).</summary>
     public static readonly ColorScheme Prism = new(PrismId, "Prism",
-        new Palette(
+        new[] { new DarkVariant("light", "Light", new Palette(
             Dark: false,
             Background: Color.FromArgb(0xF3, 0xF3, 0xF3),
             Surface: Color.White,
@@ -127,7 +136,7 @@ public static class ColorSchemes
             ButtonBack: Color.FromArgb(0xFB, 0xFB, 0xFB),
             ButtonHover: Color.FromArgb(0xEA, 0xEA, 0xEA),
             ButtonPressed: Color.FromArgb(0xDD, 0xDD, 0xDD),
-            Track: Color.FromArgb(0xD6, 0xD6, 0xD6)),
+            Track: Color.FromArgb(0xD6, 0xD6, 0xD6))) },
         new[]
         {
             new DarkVariant("dark", "Dark", new Palette(
@@ -145,30 +154,10 @@ public static class ColorSchemes
                 Track: Color.FromArgb(0x4A, 0x4A, 0x4A))),
         });
 
-    // Kanagawa, with the phone's exact values.
-    public static readonly SchemeVariant KanagawaLotus = new("lotus", "Lotus", false,
-        Background: ColorMath.Rgb(0xF2ECBC), SurfaceLow: ColorMath.Rgb(0xE7DBA0), SurfaceHigh: ColorMath.Rgb(0xE4D794),
-        Foreground: ColorMath.Rgb(0x545464), Subtext: ColorMath.Rgb(0x716E61), Outline: ColorMath.Rgb(0xA09CAC),
-        Accent: ColorMath.Rgb(0x4D699B), Accent2: ColorMath.Rgb(0xB35B79), Accent3: ColorMath.Rgb(0x6F894E), Error: ColorMath.Rgb(0xE82424));
+    private static ColorScheme[]? _all;
 
-    public static readonly SchemeVariant KanagawaWave = new("wave", "Wave", true,
-        Background: ColorMath.Rgb(0x1F1F28), SurfaceLow: ColorMath.Rgb(0x2A2A37), SurfaceHigh: ColorMath.Rgb(0x363646),
-        Foreground: ColorMath.Rgb(0xDCD7BA), Subtext: ColorMath.Rgb(0xC8C093), Outline: ColorMath.Rgb(0x54546D),
-        Accent: ColorMath.Rgb(0x7E9CD8), Accent2: ColorMath.Rgb(0xD27E99), Accent3: ColorMath.Rgb(0x98BB6C), Error: ColorMath.Rgb(0xE82424));
-
-    public static readonly SchemeVariant KanagawaDragon = new("dragon", "Dragon", true,
-        Background: ColorMath.Rgb(0x181616), SurfaceLow: ColorMath.Rgb(0x282727), SurfaceHigh: ColorMath.Rgb(0x393836),
-        Foreground: ColorMath.Rgb(0xC5C9C5), Subtext: ColorMath.Rgb(0xA6A69C), Outline: ColorMath.Rgb(0x625E5A),
-        Accent: ColorMath.Rgb(0x8BA4B0), Accent2: ColorMath.Rgb(0xA292A3), Accent3: ColorMath.Rgb(0x87A987), Error: ColorMath.Rgb(0xE82424));
-
-    public static readonly ColorScheme Kanagawa = new(KanagawaId, "Kanagawa", KanagawaLotus.ToPalette(), new[]
-    {
-        new DarkVariant(KanagawaWave.Id, KanagawaWave.Name, KanagawaWave.ToPalette()),
-        new DarkVariant(KanagawaDragon.Id, KanagawaDragon.Name, KanagawaDragon.ToPalette()),
-    });
-
-    /// <summary>In the order the setting lists them; the first is the default.</summary>
-    public static readonly IReadOnlyList<ColorScheme> All = new[] { Prism, Kanagawa };
+    /// <summary>In the order the setting lists them (Prism, then the phone's in its order); the first is the default.</summary>
+    public static IReadOnlyList<ColorScheme> All => _all ??= new[] { Prism }.Concat(PhoneSchemes).ToArray();
 
     public static ColorScheme Find(string? id) => All.FirstOrDefault(s => s.Id == id) ?? Prism;
 
@@ -176,7 +165,7 @@ public static class ColorSchemes
     public static Palette PaletteFor(ColorSchemeChoice choice, bool dark)
     {
         var scheme = Find(choice.Scheme);
-        return dark ? scheme.DarkVariantOf(choice.DarkVariant).Palette : scheme.Light;
+        return dark ? scheme.DarkVariantOf(choice.DarkVariant).Palette : scheme.LightVariantOf(choice.LightVariant).Palette;
     }
 }
 
@@ -188,12 +177,14 @@ public sealed class ColorSchemeChoice
     /// <summary>One of the scheme's dark variants (null: its first).</summary>
     public string? DarkVariant { get; set; }
 
+    /// <summary>One of the scheme's light variants (null: its first).</summary>
+    public string? LightVariant { get; set; }
+
     /// <summary>An unknown scheme or variant (a newer or edited file) falls back to the defaults.</summary>
     public ColorSchemeChoice Sanitized()
     {
         var scheme = ColorSchemes.Find(Scheme);
-        string variant = scheme.DarkVariantOf(DarkVariant).Id;
-        return new ColorSchemeChoice { Scheme = scheme.Id, DarkVariant = variant };
+        return new ColorSchemeChoice { Scheme = scheme.Id, DarkVariant = scheme.DarkVariantOf(DarkVariant).Id, LightVariant = scheme.LightVariantOf(LightVariant).Id };
     }
 
     [JsonIgnore]
