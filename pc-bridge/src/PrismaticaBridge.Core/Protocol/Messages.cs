@@ -15,6 +15,12 @@ public enum MessageType : byte
     NowPlaying = 0x08,
     /// <summary>PC → phone: a playback button pressed on the PC (docs/pc-bridge.md).</summary>
     Command = 0x09,
+    /// <summary>Phone → PC: the queue's version, length and current position ("The queue on the PC").</summary>
+    Queue = 0x0A,
+    /// <summary>Phone → PC: up to 25 of the queue's songs.</summary>
+    QueueItems = 0x0B,
+    /// <summary>PC → phone: positions of the queue it wants (scrolled into view).</summary>
+    QueueRequest = 0x0C,
     StreamOpen = 0x10,
     StreamAudio = 0x11,
     StreamPlay = 0x12,
@@ -89,6 +95,11 @@ public enum BridgeCommand : byte
     SeekTo = 8,
     /// <summary>Seek by <see cref="CommandMessage.Argument"/> ms, negative back (sent as i32).</summary>
     SeekBy = 9,
+    /// <summary>
+    /// Play a queued song: <see cref="CommandMessage.Argument"/> is its queue index (u32), <see cref="CommandMessage.Uid"/>
+    /// its uid (the phone plays the song with that uid, at that index if it's still there).
+    /// </summary>
+    PlayQueued = 10,
 }
 
 public static class ProtocolConstants
@@ -165,13 +176,47 @@ public sealed record NowPlayingMessage(
 
 /// <summary>
 /// COMMAND. <see cref="Argument"/> is sent only for the commands that take one: <see cref="BridgeCommand.SeekTo"/>
-/// (u32 position ms, clamped to 0..u32 max) and <see cref="BridgeCommand.SeekBy"/> (i32 ms, clamped); otherwise 0.
+/// (u32 position ms, clamped to 0..u32 max), <see cref="BridgeCommand.SeekBy"/> (i32 ms, clamped) and
+/// <see cref="BridgeCommand.PlayQueued"/> (u32 queue index, then <see cref="Uid"/> as <c>str</c>); otherwise 0 and "".
 /// </summary>
-public sealed record CommandMessage(BridgeCommand Command, long Argument = 0) : BridgeMessage
+public sealed record CommandMessage(BridgeCommand Command, long Argument = 0, string Uid = "") : BridgeMessage
 {
     public override MessageType Type => MessageType.Command;
 
-    public static bool TakesArgument(BridgeCommand command) => command is BridgeCommand.SeekTo or BridgeCommand.SeekBy;
+    public static bool TakesArgument(BridgeCommand command) =>
+        command is BridgeCommand.SeekTo or BridgeCommand.SeekBy or BridgeCommand.PlayQueued;
+}
+
+/// <summary>QUEUE: <see cref="Current"/> is <see cref="NoCurrent"/> when nothing plays.</summary>
+public sealed record QueueMessage(uint Version, uint Count, uint Current) : BridgeMessage
+{
+    public const uint NoCurrent = 0xFFFFFFFF;
+
+    public override MessageType Type => MessageType.Queue;
+}
+
+/// <summary>One song of the queue. <see cref="Uid"/> is stable while it stays queued; <see cref="QueueIndex"/> is the phone's own, for COMMAND 10.</summary>
+public readonly record struct QueueItem(string Uid, uint QueueIndex, string Title, string Artist, uint DurationMs);
+
+/// <summary>QUEUE_ITEMS: the songs at positions <see cref="First"/>.. of queue <see cref="Version"/>, at most <see cref="MaxItems"/>.</summary>
+public sealed record QueueItemsMessage(uint Version, uint First, IReadOnlyList<QueueItem> Items) : BridgeMessage
+{
+    public const int MaxItems = 25;
+
+    public override MessageType Type => MessageType.QueueItems;
+
+    public bool Equals(QueueItemsMessage? other) =>
+        other is not null && Version == other.Version && First == other.First && Items.SequenceEqual(other.Items);
+
+    public override int GetHashCode() => HashCode.Combine(Version, First, Items.Count);
+}
+
+/// <summary>QUEUE_REQUEST: the PC wants positions <see cref="First"/>.. (<see cref="Count"/> of them, at most <see cref="MaxCount"/>).</summary>
+public sealed record QueueRequestMessage(uint Version, uint First, ushort Count) : BridgeMessage
+{
+    public const int MaxCount = 100;
+
+    public override MessageType Type => MessageType.QueueRequest;
 }
 
 public sealed record OutputMessage(string DeviceName, uint SampleRate, ushort Channels, ushort BitsPerSample) : BridgeMessage

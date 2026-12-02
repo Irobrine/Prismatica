@@ -65,8 +65,35 @@ class BridgeLink(
     /** What's playing, as the last NOW_PLAYING; sent again to each new connection once it's greeted. */
     private var nowPlaying: ByteArray? = null
 
-    /** A press on the PC (a [BridgeProtocol] CMD_ value, and its argument for the seeks), on the link's reader thread. */
-    @Volatile var onCommand: ((cmd: Int, arg: Long) -> Unit)? = null
+    /**
+     * A press on the PC (a [BridgeProtocol] CMD_ value, its argument for the seeks and the queued song's index, and the
+     * song's uid for that), on the link's reader thread.
+     */
+    @Volatile var onCommand: ((cmd: Int, arg: Long, uid: String?) -> Unit)? = null
+
+    /** The PC wants queue positions [first] .. [first] + [count] - 1 (it has [version]). Reader thread. */
+    @Volatile var onQueueRequest: ((version: Long, first: Int, count: Int) -> Unit)? = null
+
+    /** The queue as last told (QUEUE, then the window of QUEUE_ITEMS around the song playing): again to each new connection. */
+    private var queueInfo: ByteArray? = null
+    private var queueWindow: List<ByteArray> = emptyList()
+
+    /**
+     * Tells the PC the queue changed or moved on ([info], a QUEUE) and, when its songs changed, the songs around the one
+     * playing ([window], QUEUE_ITEMS; empty when only the place moved). Both go after audio. Any thread.
+     */
+    fun setQueue(info: ByteArray, window: List<ByteArray>?) {
+        lock.withLock {
+            queueInfo = info
+            if (window != null) queueWindow = window
+            session?.takeIf { it.greeted && it.alive }?.queueBulk(listOf(info) + window.orEmpty(), replace = window != null)
+        }
+    }
+
+    /** Queue songs the PC asked for (QUEUE_ITEMS), after audio. Any thread. */
+    fun sendQueueItems(items: List<ByteArray>) {
+        lock.withLock { session?.takeIf { it.greeted && it.alive }?.queueBulk(items, replace = false) }
+    }
 
     /** A stream started (or went on) playing on the PC: what's playing is sent again with the place. Reader thread. */
     @Volatile var onStreamPlaying: (() -> Unit)? = null
@@ -354,6 +381,16 @@ class BridgeLink(
             wake.signalAll()
         }
 
+        /** Messages that go after audio (the queue's text); [replace]: what's still waiting is out of date. Under [lock]. */
+        private val bulk = ArrayDeque<ByteArray>()
+        private var lastBulkAt = 0L
+
+        fun queueBulk(ms: List<ByteArray>, replace: Boolean) {
+            if (replace) bulk.clear()
+            bulk.addAll(ms)
+            wake.signalAll()
+        }
+
         fun open(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, opusKbps: Int): LinkStream {
             val id = nextId++
             val ahead = minOf(DEFAULT_AHEAD_MS, pcMaxAheadMs)
@@ -394,8 +431,9 @@ class BridgeLink(
                                 if (gen == generation && alive) {
                                     _state.value = State.Connected(pc, w.pcName, null)
                                     _ready.value = true
-                                    // The PC shows what's playing from the start.
+                                    // The PC shows what's playing, and the queue, from the start.
                                     nowPlaying?.let { queue(it) }
+                                    queueInfo?.let { queueBulk(listOf(it) + queueWindow, replace = true) }
                                 }
                             }
                         }
@@ -420,10 +458,20 @@ class BridgeLink(
                             val cmd = p.get().toInt() and 0xFF
                             val arg = when {
                                 p.remaining() < 4 -> 0L
-                                cmd == BridgeProtocol.CMD_SEEK_TO -> p.int.toLong() and 0xFFFF_FFFFL
+                                cmd == BridgeProtocol.CMD_SEEK_TO || cmd == BridgeProtocol.CMD_PLAY_QUEUED -> p.int.toLong() and 0xFFFF_FFFFL
                                 else -> p.int.toLong()
                             }
-                            runCatching { onCommand?.invoke(cmd, arg) }
+                            val uid = if (cmd == BridgeProtocol.CMD_PLAY_QUEUED && p.remaining() >= 2) {
+                                val n = p.short.toInt() and 0xFFFF
+                                if (p.remaining() >= n) String(ByteArray(n).also { p.get(it) }, Charsets.UTF_8) else null
+                            } else null
+                            runCatching { onCommand?.invoke(cmd, arg, uid) }
+                        }
+                        BridgeProtocol.QUEUE_REQUEST -> if (greeted && p.remaining() >= 10) {
+                            val version = p.int.toLong() and 0xFFFF_FFFFL
+                            val first = p.int
+                            val count = (p.short.toInt() and 0xFFFF).coerceAtMost(BridgeProtocol.QUEUE_REQUEST_MAX)
+                            if (first >= 0 && count > 0) runCatching { onQueueRequest?.invoke(version, first, count) }
                         }
                         BridgeProtocol.BYE -> {
                             val b = BridgeProtocol.readBye(p)
@@ -470,7 +518,16 @@ class BridgeLink(
                                     if (control != null) break
                                 }
                                 if (control != null) break
-                                job = streams.values.filter { it.hasAudioToSend(System.nanoTime()) }.minByOrNull { it.ahead }
+                                // The queue's text goes after audio, but never waits more than half a second: when it's
+                                // due, it goes before any audio is taken out of a stream.
+                                val now0 = System.nanoTime()
+                                val ready = streams.values.filter { it.hasAudioToSend(now0) }.minByOrNull { it.ahead }
+                                if (bulk.isNotEmpty() && (ready == null || now0 - lastBulkAt >= BULK_EVERY_NS)) {
+                                    control = bulk.pollFirst()
+                                    lastBulkAt = now0
+                                    break
+                                }
+                                job = ready
                                 job?.let { s ->
                                     if (samples.size < FlacEncoder.DEFAULT_BLOCK * s.channels) samples = IntArray(FlacEncoder.DEFAULT_BLOCK * s.channels)
                                     jobFrames = s.takeBlock(samples, FlacEncoder.DEFAULT_BLOCK)
@@ -535,6 +592,7 @@ class BridgeLink(
         private const val PING_NS = 4_000_000_000L
         private const val PING_STREAMING_NS = 1_000_000_000L
         private const val STATS_LINE_NS = 10_000_000_000L
+        private const val BULK_EVERY_NS = 500_000_000L
         /** Audio short of a whole FLAC block goes once nothing new has come for this long. */
         internal const val PARTIAL_NS = 100_000_000L
     }

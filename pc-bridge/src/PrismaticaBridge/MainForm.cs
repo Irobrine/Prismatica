@@ -40,6 +40,7 @@ internal sealed class MainForm : Form
     private readonly WrapLabel _streams = new();
     private readonly ColumnPanel _column = new() { Dock = DockStyle.Fill };
     private readonly NowPlayingCard _card;
+    private readonly QueueSection _queue = new QueueSection().WithRole(ThemeRole.Surface);
     private readonly Button _disconnect = new() { Text = "Disconnect", AutoSize = true };
     private readonly Button _btSettings = new() { Text = "Open Bluetooth settings", AutoSize = true };
     private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
@@ -90,6 +91,11 @@ internal sealed class MainForm : Form
         _card = BuildNowPlayingCard();
         var column = _column;
         column.Add(_card);
+        // The queue takes whatever height is left (a few rows at least), shrinking before the rest has to scroll.
+        _queue.HeaderFont = new Font(UiFontFamily, 10.5f, FontStyle.Bold);
+        _queue.RequestRange += (first, last) => _app.RequestQueueRange(first, last);
+        _queue.PlayQueued += (index, uid) => _app.PlayQueued(index, uid);
+        column.Add(_queue, gapLogical: 12);
         column.Add(_phone, gapLogical: 14);
         column.Add(_bluetooth, gapLogical: 2);
         column.Add(_tcp);
@@ -463,7 +469,8 @@ internal sealed class MainForm : Form
 
     /// <summary>For tools/ScreenshotForm: the content's scrollbars and the card's scale factor.</summary>
     internal string LayoutReport =>
-        $"hscroll {_column.HorizontalScroll.Visible}, vscroll {_column.VerticalScroll.Visible}, card scale {_card.CurrentScale:0.00}, card {_card.Bounds}";
+        $"hscroll {_column.HorizontalScroll.Visible}, vscroll {_column.VerticalScroll.Visible}, queue top row {_queue.List.TopIndex} of {_queue.List.Items.Count}, " +
+        $"card scale {_card.CurrentScale:0.00}, card {_card.Bounds}";
 
     /// <summary>For tools/ScreenshotForm: the timeline as if the user were dragging it to <paramref name="fraction"/>.</summary>
     internal void PreviewTimelineDrag(double fraction) => _timeline.PreviewDrag(fraction);
@@ -508,6 +515,7 @@ internal sealed class MainForm : Form
         _connected = snap.Connected;
         _nowPlaying = snap.NowPlaying;
         ShowNowPlaying(force: changed);
+        _queue.Show(snap.Connected ? snap.Queue : null);
 
         string tip = TrayText(snap);
         _tray.Text = tip.Length > 63 ? tip[..63] : tip;

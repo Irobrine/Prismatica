@@ -279,7 +279,7 @@ class BridgeLinkTest {
         val l = link()
         val commands = java.util.concurrent.LinkedBlockingQueue<Int>()
         val args = java.util.concurrent.LinkedBlockingQueue<Long>()
-        l.onCommand = { cmd, arg -> commands += cmd; args += arg }
+        l.onCommand = { cmd, arg, _ -> commands += cmd; args += arg }
         l.setNowPlaying("Song", "Artist", "Album", 1 or 4, 1, 200_000, 5_000)
         l.start(TcpConnector("127.0.0.1", pc.port))
         waitFor("now playing") { pc.of(BridgeProtocol.NOW_PLAYING).isNotEmpty() }
@@ -330,6 +330,51 @@ class BridgeLinkTest {
         waitFor("again") { started.get() == 2 }
         Thread.sleep(200)
         assertEquals(2, started.get())
+    }
+
+    /**
+     * The queue's text: given before connecting it reaches the PC once greeted (QUEUE, then the songs), again to a new
+     * connection; the PC's requests and its "play this song" (with the uid) come back to the phone.
+     */
+    @Test fun theQueueGoesToThePcAndItsRequestsComeBack() {
+        val pc = pc()
+        val l = link()
+        val requests = java.util.concurrent.LinkedBlockingQueue<Triple<Long, Int, Int>>()
+        val uids = java.util.concurrent.LinkedBlockingQueue<String>()
+        l.onQueueRequest = { v, first, count -> requests += Triple(v, first, count) }
+        l.onCommand = { cmd, arg, uid -> if (cmd == BridgeProtocol.CMD_PLAY_QUEUED) uids += "$arg:$uid" }
+        val info = MessageWriter().begin(BridgeProtocol.QUEUE).u32(1).u32(300).u32(10).finish().toArray()
+        val items = MessageWriter().begin(BridgeProtocol.QUEUE_ITEMS).u32(1).u32(0).u16(1).str("u0").u32(0).str("T").str("A").u32(1000).finish().toArray()
+        l.setQueue(info, listOf(items))
+        l.start(TcpConnector("127.0.0.1", pc.port))
+        waitFor("the queue") { pc.of(BridgeProtocol.QUEUE_ITEMS).isNotEmpty() }
+        val types = pc.types()
+        assertTrue("QUEUE before its songs", types.indexOf(BridgeProtocol.QUEUE) < types.indexOf(BridgeProtocol.QUEUE_ITEMS))
+        pc.send(MessageWriter().begin(BridgeProtocol.QUEUE_REQUEST).u32(1).u32(50).u16(500).finish())
+        assertEquals("at most 100 asked for", Triple(1L, 50, 100), requests.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        pc.send(MessageWriter().begin(BridgeProtocol.COMMAND).u8(BridgeProtocol.CMD_PLAY_QUEUED).u32(7).str("u7").finish())
+        assertEquals("7:u7", uids.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        // A move on (no window): only QUEUE.
+        l.setQueue(MessageWriter().begin(BridgeProtocol.QUEUE).u32(1).u32(300).u32(11).finish().toArray(), null)
+        waitFor("the move") { pc.of(BridgeProtocol.QUEUE).size == 2 }
+        assertEquals(1, pc.of(BridgeProtocol.QUEUE_ITEMS).size)
+        // A new connection gets the queue again (the latest place, and the songs last sent with a change).
+        pc.dropConnection()
+        waitFor("again", ms = 8_000) { pc.connections == 2 && pc.of(BridgeProtocol.QUEUE_ITEMS).size == 2 }
+    }
+
+    /** With audio always waiting (a busy link), the queue's text still goes, at least one message every 500 ms. */
+    @Test fun audioDoesntStarveTheQueue() {
+        val pc = pc()
+        val l = link()
+        l.start(TcpConnector("127.0.0.1", pc.port))
+        waitFor("ready") { l.ready.value }
+        val s = l.openStream(48_000, 2, 16, 3, 1000, 1f)!!
+        val block = IntArray(4096 * 2)
+        while (s.lock.withLock { s.room() } >= 4096) s.lock.withLock { s.push(block, 4096) }
+        val items = List(4) { i -> MessageWriter().begin(BridgeProtocol.QUEUE_ITEMS).u32(1).u32(i * 25).u16(0).finish().toArray() }
+        l.sendQueueItems(items)
+        waitFor("the queue's text", ms = 5_000) { pc.of(BridgeProtocol.QUEUE_ITEMS).size == 4 }
     }
 
     /** Nobody listening: it keeps trying, with the error kept for the settings line. */

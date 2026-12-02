@@ -30,6 +30,14 @@ object BridgeProtocol {
     const val NOW_PLAYING = 0x08
     /** PC → phone: a press of one of Prismatica Bridge's buttons ([CMD_TOGGLE] … [CMD_REPEAT]). */
     const val COMMAND = 0x09
+    /** Phone → PC: the queue's version, length and the song playing (docs/pc-bridge.md, "The queue on the PC"). */
+    const val QUEUE = 0x0A
+    /** Phone → PC: some of the queue's songs (text only), at most [QUEUE_ITEMS_MAX] a message. */
+    const val QUEUE_ITEMS = 0x0B
+    /** PC → phone: the PC wants these positions of the queue. */
+    const val QUEUE_REQUEST = 0x0C
+    const val QUEUE_ITEMS_MAX = 25
+    const val QUEUE_REQUEST_MAX = 100
 
     const val CMD_TOGGLE = 1
     const val CMD_PLAY = 2
@@ -42,6 +50,8 @@ object BridgeProtocol {
     const val CMD_SEEK_TO = 8
     /** Seek by the i32 that follows (ms, negative back). */
     const val CMD_SEEK_BY = 9
+    /** Play a queued song: the u32 queue index and the str uid that follow. */
+    const val CMD_PLAY_QUEUED = 10
     const val STREAM_OPEN = 0x10
     const val STREAM_AUDIO = 0x11
     const val STREAM_PLAY = 0x12

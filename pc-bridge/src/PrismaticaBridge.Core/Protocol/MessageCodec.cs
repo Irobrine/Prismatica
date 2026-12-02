@@ -51,8 +51,26 @@ public static class MessageCodec
                 break;
             case CommandMessage m:
                 w.U8((byte)m.Command);
-                if (m.Command == BridgeCommand.SeekTo) w.U32((uint)Math.Clamp(m.Argument, 0, uint.MaxValue));
+                if (m.Command is BridgeCommand.SeekTo or BridgeCommand.PlayQueued) w.U32((uint)Math.Clamp(m.Argument, 0, uint.MaxValue));
                 else if (m.Command == BridgeCommand.SeekBy) w.U32(unchecked((uint)(int)Math.Clamp(m.Argument, int.MinValue, int.MaxValue)));
+                if (m.Command == BridgeCommand.PlayQueued) w.Str(m.Uid);
+                break;
+            case QueueMessage m:
+                w.U32(m.Version); w.U32(m.Count); w.U32(m.Current);
+                break;
+            case QueueItemsMessage m:
+                if (m.Items.Count > QueueItemsMessage.MaxItems)
+                    throw new ArgumentException($"QUEUE_ITEMS carries at most {QueueItemsMessage.MaxItems} items, not {m.Items.Count}", nameof(message));
+                w.U32(m.Version); w.U32(m.First); w.U16((ushort)m.Items.Count);
+                foreach (var it in m.Items)
+                {
+                    w.Str(it.Uid); w.U32(it.QueueIndex); w.Str(it.Title); w.Str(it.Artist); w.U32(it.DurationMs);
+                }
+                break;
+            case QueueRequestMessage m:
+                if (m.Count > QueueRequestMessage.MaxCount)
+                    throw new ArgumentException($"QUEUE_REQUEST asks for at most {QueueRequestMessage.MaxCount} positions, not {m.Count}", nameof(message));
+                w.U32(m.Version); w.U32(m.First); w.U16(m.Count);
                 break;
             case OutputMessage m:
                 w.Str(m.DeviceName); w.U32(m.SampleRate); w.U16(m.Channels); w.U16(m.BitsPerSample);
@@ -126,8 +144,28 @@ public static class MessageCodec
                     {
                         BridgeCommand.SeekTo => new CommandMessage(command, r.U32()),
                         BridgeCommand.SeekBy => new CommandMessage(command, unchecked((int)r.U32())),
+                        BridgeCommand.PlayQueued => new CommandMessage(command, r.U32(), r.Str()),
                         _ => new CommandMessage(command),
                     };
+                }
+                case MessageType.Queue: return new QueueMessage(r.U32(), r.U32(), r.U32());
+                case MessageType.QueueItems:
+                {
+                    uint version = r.U32(), first = r.U32();
+                    int n = r.U16();
+                    if (n > QueueItemsMessage.MaxItems) throw new ProtocolException($"QUEUE_ITEMS with {n} items (at most {QueueItemsMessage.MaxItems})");
+                    // Each item is at least 14 bytes (three empty strings, two u32): refuse counts the payload can't hold.
+                    if ((long)n * 14 > r.Remaining) throw new ProtocolException("QUEUE_ITEMS count exceeds payload");
+                    var items = new QueueItem[n];
+                    for (int i = 0; i < n; i++) items[i] = new QueueItem(r.Str(), r.U32(), r.Str(), r.Str(), r.U32());
+                    return new QueueItemsMessage(version, first, items);
+                }
+                case MessageType.QueueRequest:
+                {
+                    var m = new QueueRequestMessage(r.U32(), r.U32(), r.U16());
+                    if (m.Count > QueueRequestMessage.MaxCount)
+                        throw new ProtocolException($"QUEUE_REQUEST for {m.Count} positions (at most {QueueRequestMessage.MaxCount})");
+                    return m;
                 }
                 case MessageType.Output: return new OutputMessage(r.Str(), r.U32(), r.U16(), r.U16());
                 case MessageType.StreamOpen:

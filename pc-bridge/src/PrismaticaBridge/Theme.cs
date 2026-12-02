@@ -136,6 +136,14 @@ internal static class Theme
                 slider.FillColor = p.Accent;
                 slider.DisabledFillColor = p.Muted;
                 break;
+            case QueueList list:
+                // Owner-drawn rows take the palette; the scrollbar is Windows' (dark Explorer look in dark mode).
+                list.Palette = p;
+                list.BackColor = back;
+                list.ForeColor = p.Text;
+                ApplyScrollBars(list, p.Dark);
+                list.Invalidate();
+                break;
             case Label l:
                 l.BackColor = back;
                 l.ForeColor = role == ThemeRole.Muted ? p.Muted : p.Text;

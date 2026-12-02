@@ -39,7 +39,8 @@ public sealed record BridgeSnapshot(
     string? Remote,
     long TotalBytesReceived,
     IReadOnlyList<StreamSnapshot> Streams,
-    NowPlayingSnapshot? NowPlaying = null);
+    NowPlayingSnapshot? NowPlaying = null,
+    QueueSnapshot? Queue = null);
 
 /// <summary>
 /// The PC side of the protocol (docs/pc-bridge.md, "Session" and "Streams"), independent of transport and audio API.
@@ -163,6 +164,7 @@ public sealed class BridgeServer : IDisposable
         }
         DiscardStreams(conn);
         conn.NowPlaying.Set(null, _clock.NowMs, false);
+        conn.Queue.Clear();
         _log.Info($"connection #{conn.Id} ended: {reason}");
         if (wasCurrent) RaiseChanged();
     }
@@ -202,6 +204,12 @@ public sealed class BridgeServer : IDisposable
             case NowPlayingMessage np:
                 conn.NowPlaying.Set(np, _clock.NowMs, conn.AnyStreamPlaying());
                 RaiseChanged();
+                break;
+            case QueueMessage q:
+                if (conn.Queue.Apply(q)) RaiseChanged();
+                break;
+            case QueueItemsMessage items:
+                if (conn.Queue.Apply(items)) RaiseChanged();
                 break;
             case ByeMessage bye:
                 _log.Info($"connection #{conn.Id}: phone sent BYE {(int)bye.Reason} \"{bye.Message}\"");
@@ -504,14 +512,58 @@ public sealed class BridgeServer : IDisposable
     /// Asks the phone to act as if one of its playback buttons was pressed (COMMAND). Any thread. Returns false when no
     /// phone is connected (nothing is sent).
     /// </summary>
-    public bool SendCommand(BridgeCommand command, long argument = 0)
+    public bool SendCommand(BridgeCommand command, long argument = 0, string uid = "")
     {
-        BridgeConnection? current;
-        lock (_lock) current = _current is { Phase: ConnectionPhase.Active } c ? c : null;
+        var current = ActiveConnection();
         if (current is null) return false;
         if (!CommandMessage.TakesArgument(command)) argument = 0;
-        _log.Info($"connection #{current.Id}: COMMAND {command}{(CommandMessage.TakesArgument(command) ? $" {argument} ms" : "")}");
-        return current.Send(new CommandMessage(command, argument));
+        if (command != BridgeCommand.PlayQueued) uid = "";
+        string arg = command switch
+        {
+            BridgeCommand.SeekTo or BridgeCommand.SeekBy => $" {argument} ms",
+            BridgeCommand.PlayQueued => $" index {argument}, uid \"{uid}\"",
+            _ => "",
+        };
+        _log.Info($"connection #{current.Id}: COMMAND {command}{arg}");
+        return current.Send(new CommandMessage(command, argument, uid ?? ""));
+    }
+
+    private BridgeConnection? ActiveConnection()
+    {
+        lock (_lock) return _current is { Phase: ConnectionPhase.Active } c ? c : null;
+    }
+
+    /// <summary>Plays a queued song (COMMAND 10): its queue index and uid from QUEUE_ITEMS. False when not connected.</summary>
+    public bool PlayQueued(uint queueIndex, string uid) => SendCommand(BridgeCommand.PlayQueued, queueIndex, uid);
+
+    /// <summary>
+    /// Asks the phone for queue positions <paramref name="first"/>.. (QUEUE_REQUEST of the version known now, at most
+    /// 100; clamped to the queue). Marks them as asked for. False when not connected or no queue is known.
+    /// </summary>
+    public bool RequestQueue(int first, int count)
+    {
+        var current = ActiveConnection();
+        var q = current?.Queue.Snapshot;
+        if (current is null || q is null) return false;
+        first = Math.Max(0, first);
+        count = Math.Min(Math.Min(count, QueueRequestMessage.MaxCount), q.Count - first);
+        if (count <= 0) return false;
+        current.Queue.MarkRequested(first, count, _clock.NowMs);
+        return current.Send(new QueueRequestMessage(q.Version, (uint)first, (ushort)count));
+    }
+
+    /// <summary>
+    /// Asks for whatever of positions <paramref name="first"/>..<paramref name="last"/> isn't loaded or already asked
+    /// for, in requests of at most 100. Returns how many requests went out.
+    /// </summary>
+    public int RequestQueueRange(int first, int last)
+    {
+        var current = ActiveConnection();
+        if (current is null) return 0;
+        int sent = 0;
+        foreach (var (start, count) in current.Queue.MissingRanges(first, last, _clock.NowMs))
+            if (RequestQueue(start, count)) sent++;
+        return sent;
     }
 
     /// <summary>Ends the current connection with a BYE (e.g. 1 "disconnected on the PC"). Keeps accepting new ones.</summary>
@@ -570,9 +622,10 @@ public sealed class BridgeServer : IDisposable
         if (current is null) return new BridgeSnapshot(false, null, null, null, total, Array.Empty<StreamSnapshot>());
         current.NowPlaying.Sample(_clock.NowMs, current.AnyStreamPlaying());
         var nowPlaying = current.NowPlaying.Snapshot();
+        var queue = current.Queue.Snapshot;
         StreamSnapshot[] streams;
         lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();
-        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying);
+        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue);
     }
 
     private void RaiseChanged()

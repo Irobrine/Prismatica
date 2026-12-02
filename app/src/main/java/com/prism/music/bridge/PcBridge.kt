@@ -15,6 +15,7 @@ import com.prism.music.playback.AudioDiagnostics
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -83,7 +84,9 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         this.hooks = hooks
         player.addListener(listener)
         // Prismatica Bridge's buttons: carried out on the main thread as Prismatica's own buttons do.
-        link.onCommand = { cmd, arg -> scope.launch { command(cmd, arg) } }
+        link.onCommand = { cmd, arg, uid -> scope.launch { command(cmd, arg, uid) } }
+        // The PC's queue list scrolled to songs it hasn't got: those, from the queue as it is now.
+        link.onQueueRequest = { _, first, count -> scope.launch { sendQueueItems(first, count) } }
         // The PC started playing a stream (after a skip, a seek, buffering): its clock starts from the place now.
         link.onStreamPlaying = { scope.launch { publishNowPlaying() } }
         val pc = c.player
@@ -92,6 +95,13 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             scope.launch {
                 kotlinx.coroutines.flow.combine(pc.currentSong, pc.isPlaying, pc.shuffle, pc.repeatMode, pc.hasNext) { _, _, _, _, _ -> }
                     .collect { publishNowPlaying() }
+            },
+            // The queue, as Up next shows it, on the PC (text only): at most every 300 ms.
+            scope.launch {
+                @OptIn(kotlinx.coroutines.FlowPreview::class)
+                kotlinx.coroutines.flow.combine(pc.queue, pc.played, pc.upNext, pc.currentIndex) { q, played, next, cur -> QueueView.of(q, played, cur, next) }
+                    .debounce(QUEUE_DEBOUNCE_MS)
+                    .collect { publishQueue(it) }
             },
             // And every 10 s while playing on the PC, so its clock never drifts from what's heard.
             scope.launch {
@@ -129,6 +139,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     fun detach() {
         link.onCommand = null
+        link.onQueueRequest = null
         link.onStreamPlaying = null
         jobs.forEach { it.cancel() }
         jobs = emptyList()
@@ -190,8 +201,53 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         )
     }
 
+    /** The queue as last sent to the PC, and its version (changes when the list itself does). Main thread. */
+    private var queueSent: QueueView? = null
+    private var queueVersion = 0L
+
+    private fun publishQueue(view: QueueView) {
+        val was = queueSent
+        val changed = was == null || was.uids != view.uids
+        if (changed) queueVersion = (queueVersion + 1) and 0xFFFF_FFFFL
+        queueSent = view
+        val info = MessageWriter(32).begin(BridgeProtocol.QUEUE).u32(queueVersion.toInt()).u32(view.entries.size)
+            .u32(if (view.current < 0) -1 else view.current).finish().toArray()
+        // The songs around the one playing go with a change; a queue that only moved on needs just its place.
+        val window = if (!changed) null else {
+            val from = (maxOf(view.current, 0) - QUEUE_BEFORE).coerceAtLeast(0)
+            val to = (maxOf(view.current, 0) + QUEUE_AFTER).coerceAtMost(view.entries.size)
+            itemMessages(view, from, to - from)
+        }
+        link.setQueue(info, window)
+    }
+
+    private fun sendQueueItems(first: Int, count: Int) {
+        val view = queueSent ?: return
+        if (first >= view.entries.size) return
+        link.sendQueueItems(itemMessages(view, first, minOf(count, view.entries.size - first)))
+    }
+
+    /** QUEUE_ITEMS for positions [first] .. [first] + [count] - 1, at most QUEUE_ITEMS_MAX each. */
+    private fun itemMessages(view: QueueView, first: Int, count: Int): List<ByteArray> {
+        val out = ArrayList<ByteArray>()
+        var at = first
+        val end = first + count
+        while (at < end) {
+            val n = minOf(BridgeProtocol.QUEUE_ITEMS_MAX, end - at)
+            val m = MessageWriter(n * 160).begin(BridgeProtocol.QUEUE_ITEMS).u32(queueVersion.toInt()).u32(at).u16(n)
+            for (i in at until at + n) {
+                val e = view.entries[i]
+                m.str(e.uid).u32(e.index).str(e.song.title.take(MAX_TEXT)).str(e.song.artistText.take(MAX_TEXT))
+                    .u32((e.song.durationSec.coerceAtLeast(0) * 1000L).coerceAtMost(0xFFFF_FFFFL).toInt())
+            }
+            out += m.finish().toArray()
+            at += n
+        }
+        return out
+    }
+
     /** A press of one of Prismatica Bridge's buttons. Main thread. */
-    private fun command(cmd: Int, arg: Long) {
+    private fun command(cmd: Int, arg: Long, uid: String?) {
         val pc = c.player
         AudioDiagnostics.log("bridge", "the PC asked for $cmd ($arg)")
         when (cmd) {
@@ -209,6 +265,12 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                 val to = if (cmd == BridgeProtocol.CMD_SEEK_TO) arg else p.currentPosition + arg
                 val end = p.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET } ?: Long.MAX_VALUE
                 pc.seekTo(to.coerceIn(0, (end - 1).coerceAtLeast(0)))
+            }
+            // A song picked in the PC's queue: the one with that uid (at that index if it's still there).
+            BridgeProtocol.CMD_PLAY_QUEUED -> {
+                val q = pc.queue.value
+                val entry = q.firstOrNull { it.index == arg.toInt() && it.uid == uid } ?: q.firstOrNull { it.uid == uid } ?: return
+                pc.skipTo(entry.index)
             }
             else -> return // A newer PC's button: nothing here.
         }
@@ -349,6 +411,12 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     private companion object {
         const val NOW_PLAYING_EVERY_MS = 10_000L
         const val RECONCILE_EVERY_MS = 5_000L
+        const val QUEUE_DEBOUNCE_MS = 300L
+        /** The songs sent with a change of the queue: this many before the one playing and after it (about 10 KB). */
+        const val QUEUE_BEFORE = 20
+        const val QUEUE_AFTER = 50
+        /** A title or artist is cut to this on the wire (a pathological one can't fill a message). */
+        const val MAX_TEXT = 200
     }
 
     private fun phoneName(): String =
@@ -357,4 +425,30 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     private fun appVersion(): String =
         runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
+}
+
+/**
+ * The queue in play order, as Up next shows it ([QueueView.of]): the songs played, the one playing ([current], its
+ * position, -1 with none), the songs to come (following shuffle). [uids] say whether the list itself changed.
+ */
+internal class QueueView(val entries: List<com.prism.music.playback.QueueEntry>, val current: Int) {
+    val uids: List<String> = entries.map { it.uid }
+
+    companion object {
+        fun of(queue: List<com.prism.music.playback.QueueEntry>, played: List<Int>, current: Int, next: List<Int>): QueueView {
+            if (queue.isEmpty()) return QueueView(emptyList(), -1)
+            val byIndex = queue.associateBy { it.index }
+            val order = ArrayList<com.prism.music.playback.QueueEntry>(queue.size)
+            played.mapNotNullTo(order) { byIndex[it] }
+            val cur = byIndex[current]
+            val at = if (cur != null) { order += cur; order.size - 1 } else -1
+            next.mapNotNullTo(order) { byIndex[it] }
+            // Anything neither played nor to come (not yet known to the order): after, so the count is the queue's.
+            if (order.size < queue.size) {
+                val seen = order.mapTo(HashSet()) { it.index }
+                queue.filterTo(order) { it.index !in seen }
+            }
+            return QueueView(order, at)
+        }
+    }
 }

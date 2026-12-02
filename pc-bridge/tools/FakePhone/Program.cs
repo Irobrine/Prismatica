@@ -180,6 +180,44 @@ try
     ulong played = 0, received = 0;
     long seekOffsetMs = 0, lastNowPlayingMs = 0;
 
+    // A fake queue of 300 generated songs (position = queue index), as "The queue on the PC" describes: QUEUE and the
+    // window around the current song after WELCOME, more on QUEUE_REQUEST in chunks of 25, COMMAND 10 / next /
+    // previous move the current song (QUEUE + NOW_PLAYING).
+    const int queueLength = 300;
+    const uint queueVersion = 1;
+    int queueCurrent = 150;
+    string[] adjectives = { "Electric", "Quiet", "Golden", "Broken", "Endless", "Neon", "Paper", "Velvet", "Hollow", "Bright" };
+    string[] nouns = { "Rivers", "Skyline", "Echoes", "Midnight", "Gardens", "Signals", "Harbor", "Motion", "Static", "Summer", "Glass" };
+    string[] artists = { "The Lanterns", "Mira Vale", "Northbound", "Kito & The Tides", "Seven Owls", "Lumen", "Ada Frost" };
+    QueueItem SongAt(int pos) => new($"song-{pos}", (uint)pos,
+        $"{adjectives[pos % adjectives.Length]} {nouns[pos * 7 % nouns.Length]}{(pos % 13 == 0 ? " (Extended Mix)" : "")}",
+        artists[pos * 3 % artists.Length], (uint)(150_000 + pos * 7919 % 180_000));
+
+    void SendQueue(string why)
+    {
+        Send(new QueueMessage(queueVersion, queueLength, (uint)queueCurrent));
+        Log($"-> QUEUE ({why}) v{queueVersion}, {queueLength} songs, current {queueCurrent}");
+    }
+
+    void SendQueueItems(int first, int count)
+    {
+        first = Math.Max(0, first);
+        count = Math.Min(count, queueLength - first);
+        for (int start = first; start < first + count; start += QueueItemsMessage.MaxItems)
+        {
+            int n = Math.Min(QueueItemsMessage.MaxItems, first + count - start);
+            Send(new QueueItemsMessage(queueVersion, (uint)start, Enumerable.Range(start, n).Select(SongAt).ToArray()));
+        }
+        if (count > 0) Log($"-> QUEUE_ITEMS {first}..{first + count - 1} ({(count + QueueItemsMessage.MaxItems - 1) / QueueItemsMessage.MaxItems} messages)");
+    }
+
+    void OnQueueRequest(QueueRequestMessage r)
+    {
+        Log($"<- QUEUE_REQUEST v{r.Version} {r.First}..{r.First + r.Count - 1}");
+        if (r.Version != queueVersion) SendQueue("the PC has another version");
+        SendQueueItems((int)r.First, r.Count);
+    }
+
     BridgeMessage Expect(Func<BridgeMessage, bool> match, string what, int timeoutMs = 5000)
     {
         var deadline = sw.ElapsedMilliseconds + timeoutMs;
@@ -188,6 +226,7 @@ try
             long left = deadline - sw.ElapsedMilliseconds;
             if (left <= 0 || !inbox.TryTake(out var m, (int)left)) throw new TimeoutException("timed out waiting for " + what);
             if (m is CommandMessage c) { OnCommand(c); continue; }
+            if (m is QueueRequestMessage qr) { OnQueueRequest(qr); continue; }
             if (m is not StatusMessage && m is not PongMessage) Log("<- " + Describe(m));
             if (match(m)) return m;
         }
@@ -211,13 +250,39 @@ try
 
     void OnCommand(CommandMessage c)
     {
-        Log($"<- COMMAND {(byte)c.Command} ({c.Command}){(CommandMessage.TakesArgument(c.Command) ? $" {c.Argument} ms" : "")}");
-        var f = nowPlaying.Flags;
+        string arg = c.Command switch
+        {
+            BridgeCommand.SeekTo or BridgeCommand.SeekBy => $" {c.Argument} ms",
+            BridgeCommand.PlayQueued => $" index {c.Argument}, uid \"{c.Uid}\"",
+            _ => "",
+        };
+        Log($"<- COMMAND {(byte)c.Command} ({c.Command}){arg}");
         switch (c.Command)
         {
             case BridgeCommand.SeekTo: seekOffsetMs += c.Argument - PositionMs(); break;
             case BridgeCommand.SeekBy: seekOffsetMs += Math.Clamp(PositionMs() + c.Argument, 0, nowPlaying.DurationMs) - PositionMs(); break;
+            case BridgeCommand.PlayQueued or BridgeCommand.Next or BridgeCommand.Previous:
+            {
+                int target = c.Command switch
+                {
+                    BridgeCommand.Next => queueCurrent + 1,
+                    BridgeCommand.Previous => queueCurrent - 1,
+                    // The uid decides; the index is where it was (here they never move).
+                    _ => c.Argument < queueLength && SongAt((int)c.Argument).Uid == c.Uid
+                        ? (int)c.Argument
+                        : Enumerable.Range(0, queueLength).FirstOrDefault(p => SongAt(p).Uid == c.Uid, -1),
+                };
+                if (target < 0 || target >= queueLength) { Log("   (no such song: ignored)"); return; }
+                queueCurrent = target;
+                SendQueue("moved on");
+                var song = SongAt(target);
+                nowPlaying = nowPlaying with { Title = song.Title, Artist = song.Artist };
+                seekOffsetMs = -(long)(played * 1000 / (ulong)rate); // the new song starts at 0
+                break;
+            }
         }
+        var f = (nowPlaying.Flags & ~(NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious)) |
+                (queueCurrent < queueLength - 1 ? NowPlayingFlags.HasNext : NowPlayingFlags.None) | NowPlayingFlags.HasPrevious;
         nowPlaying = c.Command switch
         {
             BridgeCommand.PlayPause => nowPlaying with { Flags = f ^ NowPlayingFlags.Playing },
@@ -225,13 +290,17 @@ try
             BridgeCommand.Pause => nowPlaying with { Flags = f & ~NowPlayingFlags.Playing },
             BridgeCommand.Shuffle => nowPlaying with { Flags = f ^ NowPlayingFlags.Shuffle },
             BridgeCommand.Repeat => nowPlaying with { Repeat = (RepeatMode)(((int)nowPlaying.Repeat + 1) % 3) },
-            _ => nowPlaying, // next/previous: one test tone, nothing to skip to
+            _ => nowPlaying with { Flags = f },
         };
         SendNowPlaying("answer");
     }
 
+    var firstSong = SongAt(queueCurrent);
+    nowPlaying = nowPlaying with { Title = firstSong.Title, Artist = firstSong.Artist };
     Log($"now playing: \"{nowPlaying.Artist}\" – \"{nowPlaying.Title}\", {nowPlaying.DurationMs} ms");
     SendNowPlaying("after WELCOME");
+    SendQueue("after WELCOME");
+    SendQueueItems(queueCurrent - 20, 71); // the window: 20 before, the current one, 50 after
 
     const uint id = 1;
     if (opusKbps > 0)
@@ -291,6 +360,7 @@ try
                 }
             }
             else if (m is CommandMessage c) OnCommand(c);
+            else if (m is QueueRequestMessage qr) OnQueueRequest(qr);
             else if (m is not PongMessage) Log("<- " + Describe(m));
         }
     }

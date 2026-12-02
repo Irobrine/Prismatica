@@ -27,6 +27,12 @@ internal interface IBridgeHost
     void SetAcceptConnections(bool accept);
     /// <summary>COMMAND to the phone; <paramref name="argument"/> for seek to / seek by (ms).</summary>
     void SendCommand(BridgeCommand command, long argument = 0);
+
+    /// <summary>Asks the phone for the queue positions in this range that aren't loaded or asked for yet.</summary>
+    void RequestQueueRange(int first, int last);
+
+    /// <summary>Plays a song of the queue (COMMAND 10).</summary>
+    void PlayQueued(uint queueIndex, string uid);
 }
 
 /// <summary>Wires the server, the audio engine and the listeners together; the UI talks to this.</summary>
@@ -71,6 +77,13 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     public void SendCommand(BridgeCommand command, long argument = 0)
     {
         if (!Server.SendCommand(command, argument)) Log.Info($"COMMAND {command} not sent: no phone connected");
+    }
+
+    public void RequestQueueRange(int first, int last) => Server.RequestQueueRange(first, last);
+
+    public void PlayQueued(uint queueIndex, string uid)
+    {
+        if (!Server.PlayQueued(queueIndex, uid)) Log.Info("playing a queued song: no phone connected");
     }
 
     private void StartListening(string? reason = null)

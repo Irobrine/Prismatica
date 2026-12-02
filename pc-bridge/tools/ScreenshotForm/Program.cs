@@ -44,6 +44,8 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
 {
     ("normal-disconnected", null, null, null),
     ("normal-playing", playing, null, null),
+    ("normal-noqueue", playing, null, null), // connected, no QUEUE from the phone (an older Prismatica)
+    ("tall-playing", playing, null, new Size(560, 1000)),
     ("normal-long", longSong, null, null),
     ("normal-dragging", playing, 0.7, null),
     ("min-long", longSong, null, new Size(360, 300)),
@@ -80,7 +82,7 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
 {
     using var server = new BridgeServer(new BridgeServerOptions { PcName = "TESTPC", TickIntervalMs = 0 }, new FakeAudio());
     using var host = new FakeHost(server);
-    using var phone = song is null ? null : FakePhoneConnection.Connect(server, song);
+    using var phone = song is null ? null : FakePhoneConnection.Connect(server, song, withQueue: !scene.Contains("noqueue"));
 
     using var form = new MainForm(host, trayIcon: false)
     {
@@ -178,6 +180,9 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public void Disconnect() { }
     public void SetAcceptConnections(bool accept) { }
     public void SendCommand(BridgeCommand command, long argument = 0) => Console.WriteLine($"COMMAND {command} {argument}");
+    // The real server: asking marks positions pending (the fake phone here doesn't answer, so they stay placeholders).
+    public void RequestQueueRange(int first, int last) => _server.RequestQueueRange(first, last);
+    public void PlayQueued(uint queueIndex, string uid) => Console.WriteLine($"PLAY QUEUED {queueIndex} {uid}");
     public void Dispose() => BluetoothHost.Dispose();
 }
 
@@ -188,7 +193,11 @@ sealed class FakePhoneConnection : IDisposable
 
     private FakePhoneConnection(Socket client) => _client = client;
 
-    public static FakePhoneConnection Connect(BridgeServer server, NowPlayingMessage song)
+    /// <summary>
+    /// With <paramref name="withQueue"/>: a queue of 300 songs, the current one at 150, loaded 120..200 except
+    /// 156..161 (rows not loaded yet show their placeholder). Nothing answers QUEUE_REQUEST here.
+    /// </summary>
+    public static FakePhoneConnection Connect(BridgeServer server, NowPlayingMessage song, bool withQueue = true)
     {
         using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -206,8 +215,27 @@ sealed class FakePhoneConnection : IDisposable
         if (reader.Read() is not WelcomeMessage) throw new InvalidOperationException("no WELCOME");
         Send(song);
         Send(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 1000, 1f));
+        if (withQueue)
+        {
+            Send(new QueueMessage(1, 300, 150));
+            string[] titles = { "Electric Rivers", "Quiet Skyline", "Golden Echoes (Extended Mix)", "Broken Midnight", "Endless Gardens",
+                "Neon Signals", "Paper Harbor", "Velvet Motion", "Hollow Static", "Bright Summer", "A Much Longer Song Title Than Most of the Others Here" };
+            string[] artists = { "The Lanterns", "Mira Vale", "Northbound", "Kito & The Tides", "Seven Owls", "Lumen", "Ada Frost" };
+            var items = Enumerable.Range(120, 81).Where(p => p is < 156 or > 161)
+                .Select(p => (p, new QueueItem($"song-{p}", (uint)p, p == 150 ? song.Title : titles[p % titles.Length],
+                    p == 150 ? song.Artist : artists[p % artists.Length], (uint)(150_000 + p * 7919 % 180_000))))
+                .ToList();
+            // Runs of consecutive positions, in messages of at most 25.
+            for (int i = 0; i < items.Count;)
+            {
+                int start = items[i].p, n = 1;
+                while (i + n < items.Count && n < QueueItemsMessage.MaxItems && items[i + n].p == start + n) n++;
+                Send(new QueueItemsMessage(1, (uint)start, items.Skip(i).Take(n).Select(x => x.Item2).ToArray()));
+                i += n;
+            }
+        }
         var deadline = Environment.TickCount64 + 3000;
-        while (server.GetSnapshot() is not { NowPlaying: not null, Streams.Count: > 0 })
+        while (server.GetSnapshot() is not { NowPlaying: not null, Streams.Count: > 0 } s || (withQueue && s.Queue?.Items.Count != 75))
         {
             if (Environment.TickCount64 > deadline) throw new TimeoutException("the server didn't take NOW_PLAYING");
             Thread.Sleep(10);

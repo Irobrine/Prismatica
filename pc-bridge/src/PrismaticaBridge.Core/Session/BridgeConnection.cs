@@ -67,6 +67,9 @@ internal sealed class BridgeConnection
     /// <summary>The phone's latest NOW_PLAYING and its position moved on by played time.</summary>
     public NowPlayingClock NowPlaying { get; } = new();
 
+    /// <summary>The phone's queue as far as it has been sent.</summary>
+    public QueueMirror Queue { get; } = new();
+
     /// <summary>Whether any stream is actually playing (reported PLAYING: not buffering, starved, paused or stalled).</summary>
     public bool AnyStreamPlaying()
     {

@@ -142,7 +142,10 @@ A receiver skips message types it doesn't know (it has the length), so later ver
 | `0x06` | OUTPUT | PC → phone | `str` output device name, `u32` its sample rate, `u16` its channel count, `u16` its bits per sample (32 for float). Sent after WELCOME and whenever the default output changes |
 | `0x07` | LOG | phone → PC | `str` a line for the PC's log: the phone's view of the link (sent every 10 s while streaming; some phones keep no app logs) |
 | `0x08` | NOW_PLAYING | phone → PC | `str` title, `str` artist, `str` album, `u8` flags (bit 0 playing, bit 1 shuffle on, bit 2 has a next song, bit 3 has a previous song or position to go back to), `u8` repeat (0 off, 1 all, 2 one), `u32` duration ms (0 unknown or live), `u32` position ms when sent: what the PC has played (the phone's position is the PC's). After WELCOME, whenever any of it changes, when a stream starts playing on the PC, and every 10 s while playing. The PC moves the position on from it only while one of its streams is actually playing (not buffering, starved, paused or stalled), so its clock never runs ahead of what's heard. An empty title: nothing playing |
-| `0x09` | COMMAND | PC → phone | `u8` command: 1 play/pause, 2 play, 3 pause, 4 next, 5 previous, 6 shuffle on/off, 7 repeat (off → all → one → off), 8 seek to (then `u32` position ms), 9 seek by (then `i32` ms, negative back). The phone carries it out as if pressed in Prismatica (its fades, Previous's setting, its shuffle) and answers with NOW_PLAYING; a phone that doesn't know the command ignores it |
+| `0x09` | COMMAND | PC → phone | `u8` command: 1 play/pause, 2 play, 3 pause, 4 next, 5 previous, 6 shuffle on/off, 7 repeat (off → all → one → off), 8 seek to (then `u32` position ms), 9 seek by (then `i32` ms, negative back), 10 play a queued song (then `u32` queue index and `str` uid: the phone plays the song with that uid, at that index if it's still there). The phone carries it out as if pressed in Prismatica (its fades, Previous's setting, its shuffle) and answers with NOW_PLAYING; a phone that doesn't know the command ignores it |
+| `0x0A` | QUEUE | phone → PC | `u32` version, `u32` count, `u32` current (position of the song playing, or 0xFFFFFFFF with none). The queue in play order (what plays after, following shuffle), as Prismatica's Up next shows it: songs played, the one playing, songs to come. The version changes whenever the list itself changes (added, removed, moved, reshuffled), not when the queue only moves on. Sent after WELCOME and on every change, at most every 300 ms |
+| `0x0B` | QUEUE_ITEMS | phone → PC | `u32` version, `u32` first (position), `u16` n, then n times: `str` uid (stable while the song stays in the queue), `u32` queue index (Prismatica's own, for COMMAND 10), `str` title, `str` artist, `u32` duration ms (0 unknown). At most 25 items a message. Items of an old version are dropped |
+| `0x0C` | QUEUE_REQUEST | PC → phone | `u32` version, `u32` first, `u16` count (at most 100): the PC wants these positions (scrolled into view). The phone answers with QUEUE_ITEMS of its current version (and QUEUE first if the version changed) |
 | `0x10` | STREAM_OPEN | phone → PC | `u32` stream id, `u8` codec (1 = FLAC, 2 = Opus), `u32` sample rate, `u8` channels (1–8; Opus 1–2), `u8` bits per sample (16 or 24; Opus: 16), `u32` channel mask (WAVE `SPEAKER_*` bits; 0 = the default for the channel count), `u32` start threshold ms, `f32` initial gain; Opus only: `u32` pre-skip (decoded frames to drop at the stream's start). A receiver ignores bytes after the fields it knows |
 | `0x11` | STREAM_AUDIO | phone → PC | `u32` stream id, `u64` first frame (index within the stream, from 0), `u32` frame count, then FLAC: exactly one FLAC frame (the rest of the payload); Opus: `u16` packet count, then per packet `u16` length and the packet |
 | `0x12` | STREAM_PLAY | phone → PC | `u32` stream id |
@@ -193,6 +196,16 @@ Stream states in STATUS: 0 BUFFERING (not started yet), 1 PLAYING, 2 PAUSED, 3 E
 - If a stream runs dry while playing and wasn't drained, the PC plays silence for it, doesn't count it as played, adds 1
   to its underruns and reports STARVED until enough is buffered again (as above).
 - After DRAIN and the last frame played, the stream reports ENDED until it is closed.
+
+### The queue on the PC
+
+The PC shows the queue as text (no covers). To keep it from costing the audio anything:
+
+- The phone sends QUEUE, then only a window: the song playing, 20 before and 50 after (about 10 KB). The PC asks for
+  more (QUEUE_REQUEST) as the list is scrolled, and keeps what it has for that version.
+- When the queue only moves on (next song), only QUEUE goes (the current position); the items are the same.
+- Queue messages go after audio: the phone sends them when no audio is waiting, or at least one every 500 ms, so a
+  long queue can't hold the music up.
 
 ### Opus streams (low bitrate)
 

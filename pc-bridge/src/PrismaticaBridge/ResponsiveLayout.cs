@@ -94,6 +94,15 @@ internal sealed class WrapLabel : Label
     }
 }
 
+/// <summary>An item of <see cref="ColumnPanel"/> that takes the height left over (the queue list).</summary>
+internal interface IColumnFill
+{
+    int MinHeight(int width);
+    int MaxHeight(int width);
+    /// <summary>Its height in the window's opening size.</summary>
+    int OpeningHeight(int width);
+}
+
 /// <summary>
 /// The window's content: items stacked top to bottom, each as wide as the column, which is the window's width less
 /// its padding, capped at <see cref="MaxColumnLogical"/> and centered beyond that. Labels wrap to it, flow panels
@@ -144,19 +153,47 @@ internal sealed class ColumnPanel : Panel
     /// <summary>The content's height at a client width (without a scrollbar), for the window's opening size.</summary>
     public int MeasureHeight(int clientWidth) => Arrange(clientWidth, apply: false);
 
-    private int Arrange(int clientWidth, bool apply)
+    /// <summary>
+    /// Lays the items out at <paramref name="clientWidth"/>. An <see cref="IColumnFill"/> item takes the height left
+    /// over in a window <paramref name="clientHeight"/> tall, between its minimum and maximum, so in a tall window it
+    /// grows and in a short one it shrinks before the column has to scroll. Without a height (measuring the opening
+    /// size) it takes its opening height.
+    /// </summary>
+    private int Arrange(int clientWidth, bool apply, int? clientHeight = null)
     {
         int pad = Px(PaddingLogical);
         int column = Math.Max(1, Math.Min(clientWidth - 2 * pad, Px(MaxColumnLogical)));
         int x = Math.Max(pad, (clientWidth - column) / 2);
-        int y = pad;
-        foreach (var (c, gap) in _items)
+
+        var heights = new int[_items.Count];
+        int fixedTotal = 2 * pad;
+        for (int i = 0; i < _items.Count; i++)
         {
+            var (c, gap) = _items[i];
+            if (_hidden.Contains(c)) continue;
+            fixedTotal += Px(gap);
+            if (c is IColumnFill) continue;
+            heights[i] = HeightOf(c, column);
+            fixedTotal += heights[i];
+        }
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].Control is not IColumnFill fill || _hidden.Contains(_items[i].Control)) continue;
+            int min = fill.MinHeight(column), max = Math.Max(min, fill.MaxHeight(column));
+            heights[i] = clientHeight is int h
+                ? Math.Clamp(h - fixedTotal, min, max)
+                : Math.Clamp(fill.OpeningHeight(column), min, max);
+            fixedTotal += heights[i];
+        }
+
+        int y = pad;
+        for (int i = 0; i < _items.Count; i++)
+        {
+            var (c, gap) = _items[i];
             if (_hidden.Contains(c)) continue;
             y += Px(gap);
-            int h = HeightOf(c, column);
-            if (apply) c.SetBounds(x, y + AutoScrollPosition.Y, column, h);
-            y += h;
+            if (apply) c.SetBounds(x, y + AutoScrollPosition.Y, column, heights[i]);
+            y += heights[i];
         }
         return y + pad;
     }
@@ -178,7 +215,7 @@ internal sealed class ColumnPanel : Panel
             for (int pass = 0; pass < 3; pass++)
             {
                 int width = ClientSize.Width;
-                int height = Arrange(width, apply: true);
+                int height = Arrange(width, apply: true, ClientSize.Height);
                 AutoScrollMinSize = new Size(0, height);
                 base.OnLayout(levent);
                 if (ClientSize.Width == width) break;
@@ -195,6 +232,9 @@ internal sealed class ColumnPanel : Panel
         base.OnResize(eventargs);
         PerformLayout();
     }
+
+    /// <summary>An item's size wants changing (the queue's length changed): lay out again.</summary>
+    public void ItemChanged() => PerformLayout();
 }
 
 /// <summary>
