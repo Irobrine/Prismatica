@@ -89,9 +89,11 @@ public static class MessageCodec
                 {
                     w.Str(l.Id); w.U8((byte)l.Kind); w.Str(l.Title); w.U32(l.Count);
                 }
-                // Search's pills (added later): only when there are some to say, as an older phone leaves them out.
-                if (m.Pills is { } pills)
+                // Search's pills (added later): only when there are some to say, as an older phone leaves them out
+                // (an empty block when the Library start pill follows: fields are in order).
+                if (m.Pills is not null || m.LibraryStart is not null)
                 {
+                    var pills = m.Pills ?? Array.Empty<SearchPill>();
                     if (pills.Count > byte.MaxValue) throw new ArgumentException("LISTS carries at most 255 pills", nameof(message));
                     w.U8((byte)pills.Count);
                     foreach (var p in pills)
@@ -99,6 +101,8 @@ public static class MessageCodec
                         w.Str(p.Id); w.Str(p.Label);
                     }
                 }
+                // The Library pill the phone opens on (added later).
+                if (m.LibraryStart is { } start) w.Str(start);
                 break;
             case ListInfoMessage m:
                 w.Str(m.ListId); w.U32(m.Version); w.U32(m.Count);
@@ -354,7 +358,9 @@ public static class MessageCodec
                         pills = new SearchPill[np];
                         for (int i = 0; i < np; i++) pills[i] = new SearchPill(r.Str(), r.Str());
                     }
-                    return new ListsMessage(version, lists, pills);
+                    // The Library pill the phone opens on (added later; absent: Library starts on its first pill).
+                    string? libraryStart = r.Remaining > 0 ? r.Str() : null;
+                    return new ListsMessage(version, lists, pills, libraryStart);
                 }
                 case MessageType.ListInfo:
                 {

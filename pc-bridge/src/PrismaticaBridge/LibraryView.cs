@@ -708,17 +708,42 @@ internal sealed class ListPage : Panel
         _title.Text = title;
         bool filtered = list is { Filter.Length: > 0 };
         _count.Text = list is { Known: true }
-            ? filtered ? (list.Count == 1 ? "1 match" : $"{list.Count:N0} matches") : (list.Count == 1 ? "1 song" : $"{list.Count:N0} songs")
+            ? filtered ? (list.Count == 1 ? "1 match" : $"{list.Count:N0} matches") : CountText(list)
             : "";
         bool empty = list is not { Known: true } || list.Count == 0;
         // Shuffle needs a phone and a list that isn't known to be empty (filtered to nothing still shuffles the whole list).
         ShuffleButton.Enabled = Connected && list is not null && !(list is { Known: true, Count: 0, Filter.Length: 0 });
+        // A list of pages (Library's albums, artists, playlists; Made for you's mixes) has no songs of its own to shuffle.
+        bool pages = list is not null && list.Items.Count > 0 && list.Items.Values.All(i => i.IsPage);
+        bool shuffle = _header && _filterable && !pages;
+        if (ShuffleButton.Visible != shuffle)
+        {
+            ShuffleButton.Visible = shuffle;
+            PerformLayout();
+        }
         _empty.Visible = empty;
         if (empty)
             _empty.Text = list is not { Known: true } ? (filtered ? "Searching…" : "Loading…")
                 : filtered ? $"No songs match “{list.Filter}”." : "No songs";
         if (other || otherFilter || (list is not null && VisibleHasMissing(list))) ScheduleRequest();
         if (other || otherFilter) PerformLayout();
+    }
+
+    /// <summary>"12 songs", or for a list of pages (Library's albums, Home's mixes) what they are: "12 albums".</summary>
+    private static string CountText(ListSnapshot list)
+    {
+        string one = "song", many = "songs";
+        ListItem? first = list.Items.Count > 0 ? list.Items.MinBy(kv => kv.Key).Value : null;
+        if (first is { IsPage: true } page && list.Items.Values.All(i => i.PageKind == page.PageKind))
+            (one, many) = page.PageKind switch
+            {
+                PageKind.Album => ("album", "albums"),
+                PageKind.Artist => ("artist", "artists"),
+                PageKind.Playlist => ("playlist", "playlists"),
+                PageKind.Podcast => ("show", "shows"),
+                _ => ("item", "items"),
+            };
+        return list.Count == 1 ? $"1 {one}" : $"{list.Count:N0} {many}";
     }
 
     private bool VisibleHasMissing(ListSnapshot l)
@@ -1459,10 +1484,13 @@ internal sealed class LyricsView : Control
 internal sealed class LibrarySection : Panel, IColumnFill
 {
     private const string QueueKey = "queue", LyricsKey = "lyrics", SearchKey = "search", PlaylistsKey = "playlists";
+    private const string HomeKey = "home", LibraryKey = "library";
     private const string ListPrefix = "list:";
     private const int MinRows = 4, OpeningRows = 8;
 
     private readonly ContextMenuStrip _playlistMenu = new();
+    // Home and Library: one tab each, their lists as pills (in LISTS order), each remembering the pill picked.
+    private readonly PillTab _home = new(ListKind.HomeSection), _libraryPills = new(ListKind.LibraryPill);
     private string _selected = QueueKey;
     private string? _playlistId;
     private CatalogSnapshot? _catalog;
@@ -1478,9 +1506,35 @@ internal sealed class LibrarySection : Panel, IColumnFill
         Controls.Add(Lists);
         Controls.Add(Search);
         Controls.Add(Lyrics);
+        Controls.Add(ListPills);
         Tabs.TabClicked += OnTabClicked;
-        Lists.Visible = Search.Visible = Lyrics.Visible = false;
+        ListPills.PillPicked += id =>
+        {
+            if (PillTabOf(_selected) is not { } tab) return;
+            tab.Pick(id);
+            ShowSelectedList();
+            Lists.FilterBox.Focus();
+            (Parent as ColumnPanel)?.ItemChanged();
+        };
+        Lists.Visible = Search.Visible = Lyrics.Visible = ListPills.Visible = false;
     }
+
+    /// <summary>Home's and Library's pills, over the list (the same look as search's).</summary>
+    public PillBar ListPills { get; } = new();
+
+    private PillTab? PillTabOf(string key) => key switch
+    {
+        HomeKey => _home,
+        LibraryKey => _libraryPills,
+        _ => null,
+    };
+
+    /// <summary>The list the selected tab shows (a list tab, the playlist picked, Home's or Library's pill), or null.</summary>
+    private string? CurrentListId() =>
+        _selected == PlaylistsKey ? _playlistId
+        : PillTabOf(_selected) is { } tab ? tab.Current(_catalog)
+        : _selected.StartsWith(ListPrefix) ? _selected[ListPrefix.Length..]
+        : null;
 
     public TabStrip Tabs { get; } = new();
     public QueueSection Queue { get; }
@@ -1517,13 +1571,9 @@ internal sealed class LibrarySection : Panel, IColumnFill
         _ => OpeningRows,
     };
 
-    private ListSnapshot? CurrentList()
-    {
-        string? id = _selected == PlaylistsKey ? _playlistId : _selected.StartsWith(ListPrefix) ? _selected[ListPrefix.Length..] : null;
-        return id is null ? null : _catalog?.DataOf(id);
-    }
+    private ListSnapshot? CurrentList() => CurrentListId() is { } id ? _catalog?.DataOf(id) : null;
 
-    /// <summary>Picks a tab (by key: "queue", "lyrics", "search", "list:&lt;id&gt;", "playlists").</summary>
+    /// <summary>Picks a tab (by key: "home", "queue", "lyrics", "search", "library", "list:&lt;id&gt;", "playlists").</summary>
     public void Select(string key)
     {
         if (key == _selected) return;
@@ -1532,7 +1582,8 @@ internal sealed class LibrarySection : Panel, IColumnFill
         Queue.Visible = key == QueueKey;
         Lyrics.Visible = key == LyricsKey;
         Search.Visible = key == SearchKey;
-        Lists.Visible = key.StartsWith(ListPrefix) || key == PlaylistsKey;
+        Lists.Visible = key.StartsWith(ListPrefix) || key == PlaylistsKey || PillTabOf(key) is not null;
+        ListPills.Visible = PillTabOf(key) is not null;
         ShowSelectedList();
         // The box to type in, ready: search's, or the list's own search (as the phone opens them).
         if (key == SearchKey)
@@ -1573,6 +1624,15 @@ internal sealed class LibrarySection : Panel, IColumnFill
     /// <summary>The tab changed (the window refreshes lyrics wanted and the like at once).</summary>
     public event Action? TabChanged;
 
+    /// <summary>For tools/ScreenshotForm: Home's or Library's tab ("home", "library") on a pill (null: the one it's on).</summary>
+    internal void SelectPill(string tabKey, string? id)
+    {
+        if (PillTabOf(tabKey) is not { } tab) return;
+        if (id is not null) tab.Pick(id);
+        if (_selected == tabKey) ShowSelectedList();
+        else Select(tabKey);
+    }
+
     /// <summary>For tools/ScreenshotForm: picks a playlist as if from the dropdown.</summary>
     internal void SelectPlaylist(string id)
     {
@@ -1608,7 +1668,14 @@ internal sealed class LibrarySection : Panel, IColumnFill
 
     private void UpdateTabs()
     {
-        var tabs = new List<TabStrip.Tab> { new(QueueKey, "Queue"), new(LyricsKey, "Lyrics"), new(SearchKey, "Search") };
+        // Home | Queue | Lyrics | Search | Library | the phone's lists | Playlists ▾. Home and Library only when the
+        // phone sends their lists (an older one doesn't).
+        var tabs = new List<TabStrip.Tab>();
+        if (_home.PillsOf(_catalog).Count > 0) tabs.Add(new TabStrip.Tab(HomeKey, "Home"));
+        tabs.Add(new TabStrip.Tab(QueueKey, "Queue"));
+        tabs.Add(new TabStrip.Tab(LyricsKey, "Lyrics"));
+        tabs.Add(new TabStrip.Tab(SearchKey, "Search"));
+        if (_libraryPills.PillsOf(_catalog).Count > 0) tabs.Add(new TabStrip.Tab(LibraryKey, "Library"));
         if (_catalog is { } c)
         {
             // The phone's own lists in its order, and a page opened from search (one at a time).
@@ -1641,7 +1708,16 @@ internal sealed class LibrarySection : Panel, IColumnFill
     private void ShowSelectedList()
     {
         if (!Lists.Visible) return;
-        string? id = _selected == PlaylistsKey ? _playlistId : _selected[ListPrefix.Length..];
+        if (PillTabOf(_selected) is { } tab)
+        {
+            // The tab's pills, titled by the phone; the one showing picked.
+            var pills = tab.PillsOf(_catalog).Select(l => new SearchPill(l.Id, string.IsNullOrWhiteSpace(l.Title) ? l.Id : l.Title)).ToList();
+            bool changed = !pills.SequenceEqual(ListPills.Pills);
+            ListPills.SetPills(pills);
+            ListPills.Selected = tab.Current(_catalog);
+            if (changed) PerformLayout();
+        }
+        string? id = CurrentListId();
         var entry = _catalog?.Lists.FirstOrDefault(l => l.Id == id);
         var data = id is null ? null : _catalog?.DataOf(id) ?? new ListSnapshot(id, false, 0, -1, System.Collections.Immutable.ImmutableDictionary<int, ListItem>.Empty, 0);
         Lists.Show(data, entry?.Title is { Length: > 0 } t ? t : DefaultTitle(entry?.Kind ?? ListKind.Playlist));
@@ -1697,7 +1773,19 @@ internal sealed class LibrarySection : Panel, IColumnFill
         int th = TabsHeight;
         Tabs.SetBounds(0, 0, Width, th);
         var area = new Rectangle(0, th, Width, Math.Max(0, Height - th));
-        foreach (Control page in new Control[] { Queue, Lists, Search, Lyrics }) page.Bounds = area;
+        foreach (Control page in new Control[] { Queue, Search, Lyrics }) page.Bounds = area;
+        // Home and Library: their pills over the list.
+        int pillsH = PillTabOf(_selected) is not null ? ListPills.HeightFor(Math.Max(1, Width - 2 * Px(14))) : 0;
+        if (pillsH > 0)
+        {
+            ListPills.SetBounds(Px(14), th + Px(10), Math.Max(1, Width - 2 * Px(14)), pillsH);
+            int top = th + Px(10) + pillsH + Px(2);
+            Lists.SetBounds(0, top, Width, Math.Max(0, Height - top));
+        }
+        else
+        {
+            Lists.Bounds = area;
+        }
     }
 
     protected override void Dispose(bool disposing)

@@ -29,12 +29,17 @@ import com.prism.music.tr
 import com.prism.music.ui.screens.chipName
 import com.prism.music.ui.screens.chipOrder
 import com.prism.music.ui.screens.phoneMatches
+import com.prism.music.ui.screens.sortedByKey
+import com.prism.music.data.listShown
+import com.prism.music.data.openArtist
+import com.prism.music.data.model.quickPicks
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
@@ -91,7 +96,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         jobs = listOf(
             // The catalog follows the library: songs liked, downloads done, local files found, playlists made or saved.
             scope.launch {
-                merge(lib.likedShown, c.downloadState, c.localMusic.tracks, pl.lists, pl.playlists, lib.playlists)
+                merge(lib.likedShown, c.downloadState, c.localMusic.tracks, pl.lists, pl.playlists, lib.playlists, lib.albums, lib.artists, pl.albums, c.settings.flow)
                     .debounce(CATALOG_DEBOUNCE_MS)
                     .collect { rebuild() }
             },
@@ -138,6 +143,22 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
                 { QueueSource(QueueKind.PLAYLIST, item.title, originId = item.id.removePrefix("VL"), page = PlaylistItem(item.id, item.title, item.subtitle, item.thumbnail)) },
             ) { rows(playlistSongs(item.id)) })
         }
+        // Library's pills (but Downloads, a tab of its own already), in the phone's order, and Home's sections the PC has.
+        keep(Entry(LIB_PLAYLISTS, BridgeProtocol.LIST_LIBRARY, tr(R.string.playlists), -1, { QueueSource(QueueKind.OTHER, tr(R.string.playlists)) }) { libraryPlaylists() })
+        keep(Entry(LIB_SONGS, BridgeProtocol.LIST_LIBRARY, tr(R.string.songs), if (com.prism.music.data.SongsFrom.decode(c.library.sortOf(com.prism.music.data.SongsFrom.KEY)).isDefault) liked.size else -1,
+            { QueueSource(QueueKind.LIBRARY, tr(R.string.songs)) }) { rows(librarySongs()) })
+        keep(Entry(LIB_ALBUMS, BridgeProtocol.LIST_LIBRARY, tr(R.string.albums), -1, { QueueSource(QueueKind.OTHER, tr(R.string.albums)) }) { libraryAlbums() })
+        keep(Entry(LIB_ARTISTS, BridgeProtocol.LIST_LIBRARY, tr(R.string.artists), -1, { QueueSource(QueueKind.OTHER, tr(R.string.artists)) }) { libraryArtists() })
+        keep(Entry(LIB_HISTORY, BridgeProtocol.LIST_LIBRARY, tr(R.string.history), -1, { QueueSource(QueueKind.OTHER, tr(R.string.history)) }) { rows(history()) })
+        val home = com.prism.music.data.prefs.HomeSections.inSeason(c.settings.current.homeLayout, c.seasonal.today()).filter { it.visible }
+        for (s in home) when (s.key) {
+            com.prism.music.data.prefs.HomeSections.MADE_FOR_YOU -> s.titled().let { t ->
+                keep(Entry(HOME_MADE_FOR_YOU, BridgeProtocol.LIST_HOME, t, -1, { QueueSource(QueueKind.OTHER, t) }) { madeForYou() })
+            }
+            com.prism.music.data.prefs.HomeSections.QUICK_PICKS -> s.titled().let { t ->
+                keep(Entry(HOME_QUICK_PICKS, BridgeProtocol.LIST_HOME, t, -1, { QueueSource(QueueKind.OTHER, t) }) { rows(quickPicks()) })
+            }
+        }
         search?.let { next[it.id] = it }
         opened?.let { next[it.id] = it }
         val changed = next.keys.toList() != entries.keys.toList() || next.values.any { it.countHint != (entries[it.id]?.countHint ?: -2) || it.title != entries[it.id]?.title }
@@ -164,6 +185,8 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         val pills = chipOrder(c.settings.current.searchChips)
         m.u8(pills.size)
         for (f in pills) m.str(chipName(f)).str(f?.label ?: tr(R.string.on_this_phone))
+        // The Library pill the phone opens on (its setting; Downloads and Tags aren't Library pills on the PC).
+        m.str(when (c.settings.current.libraryStartTab) { "SONGS" -> LIB_SONGS; "ALBUMS" -> LIB_ALBUMS; "ARTISTS" -> LIB_ARTISTS; "HISTORY" -> LIB_HISTORY; else -> LIB_PLAYLISTS })
         link.setLists(m.finish().toArray())
     }
 
@@ -313,6 +336,159 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         return rows.filter { it is SongItem || it is AlbumItem || it is ArtistItem || it is PlaylistItem || it is PodcastItem }.distinctBy { it.id }
     }
 
+    /**
+     * An artist's songs as its page in Prismatica has them: YouTube Music's songs shelf (the one titled with "song", all
+     * songs and no videos), whole (the playlist behind its "See all"), else the few on the page. Offline, the page Prismatica
+     * keeps or makes from the phone.
+     */
+    private suspend fun artistSongs(id: String): List<Song> {
+        val opened = c.openArtist(id)
+        val top = opened.page.shelves.firstOrNull { s ->
+            s.items.isNotEmpty() && s.items.all { it is SongItem && !it.song.isVideo } && s.title.lowercase().contains("song")
+        } ?: if (opened.fromPhone) opened.page.shelves.firstOrNull { s -> s.items.any { it is SongItem } } else null
+        val quick = top?.items?.filterIsInstance<SongItem>()?.map { it.song }.orEmpty()
+        val more = top?.moreBrowseId?.takeIf { it.startsWith("VL") && !opened.kept }
+        val full = more?.let { runCatching { playlistSongs(it) }.getOrNull()?.filter { !it.isVideo } }
+        return full?.takeIf { it.size > quick.size } ?: quick
+    }
+
+    // ------------------------------------------------------------------ Library's pills, as its screen lists them
+
+    /** Pinned ones first (newest pin on top), then the rest as sorted (LibraryScreen's pinnedFirst). */
+    private fun <T : BrowseItem> pinnedFirst(list: List<T>): List<T> {
+        val pinned = c.library.pinned.value
+        if (pinned.isEmpty()) return list
+        val rank = pinned.withIndex().associate { (i, id) -> id.removePrefix("VL") to i }
+        val (top, rest) = list.partition { it.id.removePrefix("VL") in rank }
+        return top.sortedBy { rank[it.id.removePrefix("VL")] } + rest
+    }
+
+    /** Library → Playlists: Prism's own, saved ones (signed out), the account's; in the listener's sort; not those in folders. */
+    private fun libraryPlaylists(): List<BrowseItem> {
+        val loggedIn = c.settings.current.isLoggedIn
+        val mine: List<BrowseItem> = c.prismLibrary.lists.value.map { it.item() } +
+            (if (loggedIn) emptyList() else c.prismLibrary.playlists.value.map { it.item() }) +
+            c.library.playlists.value.filter { PlaylistDownloads.canKeep(it.id) }
+        val order = c.library.playlistOrder.value
+        val sorted = when (c.library.playlistSort.value ?: if (order.isEmpty()) "LIBRARY" else "CUSTOM") {
+            "CUSTOM" -> com.prism.music.data.LibraryRepository.inOrder(mine, order)
+            "TITLE" -> mine.sortedBy { it.title.lowercase() }
+            else -> mine
+        }
+        val inFolders = c.prismLibrary.folders.value.flatMap { f -> f.playlists.map { it.removePrefix("VL") } }.toSet()
+        return pinnedFirst(sorted).filterNot { it.id.removePrefix("VL") in inFolders }.distinctBy { it.id }
+    }
+
+    /** Library → Songs: liked songs (or those and the playlists picked in "From"), in its sort. */
+    private suspend fun librarySongs(): List<Song> {
+        val liked = c.library.likedShown.value
+        val from = com.prism.music.data.SongsFrom.decode(c.library.sortOf(com.prism.music.data.SongsFrom.KEY))
+        val base = if (from.isDefault) liked else com.prism.music.data.SongsFrom.merge(liked, from.playlists.map { id ->
+            c.prismLibrary.lists.value.firstOrNull { it.id == id }?.songs ?: runCatching { c.playlistSongs.songs(id) }.getOrNull().orEmpty()
+        }, from)
+        return withContext(Dispatchers.Default) {
+            when (c.library.sortOf("library:songs")) {
+                "TITLE" -> base.sortedByKey { it.listShown.title.lowercase() }
+                "ARTIST" -> base.sortedByKey({ it.listShown.primaryArtist.lowercase() }, { it.listShown.album?.title?.lowercase() ?: "" })
+                "ALBUM" -> base.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
+                else -> base
+            }
+        }
+    }
+
+    /** Library → Albums: saved on the phone, the account's (and from songs, signed out), in its sort and filter. */
+    private fun libraryAlbums(): List<BrowseItem> {
+        val saved = c.prismLibrary.albums.value
+        val albums = (saved.map { it.item() } + c.library.albums.value + if (c.settings.current.isLoggedIn) emptyList() else c.library.albumsFromSongs.value).distinctBy { it.id }
+        val albumSongs = c.library.albumSongs.value
+        val downloaded = c.library.downloadedPerAlbum.value
+        fun artistOf(a: BrowseItem) = albumSongs[a.id]?.first()?.primaryArtist ?: a.subtitle.split(" • ").firstOrNull { it != "Album" && it != "Single" && it != "EP" } ?: ""
+        val sorted = when (com.prism.music.ui.screens.AlbumSort.of(c.library.sortOf("library:albums"))) {
+            com.prism.music.ui.screens.AlbumSort.LIBRARY -> albums
+            com.prism.music.ui.screens.AlbumSort.DOWNLOADED -> albums.sortedByDescending { downloaded.first[it.id] ?: downloaded.second[it.title.lowercase()] ?: 0 }
+            com.prism.music.ui.screens.AlbumSort.MOST -> albums.sortedByDescending { albumSongs[it.id]?.size ?: 0 }
+            com.prism.music.ui.screens.AlbumSort.TITLE -> albums.sortedByKey { it.title.lowercase() }
+            com.prism.music.ui.screens.AlbumSort.ARTIST -> albums.sortedByKey({ artistOf(it).lowercase() }, { it.title.lowercase() })
+            com.prism.music.ui.screens.AlbumSort.ADDED -> com.prism.music.ui.screens.albumsRecentlyAdded(albums, saved.associate { it.id to it.savedAt }, c.library.albumsSeen.times.value)
+        }
+        // Albums, singles or both (Library → Albums' filter).
+        val kind = c.library.sortOf("library:albums:kind")
+        val single = tr(R.string.single)
+        fun isSingle(a: BrowseItem) = a.subtitle.split(" • ").firstOrNull()?.trim().let { it == "Single" || it == "EP" || it == single }
+        return pinnedFirst(sorted.filter { a -> when (kind) { "ALBUMS" -> !isSingle(a); "SINGLES" -> isSingle(a); else -> true } })
+    }
+
+    /** Library → Artists: favourites first, the account's, then those of the songs; in its sort. */
+    private fun libraryArtists(): List<BrowseItem> {
+        val favorites = c.artistPrefs.favorites.value
+        val starred = favorites.map { f -> ArtistItem(f.id, f.name, tr(R.string.favorite), f.thumbnail) }
+        val artists: List<BrowseItem> = (starred + c.library.artists.value + c.library.artistsFromSongs.value).distinctBy { it.id }
+        val fav = favorites.map { it.id }.toSet()
+        val songs = c.library.artistSongs.value
+        val sorted = when (c.library.sortOf("library:artists")) {
+            "MOST" -> artists.sortedWith(compareByDescending<BrowseItem> { it.id in fav }.thenByDescending { songs[it.id] ?: 0 })
+            "NAME" -> artists.sortedByKey({ if (it.id in fav) 0 else 1 }, { it.title.lowercase().removePrefix("the ") })
+            else -> artists
+        }
+        return pinnedFirst(sorted)
+    }
+
+    /** Library → History, on this phone: newest first, a song played again in a row the same day once. */
+    private suspend fun history(): List<Song> {
+        val rows = c.db.plays().historyFlow(limit = HISTORY_LIMIT, minMs = 0).first()
+        val zone = java.time.ZoneId.systemDefault()
+        val out = ArrayList<Song>(rows.size)
+        var lastId: String? = null
+        var lastDay: java.time.LocalDate? = null
+        for (r in rows) {
+            val day = java.time.Instant.ofEpochMilli(r.playedAt).atZone(zone).toLocalDate()
+            if (r.song.id == lastId && day == lastDay) continue
+            lastId = r.song.id
+            lastDay = day
+            out += r.song.toSong()
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ Home's sections
+
+    /** Made for you: the phone's mixes (Daily Mixes, the time of day's...) and those of the library, each a page that opens. */
+    private suspend fun madeForYou(): List<BrowseItem> {
+        runCatching { c.forYou.refresh() }
+        val online = c.network.online.value
+        val made = c.forYou.mixes.value.orEmpty().filter { it.songs.isNotEmpty() }
+        val yours = runCatching { c.yourMusic.sections(offlineOnly = !online).mixes }.getOrDefault(emptyList())
+        return (made + yours).distinctBy { it.id }.map { PlaylistItem(MIX_PREFIX + it.id, it.title, it.subtitle, null) }
+    }
+
+    private suspend fun mixSongs(id: String): List<Song> = (c.forYou.mix(id) ?: c.yourMusic.mix(id))?.songs.orEmpty()
+
+    /**
+     * Quick picks as Home shows them: YouTube Music's (Home's source setting), else today's set the phone made (it's
+     * kept), else one made now as Home makes it, and kept so the phone shows the same. Offline, the phone's own.
+     */
+    private suspend fun quickPicks(): List<Song> {
+        val s = c.settings.current
+        if (!c.network.online.value) return runCatching { c.yourMusic.offlinePicks(count = 20) }.getOrDefault(emptyList())
+        val youtube = c.homeCache.read()?.quickPicks(s.accountName)?.items?.filterIsInstance<SongItem>()?.map { it.song }.orEmpty()
+        if (s.behavior.quickPicksSource == com.prism.music.data.prefs.QuickPicksSource.YOUTUBE) return youtube
+        val day = java.time.LocalDate.now().toString()
+        val whose = "${s.authUser}|${s.dataSyncId}|${s.accountName}"
+        c.homeCache.readPicks(day, whose)?.let { return it }
+        var asked = 0
+        var failed = 0
+        val made = withContext(Dispatchers.IO) {
+            runCatching {
+                c.yourMusic.quickPicks(youtube, radioOf = { seed: Song ->
+                    asked++
+                    try { c.ytm.next(seed.id, playlistId = "RDAMVM${seed.id}").songs } catch (e: Exception) { failed++; throw e }
+                })
+            }.getOrDefault(youtube)
+        }
+        if (made.isNotEmpty() && !(asked > 0 && failed == asked)) c.homeCache.writePicks(day, whose, made)
+        return made
+    }
+
     /** OPEN: a page in a list (an album, artist, playlist or show in search results) opens as the list `open`. */
     fun open(p: ByteBuffer) {
         val id = p.str() ?: return
@@ -328,13 +504,11 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         AudioDiagnostics.log("bridge", "the PC opens ${row.id} from ${from.id}")
         val (source, load) = when (row) {
             is AlbumItem -> QueueSource(QueueKind.ALBUM, row.title, originId = row.id, page = row) to suspend { c.ytm.album(row.id).songs }
-            is ArtistItem -> QueueSource(QueueKind.OTHER, row.title, originId = row.id) to suspend {
-                val shelves = c.ytm.artist(row.id).shelves
-                (shelves.firstOrNull { s -> s.items.isNotEmpty() && s.items.all { it is SongItem } } ?: shelves.firstOrNull { s -> s.items.any { it is SongItem } })
-                    ?.items?.filterIsInstance<SongItem>()?.map { it.song }.orEmpty()
-            }
+            is ArtistItem -> QueueSource(QueueKind.PLAYLIST, tr(R.string.top_songs, row.title), originId = row.id) to suspend { artistSongs(row.id) }
             is PodcastItem -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.playlistId, page = row) to suspend { c.ytm.podcast(row.id).episodes.map { it.song } }
-            is PlaylistItem -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix("VL"), page = row) to suspend { playlistSongs(row.id) }
+            is PlaylistItem -> if (row.id.startsWith(MIX_PREFIX)) {
+                QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix(MIX_PREFIX)) to suspend { mixSongs(row.id.removePrefix(MIX_PREFIX)) }
+            } else QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix("VL"), page = row) to suspend { playlistSongs(row.id) }
             else -> return
         }
         val e = Entry(OPENED, BridgeProtocol.LIST_OPENED, row.title, -1, { source }) {
@@ -448,6 +622,16 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         const val LOCAL = "local"
         const val SEARCH = "search"
         const val OPENED = "open"
+        const val LIB_PLAYLISTS = "lib:playlists"
+        const val LIB_SONGS = "lib:songs"
+        const val LIB_ALBUMS = "lib:albums"
+        const val LIB_ARTISTS = "lib:artists"
+        const val LIB_HISTORY = "lib:history"
+        const val HOME_MADE_FOR_YOU = "home:made_for_you"
+        const val HOME_QUICK_PICKS = "home:quick_picks"
+        /** A Made for you mix among a list's pages: a playlist row whose id is this and the mix's. */
+        private const val MIX_PREFIX = "mix:"
+        private const val HISTORY_LIMIT = 300
         private const val CATALOG_DEBOUNCE_MS = 1_000L
         private const val EXTRAS_DEBOUNCE_MS = 300L
 

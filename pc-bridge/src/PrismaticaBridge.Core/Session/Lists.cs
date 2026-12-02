@@ -158,7 +158,48 @@ public sealed record CatalogSnapshot(uint Version, IReadOnlyList<ListEntry> List
     public IReadOnlyList<SearchPill> Pills { get; init; } = Array.Empty<SearchPill>();
     public int OpenSerial { get; init; }
 
+    /// <summary>The Library pill the phone opens on (LISTS); null from an older phone.</summary>
+    public string? LibraryStart { get; init; }
+
     public ListSnapshot? DataOf(string id) => Data.TryGetValue(id, out var s) ? s : null;
+}
+
+/// <summary>
+/// A tab whose pills are lists of one kind (Library: <see cref="ListKind.LibraryPill"/>, Home:
+/// <see cref="ListKind.HomeSection"/>), in LISTS order. It starts on its default pill (Library: the one the phone opens
+/// on, if it's there; else, and for Home, the first) and keeps the pill picked while the app runs, as long as the
+/// phone has it. Not thread-safe: the window's.
+/// </summary>
+public sealed class PillTab
+{
+    public PillTab(ListKind kind) => Kind = kind;
+
+    public ListKind Kind { get; }
+
+    /// <summary>The pill the user picked (kept even while the phone doesn't list it), or null.</summary>
+    public string? Picked { get; private set; }
+
+    /// <summary>This tab's pills, in LISTS order (none: the tab is hidden).</summary>
+    public IReadOnlyList<ListEntry> PillsOf(CatalogSnapshot? catalog) =>
+        catalog?.Lists.Where(l => l.Kind == Kind).ToList() ?? (IReadOnlyList<ListEntry>)Array.Empty<ListEntry>();
+
+    /// <summary>The pill the tab starts on: Library's start pill when the phone lists it, else the first.</summary>
+    public string? DefaultPill(CatalogSnapshot? catalog)
+    {
+        var pills = PillsOf(catalog);
+        if (pills.Count == 0) return null;
+        if (Kind == ListKind.LibraryPill && catalog?.LibraryStart is { } start && pills.Any(p => p.Id == start)) return start;
+        return pills[0].Id;
+    }
+
+    /// <summary>The pill showing: the one picked if the phone lists it, else the default.</summary>
+    public string? Current(CatalogSnapshot? catalog)
+    {
+        if (Picked is { } picked && PillsOf(catalog).Any(p => p.Id == picked)) return picked;
+        return DefaultPill(catalog);
+    }
+
+    public void Pick(string id) => Picked = id;
 }
 
 /// <summary>
@@ -268,6 +309,7 @@ public sealed class ListCatalog
             {
                 Pills = _lists.Pills ?? Array.Empty<SearchPill>(),
                 OpenSerial = _openSerial,
+                LibraryStart = _lists.LibraryStart,
             };
         }
     }

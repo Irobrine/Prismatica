@@ -239,6 +239,14 @@ try
         ("songs", ListKind.LibrarySongs, "Songs", 1200),
         ("downloads", ListKind.Downloads, "Downloads", 80),
         ("local", ListKind.LocalFiles, "Local files", 15),
+        // Home's sections (shown, in the phone's order) and Library's pills: one tab each on the PC.
+        ("home:made_for_you", ListKind.HomeSection, "Made for you", 6),
+        ("home:quick_picks", ListKind.HomeSection, "Quick picks", 20),
+        ("lib:playlists", ListKind.LibraryPill, "Playlists", 6),
+        ("lib:songs", ListKind.LibraryPill, "Songs", 1200),
+        ("lib:albums", ListKind.LibraryPill, "Albums", 42),
+        ("lib:artists", ListKind.LibraryPill, "Artists", 30),
+        ("lib:history", ListKind.LibraryPill, "History", 100),
         ("pl:1", ListKind.Playlist, "Road trip", 48),
         ("pl:2", ListKind.Playlist, "Focus", 230),
         ("pl:3", ListKind.Playlist, "Late night", 12),
@@ -247,6 +255,7 @@ try
         ("pl:6", ListKind.Playlist, "Sunday morning coffee & rain", 33),
     };
     uint listsVersion = 1;
+    const string libraryStart = "lib:songs"; // the Library pill the phone opens on (its setting)
     string searchQuery = "";
     string searchPill = "SONGS";
     uint searchVersion = 0;
@@ -295,10 +304,33 @@ try
         return new ListItem($"search:{pos}", $"{q} {nouns[seed % nouns.Length]}", artists[seed % artists.Length], (uint)(120_000 + seed * 7919 % 200_000), flags);
     }
 
+    /// <summary>Lists whose rows are pages: Library's playlists, albums and artists, Home's mixes.</summary>
+    PageKind ListPages(string list) => list switch
+    {
+        "lib:playlists" or "home:made_for_you" => PageKind.Playlist,
+        "lib:albums" => PageKind.Album,
+        "lib:artists" => PageKind.Artist,
+        _ => PageKind.None,
+    };
+
     ListItem ListSong(string list, int pos)
     {
         if (list == "search") return SearchResult(pos);
         int seed = (list.GetHashCode() & 0x7FFF) + pos * 31;
+        if (ListPages(list) is var pageKind and not PageKind.None)
+        {
+            string artist = artists[seed % artists.Length];
+            (string pageTitle, string under) = list switch
+            {
+                "home:made_for_you" => (pos switch { 0 => "My Supermix", 1 => "Discover Mix", 2 => "New Release Mix", _ => $"My Mix {pos - 2}" },
+                    $"Mix · {artist}, {artists[(seed + 7) % artists.Length]} and more"),
+                "lib:playlists" => (catalog.Where(l => l.Kind == ListKind.Playlist).Select(l => l.Title).ElementAtOrDefault(pos) ?? $"Playlist {pos + 1}",
+                    $"Playlist · {12 + seed % 90} songs"),
+                "lib:albums" => ($"{adjectives[seed % adjectives.Length]} {nouns[seed / 3 % nouns.Length]}", $"Album · {artist} · {2001 + seed % 23}"),
+                _ => (artists[pos % artists.Length] + (pos >= artists.Length ? $" {pos / artists.Length + 1}" : ""), "Artist"),
+            };
+            return new ListItem($"{list}:{pos}", pageTitle, under, 0, ListItem.PageFlags(pageKind));
+        }
         var flags = (pos % 11 == 0 ? ListItemFlags.Explicit : 0) | (list == "downloads" ? ListItemFlags.Downloaded : 0);
         string title = list == "open" ? $"{openPage?.Title} — part {pos + 1}" : $"{adjectives[seed % adjectives.Length]} {nouns[seed / 3 % nouns.Length]}";
         return new ListItem($"{list}:{pos}", title, artists[seed % artists.Length], (uint)(120_000 + seed * 7919 % 200_000), flags);
@@ -329,8 +361,8 @@ try
         var entries = catalog.Select(l => new ListEntry(l.Id, l.Kind, l.Title, (uint)l.Count)).ToList();
         if (searchQuery.Length > 0) entries.Add(new ListEntry("search", ListKind.SearchResults, searchQuery, (uint)SearchCount(searchQuery)));
         if (openPage is { } page) entries.Add(new ListEntry("open", ListKind.OpenedPage, page.Title, (uint)page.Count));
-        Send(new ListsMessage(listsVersion, entries, pills));
-        Log($"-> LISTS ({why}) v{listsVersion}, {entries.Count} lists, {pills.Length} pills");
+        Send(new ListsMessage(listsVersion, entries, pills, libraryStart));
+        Log($"-> LISTS ({why}) v{listsVersion}, {entries.Count} lists, {pills.Length} pills, Library opens on {libraryStart}");
     }
 
     void SendListItems(string list, int first, int count, string filter = "")

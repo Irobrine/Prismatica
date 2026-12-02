@@ -257,6 +257,10 @@ public enum ListKind : byte
     SearchResults = 5,
     /// <summary>A page opened from search (OPEN): one at a time, replaced by the next.</summary>
     OpenedPage = 6,
+    /// <summary>A pill of Library (lib:playlists, lib:songs, lib:albums, lib:artists, lib:history): one tab, these its pills.</summary>
+    LibraryPill = 7,
+    /// <summary>A section of Home (home:made_for_you, home:quick_picks; those shown, in the phone's order).</summary>
+    HomeSection = 8,
 }
 
 /// <summary>One of search's pills (LISTS): its id (sent back in SEARCH) and the label the phone shows.</summary>
@@ -271,14 +275,17 @@ public readonly record struct ListEntry(string Id, ListKind Kind, string Title, 
 /// <summary>
 /// LISTS: the lists the PC can show as tabs, in the app's order. <see cref="Pills"/>: search's pills in the
 /// listener's order (the first is the one search starts on); null from an older phone that doesn't send them.
+/// <see cref="LibraryStart"/>: the Library pill the phone opens on (its setting); null from an older phone.
 /// </summary>
-public sealed record ListsMessage(uint Version, IReadOnlyList<ListEntry> Lists, IReadOnlyList<SearchPill>? Pills = null) : BridgeMessage
+public sealed record ListsMessage(uint Version, IReadOnlyList<ListEntry> Lists, IReadOnlyList<SearchPill>? Pills = null,
+    string? LibraryStart = null) : BridgeMessage
 {
     public override MessageType Type => MessageType.Lists;
 
     public bool Equals(ListsMessage? other) =>
         other is not null && Version == other.Version && Lists.SequenceEqual(other.Lists) &&
-        (Pills is null ? other.Pills is null : other.Pills is not null && Pills.SequenceEqual(other.Pills));
+        (Pills is null ? other.Pills is null : other.Pills is not null && Pills.SequenceEqual(other.Pills)) &&
+        LibraryStart == other.LibraryStart;
 
     public override int GetHashCode() => HashCode.Combine(Version, Lists.Count, Pills?.Count ?? -1);
 }

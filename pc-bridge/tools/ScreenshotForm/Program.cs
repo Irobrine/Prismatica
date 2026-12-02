@@ -81,6 +81,12 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("lib-search-pills", playing, null, null),
     ("land-lib-search-pills", playing, null, new Size(1200, 700)),
     ("lib-filter", playing, null, null),
+    // Home and Library: each a tab whose pills are the phone's lists (Library starting on Songs, the phone's start pill).
+    ("lib-libtab-songs", playing, null, null),
+    ("land-lib-libtab-songs", playing, null, new Size(1200, 700)),
+    ("land-lib-libtab-albums", playing, null, new Size(1200, 700)),
+    ("lib-hometab", playing, null, null),
+    ("land-lib-hometab", playing, null, new Size(1200, 700)),
     // A playlist with its Shuffle button, and the tray click settings with the playlist picker (a tall window: all of it).
     ("land-lib-shuffle", playing, null, new Size(1200, 760)),
     ("lib-tray-settings", playing, null, new Size(560, 1240)),
@@ -124,6 +130,24 @@ static ListItem Row(string list, int pos)
         "Paper Harbor", "Velvet Motion", "Hollow Static", "Bright Summer", "Around the World (Radio Edit)", "One More Time" };
     string[] artists = { "The Lanterns", "Mira Vale", "Northbound", "Kito & The Tides", "Seven Owls", "Lumen", "Daft Punk" };
     int seed = list.Length * 13 + pos;
+    // Lists of pages: Library's albums, artists and playlists, Home's mixes.
+    string[] albums = { "Discovery", "Random Access Memories", "Northern Lights", "Glass Harbor", "Paper Moons", "Low Tide", "Night Drive",
+        "Blue Hour", "Static Hearts", "Golden Hour", "Silver Lining", "Wild Rivers" };
+    string[] mixes = { "My Supermix", "Discover Mix", "New Release Mix", "My Mix 1", "My Mix 2", "My Mix 3" };
+    switch (list)
+    {
+        case "lib:albums":
+            return new ListItem($"album:{pos}", albums[pos % albums.Length], $"Album · {artists[seed % artists.Length]} · {2001 + seed % 23}", 0,
+                ListItem.PageFlags(PageKind.Album));
+        case "lib:artists":
+            return new ListItem($"artist:{pos}", artists[pos % artists.Length], "Artist", 0, ListItem.PageFlags(PageKind.Artist));
+        case "lib:playlists":
+            return new ListItem($"playlist:{pos}", new[] { "Road trip", "Focus", "Sunday morning coffee & rain" }[pos % 3], $"Playlist · {12 + seed % 90} songs", 0,
+                ListItem.PageFlags(PageKind.Playlist));
+        case "home:made_for_you":
+            return new ListItem($"mix:{pos}", mixes[pos % mixes.Length],
+                $"Mix · {artists[seed % artists.Length]}, {artists[(seed + 3) % artists.Length]} and more", 0, ListItem.PageFlags(PageKind.Playlist));
+    }
     return new ListItem($"{list}:{pos}", titles[seed % titles.Length], artists[seed % artists.Length], (uint)(150_000 + seed * 7919 % 180_000),
         pos % 5 == 2 ? ListItemFlags.Explicit : 0);
 }
@@ -135,9 +159,14 @@ static ListsMessage Catalog(string? search = null)
         new("songs", ListKind.LibrarySongs, "Songs", 1200), new("downloads", ListKind.Downloads, "Downloads", 80),
         new("local", ListKind.LocalFiles, "Local files", 15), new("pl:1", ListKind.Playlist, "Road trip", 48),
         new("pl:2", ListKind.Playlist, "Focus", 230), new("pl:6", ListKind.Playlist, "Sunday morning coffee & rain", 33),
+        // Home's sections and Library's pills (titled by the phone), each kind one tab with these as its pills.
+        new("home:made_for_you", ListKind.HomeSection, "Made for you", 6), new("home:quick_picks", ListKind.HomeSection, "Quick picks", 20),
+        new("lib:playlists", ListKind.LibraryPill, "Playlists", 3), new("lib:songs", ListKind.LibraryPill, "Songs", 1200),
+        new("lib:albums", ListKind.LibraryPill, "Albums", 42), new("lib:artists", ListKind.LibraryPill, "Artists", 30),
+        new("lib:history", ListKind.LibraryPill, "History", 100),
     };
     if (search is not null) lists.Add(new ListEntry("search", ListKind.SearchResults, search, 17));
-    return new ListsMessage(search is null ? 1u : 2u, lists, ScenePills());
+    return new ListsMessage(search is null ? 1u : 2u, lists, ScenePills(), LibraryStart: "lib:songs");
 }
 
 // The phone's pills, in its order (the first is the one search starts on).
@@ -247,7 +276,15 @@ void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnectio
     var library = form.LibraryForTools;
     bool search = scene.Contains("search");
     phone.SendAndWait(s => s.Lists?.Lists.Count > 0, Catalog());
-    if (scene.Contains("pills"))
+    if (scene.Contains("libtab") || scene.Contains("hometab"))
+    {
+        // Library on its start pill (Songs) or on Albums (pages); Home on its first section (Made for you: mixes).
+        string list = scene.Contains("hometab") ? "home:made_for_you" : scene.Contains("albums") ? "lib:albums" : "lib:songs";
+        int count = list switch { "home:made_for_you" => 6, "lib:albums" => 42, _ => 1200 };
+        phone.SendAndWait(s => s.Lists?.DataOf(list)?.Items.Count == Math.Min(count, 40), ListData(list, count, Math.Min(count, 40)));
+        library.SelectPill(scene.Contains("hometab") ? "home" : "library", scene.Contains("albums") ? "lib:albums" : null);
+    }
+    else if (scene.Contains("pills"))
     {
         library.Select("search");
         library.Search.Box.Text = "daft punk";

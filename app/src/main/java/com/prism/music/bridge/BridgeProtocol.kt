@@ -54,6 +54,8 @@ object BridgeProtocol {
     const val LIST_PLAYLIST = 4
     const val LIST_SEARCH = 5
     const val LIST_OPENED = 6
+    const val LIST_LIBRARY = 7
+    const val LIST_HOME = 8
     const val QUEUE_ITEMS_MAX = 25
     const val QUEUE_REQUEST_MAX = 100
 
