@@ -77,6 +77,12 @@ internal sealed class BridgeConnection
     public LyricsState Lyrics { get; } = new();
     public bool? LyricsWanted;
 
+    /// <summary>The covers the phone sent (COVER), by song.</summary>
+    public CoverCache Covers { get; } = new();
+
+    /// <summary>The latest LYRICS_SOURCES (guarded by the server's lock).</summary>
+    public LyricsSourcesMessage? LyricsSources;
+
     /// <summary>Whether any stream is actually playing (reported PLAYING: not buffering, starved, paused or stalled).</summary>
     public bool AnyStreamPlaying()
     {

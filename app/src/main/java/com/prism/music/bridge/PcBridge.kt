@@ -97,13 +97,18 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                     BridgeProtocol.LIST_REQUEST -> lists.request(payload)
                     BridgeProtocol.SEARCH -> lists.search(payload)
                     BridgeProtocol.OPEN -> lists.open(payload)
+                    BridgeProtocol.SONG_ACTION -> lists.songAction(payload)
+                    BridgeProtocol.LYRICS_SOURCES_REQUEST -> lists.lyricsSourcesRequest(payload)
+                    BridgeProtocol.LYRICS_SOURCE -> lists.lyricsSource(payload)
                     BridgeProtocol.LYRICS_REQUEST -> lists.lyricsRequest(payload)
                     BridgeProtocol.COMMAND -> lists.play(payload)
                 }
             }
         }
         // The PC started playing a stream (after a skip, a seek, buffering): its clock starts from the place now.
-        link.onStreamPlaying = { scope.launch { publishNowPlaying() } }
+        link.onStreamPlaying = { scope.launch { publishNowPlaying(); lists.streamStarted() } }
+        // A queued song the PC's song menu acts on: by its uid (and index), as COMMAND 10 finds it.
+        lists.queueSong = { index, uid -> c.player.queue.value.let { q -> (q.firstOrNull { it.index == index && it.uid == uid } ?: q.firstOrNull { it.uid == uid })?.song } }
         val pc = c.player
         jobs = listOf(
             // What's playing, on the PC (and its buttons' state): whenever any of it changes.
@@ -119,7 +124,14 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                     .collect { publishQueue(it) }
             },
             // The song's lyrics follow it while the PC shows them, and so does the listener's lyric shift.
-            scope.launch { pc.currentSong.collect { lists.songChanged() } },
+            scope.launch { pc.currentSong.collect { lists.songChanged(); lists.coverSongChanged() } },
+            // Its like, Not for me, Sing and lyric offset, shown on the PC: whenever one changes.
+            scope.launch {
+                kotlinx.coroutines.flow.merge(c.library.likedIds, c.library.dislikedIds, c.sing.on, c.sing.level, c.sing.semitones, pc.lyricOffset)
+                    .collect { publishNowPlaying() }
+            },
+            // A new connection: the cover of the song playing again.
+            scope.launch { link.ready.collect { if (it) lists.connected() } },
             scope.launch { pc.lyricShift.collect { lists.shiftChanged() } },
             // And every 10 s while playing on the PC, so its clock never drifts from what's heard.
             scope.launch {
@@ -232,9 +244,15 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             (if (pc.hasNext.value) 4 else 0) or (if (song != null) 8 else 0)
         val repeat = when (pc.repeatMode.value) { Player.REPEAT_MODE_ALL -> 1; Player.REPEAT_MODE_ONE -> 2; else -> 0 }
         val duration = p.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET && song?.isLive != true } ?: 0L
+        val sing = c.sing
+        val more = (if (song != null && song.id in c.library.likedIds.value) 1 else 0) or
+            (if (song != null && c.library.isDisliked(song.id)) 2 else 0) or
+            (if (sing.on.value) 4 else 0) or
+            (if (song != null && sing.canSing(song) && sing.engineReady()) 8 else 0)
         link.setNowPlaying(
             song?.title.orEmpty(), song?.let { it.artistText }.orEmpty(), song?.album?.title.orEmpty(),
             flags, repeat, duration, p.currentPosition.coerceAtLeast(0), song?.id.orEmpty(),
+            more, kotlin.math.round(sing.level.value * 100).toInt(), sing.semitones.value, pc.lyricOffset.value,
         )
     }
 
@@ -333,6 +351,26 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                 val entry = q.firstOrNull { it.index == arg.toInt() && it.uid == uid } ?: q.firstOrNull { it.uid == uid } ?: return
                 pc.skipTo(entry.index)
             }
+            BridgeProtocol.CMD_LIKE -> pc.currentSong.value?.let { c.library.setLiked(it, arg != 0L) }
+            // As the player's button: marked, the next song plays; again, undone (and nothing skips).
+            BridgeProtocol.CMD_NOT_FOR_ME -> pc.currentSong.value?.let { s ->
+                val on = arg != 0L
+                c.library.setDisliked(s, on)
+                if (on && pc.hasNext.value) pc.next()
+            }
+            BridgeProtocol.CMD_REMOVE_QUEUED -> {
+                val q = pc.queue.value
+                val entry = q.firstOrNull { it.index == arg.toInt() && it.uid == uid } ?: q.firstOrNull { it.uid == uid } ?: return
+                // Up next never offers the song playing.
+                if (entry.index == pc.currentIndex.value) return
+                pc.removeAt(entry.index)
+            }
+            BridgeProtocol.CMD_CLEAR_QUEUE -> pc.clearUpcoming()
+            // Sing's sound (its vocal removal and key) is in what the PC gets: the bridge takes the audio after it.
+            BridgeProtocol.CMD_SING -> if (arg == 0L) c.sing.setOn(false) else if (c.sing.engineReady()) c.sing.setOn(true)
+            BridgeProtocol.CMD_SING_LEVEL -> c.sing.setLevel(arg.coerceIn(0, 100) / 100f)
+            BridgeProtocol.CMD_SING_KEY -> c.sing.setSemitones(arg.toInt())
+            BridgeProtocol.CMD_LYRIC_OFFSET -> pc.setLyricOffset(arg.coerceIn(-MAX_LYRIC_OFFSET_MS, MAX_LYRIC_OFFSET_MS))
             else -> return // A newer PC's button: nothing here.
         }
     }
@@ -548,6 +586,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     }
 
     private companion object {
+        /** As the phone's lyric timing sheet. */
+        const val MAX_LYRIC_OFFSET_MS = 120_000L
         const val DOORBELL_RETRY_MS = 10_000L
         const val NOW_PLAYING_EVERY_MS = 10_000L
         const val RECONCILE_EVERY_MS = 5_000L

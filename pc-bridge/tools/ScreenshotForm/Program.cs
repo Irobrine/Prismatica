@@ -109,6 +109,14 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("land-lib-songs-prism", playing, null, new Size(1200, 760)),
     ("tall-dropdown", playing, null, new Size(560, 1240)),
     ("tall-dropdown-kanagawa-wave", playing, null, new Size(560, 1240)),
+    // The player's extras: the card's cover, Like (liked) and Not for me; the queue's ✕ (hovered) and Clear; a song's
+    // menu with Add to playlist open; the lyrics' tools (romaji, translation, offset, sources open, Sing on).
+    ("card-cover", playing, null, null),
+    ("card-cover-kanagawa-wave", playing, null, null),
+    ("land-queue-actions", playing, null, new Size(1200, 700)),
+    ("land-lib-songs-songmenu", playing, null, new Size(1200, 760)),
+    ("land-lyrics-japanese-under-tools", playing, null, new Size(1200, 760)),
+    ("land-lyrics-japanese-under-tools-kanagawa-wave", playing, null, new Size(1200, 760)),
 };
 string? only = Environment.GetEnvironmentVariable("SCREENSHOT_ONLY"); // e.g. "wide" to render matching scenes only
 if (only is not null) scenes = scenes.Where(s => s.Name.Contains(only)).ToArray();
@@ -154,6 +162,9 @@ static ListItem Row(string list, int pos)
         case "lib:playlists":
             return new ListItem($"playlist:{pos}", new[] { "Road trip", "Focus", "Sunday morning coffee & rain" }[pos % 3], $"Playlist · {12 + seed % 90} songs", 0,
                 ListItem.PageFlags(PageKind.Playlist));
+        case "add:targets":
+            return new ListItem($"pl:{pos + 1}", new[] { "Road trip", "Focus", "Late night", "Workout", "Liked music", "Chill mix" }[pos % 6],
+                pos < 4 ? "Prism playlist" : "YouTube Music", 0, 0);
         case "home:made_for_you":
             return new ListItem($"mix:{pos}", mixes[pos % mixes.Length],
                 $"Mix · {artists[seed % artists.Length]}, {artists[(seed + 3) % artists.Length]} and more", 0, ListItem.PageFlags(PageKind.Playlist));
@@ -174,6 +185,7 @@ static ListsMessage Catalog(string? search = null)
         new("lib:playlists", ListKind.LibraryPill, "Playlists", 3), new("lib:songs", ListKind.LibraryPill, "Songs", 1200),
         new("lib:albums", ListKind.LibraryPill, "Albums", 42), new("lib:artists", ListKind.LibraryPill, "Artists", 30),
         new("lib:history", ListKind.LibraryPill, "History", 100),
+        new("add:targets", ListKind.AddTargets, "Add to playlist", 6),
     };
     if (search is not null) lists.Add(new ListEntry("search", ListKind.SearchResults, search, 17));
     return new ListsMessage(search is null ? 1u : 2u, lists, ScenePills(), LibraryStart: "lib:songs");
@@ -278,7 +290,14 @@ static LyricsExtraMessage JapaneseExtra(RomanizationMode mode, bool over)
         new FuriganaLine(3, new[] { new FuriganaSpan(0, 1, "きみ"), new FuriganaSpan(2, 4, "なまえ"), new FuriganaSpan(5, 6, "よ") }),
         new FuriganaLine(4, new[] { new FuriganaSpan(0, 2, "よぞら"), new FuriganaSpan(3, 4, "ひか"), new FuriganaSpan(5, 6, "ほし") }),
     };
-    return new LyricsExtraMessage("", mode, over, romanized, furigana);
+    var translations = new[]
+    {
+        new TranslatedLine(2, "Chaque écho sonne un peu pareil"),
+        new TranslatedLine(3, "I call your name"),
+        new TranslatedLine(4, "Like the stars shining in the night sky"),
+        new TranslatedLine(5, "Des rivières dorées dans tes yeux"),
+    };
+    return new LyricsExtraMessage("", mode, over, romanized, furigana, translations);
 }
 
 void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnection phone)
@@ -360,6 +379,19 @@ void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnectio
             var mode = scene.Contains("instead") ? RomanizationMode.Instead : RomanizationMode.Beside;
             phone.SendAndWait(s => s.LyricsExtra is not null, JapaneseExtra(mode, scene.Contains("over")));
         }
+        if (scene.Contains("tools"))
+        {
+            var extra = new NowPlayingExtra(SongFlags.SingAvailable | SongFlags.SingOn | SongFlags.Liked, 60, -2, 400);
+            phone.SendAndWait(s => s.NowPlaying?.Message.SingOn == true && s.LyricsSources is not null,
+                playing with { Extra = extra },
+                new LyricsSourcesMessage("", "lrclib", new[]
+                {
+                    new LyricsSourceEntry("ytm", "YouTube Music", LyricsSourceState.Plain, false),
+                    new LyricsSourceEntry("lrclib", "LRCLIB", LyricsSourceState.SyncedByWord, false),
+                    new LyricsSourceEntry("musixmatch", "Musixmatch", LyricsSourceState.SyncedByLine, true),
+                    new LyricsSourceEntry("netease", "NetEase", LyricsSourceState.Looking, false),
+                }));
+        }
         library.Select("lyrics");
     }
     for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
@@ -399,7 +431,27 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
         host.PlayQueued(153, "song-153", 153); // the row lights up at once; nothing answers here
         form.RefreshStatus();
     }
+    if (scene.Contains("card") || scene.Contains("queue-actions") || scene.Contains("songmenu"))
+    {
+        var withId = song! with { SongId = "song-150", Extra = new NowPlayingExtra(SongFlags.Liked | SongFlags.SingAvailable, 100, 0, 0) };
+        phone!.SendAndWait(s => s.Cover is not null && s.NowPlaying?.Message.Liked == true, withId, new CoverMessage("song-150", CoverJpeg()));
+        form.RefreshStatus();
+    }
+    if (scene.Contains("queue-actions"))
+    {
+        // The mouse over the ✕ of the second song to come.
+        form.QueueListForTools.PreviewHover(152, 1);
+    }
     if (scene.Contains("lib") || scene.Contains("lyrics")) SetUpLibrary(scene, form, host, phone!);
+    if (scene.Contains("songmenu"))
+    {
+        // Add to playlist's choices loaded, the fourth row's ⋯ under the mouse and its menu open.
+        phone!.SendAndWait(s => s.Lists?.DataOf("add:targets")?.Items.Count == 6, ListData("add:targets", 6, 6));
+        var rows = form.LibraryForTools.Lists.List;
+        rows.SelectedIndex = 3;
+        rows.PreviewHover(3, chip: true);
+        form.RefreshStatus();
+    }
     if (drag is { } fraction)
     {
         form.PreviewTimelineDrag(fraction);
@@ -420,11 +472,78 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
     for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
     using var bmp = Snapshot(form);
     if (scene.Contains("dropdown")) DrawOpenDropDown(bmp, form, form.TraySingleForTools);
+    if (scene.Contains("tools")) DrawOpenDropDown(bmp, form, form.LibraryForTools.LyricsTop.SourceBox);
+    if (scene.Contains("songmenu")) DrawSongMenu(bmp, form);
     int percent = (int)Math.Round(form.DeviceDpi * 100 / 96.0);
     string path = Path.Combine(outDir, $"{percent}-{(dark ? "dark" : "light")}-{scene}.png");
     bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     form.Hide();
     return $"{path} ({bmp.Width}x{bmp.Height}, client {form.ClientSize.Width}x{form.ClientSize.Height}, dpi {form.DeviceDpi}; {form.LayoutReport})";
+}
+
+// A cover as the phone sends it: a square JPEG (a violet-to-teal gradient with a disc).
+static byte[] CoverJpeg()
+{
+    using var bmp = new Bitmap(256, 256);
+    using (var g = Graphics.FromImage(bmp))
+    {
+        using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, 256, 256),
+            Color.FromArgb(124, 92, 255), Color.FromArgb(0, 196, 220), 45f);
+        g.FillRectangle(brush, 0, 0, 256, 256);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var ring = new Pen(Color.FromArgb(90, Color.White), 14);
+        g.DrawEllipse(ring, 58, 58, 140, 140);
+        using var dot = new SolidBrush(Color.FromArgb(150, Color.White));
+        g.FillEllipse(dot, 112, 112, 32, 32);
+    }
+    using var ms = new MemoryStream();
+    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+    return ms.ToArray();
+}
+
+// A row's song menu, open from its ⋯, with Add to playlist's submenu: menus are their own windows, so they're laid
+// out and drawn here (their Opening handlers run as on a right-click) at the places they'd open.
+static void DrawSongMenu(Bitmap bmp, MainForm form)
+{
+    var page = form.LibraryForTools.Lists;
+    var list = page.List;
+    var menu = page.Menu;
+    typeof(ToolStripDropDown).GetMethod("OnOpening", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+        .Invoke(menu, new object[] { new System.ComponentModel.CancelEventArgs() });
+    page.SongMenu.FillForTools();
+    var addTo = page.SongMenu.AddToItem;
+    Bitmap Render(ToolStripDropDown d)
+    {
+        d.PerformLayout();
+        var size = d.GetPreferredSize(Size.Empty);
+        d.Size = size;
+        d.PerformLayout();
+        var b = new Bitmap(size.Width, size.Height);
+        d.DrawToBitmap(b, new Rectangle(Point.Empty, size));
+        return b;
+    }
+    addTo.Select();
+    using var main = Render(menu);
+    using var sub = Render(addTo.DropDown);
+    GetWindowRect(form.Handle, out var wr);
+    var chip = RowChips.Layout(list.GetItemRectangle(list.SelectedIndex), 1, list.DeviceDpi)[0];
+    var at = list.PointToScreen(new Point(chip.Left, chip.Bottom));
+    int x = at.X - wr.Left, y = at.Y - wr.Top;
+    // Opening to the left when it would leave the window, as Windows places it at a screen's edge.
+    if (x + main.Width + sub.Width > bmp.Width) x = Math.Max(0, bmp.Width - main.Width - sub.Width - 8);
+    if (y + Math.Max(main.Height, addTo.Bounds.Y + sub.Height) > bmp.Height) y = Math.Max(0, bmp.Height - Math.Max(main.Height, addTo.Bounds.Y + sub.Height) - 8);
+    using var g = Graphics.FromImage(bmp);
+    void Shadowed(Bitmap b, int bx, int by)
+    {
+        for (int k = 4; k >= 1; k--)
+        {
+            using var shadow = new SolidBrush(Color.FromArgb(14, 0, 0, 0));
+            g.FillRectangle(shadow, bx - k + 2, by - k + 3, b.Width + 2 * k - 2, b.Height + 2 * k - 2);
+        }
+        g.DrawImage(b, bx, by);
+    }
+    Shadowed(main, x, y);
+    Shadowed(sub, x + main.Width - 2, y + addTo.Bounds.Y - 3);
 }
 
 // A dropdown's popup is its own window (it can't be in the window's snapshot, and off screen it would be moved onto
@@ -533,6 +652,10 @@ sealed class FakeHost : IBridgeHost, IDisposable
     // The real server: asking marks positions pending (the fake phone here doesn't answer, so they stay placeholders).
     public void RequestQueueRange(int first, int last) => _server.RequestQueueRange(first, last);
     public void PlayQueued(uint queueIndex, string uid, int position) => _server.PlayQueued(queueIndex, uid, position);
+    public void SongAction(string listId, int position, string key, SongAction action, string argument = "") => _server.SongAction(listId, position, key, action, argument);
+    public void RemoveQueued(uint queueIndex, string uid) => _server.RemoveQueued(queueIndex, uid);
+    public void RequestLyricsSources(string songId) => _server.RequestLyricsSources(songId);
+    public void SetLyricsSource(string songId, string sourceId) => _server.SetLyricsSource(songId, sourceId);
     public bool MoveQueued(int from, int to) => _server.MoveQueued(from, to);
     public void RequestListRange(string listId, int first, int last) => _server.RequestListRange(listId, first, last);
     public void PlayFromList(string listId, int position, string key, PlayHow how) => _server.PlayFromList(listId, position, key, how);

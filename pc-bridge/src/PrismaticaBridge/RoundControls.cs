@@ -337,13 +337,25 @@ internal sealed class ThemedComboBox : Control
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public object? SelectedItem => _selected >= 0 && _selected < Items.Count ? Items[_selected] : null;
 
-    /// <summary>What's shown: the selected item's text.</summary>
+    /// <summary>What's shown: the selected item's text (its <see cref="IDropDownItem.Text"/>), after <see cref="Caption"/>.</summary>
     [AllowNull]
     public override string Text
     {
-        get => SelectedItem?.ToString() ?? "";
+        get => Caption + (SelectedItem is IDropDownItem d ? d.Text : SelectedItem?.ToString() ?? Placeholder);
         set { }
     }
+
+    /// <summary>Shown before the choice when closed ("Source: "), or "".</summary>
+    public string Caption { get; set; } = "";
+
+    /// <summary>Shown when nothing is chosen.</summary>
+    public string Placeholder { get; set; } = "";
+
+    /// <summary>The list is about to open (e.g. to ask for fresh choices).</summary>
+    public event EventHandler? DropDownOpening;
+
+    /// <summary>The items changed while the list is open: it shows them (and resizes).</summary>
+    public void RefreshDropDown() => _popup?.Refit();
 
     public bool DroppedDown => _popup?.Visible == true;
 
@@ -474,7 +486,9 @@ internal sealed class ThemedComboBox : Control
 
     public void OpenDropDown()
     {
-        if (DroppedDown || Items.Count == 0 || !Enabled) return;
+        if (DroppedDown || !Enabled) return;
+        DropDownOpening?.Invoke(this, EventArgs.Empty);
+        if (Items.Count == 0) return;
         _popup?.Dispose();
         _popup = new DropDownPopup(this);
         _popup.Closed += (_, _) =>
@@ -530,6 +544,16 @@ internal sealed class ThemedComboBox : Control
         }
 
         public ItemsView View => _view;
+
+        /// <summary>The items changed while open: measured again, same place.</summary>
+        public void Refit()
+        {
+            if (!Visible) return;
+            var size = _view.Measure();
+            _host.Size = size;
+            Size = size;
+            _view.Invalidate();
+        }
 
         public void ShowUnder()
         {
@@ -623,12 +647,69 @@ internal sealed class ThemedComboBox : Control
             int widest = 0;
             using (var g = _owner.CreateGraphics())
                 foreach (var item in _owner.Items)
-                    widest = Math.Max(widest, TextRenderer.MeasureText(g, item?.ToString() ?? "", _owner.Font, Size.Empty, TextFormatFlags.NoPrefix).Width);
+                    widest = Math.Max(widest, MeasureItem(g, item));
             int w = Math.Max(_owner.Width, widest + (int)Px(12 + 12) + 2 * Margin6 + (Count > MaxRows ? (int)Px(8) : 0));
             int h = Rows * RowHeight + 2 * Margin6;
             Size = new Size(w, h);
             ScrollTo(_hot);
             return Size;
+        }
+
+        private const TextFormatFlags ItemFlags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                                                  TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+
+        /// <summary>An item's width: its text, and for an <see cref="IDropDownItem"/> its badge and its detail.</summary>
+        private int MeasureItem(Graphics g, object? item)
+        {
+            if (item is not IDropDownItem d)
+                return TextRenderer.MeasureText(g, item?.ToString() ?? "", _owner.Font, Size.Empty, TextFormatFlags.NoPrefix).Width;
+            int w = TextRenderer.MeasureText(g, d.Text, _owner.Font, Size.Empty, TextFormatFlags.NoPrefix).Width;
+            if (!string.IsNullOrEmpty(d.Badge)) w += (int)Px(8) + BadgeWidth(g, d.Badge);
+            if (!string.IsNullOrEmpty(d.Detail)) w += (int)Px(24) + TextRenderer.MeasureText(g, d.Detail, _owner.Font, Size.Empty, TextFormatFlags.NoPrefix).Width;
+            return w;
+        }
+
+        private Font BadgeFont => _badgeFont ??= new Font(_owner.Font.FontFamily, _owner.Font.SizeInPoints * 0.8f);
+        private Font? _badgeFont;
+
+        private int BadgeWidth(Graphics g, string badge) =>
+            TextRenderer.MeasureText(g, badge, BadgeFont, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + (int)Px(12);
+
+        /// <summary>The text at the left; a badge (a small rounded outline) after it; the detail at the right, muted.</summary>
+        private void DrawItem(Graphics g, object? item, Rectangle r, Color fore, Color fill, bool hot, Palette p)
+        {
+            if (item is not IDropDownItem d)
+            {
+                TextRenderer.DrawText(g, item?.ToString() ?? "", Font, r, fore, fill, ItemFlags | TextFormatFlags.Left);
+                return;
+            }
+            Color soft = hot ? Theme.Blend(fore, fill, 0.8) : p.Muted;
+            int right = r.Right;
+            if (!string.IsNullOrEmpty(d.Detail))
+            {
+                int dw = TextRenderer.MeasureText(g, d.Detail, Font, Size.Empty, TextFormatFlags.NoPrefix).Width;
+                TextRenderer.DrawText(g, d.Detail, Font, new Rectangle(right - dw, r.Y, dw, r.Height), soft, fill, ItemFlags | TextFormatFlags.Right);
+                right -= dw + (int)Px(16);
+            }
+            int badgeW = string.IsNullOrEmpty(d.Badge) ? 0 : BadgeWidth(g, d.Badge) + (int)Px(8);
+            int textW = Math.Min(TextRenderer.MeasureText(g, d.Text, Font, Size.Empty, TextFormatFlags.NoPrefix).Width, Math.Max(1, right - r.X - badgeW));
+            TextRenderer.DrawText(g, d.Text, Font, new Rectangle(r.X, r.Y, textW, r.Height), fore, fill, ItemFlags | TextFormatFlags.Left);
+            if (badgeW > 0)
+            {
+                int bw = badgeW - (int)Px(8), bh = (int)Px(18);
+                var box = new RectangleF(r.X + textW + Px(8) + 0.5f, r.Y + (r.Height - bh) / 2f + 0.5f, bw - 1, bh - 1);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rounded.Stroke(g, box, bh / 2f, soft);
+                g.SmoothingMode = SmoothingMode.None;
+                TextRenderer.DrawText(g, d.Badge, BadgeFont, Rectangle.Round(box), soft, fill,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _badgeFont?.Dispose();
+            base.Dispose(disposing);
         }
 
         private void ScrollTo(int row)
@@ -744,8 +825,7 @@ internal sealed class ThemedComboBox : Control
                     g.SmoothingMode = SmoothingMode.None;
                 }
                 var text = new Rectangle(row.X + padL, row.Y, Math.Max(1, row.Width - 2 * padL), row.Height);
-                TextRenderer.DrawText(g, _owner.Items[i]?.ToString() ?? "", Font, text, fore, fill,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                DrawItem(g, _owner.Items[i], text, fore, fill, hot, p);
             }
             // More than fit: a thin mark of where the list is.
             if (Count > MaxRows)
@@ -756,5 +836,207 @@ internal sealed class ThemedComboBox : Control
                 Rounded.Fill(g, new RectangleF(Width - m - Px(3), y, Px(3), h), Px(1.5f), Theme.Blend(p.Muted, back, 0.5));
             }
         }
+    }
+}
+
+/// <summary>
+/// A song's cover with rounded corners (antialiased), or a placeholder (a note on a raised fill) when there's none.
+/// <see cref="OuterColor"/> is what's around the corners.
+/// </summary>
+internal sealed class CoverView : Control
+{
+    private Image? _image;
+    private string? _key;
+
+    public CoverView()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
+        AccessibleRole = AccessibleRole.Graphic;
+        AccessibleName = "Cover";
+    }
+
+    public Palette Palette { get; set; } = Theme.Light;
+    public Color OuterColor { get; set; } = Color.Empty;
+
+    /// <summary>The placeholder's glyph font (an icon font), or null for a drawn note.</summary>
+    public string? IconFamily { get; set; }
+
+    /// <summary>The corner radius at 96 DPI.</summary>
+    public float Radius { get; set; } = 8f;
+
+    /// <summary>The image shown (null: the placeholder).</summary>
+    public Image? Image => _image;
+
+    /// <summary>
+    /// Shows a JPEG (decoded once per <paramref name="key"/>, e.g. the song id); null or undecodable: the placeholder.
+    /// </summary>
+    public void SetCover(string? key, ReadOnlyMemory<byte> jpeg)
+    {
+        if (key == _key && (_image is not null || jpeg.IsEmpty)) return;
+        _key = key;
+        var old = _image;
+        _image = null;
+        if (!jpeg.IsEmpty)
+        {
+            try
+            {
+                using var ms = new MemoryStream(jpeg.ToArray());
+                using var decoded = Image.FromStream(ms);
+                _image = new Bitmap(decoded); // a copy that doesn't need the stream
+            }
+            catch (Exception)
+            {
+                _image = null; // not an image: the placeholder
+            }
+        }
+        old?.Dispose();
+        Invalidate();
+    }
+
+    public void ClearCover()
+    {
+        _key = null;
+        _image?.Dispose();
+        _image = null;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var p = Palette;
+        Color outer = OuterColor.IsEmpty ? Parent?.BackColor ?? p.Surface : OuterColor;
+        g.Clear(outer);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        float radius = Radius * DeviceDpi / 96f;
+        var box = new RectangleF(0, 0, Width, Height);
+        using var path = Rounded.Path(box, radius);
+        if (_image is { } img)
+        {
+            // Fill the square (a non-square image is cropped to its middle).
+            float scale = Math.Max(box.Width / img.Width, box.Height / img.Height);
+            float w = img.Width * scale, h = img.Height * scale;
+            var state = g.Save();
+            g.SetClip(path);
+            g.DrawImage(img, (box.Width - w) / 2, (box.Height - h) / 2, w, h);
+            g.Restore(state);
+            // The clip is aliased: smooth the corners with an edge in the outer colour.
+            using var edge = new Pen(outer, 1.5f);
+            g.DrawPath(edge, path);
+            return;
+        }
+        Color fill = Theme.Blend(p.Text, p.ButtonBack, p.Dark ? 0.05 : 0.04);
+        using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
+        Color glyph = Theme.Blend(p.Muted, fill, 0.55);
+        g.SmoothingMode = SmoothingMode.None;
+        if (IconFamily is not null)
+        {
+            using var font = new Font(IconFamily, Math.Max(6f, Height * 0.32f), GraphicsUnit.Pixel);
+            TextRenderer.DrawText(g, "", font, Rectangle.Round(box), glyph, fill,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+        else
+        {
+            using var font = new Font(FontFamily.GenericSansSerif, Math.Max(6f, Height * 0.4f), GraphicsUnit.Pixel);
+            TextRenderer.DrawText(g, "♪", font, Rectangle.Round(box), glyph, fill,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _image?.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>A <see cref="ThemedComboBox"/> item with more than a name: a detail at the right and a small badge.</summary>
+internal interface IDropDownItem
+{
+    string Text { get; }
+
+    /// <summary>Shown at the right, muted (e.g. a lyrics source's state), or null.</summary>
+    string? Detail { get; }
+
+    /// <summary>A small outlined mark after the text (e.g. "Censored"), or null.</summary>
+    string? Badge { get; }
+}
+
+/// <summary>
+/// A short message at the bottom of an area (the phone's NOTICE): a rounded pill in the text colour with the
+/// surface's colour for its words, shown for a few seconds. The owner places it (<see cref="PreferredSizeFor"/>).
+/// </summary>
+internal sealed class Toast : Control
+{
+    public const int ShowMs = 4000;
+    private readonly System.Windows.Forms.Timer _hide = new() { Interval = ShowMs };
+
+    public Toast()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
+        Visible = false;
+        AccessibleRole = AccessibleRole.Alert;
+        _hide.Tick += (_, _) =>
+        {
+            _hide.Stop();
+            Visible = false;
+        };
+    }
+
+    public Palette Palette { get; set; } = Theme.Light;
+
+    /// <summary>What's around the pill.</summary>
+    public Color OuterColor { get; set; } = Color.Empty;
+
+    private float Px(float v) => v * DeviceDpi / 96f;
+
+    /// <summary>Shows <paramref name="text"/> for a few seconds (a new one restarts the time).</summary>
+    public void ShowText(string text)
+    {
+        Text = text;
+        AccessibleName = text;
+        Visible = true;
+        BringToFront();
+        _hide.Stop();
+        _hide.Start();
+        Parent?.PerformLayout();
+        Invalidate();
+        AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+    }
+
+    /// <summary>Its size for an area <paramref name="width"/> wide: the text on one line (ellipsis beyond), padded.</summary>
+    public Size PreferredSizeFor(int width)
+    {
+        int max = Math.Max(1, width - (int)Px(32));
+        var text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        return new Size(Math.Min(max, text.Width + (int)Px(36)), text.Height + (int)Px(18));
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var p = Palette;
+        g.Clear(OuterColor.IsEmpty ? Parent?.BackColor ?? p.Surface : OuterColor);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Color fill = p.Dark ? Theme.Blend(Color.White, p.Text, 0.15) : Theme.Blend(Color.Black, p.Text, 0.1);
+        Rounded.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Height / 2f, fill);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
+        TextRenderer.DrawText(g, Text, Font, new Rectangle((int)Px(18), 0, Math.Max(1, Width - (int)Px(36)), Height),
+            p.Dark ? p.Background : p.Surface, fill,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _hide.Dispose();
+        base.Dispose(disposing);
     }
 }

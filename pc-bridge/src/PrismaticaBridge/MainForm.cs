@@ -10,7 +10,7 @@ using PrismaticaBridge.Core.Streams;
 namespace PrismaticaBridge;
 
 /// <summary>The window (hidden to the tray on close) and the tray icon. Everything here runs on the UI thread.</summary>
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private readonly IBridgeHost _app;
 
@@ -81,6 +81,7 @@ internal sealed class MainForm : Form
     public MainForm(IBridgeHost app, bool trayIcon = true)
     {
         _app = app;
+        _mediaWanted = trayIcon; // the screenshot tool's windows stay out of Windows' media flyout
         // The colour scheme chosen, before anything takes its colours.
         Theme.Scheme = app.Settings.Colors;
         _palette = Theme.Current;
@@ -133,6 +134,7 @@ internal sealed class MainForm : Form
         };
         _library.Lyrics.SeekRequested += ms => _app.SendCommand(BridgeCommand.SeekTo, ms);
         _library.TabChanged += RefreshStatus;
+        InitPlayer();
         column.Add(_library, gapLogical: 12);
         column.Add(_phone, gapLogical: 14);
         column.Add(_bluetooth, gapLogical: 2);
@@ -280,7 +282,8 @@ internal sealed class MainForm : Form
             _npElapsed, _timeline, _npDuration,
             new[] { _shuffle, _previous, _playPause, _next, _repeat }, _playPause,
             _speaker, _volume, _volumeText,
-            UiFontFamily, IconFont, Font.SizeInPoints).WithRole(ThemeRole.Surface);
+            UiFontFamily, IconFont, Font.SizeInPoints,
+            _cover, new Button[] { _like, _notForMe, _songMore }).WithRole(ThemeRole.Surface);
     }
 
     private void UpdateVolumeText()
@@ -761,6 +764,7 @@ internal sealed class MainForm : Form
         Theme.ApplyTitleBar(this, _palette.Dark, _palette);
         Theme.ApplyMenu(_menu, _palette);
         foreach (var m in _library.Menus) Theme.ApplyMenu(m, _palette);
+        Theme.ApplyMenu(_cardMenu, _palette);
         ShowNowPlaying(force: true);
         Invalidate(true);
     }
@@ -842,6 +846,7 @@ internal sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         Theme.ApplyTitleBar(this, _palette.Dark, _palette);
+        InitMediaControls();
     }
 
     private void BeginInvokeSafe(Action action)
@@ -911,6 +916,7 @@ internal sealed class MainForm : Form
             _tips.Dispose();
             _tray.Dispose();
             _menu.Dispose();
+            DisposePlayer();
         }
         base.Dispose(disposing);
     }
@@ -994,6 +1000,7 @@ internal sealed class MainForm : Form
         _nowPlaying = snap.NowPlaying;
         ShowNowPlaying(force: changed);
         _library.ShowState(snap);
+        ShowPlayerExtras(snap);
         _library.Lyrics.SizeScale = _card.CurrentScale;
         // Lyrics from the phone only while they're shown (the tab, the window); "-" otherwise.
         if (snap.Connected)

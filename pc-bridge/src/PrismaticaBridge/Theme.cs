@@ -140,6 +140,18 @@ internal static class Theme
                 lyrics.ForeColor = p.Text;
                 lyrics.Invalidate();
                 break;
+            case Toast toast:
+                toast.Palette = p;
+                toast.OuterColor = back;
+                toast.BackColor = back;
+                toast.Invalidate();
+                break;
+            case CoverView cover:
+                cover.Palette = p;
+                cover.OuterColor = back;
+                cover.BackColor = back;
+                cover.Invalidate();
+                break;
             case ThemedComboBox dropdown:
                 dropdown.Palette = p;
                 dropdown.OuterColor = back;
@@ -172,6 +184,8 @@ internal static class Theme
         if (c is ScrollableControl { AutoScroll: true }) ApplyScrollBars(c, p.Dark);
 
         foreach (Control child in c.Controls) Apply(child, p, onSurface);
+        // After its children (which the loop above restyles): the lyrics header's toggle shows its state in the accent.
+        if (c is LyricsHeader header) header.ApplyPalette(p);
     }
 
     private static void StyleButton(Button b, Palette p, ThemeRole role, Color back)

@@ -492,17 +492,69 @@ internal sealed class SongList : ListBox
         }
     }
 
+    // ---- The ⋯ on a hovered song row: its menu ----
+
+    private int _hover = -1, _hotChip = -1, _chipDown = -1;
+
+    /// <summary>The ⋯ of a row was clicked: the row, and where to open its menu (client coordinates).</summary>
+    public event Action<int, Point>? MoreRequested;
+
+    /// <summary>A loaded song (not a page): it has a song menu, so a ⋯.</summary>
+    private bool HasChips(int row) => row >= 0 && row < Items.Count && List?.ItemAt(row) is { IsPage: false };
+
+    private Rectangle[] ChipsOf(int row) => HasChips(row) ? RowChips.Layout(GetItemRectangle(row), 1, DeviceDpi) : Array.Empty<Rectangle>();
+
+    private void InvalidateRow(int row)
+    {
+        if (row >= 0 && row < Items.Count) Invalidate(GetItemRectangle(row));
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int row = IndexFromPoint(e.Location);
+        if (row < 0 || row >= Items.Count || !GetItemRectangle(row).Contains(e.Location)) row = -1;
+        int chip = RowChips.HitTest(ChipsOf(row), e.Location);
+        if (row == _hover && chip == _hotChip) return;
+        InvalidateRow(_hover);
+        _hover = row;
+        _hotChip = chip;
+        InvalidateRow(_hover);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        InvalidateRow(_hover);
+        _hover = _hotChip = -1;
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         int i = IndexFromPoint(e.Location);
         if (e.Button == MouseButtons.Right && i >= 0 && i < Items.Count) SelectedIndex = i; // the menu acts on this row
+        _chipDown = e.Button == MouseButtons.Left && RowChips.HitTest(ChipsOf(i), e.Location) >= 0 ? i : -1;
         base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        int i = IndexFromPoint(e.Location);
+        var chips = ChipsOf(i);
+        if (e.Button == MouseButtons.Left && _chipDown >= 0 && i == _chipDown && RowChips.HitTest(chips, e.Location) == 0)
+        {
+            SelectedIndex = i;
+            MoreRequested?.Invoke(i, new Point(chips[0].Left, chips[0].Bottom));
+        }
+        _chipDown = -1;
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
         int i = IndexFromPoint(e.Location);
+        if (RowChips.HitTest(ChipsOf(i), e.Location) >= 0) return; // a quick second click on the ⋯
         if (e.Button == MouseButtons.Left && i >= 0 && i < Items.Count) PlayRequested?.Invoke(i);
     }
 
@@ -525,6 +577,16 @@ internal sealed class SongList : ListBox
         SongRowPainter.DrawText(e.Graphics, e.Bounds, Font, Font, p, back, false, DeviceDpi,
             item is { } it ? (it.Title, it.Artist, it.DurationMs) : null,
             item is { } f && (f.Flags & ListItemFlags.Explicit) != 0 ? "🅴" : null);
+        if (e.Index == _hover && HasChips(e.Index))
+            RowChips.Draw(e.Graphics, e.Bounds, ChipsOf(e.Index), new[] { Icons.More }, new[] { "…" }, _hotChip, p, back, DeviceDpi);
+    }
+
+    /// <summary>For tools/ScreenshotForm: the look of the mouse over a row (and over its ⋯ when <paramref name="chip"/>).</summary>
+    internal void PreviewHover(int row, bool chip)
+    {
+        _hover = row;
+        _hotChip = chip ? 0 : -1;
+        Invalidate();
     }
 
     /// <summary>What a page row says it is.</summary>
@@ -634,8 +696,18 @@ internal sealed class ListPage : Panel
             play.Visible = separator.Visible = next.Visible = add.Visible = !page;
             play.Enabled = next.Enabled = add.Enabled = item is not null;
         };
+        // Prismatica's song menu after those, for a loaded song (a page keeps its own menu).
+        SongMenu = new SongMenu(Menu, () =>
+            List.List is { } l && List.SelectedIndex >= 0 && l.ItemAt(List.SelectedIndex) is { IsPage: false } song
+                ? new SongTarget(l.Id, List.SelectedIndex, song.Key)
+                : null);
         List.ContextMenuStrip = Menu;
+        // The ⋯ on a hovered row: the same menu, under it.
+        List.MoreRequested += (_, at) => Menu.Show(List, at);
     }
+
+    /// <summary>The song items of the rows' menu (wired by the window).</summary>
+    public SongMenu SongMenu { get; }
 
     public SongList List { get; } = new();
     public ContextMenuStrip Menu { get; } = new();
@@ -1062,7 +1134,7 @@ internal sealed class LyricsView : Control
     // ---- Layout: each line's words placed on wrapped rows, the current line in its larger font ----
 
     /// <summary>What a placed word is: the line's own, its backing vocals, its romanization or the romanization's backing vocals.</summary>
-    private enum WordKind { Main, Background, Roman, RomanBackground }
+    private enum WordKind { Main, Background, Roman, RomanBackground, Translation }
 
     /// <summary>
     /// A word where it is drawn. <see cref="Index"/>: its index in its timed word list (-1: not timed by word).
@@ -1080,7 +1152,7 @@ internal sealed class LyricsView : Control
     /// line shown beside it, and its furigana (none when romanization is shown instead).
     /// </summary>
     private sealed record LineModel(string Text, IReadOnlyList<LyricWord> Words, IReadOnlyList<LyricWord> Background,
-        RomanizedLine? Beside, IReadOnlyList<FuriganaSpan> Furigana, bool WordSynced);
+        RomanizedLine? Beside, IReadOnlyList<FuriganaSpan> Furigana, bool WordSynced, string? Translation = null);
 
     /// <summary>
     /// A line's layout. <see cref="CharWord"/>/<see cref="CharInWord"/>: for each character of the line's text, the timed
@@ -1122,11 +1194,13 @@ internal sealed class LyricsView : Control
         var extra = _extra;
         var rom = extra?.RomanizedOf(i);
         bool byWord = lyrics.Kind == LyricsKind.SyncedByWord;
+        // The translation (when the phone translates lyrics): beside the line, as the romanization is.
+        string? translation = extra?.TranslationOf(i) is { Length: > 0 } t ? t : null;
         if (extra?.Mode == RomanizationMode.Instead && rom is not null)
-            return new LineModel(rom.Text, rom.Words, rom.Background, null, Array.Empty<FuriganaSpan>(), byWord && rom.Words.Count > 0);
+            return new LineModel(rom.Text, rom.Words, rom.Background, null, Array.Empty<FuriganaSpan>(), byWord && rom.Words.Count > 0, translation);
         var beside = extra?.Mode == RomanizationMode.Beside ? rom : null;
         var furigana = extra is { Mode: not RomanizationMode.Instead } ? extra.FuriganaOf(i) : Array.Empty<FuriganaSpan>();
-        return new LineModel(line.Text, line.Words, line.Background, beside, furigana, byWord && line.Words.Count > 0);
+        return new LineModel(line.Text, line.Words, line.Background, beside, furigana, byWord && line.Words.Count > 0, translation);
     }
 
     private readonly Dictionary<int, Font> _readingFonts = new();
@@ -1195,10 +1269,26 @@ internal sealed class LyricsView : Control
                 }
             }
 
-            // The romanization over the line.
-            if (model.Beside is { } over && _extra!.Over)
+            // The translation: its words in the romanization's size, not timed.
+            void PlaceTranslation(string text)
             {
-                PlaceRomanized(over);
+                var texts = WordsOf(text);
+                if (texts.Length == 0) return;
+                float trSpace = TextRenderer.MeasureText(g, " ", romFont, Size.Empty, measure).Width * 0.6f + Px(1);
+                y = PlaceRow(texts, _ => -1, _ => null, romFont, WordKind.Translation, y, 0, trSpace);
+            }
+
+            // As the phone orders them. Over the line: the romanization, the translation, the line, its backing vocals.
+            // Under it: the line, the romanization, the backing vocals, the translation.
+            bool over = _extra?.Over == true;
+            if (over && (model.Beside is not null || model.Translation is not null))
+            {
+                if (model.Beside is { } romOver) PlaceRomanized(romOver);
+                if (model.Translation is { } trOver)
+                {
+                    if (model.Beside is not null) y += Px(1);
+                    PlaceTranslation(trOver);
+                }
                 y += Px(model.Furigana.Count > 0 ? 4 : 1); // clear of the furigana under it
             }
 
@@ -1284,6 +1374,13 @@ internal sealed class LyricsView : Control
                 }
             }
 
+            // The romanization under the line.
+            if (model.Beside is { } under && !over)
+            {
+                y += Px(1);
+                PlaceRomanized(under);
+            }
+
             // Backing vocals under the line.
             if (model.Background.Count > 0)
             {
@@ -1292,11 +1389,11 @@ internal sealed class LyricsView : Control
                     WordKind.Background, y, 0, space * 0.8f);
             }
 
-            // The romanization under the line.
-            if (model.Beside is { } under && !_extra!.Over)
+            // The translation under it all.
+            if (model.Translation is { } trUnder && !over)
             {
-                y += Px(1);
-                PlaceRomanized(under);
+                y += Px(2);
+                PlaceTranslation(trUnder);
             }
 
             lines.Add(new LineLayout(top, y - top, placed, readings, model, charWord, charInWord));
@@ -1367,6 +1464,8 @@ internal sealed class LyricsView : Control
                     WordKind.Background => (_backgroundFont!, Theme.Blend(baseColor, BackColor, 0.7), model.Background, Theme.Blend(p.Accent, BackColor, 0.75)),
                     WordKind.Roman => (romFont, romColor, model.Beside?.Words, p.Accent),
                     WordKind.RomanBackground => (_romBackgroundFont!, Theme.Blend(romColor, BackColor, 0.7), model.Beside?.Background, Theme.Blend(p.Accent, BackColor, 0.75)),
+                    // The translation: smaller and muted, not filled.
+                    WordKind.Translation => (romFont, Theme.Blend(romColor, BackColor, 0.85), null, p.Accent),
                     _ => (font, baseColor, model.Words, p.Accent),
                 };
                 TextRenderer.DrawText(g, w.Text, f, r, c, flags);
@@ -1517,6 +1616,8 @@ internal sealed class LibrarySection : Panel, IColumnFill
         Controls.Add(Lists);
         Controls.Add(Search);
         Controls.Add(Lyrics);
+        Controls.Add(LyricsTop);
+        Controls.Add(Notice);
         Controls.Add(ListPills);
         Tabs.TabClicked += OnTabClicked;
         ListPills.PillPicked += id =>
@@ -1527,7 +1628,7 @@ internal sealed class LibrarySection : Panel, IColumnFill
             Lists.FilterBox.Focus();
             (Parent as ColumnPanel)?.ItemChanged();
         };
-        Lists.Visible = Search.Visible = Lyrics.Visible = ListPills.Visible = false;
+        Lists.Visible = Search.Visible = Lyrics.Visible = LyricsTop.Visible = ListPills.Visible = false;
     }
 
     /// <summary>Home's and Library's pills, over the list (the same look as search's).</summary>
@@ -1553,7 +1654,15 @@ internal sealed class LibrarySection : Panel, IColumnFill
     public SearchPage Search { get; } = new();
     public LyricsView Lyrics { get; } = new();
 
+    /// <summary>The phone's notices, briefly, at the bottom.</summary>
+    public Toast Notice { get; } = new();
+
+    /// <summary>Over the lyrics: their source, offset and Sing.</summary>
+    public LyricsHeader LyricsTop { get; } = new();
+
     /// <summary>The menus to theme with the window.</summary>
+    private bool _singWasOn;
+
     public IEnumerable<ToolStrip> Menus => new ToolStrip[] { Queue.Menu, Lists.Menu, Search.Results.Menu, _playlistMenu };
 
     /// <summary>The lyrics tab is the one showing (lyrics wanted from the phone).</summary>
@@ -1591,7 +1700,7 @@ internal sealed class LibrarySection : Panel, IColumnFill
         _selected = key;
         Tabs.Selected = key;
         Queue.Visible = key == QueueKey;
-        Lyrics.Visible = key == LyricsKey;
+        Lyrics.Visible = LyricsTop.Visible = key == LyricsKey;
         Search.Visible = key == SearchKey;
         Lists.Visible = key.StartsWith(ListPrefix) || key == PlaylistsKey || PillTabOf(key) is not null;
         ListPills.Visible = PillTabOf(key) is not null;
@@ -1788,6 +1897,14 @@ internal sealed class LibrarySection : Panel, IColumnFill
         bool matches = lyrics is not null && (songId.Length == 0 || lyrics.SongId == songId);
         string message = np is null || np.Message.IsEmpty ? "Nothing playing" : "Loading lyrics…";
         Lyrics.Show(matches ? lyrics : null, matches ? snap.LyricsExtra : null, message, np?.PositionMs ?? 0, np?.Advancing == true);
+        int headerBefore = LyricsTop.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
+        LyricsTop.Show(np?.Message, snap.Connected ? snap.LyricsSources : null);
+        LyricsTop.FallbackSource = matches ? lyrics!.Source : "";
+        if (_selected == LyricsKey && LyricsTop.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height != headerBefore) PerformLayout();
+        // Sing turned on (here or on the phone): the lyrics, as the phone opens them.
+        bool singOn = np?.Message.SingOn == true;
+        if (singOn && !_singWasOn) Select(LyricsKey);
+        _singWasOn = singOn;
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -1801,7 +1918,14 @@ internal sealed class LibrarySection : Panel, IColumnFill
         int th = TabsHeight;
         Tabs.SetBounds(0, 0, Width, th);
         var area = new Rectangle(0, th, Width, Math.Max(0, Height - th));
-        foreach (Control page in new Control[] { Queue, Search, Lyrics }) page.Bounds = area;
+        foreach (Control page in new Control[] { Queue, Search }) page.Bounds = area;
+        // The lyrics under their header (its groups wrap in a narrow tab).
+        int headerH = _selected == LyricsKey ? LyricsTop.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height : 0;
+        LyricsTop.SetBounds(0, th, Width, headerH);
+        Lyrics.SetBounds(0, th + headerH, Width, Math.Max(0, Height - th - headerH));
+        // A notice: centred near the bottom, over whatever shows.
+        var ns = Notice.PreferredSizeFor(Width);
+        Notice.SetBounds((Width - ns.Width) / 2, Math.Max(th, Height - ns.Height - Px(14)), ns.Width, ns.Height);
         // Home and Library: their pills over the list.
         int pillsH = PillTabOf(_selected) is not null ? ListPills.HeightFor(Math.Max(1, Width - 2 * Px(14))) : 0;
         if (pillsH > 0)

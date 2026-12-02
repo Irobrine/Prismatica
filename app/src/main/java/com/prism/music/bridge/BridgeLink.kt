@@ -197,9 +197,15 @@ class BridgeLink(
      * Tells the PC what's playing ([title] empty: nothing). Any thread; kept for the next connection too. [flags]: bit 0
      * playing, bit 1 shuffle, bit 2 a next song, bit 3 a previous one; [repeat] 0 off, 1 all, 2 one.
      */
-    fun setNowPlaying(title: String, artist: String, album: String, flags: Int, repeat: Int, durationMs: Long, positionMs: Long, songId: String = "") {
+    fun setNowPlaying(
+        title: String, artist: String, album: String, flags: Int, repeat: Int, durationMs: Long, positionMs: Long, songId: String = "",
+        /** Bit 0 liked, 1 Not for me, 2 Sing on, 3 Sing can be used. */
+        more: Int = 0, singLevel: Int = 0, singKey: Int = 0, lyricOffsetMs: Long = 0,
+    ) {
         val m = MessageWriter(256).begin(BridgeProtocol.NOW_PLAYING).str(title).str(artist).str(album).u8(flags).u8(repeat)
-            .u32(durationMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).u32(positionMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).str(songId).finish().toArray()
+            .u32(durationMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).u32(positionMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).str(songId)
+            .u8(more).u8(singLevel.coerceIn(0, 100)).u8(singKey.coerceIn(-128, 127) and 0xFF)
+            .u32(lyricOffsetMs.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()).finish().toArray()
         lock.withLock {
             if (nowPlaying.contentEquals(m)) return
             nowPlaying = m
@@ -515,16 +521,17 @@ class BridgeLink(
                             }
                             val arg = when {
                                 p.remaining() < 4 -> 0L
-                                cmd == BridgeProtocol.CMD_SEEK_TO || cmd == BridgeProtocol.CMD_PLAY_QUEUED -> p.int.toLong() and 0xFFFF_FFFFL
+                                cmd == BridgeProtocol.CMD_SEEK_TO || cmd == BridgeProtocol.CMD_PLAY_QUEUED || cmd == BridgeProtocol.CMD_REMOVE_QUEUED -> p.int.toLong() and 0xFFFF_FFFFL
                                 else -> p.int.toLong()
                             }
-                            val uid = if (cmd == BridgeProtocol.CMD_PLAY_QUEUED && p.remaining() >= 2) {
+                            val uid = if ((cmd == BridgeProtocol.CMD_PLAY_QUEUED || cmd == BridgeProtocol.CMD_REMOVE_QUEUED) && p.remaining() >= 2) {
                                 val n = p.short.toInt() and 0xFFFF
                                 if (p.remaining() >= n) String(ByteArray(n).also { p.get(it) }, Charsets.UTF_8) else null
                             } else null
                             runCatching { onCommand?.invoke(cmd, arg, uid) }
                         }
-                        BridgeProtocol.LIST_REQUEST, BridgeProtocol.SEARCH, BridgeProtocol.LYRICS_REQUEST, BridgeProtocol.OPEN -> if (greeted) {
+                        BridgeProtocol.LIST_REQUEST, BridgeProtocol.SEARCH, BridgeProtocol.LYRICS_REQUEST, BridgeProtocol.OPEN,
+                        BridgeProtocol.SONG_ACTION, BridgeProtocol.LYRICS_SOURCES_REQUEST, BridgeProtocol.LYRICS_SOURCE -> if (greeted) {
                             val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
                             runCatching { onListMessage?.invoke(type, copy) }
                         }

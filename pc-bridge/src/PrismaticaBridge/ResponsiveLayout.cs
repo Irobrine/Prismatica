@@ -366,6 +366,9 @@ internal sealed class NowPlayingCard : Panel
     private readonly PrismSlider _timeline, _volume;
     private readonly Button[] _transport;
     private readonly Button _main;
+    private readonly CoverView _cover;
+    /// <summary>Like, Not for me and the song menu: small icon buttons at the card's top right.</summary>
+    private readonly Button[] _songButtons;
     private readonly string _textFamily;
     private readonly string? _iconFamily;
     private readonly float _baseTextSize;
@@ -377,9 +380,12 @@ internal sealed class NowPlayingCard : Panel
         Label elapsed, PrismSlider timeline, Label duration,
         Button[] transport, Button main,
         Label speaker, PrismSlider volume, Label percent,
-        string textFamily, string? iconFamily, float baseTextSize)
+        string textFamily, string? iconFamily, float baseTextSize,
+        CoverView cover, Button[] songButtons)
     {
         DoubleBuffered = true;
+        _cover = cover;
+        _songButtons = songButtons;
         (_title, _artist, _album) = (title, artist, album);
         (_elapsed, _timeline, _duration) = (elapsed, timeline, duration);
         (_speaker, _volume, _percent) = (speaker, volume, percent);
@@ -396,6 +402,9 @@ internal sealed class NowPlayingCard : Panel
         Controls.Add(_progress);
         foreach (var b in transport) Controls.Add(b);
         Controls.Add(_volumeRow);
+        // Last: adding lays the card out, which needs everything above.
+        Controls.Add(cover);
+        foreach (var b in songButtons) Controls.Add(b);
     }
 
     /// <summary>The factor in use (1 at the natural width).</summary>
@@ -445,6 +454,7 @@ internal sealed class NowPlayingCard : Panel
         {
             _speaker.Font = MakeFont(_iconFamily, 12f * s);
             foreach (var b in _transport) b.Font = MakeFont(_iconFamily, (b == _main ? 15f : 12.5f) * s);
+            foreach (var b in _songButtons) b.Font = MakeFont(_iconFamily, 11f * (1 + (s - 1) * 0.5f));
         }
         _timeline.SizeScale = s;
         _volume.SizeScale = s;
@@ -469,9 +479,19 @@ internal sealed class NowPlayingCard : Panel
             int inner = Math.Max(1, width - 2 * padX);
             int y = padTop;
 
-            y = Place(_title, padX, y, inner);
-            y = Place(_artist, padX, y + Px(2 * sp), inner);
-            y = Place(_album, padX, y + Px(1 * sp), inner);
+            // The cover at the left (smaller in a narrow card), the song's buttons at the top right, the text between.
+            int coverSize = inner < Px(400) ? Px(60) : Px(80 * sp);
+            int bs = Px(34 * (1 + (s - 1) * 0.5f)), bgap = Px(2);
+            int actionsW = _songButtons.Length == 0 ? 0 : _songButtons.Length * bs + (_songButtons.Length - 1) * bgap + Px(6);
+            _cover.SetBounds(padX, y, coverSize, coverSize);
+            for (int i = 0; i < _songButtons.Length; i++)
+                _songButtons[i].SetBounds(padX + inner - actionsW + Px(6) + i * (bs + bgap), y - Px(2), bs, bs);
+            int textX = padX + coverSize + Px(12 * sp);
+            int textW = Math.Max(Px(40), padX + inner - actionsW - textX);
+            int ty = Place(_title, textX, y, textW);
+            ty = Place(_artist, textX, ty + Px(2 * sp), textW);
+            ty = Place(_album, textX, ty + Px(1 * sp), textW);
+            y = Math.Max(ty, y + coverSize);
 
             y += Px(8 * sp);
             int h = _progress.GetPreferredSize(Size.Empty).Height;

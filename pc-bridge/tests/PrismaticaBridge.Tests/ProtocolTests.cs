@@ -138,7 +138,7 @@ public class ProtocolTests
     public void Command_Layout()
     {
         Assert.Equal(new byte[] { 0x09, 1, 0, 0, 0, 4 }, MessageCodec.Encode(new CommandMessage(BridgeCommand.Next)));
-        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
         // Seek to: u32 position.
         Assert.Equal(new byte[] { 0x09, 5, 0, 0, 0, 8, 0x04, 0x03, 0x02, 0x01 },
             MessageCodec.Encode(new CommandMessage(BridgeCommand.SeekTo, 0x01020304)));

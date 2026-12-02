@@ -237,6 +237,12 @@ internal sealed class QueueList : ListBox
             PlayRequested?.Invoke(SelectedIndex);
             e.Handled = true;
         }
+        else if (e.KeyCode == Keys.Delete && SelectedIndex >= 0)
+        {
+            // Delete: the selected song out of the queue (one still to come).
+            if (IsRemovable(SelectedIndex)) RemoveRequested?.Invoke(SelectedIndex);
+            e.Handled = true;
+        }
         else if (e.KeyCode is Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End)
         {
             _placed = -1;
@@ -248,6 +254,7 @@ internal sealed class QueueList : ListBox
     {
         base.OnMouseDoubleClick(e);
         int i = IndexFromPoint(e.Location);
+        if (RowChips.HitTest(ChipsOf(i), e.Location) >= 0) return; // a quick second click on a chip
         if (e.Button == MouseButtons.Left && i >= 0 && i < Items.Count) PlayRequested?.Invoke(i);
     }
 
@@ -269,18 +276,77 @@ internal sealed class QueueList : ListBox
         Invalidate();
     }
 
+    // ---- The ⋯ and ✕ on a hovered row ----
+
+    private int _hover = -1, _hotChip = -1, _chipDown = -1;
+
+    /// <summary>The ⋯ of a row was clicked: the row, and where to open its menu.</summary>
+    public event Action<int, Point>? MoreRequested;
+
+    /// <summary>Remove the song at this position from the queue (✕, Delete).</summary>
+    public event Action<int>? RemoveRequested;
+
+    /// <summary>A song that can be removed: one still to come, loaded (never the one playing).</summary>
+    public bool IsRemovable(int position) =>
+        Queue is { } q && position > q.Highlighted && position < q.Count && q.Items.ContainsKey(position);
+
+    /// <summary>The chips a row shows: ⋯ for a loaded song, and ✕ for one still to come.</summary>
+    private int ChipCount(int row) =>
+        row < 0 || row >= Items.Count || Queue?.ItemAt(row) is null || _dragFrom >= 0 ? 0 : IsRemovable(row) ? 2 : 1;
+
+    private Rectangle[] ChipsOf(int row)
+    {
+        int n = ChipCount(row);
+        return n == 0 ? Array.Empty<Rectangle>() : RowChips.Layout(GetItemRectangle(row), n, DeviceDpi);
+    }
+
+    private void InvalidateRow(int row)
+    {
+        if (row >= 0 && row < Items.Count) Invalidate(GetItemRectangle(row));
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        InvalidateRow(_hover);
+        _hover = _hotChip = -1;
+    }
+
+    /// <summary>For tools/ScreenshotForm: the mouse over a row, and over one of its chips (0 ⋯, 1 ✕; -1 none).</summary>
+    internal void PreviewHover(int row, int chip)
+    {
+        _hover = row;
+        _hotChip = chip;
+        Invalidate();
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         int i = IndexFromPoint(e.Location);
         if (e.Button == MouseButtons.Right && i >= 0 && i < Items.Count) SelectedIndex = i; // the menu acts on this row
+        bool onChip = e.Button == MouseButtons.Left && RowChips.HitTest(ChipsOf(i), e.Location) >= 0;
+        _chipDown = onChip ? i : -1;
         base.OnMouseDown(e);
-        _pressed = e.Button == MouseButtons.Left && IsMovable(i) ? i : -1;
+        _pressed = e.Button == MouseButtons.Left && !onChip && IsMovable(i) ? i : -1; // a chip isn't a drag handle
         _pressedAt = e.Location;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_dragFrom < 0 && (MouseButtons & MouseButtons.Left) == 0)
+        {
+            int row = IndexFromPoint(e.Location);
+            if (row < 0 || row >= Items.Count || !GetItemRectangle(row).Contains(e.Location)) row = -1;
+            int chip = RowChips.HitTest(ChipsOf(row), e.Location);
+            if (row != _hover || chip != _hotChip)
+            {
+                InvalidateRow(_hover);
+                _hover = row;
+                _hotChip = chip;
+                InvalidateRow(_hover);
+            }
+        }
         if (_dragFrom < 0)
         {
             if (_pressed < 0 || (MouseButtons & MouseButtons.Left) == 0) return;
@@ -326,7 +392,21 @@ internal sealed class QueueList : ListBox
     {
         base.OnMouseUp(e);
         _pressed = -1;
-        if (_dragFrom >= 0 && e.Button == MouseButtons.Left) EndDrag(commit: true);
+        if (_dragFrom >= 0 && e.Button == MouseButtons.Left)
+        {
+            EndDrag(commit: true);
+            return;
+        }
+        int i = IndexFromPoint(e.Location);
+        var chips = ChipsOf(i);
+        int chip = RowChips.HitTest(chips, e.Location);
+        if (e.Button == MouseButtons.Left && _chipDown >= 0 && i == _chipDown && chip >= 0)
+        {
+            SelectedIndex = i;
+            if (chip == 0) MoreRequested?.Invoke(i, new Point(chips[0].Left, chips[0].Bottom));
+            else RemoveRequested?.Invoke(i);
+        }
+        _chipDown = -1;
     }
 
     protected override void OnMouseCaptureChanged(EventArgs e)
@@ -409,6 +489,12 @@ internal sealed class QueueList : ListBox
         var item = q?.ItemAt(source);
         SongRowPainter.DrawText(g, r, Font, current ? BoldFont() : Font, p, back, played, DeviceDpi,
             item is { } it ? (it.Title, it.Artist, it.DurationMs) : null);
+        if (e.Index == _hover && !dragging && ChipCount(e.Index) is int n and > 0)
+        {
+            var chips = ChipsOf(e.Index);
+            RowChips.Draw(g, r, chips, n == 2 ? new[] { Icons.More, Icons.Remove } : new[] { Icons.More },
+                n == 2 ? new[] { "…", "✕" } : new[] { "…" }, _hotChip, p, back, DeviceDpi);
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -470,11 +556,12 @@ internal sealed class QueueSection : Panel, IColumnFill
             RequestVisible();
         };
 
-        // A row's menu: play it, move it to play next, or to the end.
+        // A row's menu: play it, move it to play next, or to the end, remove it; then the song menu.
         _menuPlay = new ToolStripMenuItem("Play", null, (_, _) => Play(List.SelectedIndex));
         _menuNext = new ToolStripMenuItem("Move to next", null, (_, _) => MoveSelected(toNext: true));
         _menuEnd = new ToolStripMenuItem("Move to end", null, (_, _) => MoveSelected(toNext: false));
-        Menu.Items.AddRange(new ToolStripItem[] { _menuPlay, new ToolStripSeparator(), _menuNext, _menuEnd });
+        _menuRemove = new ToolStripMenuItem("Remove from queue", null, (_, _) => Remove(List.SelectedIndex)) { ShortcutKeyDisplayString = "Del" };
+        Menu.Items.AddRange(new ToolStripItem[] { _menuPlay, new ToolStripSeparator(), _menuNext, _menuEnd, _menuRemove });
         Menu.Opening += (_, e) =>
         {
             int row = List.SelectedIndex;
@@ -483,8 +570,37 @@ internal sealed class QueueSection : Panel, IColumnFill
             _menuPlay.Enabled = q.ItemAt(row) is not null;
             _menuNext.Enabled = NextTarget(row) >= 0;
             _menuEnd.Enabled = EndTarget(row) >= 0;
+            _menuRemove.Enabled = List.IsRemovable(row);
         };
+        // A queued song's actions name it by its queue index and uid.
+        SongMenu = new SongMenu(Menu, () =>
+            List.Queue?.ItemAt(List.SelectedIndex) is { } item
+                ? new SongTarget(SongActionMessage.QueueListId, (int)item.QueueIndex, item.Uid)
+                : null);
         List.ContextMenuStrip = Menu;
+        List.MoreRequested += (_, at) => Menu.Show(List, at);
+        List.RemoveRequested += Remove;
+
+        // Clear: the songs after the one playing (as Up next's Clear).
+        _clear.Click += (_, _) => ClearRequested?.Invoke();
+        Controls.Add(_clear);
+    }
+
+    private readonly ToolStripMenuItem _menuRemove;
+    private readonly Button _clear = new RoundButton { Text = "Clear", AutoSize = true, TabStop = false, Enabled = false };
+
+    /// <summary>The song items of the rows' menu (wired by the window).</summary>
+    public SongMenu SongMenu { get; }
+
+    /// <summary>Remove a queued song: its queue index and uid (one still to come).</summary>
+    public event Action<uint, string>? RemoveQueued;
+
+    /// <summary>Clear the queue after the song playing.</summary>
+    public event Action? ClearRequested;
+
+    private void Remove(int row)
+    {
+        if (List.IsRemovable(row) && List.Queue?.ItemAt(row) is { } item) RemoveQueued?.Invoke(item.QueueIndex, item.Uid);
     }
 
     public QueueList List { get; } = new();
@@ -556,6 +672,8 @@ internal sealed class QueueSection : Panel, IColumnFill
         int count = queue?.Count ?? 0;
         _count.Text = queue is null ? "" : count == 1 ? "1 song" : $"{count:N0} songs";
         _empty.Visible = count == 0;
+        // Clear needs songs after the one playing.
+        _clear.Enabled = queue is not null && queue.Highlighted + 1 < count;
         if (count != _shownCount)
         {
             _shownCount = count;
@@ -612,6 +730,10 @@ internal sealed class QueueSection : Panel, IColumnFill
         int lineH = Math.Max(h.Height, c.Height);
         _header.SetBounds(x, y + (lineH - h.Height), h.Width, h.Height);
         _count.SetBounds(x + h.Width + Px(6), y + (lineH - c.Height), Math.Min(c.Width, Math.Max(0, w - h.Width - Px(6))), c.Height);
+        // Clear at the header's right, centred on its line.
+        var cb = _clear.GetPreferredSize(Size.Empty);
+        int clearH = Math.Min(cb.Height, lineH + Px(8));
+        _clear.SetBounds(x + w - cb.Width, y + (lineH - clearH) / 2, cb.Width, clearH);
         y += HeaderHeight;
         // The rows go edge to edge of the card (their own padding inside), the scrollbar at its right edge.
         List.SetBounds(0, y, Width, Math.Max(0, Height - y - PadBottom));

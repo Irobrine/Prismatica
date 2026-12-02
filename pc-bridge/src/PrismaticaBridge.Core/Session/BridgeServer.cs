@@ -43,7 +43,13 @@ public sealed record BridgeSnapshot(
     QueueSnapshot? Queue = null,
     CatalogSnapshot? Lists = null,
     LyricsMessage? Lyrics = null,
-    LyricsExtraMessage? LyricsExtra = null);
+    LyricsExtraMessage? LyricsExtra = null,
+    /// <summary>The cover of the song playing (by its song id), or null.</summary>
+    CoverMessage? Cover = null,
+    /// <summary>The latest LYRICS_SOURCES for the song playing (or for an unnamed song), or null.</summary>
+    LyricsSourcesMessage? LyricsSources = null,
+    /// <summary>The latest NOTICE (its serial grows with each), or null.</summary>
+    NoticeSnapshot? Notice = null);
 
 /// <summary>
 /// The PC side of the protocol (docs/pc-bridge.md, "Session" and "Streams"), independent of transport and audio API.
@@ -58,6 +64,7 @@ public sealed class BridgeServer : IDisposable
     private readonly IBridgeClock _clock;
     private readonly IBridgeLog _log;
     private readonly object _lock = new();
+    private NoticeSnapshot? _notice;
     private readonly List<BridgeConnection> _connections = new();
     private BridgeConnection? _current;
     private int _nextId;
@@ -238,6 +245,19 @@ public sealed class BridgeServer : IDisposable
                 break;
             case LyricsExtraMessage extra:
                 lock (_lock) conn.Lyrics.Apply(extra);
+                RaiseChanged();
+                break;
+            case CoverMessage cover:
+                conn.Covers.Apply(cover);
+                RaiseChanged();
+                break;
+            case LyricsSourcesMessage sources:
+                lock (_lock) conn.LyricsSources = sources;
+                RaiseChanged();
+                break;
+            case NoticeMessage notice:
+                _log.Info($"connection #{conn.Id}: notice \"{notice.Text}\"");
+                lock (_lock) _notice = new NoticeSnapshot(notice.Text, (_notice?.Serial ?? 0) + 1);
                 RaiseChanged();
                 break;
             case ByeMessage bye:
@@ -548,7 +568,7 @@ public sealed class BridgeServer : IDisposable
         var current = ActiveConnection();
         if (current is null) return false;
         if (!CommandMessage.TakesArgument(command)) argument = 0;
-        if (command is not (BridgeCommand.PlayQueued or BridgeCommand.MoveQueued)) uid = "";
+        if (!CommandMessage.TakesUid(command)) uid = "";
         if (command != BridgeCommand.MoveQueued)
         {
             targetIndex = 0;
@@ -556,8 +576,9 @@ public sealed class BridgeServer : IDisposable
         }
         string arg = command switch
         {
-            BridgeCommand.SeekTo or BridgeCommand.SeekBy => $" {argument} ms",
-            BridgeCommand.PlayQueued => $" index {argument}, uid \"{uid}\"",
+            BridgeCommand.SeekTo or BridgeCommand.SeekBy or BridgeCommand.LyricsOffset => $" {argument} ms",
+            BridgeCommand.PlayQueued or BridgeCommand.RemoveQueued => $" index {argument}, uid \"{uid}\"",
+            _ when CommandMessage.TakesArgument(command) => $" {argument}",
             BridgeCommand.MoveQueued => $" index {argument}, uid \"{uid}\" into index {targetIndex}, uid \"{targetUid}\"",
             _ => "",
         };
@@ -697,6 +718,39 @@ public sealed class BridgeServer : IDisposable
         return current.Send(new LyricsRequestMessage(songId));
     }
 
+    /// <summary>
+    /// A song menu's action (SONG_ACTION) on a list's row (its list id, position and key), a queued song
+    /// (<see cref="SongActionMessage.QueueListId"/>, its queue index and uid) or the song playing
+    /// (<see cref="SongActionMessage.NowListId"/>). The phone answers with NOTICE. False when not connected.
+    /// </summary>
+    public bool SongAction(string listId, int position, string key, SongAction action, string argument = "")
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        _log.Info($"connection #{current.Id}: SONG_ACTION {action} on \"{listId}\" {position} \"{key}\"{(argument.Length > 0 ? $" \"{argument}\"" : "")}");
+        return current.Send(new SongActionMessage(listId, (uint)Math.Max(0, position), key ?? "", action, argument ?? ""));
+    }
+
+    /// <summary>Asks for what each lyrics source has for the song (LYRICS_SOURCES_REQUEST; "" the song playing).</summary>
+    public bool RequestLyricsSources(string songId)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        return current.Send(new LyricsSourcesRequestMessage(songId ?? ""));
+    }
+
+    /// <summary>These lyrics for the song from now on (LYRICS_SOURCE); the phone sends LYRICS again.</summary>
+    public bool SetLyricsSource(string songId, string sourceId)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        _log.Info($"connection #{current.Id}: LYRICS_SOURCE \"{sourceId}\" for \"{songId}\"");
+        return current.Send(new LyricsSourceMessage(songId ?? "", sourceId));
+    }
+
+    /// <summary>Removes a queued song (COMMAND 15: its queue index and uid). Never the song playing: the caller checks.</summary>
+    public bool RemoveQueued(uint queueIndex, string uid) => SendCommand(BridgeCommand.RemoveQueued, queueIndex, uid);
+
     /// <summary>Stops lyrics (LYRICS_REQUEST "-"), if they were wanted.</summary>
     public bool StopLyrics() => SetLyricsWanted(false);
 
@@ -805,14 +859,21 @@ public sealed class BridgeServer : IDisposable
         var lists = current.Lists.Snapshot(_clock.NowMs);
         LyricsMessage? lyrics;
         LyricsExtraMessage? lyricsExtra;
+        LyricsSourcesMessage? sources;
+        NoticeSnapshot? notice;
+        string songId = nowPlaying?.Message.SongId ?? "";
         lock (_lock)
         {
             lyrics = current.Lyrics.Lyrics;
             lyricsExtra = current.Lyrics.CurrentExtra;
+            sources = current.LyricsSources is { } s && (s.SongId.Length == 0 || songId.Length == 0 || s.SongId == songId) ? s : null;
+            notice = _notice;
         }
+        var cover = current.Covers.Of(songId);
         StreamSnapshot[] streams;
         lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();
-        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue, lists, lyrics, lyricsExtra);
+        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue, lists, lyrics, lyricsExtra,
+            cover, sources, notice);
     }
 
     private void RaiseChanged()

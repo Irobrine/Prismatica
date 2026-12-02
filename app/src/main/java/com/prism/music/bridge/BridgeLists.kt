@@ -40,7 +40,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import coil3.toBitmap
+import coil3.request.allowHardware
+import com.prism.music.data.shown
+import com.prism.music.data.moreFromSongs
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
@@ -159,6 +164,8 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         keep(Entry(LIB_ARTISTS, BridgeProtocol.LIST_LIBRARY, tr(R.string.artists), -1, { QueueSource(QueueKind.OTHER, tr(R.string.artists)) }) { libraryArtists() })
         keep(Entry(LIB_HISTORY, BridgeProtocol.LIST_LIBRARY, tr(R.string.history), -1, { QueueSource(QueueKind.OTHER, tr(R.string.history)) }) { rows(history()) })
         for (s in homeLayout()) homeEntry(s)?.let { if (it.id !in next) keep(it) }
+        // The playlists a song can be added to (the PC's Add to playlist menu; not a tab).
+        keep(Entry(ADD_TARGETS, BridgeProtocol.LIST_TARGETS, tr(R.string.add_to_playlist), -1, { QueueSource(QueueKind.OTHER, "") }) { addTargets() })
         search?.let { next[it.id] = it }
         opened?.let { next[it.id] = it }
         val changed = next.keys.toList() != entries.keys.toList() || next.values.any { it.countHint != (entries[it.id]?.countHint ?: -2) || it.title != entries[it.id]?.title }
@@ -685,10 +692,17 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         if (row !is SongItem) open(e, row)
     }
 
-    private fun open(from: Entry, row: BrowseItem) {
-        AudioDiagnostics.log("bridge", "the PC opens ${row.id} from ${from.id}")
+    private fun open(from: Entry, row: BrowseItem) = open(from.id, row)
+
+    private fun open(fromId: String, row: BrowseItem) {
+        AudioDiagnostics.log("bridge", "the PC opens ${row.id} from $fromId")
         val (source, load) = pageOf(row) ?: return
-        val e = Entry(OPENED, BridgeProtocol.LIST_OPENED, row.title, -1, { source }) {
+        showOpened(row.title, source, load)
+    }
+
+    /** A page opened on the PC: the list `open`, replacing the one before, loaded now and its first rows sent. */
+    private fun showOpened(title: String, source: QueueSource, load: suspend () -> List<BrowseItem>) {
+        val e = Entry(OPENED, BridgeProtocol.LIST_OPENED, title, -1, { source }) {
             withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { runCatching { load() }.getOrNull() } }.orEmpty()
         }
         e.version = ((opened?.version ?: 0L) + 1) and 0xFFFF_FFFFL
@@ -702,6 +716,203 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             e.version = (e.version + 1) and 0xFFFF_FFFFL
             answer(e, e.songs.orEmpty(), 0, BridgeProtocol.QUEUE_ITEMS_MAX * 2)
         }
+    }
+
+    // ------------------------------------------------------------------ the song menu
+
+    /** A queued song by its index and uid (PcBridge's queue). */
+    var queueSong: (Int, String) -> Song? = { _, _ -> null }
+
+    /** A short message for the listener, shown on the PC. */
+    private fun notice(text: String) {
+        link.sendQueueItems(listOf(MessageWriter(64 + text.length * 3).begin(BridgeProtocol.NOTICE).str(text.take(200)).finish().toArray()))
+    }
+
+    /** SONG_ACTION: what Prismatica's song menu does, for a song of a list, the queue, or the one playing. */
+    fun songAction(p: ByteBuffer) {
+        val listId = p.str() ?: return
+        if (p.remaining() < 4) return
+        val pos = p.int
+        val key = p.str().orEmpty()
+        if (!p.hasRemaining()) return
+        val action = p.get().toInt() and 0xFF
+        val arg = (if (p.hasRemaining()) p.str() else null).orEmpty()
+        val song = when (listId) {
+            NOW -> c.player.currentSong.value
+            QUEUE -> queueSong(pos, key)
+            else -> entries[listId]?.songs?.let { rows -> (rows.getOrNull(pos)?.takeIf { it.id == key } ?: rows.firstOrNull { it.id == key }) as? SongItem }?.song
+        } ?: return
+        val shown = song.shown
+        AudioDiagnostics.log("bridge", "the PC's song menu: $action on ${song.id}")
+        when (action) {
+            1 -> { c.player.playRadio(song); notice("Radio from \u201c${shown.title}\u201d") }
+            2 -> {
+                val ref = if (song.isLocal || song.isEpisode) null else shown.artists.firstOrNull { it.name.isNotBlank() }
+                if (ref == null) notice("No artist page for this song")
+                else open(listId, ArtistItem(ref.id ?: (com.prism.music.data.innertube.YouTubeMusic.ARTIST_BY_NAME + ref.name), ref.name, "", null))
+            }
+            3 -> {
+                val albumId = shown.album?.id
+                if (albumId == null) notice("No album page for this song")
+                else open(listId, AlbumItem(albumId, shown.album?.title.orEmpty(), shown.artistText, shown.thumbnail))
+            }
+            4, 5 -> scope.launch {
+                val from = if (action == 4) com.prism.music.data.MoreFrom.ARTIST else com.prism.music.data.MoreFrom.ALBUM
+                val songs = runCatching { c.moreFromSongs(shown, from, c.settings.current.view.parts.moreFromCount) }.getOrNull()?.songs.orEmpty()
+                if (songs.isEmpty()) notice("Nothing more found")
+                else {
+                    c.player.playNext(songs, null)
+                    notice(if (songs.size == 1) "1 song plays next" else "${songs.size} songs play next")
+                }
+            }
+            6 -> if (!c.network.online.value) notice("Offline: playlists with this song need YouTube Music")
+            else showOpened("Playlists with \u201c${shown.title}\u201d", QueueSource(QueueKind.OTHER, shown.title)) {
+                withContext(Dispatchers.IO) { c.ytm.relatedPlaylists(shown) }
+            }
+            7 -> scope.launch { addTo(arg, listOf(song)) }
+            8 -> scope.launch { createWith(arg.trim(), listOf(song)) }
+        }
+    }
+
+    /** Add to playlist's choices, as its sheet lists them: your Prism playlists, then YouTube Music's when signed in. */
+    private fun addTargets(): List<BrowseItem> {
+        val mine: List<BrowseItem> = c.prismLibrary.lists.value.filter { it.smart == null }.map { it.item() }
+        val yours: List<BrowseItem> = if (!c.settings.current.isLoggedIn) emptyList()
+        else c.library.playlists.value.filterIsInstance<PlaylistItem>().filter { !it.id.startsWith("LM") && !it.isMix }
+        return (mine + yours).distinctBy { it.id }
+    }
+
+    private suspend fun addTo(id: String, songs: List<Song>) {
+        if (id.isBlank()) return
+        val name = addTargets().firstOrNull { it.id == id }?.title ?: c.prismLibrary.list(id)?.title ?: "the playlist"
+        if (PrismLibrary.isPrismList(id)) {
+            val added = c.prismLibrary.add(id, songs)
+            notice(if (added > 0) "Added to $name" else "Already in $name")
+            return
+        }
+        // As the phone's sheet: ask YouTube what's in it first, and add only what isn't.
+        val ids = songs.map { it.id }
+        val slots = runCatching { c.ytm.playlistSlots(id) }.getOrNull()
+        val missing = if (slots == null) ids else ids.filterNot { it in slots.keys }
+        if (missing.isEmpty()) { notice("Already in $name"); return }
+        val result = runCatching { c.ytm.addSongsToPlaylist(id, missing) }.getOrNull()
+        if (result == null) { notice("Couldn't add to $name"); return }
+        if (result.added + result.alreadyThere > 0) com.prism.music.data.PlaylistMembership.noteAdded(id, ids)
+        if (result.added > 0) c.library.playlistChanged(id)
+        notice(if (result.added > 0) "Added to $name" else "Already in $name")
+    }
+
+    private suspend fun createWith(name: String, songs: List<Song>) {
+        if (name.isBlank()) return
+        // Signed out, or a song from the phone's files: a Prism playlist, as the sheet makes.
+        if (!c.settings.current.isLoggedIn || songs.any { it.isLocal }) {
+            c.prismLibrary.create(name, songs)
+            notice("Created $name")
+            return
+        }
+        val id = runCatching { c.ytm.createPlaylist(name, songs.map { it.id }) }.getOrNull()
+        if (id == null) { notice("Couldn't create $name"); return }
+        c.library.created(id.removePrefix("VL"), name, songs.size)
+        notice("Created $name")
+    }
+
+    // ------------------------------------------------------------------ the cover
+
+    private var coverSent: String? = null
+    private var coverJob: Job? = null
+    /** Streams that started playing on the PC, counted: a song's cover waits for its stream (its start buffer). */
+    private val streamStarts = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    fun streamStarted() { streamStarts.value++ }
+
+    /** A new connection: it has no cover yet. */
+    fun connected() {
+        coverSent = null
+        coverSongChanged()
+    }
+
+    /**
+     * The song changed: its cover goes to the PC once the PC plays it (after its start buffer, so the cover doesn't
+     * slow the start), or at once when nothing is playing; one per song.
+     */
+    fun coverSongChanged() {
+        val song = c.player.currentSong.value ?: return
+        if (coverSent == song.id || !link.ready.value) return
+        coverJob?.cancel()
+        coverJob = scope.launch {
+            if (c.player.isPlaying.value) {
+                val before = streamStarts.value
+                withTimeoutOrNull(COVER_WAIT_MS) { streamStarts.first { it != before } }
+            }
+            val jpeg = coverJpeg(song)
+            ensureActive()
+            if (c.player.currentSong.value?.id != song.id) return@launch
+            coverSent = song.id
+            val m = MessageWriter(64 + (jpeg?.size ?: 0)).begin(BridgeProtocol.COVER).str(song.id)
+            if (jpeg != null) m.bytes(jpeg, 0, jpeg.size)
+            link.sendQueueItems(listOf(m.finish().toArray()))
+        }
+    }
+
+    /** The song's cover as the player shows it (a picked one, the file's own...), square, small, as a JPEG. */
+    private suspend fun coverJpeg(song: Song): ByteArray? = withContext(Dispatchers.IO) {
+        val url = runCatching { c.covers.art(song) }.getOrNull() ?: return@withContext null
+        runCatching {
+            val req = coil3.request.ImageRequest.Builder(c.app).data(com.prism.music.data.model.hiRes(url, 544)).size(COVER_PX * 2).allowHardware(false).build()
+            val bmp = (coil3.SingletonImageLoader.get(c.app).execute(req) as? coil3.request.SuccessResult)?.image?.toBitmap() ?: return@runCatching null
+            val side = minOf(bmp.width, bmp.height)
+            val square = android.graphics.Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
+            val small = if (side > COVER_PX) android.graphics.Bitmap.createScaledBitmap(square, COVER_PX, COVER_PX, true) else square
+            java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, COVER_QUALITY, it) }.toByteArray()
+        }.getOrNull()
+    }
+
+    // ------------------------------------------------------------------ lyrics' source
+
+    private var sourcesJob: Job? = null
+
+    /** LYRICS_SOURCES_REQUEST: each source's lyrics for the song, as Prismatica's source sheet looks them up. */
+    fun lyricsSourcesRequest(p: ByteBuffer) {
+        val id = p.str().orEmpty()
+        val song = c.player.currentSong.value?.takeIf { id.isEmpty() || it.id == id } ?: return
+        sourcesJob?.cancel()
+        sourcesJob = scope.launch {
+            val sources = c.settings.current.lyricsSources
+            val found = IntArray(sources.size) { 1 }
+            val censored = BooleanArray(sources.size)
+            fun send() {
+                val shown = lyricsCache?.takeIf { it.first == song.id }?.second?.source?.name.orEmpty()
+                val m = MessageWriter(128 + sources.size * 32).begin(BridgeProtocol.LYRICS_SOURCES).str(song.id).str(shown).u16(sources.size)
+                sources.forEachIndexed { i, s -> m.str(s.name).str(s.label).u8(found[i]).u8(if (censored[i]) 1 else 0) }
+                link.sendQueueItems(listOf(m.finish().toArray()))
+            }
+            send()
+            coroutineScope {
+                sources.forEachIndexed { i, src ->
+                    launch {
+                        val l = withContext(Dispatchers.IO) { withTimeoutOrNull(SOURCE_WAIT_MS) { runCatching { c.lyrics.fetch(song, src) }.getOrNull() } }
+                        ensureActive()
+                        found[i] = when { l == null || l.lines.isEmpty() -> 2; l.wordSynced -> 5; l.synced -> 4; else -> 3 }
+                        censored[i] = l?.censored == true
+                        send()
+                    }
+                }
+            }
+        }
+    }
+
+    /** LYRICS_SOURCE: the song's lyrics from this source from now on (as a choice in Prismatica), sent again. */
+    fun lyricsSource(p: ByteBuffer) {
+        val id = p.str() ?: return
+        val name = p.str() ?: return
+        val src = com.prism.music.data.prefs.LyricsSource.entries.firstOrNull { it.name == name } ?: return
+        val song = c.player.currentSong.value?.takeIf { it.id == id } ?: return
+        AudioDiagnostics.log("bridge", "the PC picks ${src.name} lyrics for ${song.id}")
+        c.lyrics.choose(song, src)
+        lyricsCache = null
+        lyricsFor = null
+        extrasKey = null
+        songChanged()
     }
 
     // ------------------------------------------------------------------ lyrics
@@ -770,7 +981,8 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         val models = c.models.states.value
         val jaReady = models[ModelStore.Model.JAPANESE] == ModelStore.State.Ready || models[ModelStore.Model.SUDACHI] == ModelStore.State.Ready
         val furiganaOn = s.lyricsFurigana
-        val key = listOf(song.id, lyrics, mode, skip, jaReady, furiganaOn, s.lyricsFuriganaParts, s.lyricsExtraPlace, c.romanizer.furiganaReady)
+        val key = listOf(song.id, lyrics, mode, skip, jaReady, furiganaOn, s.lyricsFuriganaParts, s.lyricsExtraPlace, c.romanizer.furiganaReady,
+            s.lyricsTranslate, s.lyricsTranslateTo)
         if (!force && key == extrasKey) return
         extrasKey = key
         extrasJob?.cancel()
@@ -788,7 +1000,20 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             // Cancelled meanwhile (another song's came after): runCatching swallowed the cancellation, and these, sent
             // late, replaced the new song's on the PC (no romaji or furigana until the lyrics were asked for again).
             ensureActive()
-            link.sendQueueItems(listOf(encodeExtras(song.id, lines, if (roman == null) RomanizeMode.OFF else mode, above, roman, ruby)))
+            val shownMode = if (roman == null) RomanizeMode.OFF else mode
+            link.sendQueueItems(listOf(encodeExtras(song.id, lines, shownMode, above, roman, ruby)))
+            // Translations (the phone's setting): from the network, so after the rest, then all of it again.
+            if (!s.lyricsTranslate || lines.isEmpty() || !c.network.online.value) return@launch
+            val to = s.lyricsTranslateTo.ifBlank { com.prism.music.ui.player.defaultTranslateTarget() }
+            val asked = lines.map { l -> if (l.isGap || (l.text.startsWith("[") && l.text.endsWith("]"))) "" else l.text }
+            val t = runCatching { c.translator.translate(asked, to) }.getOrNull()
+            ensureActive()
+            // As the player shows them: none for a song already in that language, nor a line the same as its own.
+            val shownTr = t?.takeUnless { it.sameLanguage }?.translations?.mapIndexed { i, x ->
+                x?.takeUnless { it.isBlank() || it.equals(lines.getOrNull(i)?.text?.trim(), true) }
+            }
+            if (shownTr == null || shownTr.none { it != null }) return@launch
+            link.sendQueueItems(listOf(encodeExtras(song.id, lines, shownMode, above, roman, ruby, shownTr)))
         }
     }
 
@@ -805,6 +1030,15 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         const val LOCAL = "local"
         const val SEARCH = "search"
         const val OPENED = "open"
+        const val ADD_TARGETS = "add:targets"
+        /** SONG_ACTION's list ids for the song playing and a queued song. */
+        const val NOW = "now"
+        const val QUEUE = "queue"
+        /** The cover's side, its JPEG quality, and how long it waits for the PC to start playing the song. */
+        private const val COVER_PX = 256
+        private const val COVER_QUALITY = 82
+        private const val COVER_WAIT_MS = 8_000L
+        private const val SOURCE_WAIT_MS = 20_000L
         const val LIB_PLAYLISTS = "lib:playlists"
         const val LIB_SONGS = "lib:songs"
         const val LIB_ALBUMS = "lib:albums"
@@ -827,7 +1061,10 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
          * 1 over), the romanized lines with their words' timings, and the furigana: readings over ranges of a line's text as
          * LYRICS sent it (UTF-16 units).
          */
-        internal fun encodeExtras(songId: String, lines: List<LyricLine>, mode: RomanizeMode, above: Boolean, roman: List<LyricLine?>?, ruby: List<List<RubySpan>>?): ByteArray {
+        internal fun encodeExtras(
+            songId: String, lines: List<LyricLine>, mode: RomanizeMode, above: Boolean, roman: List<LyricLine?>?, ruby: List<List<RubySpan>>?,
+            translations: List<String?>? = null,
+        ): ByteArray {
             val m = MessageWriter(256).begin(BridgeProtocol.LYRICS_EXTRA).str(songId)
                 .u8(when (mode) { RomanizeMode.OFF -> 0; RomanizeMode.UNDER -> 1; RomanizeMode.INSTEAD -> 2 }).u8(if (above) 1 else 0)
             fun words(ws: List<LyricWord>) {
@@ -851,6 +1088,10 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
                 m.u16(i).u16(spans.size.coerceAtMost(0xFFFF))
                 for (sp in spans.take(0xFFFF)) m.u16(sp.start).u16(sp.end).str(sp.reading.take(100))
             }
+            // Translations, line by line (after the furigana, so a reader that doesn't know them stops before).
+            val tl = translations.orEmpty().withIndex().filter { it.value != null && it.index < 0xFFFF }
+            m.u16(tl.size)
+            for ((i, text) in tl) m.u16(i).str(text!!.take(1000))
             return m.finish().toArray()
         }
         /** A list loaded this recently answers from memory (search results always do). */

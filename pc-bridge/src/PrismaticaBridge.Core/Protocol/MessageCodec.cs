@@ -48,6 +48,12 @@ public static class MessageCodec
             case NowPlayingMessage m:
                 w.Str(m.Title); w.Str(m.Artist); w.Str(m.Album); w.U8((byte)m.Flags); w.U8((byte)m.Repeat);
                 w.U32(m.DurationMs); w.U32(m.PositionMs); w.Str(m.SongId);
+                // Like, Not for me, Sing and the lyrics' offset (added later; left out by an older phone).
+                if (m.Extra is { } extra)
+                {
+                    w.U8((byte)extra.Flags); w.U8(extra.SingLevel); w.U8(unchecked((byte)extra.SingKey));
+                    w.U32(unchecked((uint)extra.LyricsOffsetMs));
+                }
                 break;
             case CommandMessage m when m.Command == BridgeCommand.PlayFromList:
                 w.U8((byte)m.Command);
@@ -55,10 +61,11 @@ public static class MessageCodec
                 break;
             case CommandMessage m:
                 w.U8((byte)m.Command);
-                if (m.Command is BridgeCommand.SeekTo or BridgeCommand.PlayQueued or BridgeCommand.MoveQueued)
+                if (CommandMessage.UnsignedArgument(m.Command))
                     w.U32((uint)Math.Clamp(m.Argument, 0, uint.MaxValue));
-                else if (m.Command == BridgeCommand.SeekBy) w.U32(unchecked((uint)(int)Math.Clamp(m.Argument, int.MinValue, int.MaxValue)));
-                if (m.Command is BridgeCommand.PlayQueued or BridgeCommand.MoveQueued) w.Str(m.Uid);
+                else if (CommandMessage.SignedArgument(m.Command))
+                    w.U32(unchecked((uint)(int)Math.Clamp(m.Argument, int.MinValue, int.MaxValue)));
+                if (CommandMessage.TakesUid(m.Command)) w.Str(m.Uid);
                 if (m.Command == BridgeCommand.MoveQueued)
                 {
                     w.U32((uint)Math.Clamp(m.TargetIndex, 0, uint.MaxValue));
@@ -149,6 +156,37 @@ public static class MessageCodec
                         w.U16(s.Start); w.U16(s.End); w.Str(s.Reading);
                     }
                 }
+                // Translations (added later; null: left out, as an older phone does).
+                if (m.Translations is { } translations)
+                {
+                    w.U16((ushort)translations.Count);
+                    foreach (var t in translations)
+                    {
+                        w.U16(t.Line); w.Str(t.Text);
+                    }
+                }
+                break;
+            case SongActionMessage m:
+                w.Str(m.ListId); w.U32(m.Position); w.Str(m.Key); w.U8((byte)m.Action); w.Str(m.Argument);
+                break;
+            case NoticeMessage m:
+                w.Str(m.Text);
+                break;
+            case LyricsSourcesRequestMessage m:
+                w.Str(m.SongId);
+                break;
+            case LyricsSourcesMessage m:
+                w.Str(m.SongId); w.Str(m.Shown); w.U16((ushort)m.Sources.Count);
+                foreach (var s in m.Sources)
+                {
+                    w.Str(s.Id); w.Str(s.Name); w.U8((byte)s.State); w.U8(s.Censored ? (byte)1 : (byte)0);
+                }
+                break;
+            case LyricsSourceMessage m:
+                w.Str(m.SongId); w.Str(m.SourceId);
+                break;
+            case CoverMessage m:
+                w.Str(m.SongId); w.Bytes(m.Jpeg.Span);
                 break;
             case LyricsRequestMessage m:
                 w.Str(m.SongId);
@@ -306,7 +344,15 @@ public static class MessageCodec
                 {
                     var np = new NowPlayingMessage(r.Str(), r.Str(), r.Str(), (NowPlayingFlags)r.U8(), (RepeatMode)r.U8(), r.U32(), r.U32());
                     // The song id came later: a phone that doesn't send it ends here.
-                    return r.Remaining > 0 ? np with { SongId = r.Str() } : np;
+                    if (r.Remaining == 0) return np;
+                    np = np with { SongId = r.Str() };
+                    // Like, Not for me, Sing and the lyrics' offset came later still.
+                    if (r.Remaining == 0) return np;
+                    var flags = (SongFlags)r.U8();
+                    byte level = r.U8();
+                    sbyte key = unchecked((sbyte)r.U8());
+                    int offset = unchecked((int)r.U32());
+                    return np with { Extra = new NowPlayingExtra(flags, level, key, offset) };
                 }
                 case MessageType.Command:
                 {
@@ -314,9 +360,10 @@ public static class MessageCodec
                     return command switch
                     {
                         BridgeCommand.PlayFromList => ReadPlayFromList(ref r),
-                        BridgeCommand.SeekTo => new CommandMessage(command, r.U32()),
-                        BridgeCommand.SeekBy => new CommandMessage(command, unchecked((int)r.U32())),
-                        BridgeCommand.PlayQueued => new CommandMessage(command, r.U32(), r.Str()),
+                        BridgeCommand.SeekTo or BridgeCommand.Like or BridgeCommand.NotForMe or BridgeCommand.Sing
+                            or BridgeCommand.SingLevel => new CommandMessage(command, r.U32()),
+                        BridgeCommand.SeekBy or BridgeCommand.SingKey or BridgeCommand.LyricsOffset => new CommandMessage(command, unchecked((int)r.U32())),
+                        BridgeCommand.PlayQueued or BridgeCommand.RemoveQueued => new CommandMessage(command, r.U32(), r.Str()),
                         BridgeCommand.MoveQueued => new CommandMessage(command, r.U32(), r.Str(), r.U32(), r.Str()),
                         _ => new CommandMessage(command),
                     };
@@ -422,7 +469,36 @@ public static class MessageCodec
                         for (int k = 0; k < ns; k++) spans[k] = new FuriganaSpan(r.U16(), r.U16(), r.Str());
                         furigana[i] = new FuriganaLine(line, spans);
                     }
-                    return new LyricsExtraMessage(songId, mode, over, romanized, furigana);
+                    // Translations (added later; absent from older phones).
+                    TranslatedLine[]? translations = null;
+                    if (r.Remaining > 0)
+                    {
+                        int nt = r.U16();
+                        // A translated line is at least 4 bytes (line, an empty text).
+                        if ((long)nt * 4 > r.Remaining) throw new ProtocolException("LYRICS_EXTRA translation count exceeds payload");
+                        translations = new TranslatedLine[nt];
+                        for (int i = 0; i < nt; i++) translations[i] = new TranslatedLine(r.U16(), r.Str());
+                    }
+                    return new LyricsExtraMessage(songId, mode, over, romanized, furigana, translations);
+                }
+                case MessageType.SongAction: return new SongActionMessage(r.Str(), r.U32(), r.Str(), (SongAction)r.U8(), r.Str());
+                case MessageType.Notice: return new NoticeMessage(r.Str());
+                case MessageType.LyricsSourcesRequest: return new LyricsSourcesRequestMessage(r.Str());
+                case MessageType.LyricsSources:
+                {
+                    string songId = r.Str(), shown = r.Str();
+                    int n = r.U16();
+                    // A source is at least 6 bytes (two empty strings, state, censored).
+                    if ((long)n * 6 > r.Remaining) throw new ProtocolException("LYRICS_SOURCES count exceeds payload");
+                    var sources = new LyricsSourceEntry[n];
+                    for (int i = 0; i < n; i++) sources[i] = new LyricsSourceEntry(r.Str(), r.Str(), (LyricsSourceState)r.U8(), r.U8() == 1);
+                    return new LyricsSourcesMessage(songId, shown, sources);
+                }
+                case MessageType.LyricsSource: return new LyricsSourceMessage(r.Str(), r.Str());
+                case MessageType.Cover:
+                {
+                    string songId = r.Str();
+                    return new CoverMessage(songId, r.Rest());
                 }
                 case MessageType.LyricsRequest: return new LyricsRequestMessage(r.Str());
                 case MessageType.Lyrics:

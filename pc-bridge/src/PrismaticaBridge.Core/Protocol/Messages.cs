@@ -40,6 +40,18 @@ public enum MessageType : byte
     Open = 0x37,
     /// <summary>Phone → PC: a song's romanization and furigana, as the phone shows them.</summary>
     LyricsExtra = 0x38,
+    /// <summary>PC → phone: a song menu's action on a list's row, a queued song or the song playing.</summary>
+    SongAction = 0x39,
+    /// <summary>Phone → PC: a short message for the listener.</summary>
+    Notice = 0x3A,
+    /// <summary>PC → phone: look for a song's lyrics in every source.</summary>
+    LyricsSourcesRequest = 0x3B,
+    /// <summary>Phone → PC: what each lyrics source has for a song.</summary>
+    LyricsSources = 0x3C,
+    /// <summary>PC → phone: use this source's lyrics for the song.</summary>
+    LyricsSource = 0x3D,
+    /// <summary>Phone → PC: a song's cover (JPEG).</summary>
+    Cover = 0x3E,
     StreamAudio = 0x11,
     StreamPlay = 0x12,
     StreamPause = 0x13,
@@ -89,6 +101,21 @@ public enum NowPlayingFlags : byte
     HasPrevious = 1 << 3,
 }
 
+/// <summary>NOW_PLAYING's second flags byte (added later).</summary>
+[Flags]
+public enum SongFlags : byte
+{
+    None = 0,
+    Liked = 1 << 0,
+    NotForMe = 1 << 1,
+    SingOn = 1 << 2,
+    /// <summary>Sing can be used (its engine is on the phone, and the song isn't live or an episode).</summary>
+    SingAvailable = 1 << 3,
+}
+
+/// <summary>NOW_PLAYING's trailing fields: the song's flags, Sing's level (0–100) and key (semitones), the lyrics' offset (ms).</summary>
+public readonly record struct NowPlayingExtra(SongFlags Flags, byte SingLevel = 100, sbyte SingKey = 0, int LyricsOffsetMs = 0);
+
 /// <summary>NOW_PLAYING's repeat byte.</summary>
 public enum RepeatMode : byte
 {
@@ -129,6 +156,22 @@ public enum BridgeCommand : byte
     /// song's key (<see cref="CommandMessage.Uid"/>) and <see cref="CommandMessage.How"/>.
     /// </summary>
     PlayFromList = 12,
+    /// <summary>Like the song playing (u32 1) or not (0).</summary>
+    Like = 13,
+    /// <summary>Not for me (u32 1: marked, the next song plays; 0: undone).</summary>
+    NotForMe = 14,
+    /// <summary>Remove a queued song: u32 queue index and <c>str</c> uid, as <see cref="PlayQueued"/>; never the song playing.</summary>
+    RemoveQueued = 15,
+    /// <summary>Clear the queue after the song playing (no argument).</summary>
+    ClearQueue = 16,
+    /// <summary>Sing on (u32 1) or off (0).</summary>
+    Sing = 17,
+    /// <summary>Sing's level, u32 0–100 (0 the voice out, 100 the whole song).</summary>
+    SingLevel = 18,
+    /// <summary>Sing's key, i32 semitones −6…+6.</summary>
+    SingKey = 19,
+    /// <summary>The lyrics' offset for this song, i32 ms ±120000 (positive shows them earlier).</summary>
+    LyricsOffset = 20,
 }
 
 /// <summary>COMMAND 12's "how".</summary>
@@ -209,9 +252,16 @@ public sealed record NowPlayingMessage(
     uint DurationMs,
     uint PositionMs,
     /// <summary>The song's id (for LYRICS_REQUEST); added later, "" from a phone that doesn't send it.</summary>
-    string SongId = "") : BridgeMessage
+    string SongId = "",
+    /// <summary>Like, Not for me, Sing and the lyrics' offset (added later; null from an older phone).</summary>
+    NowPlayingExtra? Extra = null) : BridgeMessage
 {
     public override MessageType Type => MessageType.NowPlaying;
+
+    public bool Liked => Extra?.Flags.HasFlag(SongFlags.Liked) == true;
+    public bool NotForMe => Extra?.Flags.HasFlag(SongFlags.NotForMe) == true;
+    public bool SingOn => Extra?.Flags.HasFlag(SongFlags.SingOn) == true;
+    public bool SingAvailable => Extra?.Flags.HasFlag(SongFlags.SingAvailable) == true;
 
     public bool IsPlaying => (Flags & NowPlayingFlags.Playing) != 0;
     public bool Shuffle => (Flags & NowPlayingFlags.Shuffle) != 0;
@@ -242,7 +292,21 @@ public sealed record CommandMessage(
 
     public static bool TakesArgument(BridgeCommand command) =>
         command is BridgeCommand.SeekTo or BridgeCommand.SeekBy or BridgeCommand.PlayQueued or BridgeCommand.MoveQueued
-            or BridgeCommand.PlayFromList;
+            or BridgeCommand.PlayFromList or BridgeCommand.Like or BridgeCommand.NotForMe or BridgeCommand.RemoveQueued
+            or BridgeCommand.Sing or BridgeCommand.SingLevel or BridgeCommand.SingKey or BridgeCommand.LyricsOffset;
+
+    /// <summary>The commands whose argument goes as a u32 (the others with one: i32, or as their own layout).</summary>
+    public static bool UnsignedArgument(BridgeCommand command) =>
+        command is BridgeCommand.SeekTo or BridgeCommand.PlayQueued or BridgeCommand.MoveQueued or BridgeCommand.Like
+            or BridgeCommand.NotForMe or BridgeCommand.RemoveQueued or BridgeCommand.Sing or BridgeCommand.SingLevel;
+
+    /// <summary>The commands whose argument goes as an i32.</summary>
+    public static bool SignedArgument(BridgeCommand command) =>
+        command is BridgeCommand.SeekBy or BridgeCommand.SingKey or BridgeCommand.LyricsOffset;
+
+    /// <summary>The commands with a uid after the index.</summary>
+    public static bool TakesUid(BridgeCommand command) =>
+        command is BridgeCommand.PlayQueued or BridgeCommand.MoveQueued or BridgeCommand.RemoveQueued;
 }
 
 // ---- Lists, search and lyrics (docs/pc-bridge.md, "Lists, search and lyrics on the PC") ----
@@ -259,6 +323,10 @@ public enum ListKind : byte
     OpenedPage = 6,
     /// <summary>A pill of Library (lib:playlists, lib:songs, lib:albums, lib:artists, lib:history): one tab, these its pills.</summary>
     LibraryPill = 7,
+    /// <summary>
+    /// <c>add:targets</c>: the playlists a song can be added to (Add to playlist's menu), not shown as a tab.
+    /// </summary>
+    AddTargets = 9,
     /// <summary>A section of Home (home:made_for_you, home:quick_picks; those shown, in the phone's order).</summary>
     HomeSection = 8,
 }
@@ -468,13 +536,19 @@ public sealed record LyricsExtraMessage(
     RomanizationMode Mode,
     bool Over,
     IReadOnlyList<RomanizedLine> Romanized,
-    IReadOnlyList<FuriganaLine> Furigana) : BridgeMessage
+    IReadOnlyList<FuriganaLine> Furigana,
+    /// <summary>Each line's translation (added later; null from a phone that doesn't send them), shown as the romanization is.</summary>
+    IReadOnlyList<TranslatedLine>? Translations = null) : BridgeMessage
 {
     public override MessageType Type => MessageType.LyricsExtra;
 
     public bool Equals(LyricsExtraMessage? other) =>
         other is not null && SongId == other.SongId && Mode == other.Mode && Over == other.Over &&
-        Romanized.SequenceEqual(other.Romanized) && Furigana.SequenceEqual(other.Furigana);
+        Romanized.SequenceEqual(other.Romanized) && Furigana.SequenceEqual(other.Furigana) &&
+        (Translations is null ? other.Translations is null : other.Translations is not null && Translations.SequenceEqual(other.Translations));
+
+    /// <summary>Line <paramref name="line"/>'s translation, or null.</summary>
+    public string? TranslationOf(int line) => Translations?.FirstOrDefault(t => t.Line == line)?.Text;
 
     public override int GetHashCode() => HashCode.Combine(SongId, Mode, Romanized.Count, Furigana.Count);
 
@@ -604,4 +678,91 @@ public sealed class ProtocolException : Exception
 {
     public ProtocolException(string message) : base(message) { }
     public ProtocolException(string message, Exception inner) : base(message, inner) { }
+}
+
+// ---- Song actions, notices, lyrics sources, covers (docs/pc-bridge.md 0x39–0x3E) ----
+
+/// <summary>A line's translation (LYRICS_EXTRA, added later).</summary>
+public sealed record TranslatedLine(ushort Line, string Text);
+
+/// <summary>SONG_ACTION's action: as in Prismatica's song menu.</summary>
+public enum SongAction : byte
+{
+    StartRadio = 1,
+    GoToArtist = 2,
+    GoToAlbum = 3,
+    MoreFromArtist = 4,
+    MoreFromAlbum = 5,
+    PlaylistsWithSong = 6,
+    /// <summary>Argument: a playlist id from the list <c>add:targets</c>.</summary>
+    AddToPlaylist = 7,
+    /// <summary>Argument: the new playlist's name.</summary>
+    AddToNewPlaylist = 8,
+}
+
+/// <summary>
+/// SONG_ACTION: <see cref="ListId"/> a list's id, <see cref="SongActionMessage.QueueListId"/> for a queued song (position
+/// its queue index, key its uid) or <see cref="SongActionMessage.NowListId"/> for the song playing (key empty).
+/// </summary>
+public sealed record SongActionMessage(string ListId, uint Position, string Key, SongAction Action, string Argument = "") : BridgeMessage
+{
+    public const string QueueListId = "queue";
+    public const string NowListId = "now";
+
+    public override MessageType Type => MessageType.SongAction;
+}
+
+/// <summary>NOTICE: a short message for the listener, shown for a few seconds.</summary>
+public sealed record NoticeMessage(string Text) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Notice;
+}
+
+/// <summary>LYRICS_SOURCES_REQUEST: look for a song's lyrics in each source (empty song id: the song playing).</summary>
+public sealed record LyricsSourcesRequestMessage(string SongId) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LyricsSourcesRequest;
+}
+
+/// <summary>What a lyrics source has for a song (LYRICS_SOURCES).</summary>
+public enum LyricsSourceState : byte
+{
+    NotLooked = 0,
+    Looking = 1,
+    Nothing = 2,
+    Plain = 3,
+    SyncedByLine = 4,
+    SyncedByWord = 5,
+}
+
+/// <summary>One source in LYRICS_SOURCES.</summary>
+public readonly record struct LyricsSourceEntry(string Id, string Name, LyricsSourceState State, bool Censored);
+
+/// <summary>LYRICS_SOURCES: each source's state for <see cref="SongId"/>, in the listener's order; <see cref="Shown"/> the one shown ("" none).</summary>
+public sealed record LyricsSourcesMessage(string SongId, string Shown, IReadOnlyList<LyricsSourceEntry> Sources) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LyricsSources;
+
+    public bool Equals(LyricsSourcesMessage? other) =>
+        other is not null && SongId == other.SongId && Shown == other.Shown && Sources.SequenceEqual(other.Sources);
+
+    public override int GetHashCode() => HashCode.Combine(SongId, Shown, Sources.Count);
+}
+
+/// <summary>LYRICS_SOURCE: these lyrics for the song from now on.</summary>
+public sealed record LyricsSourceMessage(string SongId, string SourceId) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LyricsSource;
+}
+
+/// <summary>COVER: a song's cover, a square JPEG of at most 256 px; empty: no cover.</summary>
+public sealed record CoverMessage(string SongId, ReadOnlyMemory<byte> Jpeg) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Cover;
+
+    public bool HasCover => Jpeg.Length > 0;
+
+    public bool Equals(CoverMessage? other) => other is not null && SongId == other.SongId && Jpeg.Span.SequenceEqual(other.Jpeg.Span);
+
+    public override int GetHashCode() => HashCode.Combine(SongId, Jpeg.Length);
 }

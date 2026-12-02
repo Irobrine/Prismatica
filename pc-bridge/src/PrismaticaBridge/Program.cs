@@ -69,6 +69,18 @@ internal interface IBridgeHost
 
     /// <summary>Whether lyrics are shown (LYRICS_REQUEST when that changes).</summary>
     void SetLyricsWanted(bool wanted, string songId);
+
+    /// <summary>A song menu's action (SONG_ACTION): a list's row, a queued song ("queue") or the song playing ("now").</summary>
+    void SongAction(string listId, int position, string key, SongAction action, string argument = "");
+
+    /// <summary>Removes a song still to come from the queue (COMMAND 15).</summary>
+    void RemoveQueued(uint queueIndex, string uid);
+
+    /// <summary>What each lyrics source has for the song (LYRICS_SOURCES_REQUEST).</summary>
+    void RequestLyricsSources(string songId);
+
+    /// <summary>These lyrics for the song from now on (LYRICS_SOURCE).</summary>
+    void SetLyricsSource(string songId, string sourceId);
 }
 
 /// <summary>Wires the server, the audio engine and the listeners together; the UI talks to this.</summary>
@@ -196,6 +208,23 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     }
 
     public void SetLyricsWanted(bool wanted, string songId) => Server.SetLyricsWanted(wanted, songId);
+
+    public void SongAction(string listId, int position, string key, SongAction action, string argument = "")
+    {
+        if (!Server.SongAction(listId, position, key, action, argument)) Log.Info($"song action {action}: no phone connected");
+    }
+
+    public void RemoveQueued(uint queueIndex, string uid)
+    {
+        if (!Server.RemoveQueued(queueIndex, uid)) Log.Info("removing a queued song: no phone connected");
+    }
+
+    public void RequestLyricsSources(string songId) => Server.RequestLyricsSources(songId);
+
+    public void SetLyricsSource(string songId, string sourceId)
+    {
+        if (!Server.SetLyricsSource(songId, sourceId)) Log.Info("choosing a lyrics source: no phone connected");
+    }
 
     private void StartListening(string? reason = null)
     {

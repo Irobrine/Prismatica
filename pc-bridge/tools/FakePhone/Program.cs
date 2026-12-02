@@ -183,14 +183,32 @@ try
     // is answered with a new NOW_PLAYING (the position isn't tracked: always 0 here).
     var nowPlaying = new NowPlayingMessage("Test Title", "Test Artist", "Test Album",
         NowPlayingFlags.Playing | NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious, RepeatMode.Off,
-        (uint)Math.Round(totalFrames * 1000.0 / rate), 0);
+        (uint)Math.Round(totalFrames * 1000.0 / rate), 0,
+        Extra: new NowPlayingExtra(SongFlags.SingAvailable, 100, 0, 0));
     ulong played = 0, received = 0;
+    // Per song: liked, marked Not for me, the lyrics' offset (COMMAND 13, 14, 20); Sing for the session (17-19).
+    var likedSongs = new HashSet<string>();
+    var notForMe = new HashSet<string>();
+    var lyricsOffsets = new Dictionary<string, int>();
+    // The lyrics sources (as Prismatica's source sheet) and the one shown (LYRICS_SOURCES, LYRICS_SOURCE).
+    (string Id, string Name)[] sources = { ("ytm", "YouTube Music"), ("lrclib", "LRCLIB"), ("musixmatch", "Musixmatch"), ("netease", "NetEase") };
+    string shownSource = "lrclib";
+    string SourceName(string id) => sources.FirstOrDefault(x => x.Id == id).Name ?? "FakePhone";
+    bool singOn = false;
+    byte singLevel = 100;
+    sbyte singKey = 0;
+    NowPlayingExtra ExtraFor(string songId)
+    {
+        var flags = SongFlags.SingAvailable | (singOn ? SongFlags.SingOn : 0) |
+                    (likedSongs.Contains(songId) ? SongFlags.Liked : 0) | (notForMe.Contains(songId) ? SongFlags.NotForMe : 0);
+        return new NowPlayingExtra(flags, singLevel, singKey, lyricsOffsets.GetValueOrDefault(songId));
+    }
     long seekOffsetMs = 0, lastNowPlayingMs = 0;
 
     // A fake queue of 300 generated songs (position = queue index), as "The queue on the PC" describes: QUEUE and the
     // window around the current song after WELCOME, more on QUEUE_REQUEST in chunks of 25, COMMAND 10 / next /
     // previous move the current song (QUEUE + NOW_PLAYING).
-    const int queueLength = 300;
+    int queueLength = 300;
     uint queueVersion = 1;
     int queueCurrent = 150;
     // The play order: song ids by position. COMMAND 11 reorders it (and bumps the version).
@@ -209,7 +227,7 @@ try
 
     void SendQueue(string why)
     {
-        Send(new QueueMessage(queueVersion, queueLength, (uint)queueCurrent));
+        Send(new QueueMessage(queueVersion, (uint)queueLength, (uint)queueCurrent));
         Log($"-> QUEUE ({why}) v{queueVersion}, {queueLength} songs, current {queueCurrent}");
     }
 
@@ -247,6 +265,8 @@ try
         ("lib:albums", ListKind.LibraryPill, "Albums", 42),
         ("lib:artists", ListKind.LibraryPill, "Artists", 30),
         ("lib:history", ListKind.LibraryPill, "History", 100),
+        // Add to playlist's choices (not a tab): the Prism playlists, then YouTube Music's.
+        ("add:targets", ListKind.AddTargets, "Add to playlist", 8),
         ("pl:1", ListKind.Playlist, "Road trip", 48),
         ("pl:2", ListKind.Playlist, "Focus", 230),
         ("pl:3", ListKind.Playlist, "Late night", 12),
@@ -316,6 +336,12 @@ try
     ListItem ListSong(string list, int pos)
     {
         if (list == "search") return SearchResult(pos);
+        if (list == "add:targets")
+        {
+            string[] targets = { "Road trip", "Focus", "Late night", "Workout", "Favourites", "Sunday morning coffee & rain", "Liked music", "Chill mix" };
+            string from = pos < 6 ? "Prism playlist" : "YouTube Music";
+            return new ListItem(pos < 6 ? $"pl:{pos + 1}" : $"yt:VL{pos}", targets[pos % targets.Length], from, 0, 0);
+        }
         int seed = (list.GetHashCode() & 0x7FFF) + pos * 31;
         if (ListPages(list) is var pageKind and not PageKind.None)
         {
@@ -468,7 +494,7 @@ try
             }
             lines.Add(new LyricLine(start, end, text[i], LyricLineFlags.None, timed, background));
         }
-        return new LyricsMessage(nowPlaying.SongId, LyricsKind.SyncedByWord, "FakePhone", 0, lines);
+        return new LyricsMessage(nowPlaying.SongId, LyricsKind.SyncedByWord, SourceName(shownSource), lyricsOffsets.GetValueOrDefault(nowPlaying.SongId), lines);
     }
 
     void OnLyricsRequest(LyricsRequestMessage r)
@@ -503,7 +529,152 @@ try
         {
             new FuriganaLine(line, new[] { new FuriganaSpan(0, 1, "きみ"), new FuriganaSpan(2, 4, "なまえ"), new FuriganaSpan(5, 6, "よ") }),
         };
-        return new LyricsExtraMessage(lyrics.SongId, mode, romaji == "over", romanized, furigana);
+        // Translations (the phone translates lyrics): the English lines into French, the Japanese line into English.
+        string[] french =
+        {
+            "Les lumières de la ville appellent mon nom", "Courant à travers les parasites de la nuit", "Chaque écho sonne un peu pareil",
+            "Tiens bon, tiens bon à la lumière", "Cœurs de papier et ciels de velours", "J'appelle ton nom",
+            "Nous n'étions pas faits pour rester", "Des jardins sans fin, au loin",
+        };
+        var translations = french.Select((t, i) => new TranslatedLine((ushort)i, i == line ? "I call your name" : t)).ToArray();
+        return new LyricsExtraMessage(lyrics.SongId, mode, romaji == "over", romanized, furigana, translations);
+    }
+
+    // ---- Song actions, notices, lyrics sources, covers ----
+
+    void Notice(string text)
+    {
+        Send(new NoticeMessage(text));
+        Log($"-> NOTICE \"{text}\"");
+    }
+
+    void OnSongAction(SongActionMessage a)
+    {
+        Log($"<- SONG_ACTION {a.Action} on \"{a.ListId}\" {a.Position} \"{a.Key}\"{(a.Argument.Length > 0 ? $" \"{a.Argument}\"" : "")}");
+        string title = a.ListId switch
+        {
+            "now" => nowPlaying.Title,
+            "queue" => PositionOf(a.Key) is int q and >= 0 ? SongAt(q).Title : "that song",
+            _ => ListSong(a.ListId, (int)a.Position).Title,
+        };
+        switch (a.Action)
+        {
+            case SongAction.StartRadio: Notice($"Started a radio from {title}"); break;
+            case SongAction.MoreFromArtist or SongAction.MoreFromAlbum:
+                Notice(a.Action == SongAction.MoreFromArtist ? "Added 3 songs by the artist to play next" : "Added 3 songs from the album to play next");
+                break;
+            case SongAction.GoToArtist or SongAction.GoToAlbum or SongAction.PlaylistsWithSong:
+            {
+                // Opens the list "open", as OPEN does.
+                string page = a.Action switch
+                {
+                    SongAction.GoToArtist => artists[Math.Abs(title.GetHashCode()) % artists.Length],
+                    SongAction.GoToAlbum => $"{title} (Album)",
+                    _ => $"Playlists with {title}",
+                };
+                openPage = (page, a.Action == SongAction.GoToArtist ? 20 : 12);
+                openVersion++;
+                listsVersion++;
+                SendLists($"opened \"{page}\"");
+                Send(new ListInfoMessage("open", openVersion, (uint)openPage.Value.Count));
+                SendListItems("open", 0, ListItemsMessage.MaxItems);
+                break;
+            }
+            case SongAction.AddToPlaylist:
+            {
+                int n = Enumerable.Range(0, ListCount("add:targets")).FirstOrDefault(i => ListSong("add:targets", i).Key == a.Argument, -1);
+                Notice(n >= 0 ? $"Added to {ListSong("add:targets", n).Title}" : "Couldn't find that playlist");
+                break;
+            }
+            case SongAction.AddToNewPlaylist: Notice($"Added to the new playlist {a.Argument}"); break;
+            default: Log("   (unknown action: ignored)"); break;
+        }
+    }
+
+    // The lyrics sources (as Prismatica's source sheet): each looks in turn, over about a second.
+    var sourceStates = new Dictionary<string, LyricsSourceState>();
+    long sourcesStartedMs = -1;
+    string sourcesSong = "";
+
+    LyricsSourceState FinalState(string id) => id switch
+    {
+        "ytm" => LyricsSourceState.Plain,
+        "lrclib" => LyricsSourceState.SyncedByWord,
+        "musixmatch" => LyricsSourceState.SyncedByLine,
+        _ => LyricsSourceState.Nothing,
+    };
+
+    void SendSources(string why)
+    {
+        var entries = sources.Select(x => new LyricsSourceEntry(x.Id, x.Name, sourceStates.GetValueOrDefault(x.Id), x.Id == "musixmatch")).ToArray();
+        Send(new LyricsSourcesMessage(sourcesSong, shownSource, entries));
+        Log($"-> LYRICS_SOURCES ({why}): " + string.Join(", ", entries.Select(e => $"{e.Name} {e.State}")));
+    }
+
+    void OnLyricsSourcesRequest(LyricsSourcesRequestMessage r)
+    {
+        Log($"<- LYRICS_SOURCES_REQUEST \"{r.SongId}\"");
+        sourcesSong = r.SongId.Length > 0 ? r.SongId : nowPlaying.SongId;
+        foreach (var x in sources) sourceStates[x.Id] = LyricsSourceState.Looking;
+        sourcesStartedMs = sw.ElapsedMilliseconds;
+        SendSources("looking");
+    }
+
+    /// <summary>Every 300 ms after a request, one more source answers.</summary>
+    void AnswerSourcesIfDue()
+    {
+        if (sourcesStartedMs < 0) return;
+        int answered = (int)((sw.ElapsedMilliseconds - sourcesStartedMs) / 300);
+        int done = sources.Count(x => sourceStates[x.Id] != LyricsSourceState.Looking);
+        if (answered <= done) return;
+        var nextSource = sources.First(x => sourceStates[x.Id] == LyricsSourceState.Looking);
+        sourceStates[nextSource.Id] = FinalState(nextSource.Id);
+        if (done + 1 == sources.Length) sourcesStartedMs = -1;
+        SendSources($"{nextSource.Name} answered");
+    }
+
+    void OnLyricsSource(LyricsSourceMessage l)
+    {
+        Log($"<- LYRICS_SOURCE \"{l.SourceId}\" for \"{l.SongId}\"");
+        shownSource = l.SourceId;
+        if (sourceStates.Count > 0) SendSources("source chosen");
+        if (lyricsWanted)
+        {
+            var lyrics = FakeLyrics();
+            Send(lyrics);
+            Send(FakeLyricsExtra(lyrics));
+        }
+        Notice($"Lyrics from {SourceName(l.SourceId)}");
+    }
+
+    /// <summary>A square gradient JPEG for a song (its colours from its id), 256 px.</summary>
+    byte[] CoverJpeg(string songId)
+    {
+        int h = Math.Abs(songId.GetHashCode());
+        Color a = Color.FromArgb(255, 60 + h % 160, 40 + h / 7 % 160, 90 + h / 49 % 150);
+        Color b = Color.FromArgb(255, 20 + h / 3 % 120, 120 + h / 11 % 120, 160 + h / 13 % 90);
+        using var bmp = new Bitmap(256, 256);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, 256, 256), a, b, 45f);
+            g.FillRectangle(brush, 0, 0, 256, 256);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var ring = new Pen(Color.FromArgb(90, Color.White), 14);
+            g.DrawEllipse(ring, 58, 58, 140, 140);
+            using var dot = new SolidBrush(Color.FromArgb(140, Color.White));
+            g.FillEllipse(dot, 112, 112, 32, 32);
+        }
+        using var ms = new MemoryStream();
+        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+        return ms.ToArray();
+    }
+
+    void SendCover(string songId)
+    {
+        if (songId.Length == 0) return;
+        var jpeg = CoverJpeg(songId);
+        Send(new CoverMessage(songId, jpeg));
+        Log($"-> COVER \"{songId}\" ({jpeg.Length / 1024.0:0.0} KB)");
     }
 
     /// <summary>The messages of the library features, wherever they arrive. True if handled.</summary>
@@ -515,6 +686,9 @@ try
             case SearchMessage s: OnSearch(s); return true;
             case OpenMessage o: OnOpen(o); return true;
             case LyricsRequestMessage l: OnLyricsRequest(l); return true;
+            case SongActionMessage a: OnSongAction(a); return true;
+            case LyricsSourcesRequestMessage r: OnLyricsSourcesRequest(r); return true;
+            case LyricsSourceMessage l: OnLyricsSource(l); return true;
             default: return false;
         }
     }
@@ -544,7 +718,7 @@ try
     long PositionMs() => Math.Clamp((long)(played * 1000 / (ulong)rate) + seekOffsetMs, 0, nowPlaying.DurationMs);
     void SendNowPlaying(string why)
     {
-        nowPlaying = nowPlaying with { PositionMs = (uint)PositionMs() };
+        nowPlaying = nowPlaying with { PositionMs = (uint)PositionMs(), Extra = ExtraFor(nowPlaying.SongId) };
         Send(nowPlaying);
         lastNowPlayingMs = sw.ElapsedMilliseconds;
         Log($"-> NOW_PLAYING ({why}) at {nowPlaying.PositionMs} ms, flags {nowPlaying.Flags}, repeat {nowPlaying.Repeat}");
@@ -571,6 +745,7 @@ try
             // The phone finds the song by its key (a filtered list's positions differ from the whole list's).
             var picked = int.TryParse(c.Uid.Split(':').LastOrDefault(), out int at) ? ListSong(c.ListId, at) : ListSong(c.ListId, (int)c.Argument);
             nowPlaying = nowPlaying with { Title = picked.Title, Artist = picked.Artist, SongId = c.Uid };
+            SendCover(c.Uid);
             seekOffsetMs = -(long)(played * 1000 / (ulong)rate); // the new song starts at 0
             SendNowPlaying("playing from a list");
             if (lyricsWanted) Send(FakeLyrics()); // the phone sends the new song's lyrics by itself
@@ -594,9 +769,65 @@ try
             SendQueueItems(queueCurrent - 20, 71);
             return;
         }
-        Log($"<- COMMAND {(byte)c.Command} ({c.Command}){arg}");
+        bool valued = c.Command is BridgeCommand.Like or BridgeCommand.NotForMe or BridgeCommand.Sing or BridgeCommand.SingLevel
+            or BridgeCommand.SingKey or BridgeCommand.LyricsOffset;
+        Log($"<- COMMAND {(byte)c.Command} ({c.Command}){arg}{(valued ? $" {c.Argument}" : "")}");
+        string song0 = nowPlaying.SongId;
         switch (c.Command)
         {
+            case BridgeCommand.Like:
+                if (c.Argument == 1) likedSongs.Add(song0); else likedSongs.Remove(song0);
+                Notice(c.Argument == 1 ? "Added to Liked songs" : "Removed from Liked songs");
+                break;
+            case BridgeCommand.NotForMe when c.Argument == 0:
+                notForMe.Remove(song0);
+                Notice("Not for me: undone");
+                break;
+            case BridgeCommand.NotForMe:
+            {
+                notForMe.Add(song0);
+                Notice("Marked Not for me");
+                // The next song plays, as the player's button.
+                if (queueCurrent + 1 >= queueLength) break;
+                queueCurrent++;
+                SendQueue("not for me: next song");
+                var nextSong = SongAt(queueCurrent);
+                nowPlaying = nowPlaying with { Title = nextSong.Title, Artist = nextSong.Artist, SongId = nextSong.Uid };
+                SendCover(nextSong.Uid);
+                seekOffsetMs = -(long)(played * 1000 / (ulong)rate);
+                break;
+            }
+            case BridgeCommand.RemoveQueued:
+            {
+                int pos = PositionOf(c.Uid);
+                if (pos <= queueCurrent) { Log("   (not a song to come: ignored)"); return; }
+                order.RemoveAt(pos);
+                queueLength--;
+                queueVersion++;
+                SendQueue("removed a song");
+                SendQueueItems(queueCurrent - 20, 71);
+                Notice("Removed from the queue");
+                return;
+            }
+            case BridgeCommand.ClearQueue:
+            {
+                int after = queueLength - queueCurrent - 1;
+                if (after > 0) order.RemoveRange(queueCurrent + 1, after);
+                queueLength = queueCurrent + 1;
+                queueVersion++;
+                SendQueue("cleared");
+                SendQueueItems(queueCurrent - 20, 71);
+                Notice($"Cleared {after} songs");
+                break;
+            }
+            case BridgeCommand.Sing: singOn = c.Argument == 1; break;
+            case BridgeCommand.SingLevel: singLevel = (byte)Math.Clamp(c.Argument, 0, 100); break;
+            case BridgeCommand.SingKey: singKey = (sbyte)Math.Clamp(c.Argument, -6, 6); break;
+            case BridgeCommand.LyricsOffset:
+                lyricsOffsets[song0] = (int)Math.Clamp(c.Argument, -120_000, 120_000);
+                // The phone sends LYRICS again with it.
+                if (lyricsWanted) Send(FakeLyrics());
+                break;
             case BridgeCommand.SeekTo: seekOffsetMs += c.Argument - PositionMs(); break;
             case BridgeCommand.SeekBy: seekOffsetMs += Math.Clamp(PositionMs() + c.Argument, 0, nowPlaying.DurationMs) - PositionMs(); break;
             case BridgeCommand.PlayQueued or BridgeCommand.Next or BridgeCommand.Previous:
@@ -613,6 +844,7 @@ try
                 SendQueue("moved on");
                 var song = SongAt(target);
                 nowPlaying = nowPlaying with { Title = song.Title, Artist = song.Artist, SongId = song.Uid };
+                SendCover(song.Uid);
                 if (lyricsWanted) Send(FakeLyrics() with { SongId = song.Uid });
                 seekOffsetMs = -(long)(played * 1000 / (ulong)rate); // the new song starts at 0
                 break;
@@ -636,6 +868,7 @@ try
     nowPlaying = nowPlaying with { Title = firstSong.Title, Artist = firstSong.Artist, SongId = firstSong.Uid };
     Log($"now playing: \"{nowPlaying.Artist}\" – \"{nowPlaying.Title}\", {nowPlaying.DurationMs} ms");
     SendNowPlaying("after WELCOME");
+    SendCover(nowPlaying.SongId);
     SendQueue("after WELCOME");
     SendQueueItems(queueCurrent - 20, 71); // the window: 20 before, the current one, 50 after
     SendLists("after WELCOME");
@@ -670,6 +903,7 @@ try
     void Pump(int waitMs)
     {
         AnswerSearchIfDue();
+        AnswerSourcesIfDue();
         if (sw.ElapsedMilliseconds - lastPing >= 1000)
         {
             Send(new PingMessage(++pingToken));

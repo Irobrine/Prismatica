@@ -48,6 +48,12 @@ object BridgeProtocol {
     const val LYRICS = 0x36
     const val OPEN = 0x37
     const val LYRICS_EXTRA = 0x38
+    const val SONG_ACTION = 0x39
+    const val NOTICE = 0x3A
+    const val LYRICS_SOURCES_REQUEST = 0x3B
+    const val LYRICS_SOURCES = 0x3C
+    const val LYRICS_SOURCE = 0x3D
+    const val COVER = 0x3E
     const val LIST_SONGS = 1
     const val LIST_DOWNLOADS = 2
     const val LIST_LOCAL = 3
@@ -56,6 +62,7 @@ object BridgeProtocol {
     const val LIST_OPENED = 6
     const val LIST_LIBRARY = 7
     const val LIST_HOME = 8
+    const val LIST_TARGETS = 9
     const val QUEUE_ITEMS_MAX = 25
     const val QUEUE_REQUEST_MAX = 100
 
@@ -76,6 +83,22 @@ object BridgeProtocol {
     const val CMD_MOVE_QUEUED = 11
     /** Play from a list: str list id, u32 position, str key, u8 how (0 the list from there, 1 next, 2 at the end). */
     const val CMD_PLAY_FROM_LIST = 12
+    /** Like (u32 1) or not (0) the song playing. */
+    const val CMD_LIKE = 13
+    /** Not for me (u32 1: and the next song plays) or undone (0). */
+    const val CMD_NOT_FOR_ME = 14
+    /** Remove a queued song: its u32 index and str uid (never the one playing). */
+    const val CMD_REMOVE_QUEUED = 15
+    /** Clear the queue after the song playing. */
+    const val CMD_CLEAR_QUEUE = 16
+    /** Sing on (u32 1) or off. */
+    const val CMD_SING = 17
+    /** Sing's level, u32 0–100. */
+    const val CMD_SING_LEVEL = 18
+    /** Sing's key, i32 semitones. */
+    const val CMD_SING_KEY = 19
+    /** The lyrics' offset for this song, i32 ms. */
+    const val CMD_LYRIC_OFFSET = 20
     const val STREAM_OPEN = 0x10
     const val STREAM_AUDIO = 0x11
     const val STREAM_PLAY = 0x12

@@ -89,10 +89,15 @@ class BridgeLyricsTest {
         assertEquals(0, b.short.toInt()); assertEquals(2, b.short.toInt())
         assertEquals(0, b.short.toInt()); assertEquals(1, b.short.toInt()); assertEquals("きみ", b.str())
         assertEquals(2, b.short.toInt()); assertEquals(4, b.short.toInt()); assertEquals("なまえ", b.str())
+        assertEquals(0, b.short.toInt()) // no translations
         assertEquals(0, b.remaining())
         // Romanization off: no lines, the furigana still.
         val off = read(BridgeLists.encodeExtras("jp", lines, com.prism.music.data.prefs.RomanizeMode.OFF, false, roman, null))
-        off.str(); assertEquals(0, off.get().toInt()); off.get(); assertEquals(0, off.short.toInt()); assertEquals(0, off.short.toInt()); assertEquals(0, off.remaining())
+        off.str(); assertEquals(0, off.get().toInt()); off.get(); assertEquals(0, off.short.toInt()); assertEquals(0, off.short.toInt()); assertEquals(0, off.short.toInt()); assertEquals(0, off.remaining())
+        // Translations: line by line, after the rest.
+        val tr = read(BridgeLists.encodeExtras("jp", lines, com.prism.music.data.prefs.RomanizeMode.OFF, false, null, null, listOf("Your name", null)))
+        tr.str(); tr.get(); tr.get(); tr.short; tr.short
+        assertEquals(1, tr.short.toInt()); assertEquals(0, tr.short.toInt()); assertEquals("Your name", tr.str()); assertEquals(0, tr.remaining())
     }
 
     /** Line-synced, plain and none: kinds 2, 1 and 0 (none has no lines). A line without an end says 0. */
