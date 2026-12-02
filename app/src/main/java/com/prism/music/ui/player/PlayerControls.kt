@@ -1215,19 +1215,31 @@ private fun PlayerButtonGlyph(
             }
             val connected = bridge.on && state is com.prism.music.bridge.BridgeLink.State.Connected
             val trying = bridge.on && state is com.prism.music.bridge.BridgeLink.State.Connecting
+            // What a tap asked for shows at once: connecting takes a few seconds over Bluetooth, and the icon used to stay
+            // as it was until then (as if the tap hadn't taken). Back to the link's own state when it gets there, or
+            // after a while if it doesn't.
+            var asked by remember { mutableStateOf<Boolean?>(null) }
+            val linked = connected || trying
+            LaunchedEffect(asked, linked) {
+                if (asked == null) return@LaunchedEffect
+                if (asked == linked) { asked = null; return@LaunchedEffect }
+                kotlinx.coroutines.delay(15_000)
+                asked = null
+            }
+            val shownOn = asked ?: linked
             BottomGlyph(
                 PrismIcons.Laptop,
                 when {
-                    connected -> tr(R.string.pc_bridge_connected, pcName)
-                    trying -> tr(R.string.disconnect)
+                    connected && asked != false -> tr(R.string.pc_bridge_connected, pcName)
+                    shownOn -> tr(R.string.disconnect)
                     bridge.on -> tr(R.string.spot_reconnect)
                     else -> tr(R.string.play_on_a_pc)
                 },
-                connected,
+                shownOn,
                 {
                     when {
-                        connected || trying -> c.pcBridge.disconnect()
-                        bridge.on && bridge.address.isNotBlank() -> c.pcBridge.reconnect()
+                        shownOn -> { asked = false; c.pcBridge.disconnect() }
+                        bridge.on && bridge.address.isNotBlank() -> { asked = true; c.pcBridge.reconnect() }
                         bridge.address.isBlank() -> onButton(b)
                         !c.pcBridge.permitted() -> ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
                         else -> c.settings.setPcBridgeOn(true)
