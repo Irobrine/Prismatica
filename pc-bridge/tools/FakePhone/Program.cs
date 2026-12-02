@@ -225,6 +225,134 @@ try
         SendQueueItems((int)r.First, r.Count);
     }
 
+    // ---- A fake library: lists (LISTS, LIST_REQUEST), search (answered after ~600 ms), lyrics, COMMAND 12 ----
+
+    var catalog = new List<(string Id, ListKind Kind, string Title, int Count)>
+    {
+        ("songs", ListKind.LibrarySongs, "Songs", 1200),
+        ("downloads", ListKind.Downloads, "Downloads", 80),
+        ("local", ListKind.LocalFiles, "Local files", 15),
+        ("pl:1", ListKind.Playlist, "Road trip", 48),
+        ("pl:2", ListKind.Playlist, "Focus", 230),
+        ("pl:3", ListKind.Playlist, "Late night", 12),
+        ("pl:4", ListKind.Playlist, "Workout", 600),
+        ("pl:5", ListKind.Playlist, "Favourites", 5),
+        ("pl:6", ListKind.Playlist, "Sunday morning coffee & rain", 33),
+    };
+    uint listsVersion = 1;
+    string searchQuery = "";
+    uint searchVersion = 0;
+    (uint Id, string Query, long DueMs)? pendingSearch = null;
+    bool lyricsWanted = false;
+
+    ListItem ListSong(string list, int pos)
+    {
+        int seed = (list.GetHashCode() & 0x7FFF) + pos * 31;
+        var flags = (pos % 11 == 0 ? ListItemFlags.Explicit : 0) | (list == "downloads" ? ListItemFlags.Downloaded : 0);
+        string title = list == "search" ? $"{char.ToUpper(searchQuery[0])}{searchQuery[1..]} {nouns[seed % nouns.Length]}"
+            : $"{adjectives[seed % adjectives.Length]} {nouns[seed / 3 % nouns.Length]}";
+        return new ListItem($"{list}:{pos}", title, artists[seed % artists.Length], (uint)(120_000 + seed * 7919 % 200_000), flags);
+    }
+
+    int ListCount(string list) => list == "search" ? SearchCount(searchQuery) : catalog.FirstOrDefault(l => l.Id == list).Count;
+    int SearchCount(string q) => q.Length == 0 || q.StartsWith("zz") ? 0 : q.Length * 7 % 40 + 3;
+    uint ListVersion(string list) => list == "search" ? searchVersion : 1;
+
+    void SendLists(string why)
+    {
+        var entries = catalog.Select(l => new ListEntry(l.Id, l.Kind, l.Title, (uint)l.Count)).ToList();
+        if (searchQuery.Length > 0) entries.Add(new ListEntry("search", ListKind.SearchResults, searchQuery, (uint)SearchCount(searchQuery)));
+        Send(new ListsMessage(listsVersion, entries));
+        Log($"-> LISTS ({why}) v{listsVersion}, {entries.Count} lists");
+    }
+
+    void SendListItems(string list, int first, int count)
+    {
+        int total = ListCount(list);
+        first = Math.Max(0, first);
+        count = Math.Min(count, total - first);
+        for (int start = first; start < first + count; start += ListItemsMessage.MaxItems)
+        {
+            int n = Math.Min(ListItemsMessage.MaxItems, first + count - start);
+            Send(new ListItemsMessage(list, ListVersion(list), (uint)start, Enumerable.Range(start, n).Select(p => ListSong(list, p)).ToArray()));
+        }
+        if (count > 0) Log($"-> LIST_ITEMS \"{list}\" {first}..{first + count - 1}");
+    }
+
+    void OnListRequest(ListRequestMessage r)
+    {
+        Log($"<- LIST_REQUEST \"{r.ListId}\" v{r.Version} {r.First}..{r.First + r.Count - 1}");
+        if (r.ListId != "search" && !catalog.Any(l => l.Id == r.ListId)) { Log("   (no such list)"); return; }
+        Send(new ListInfoMessage(r.ListId, ListVersion(r.ListId), (uint)ListCount(r.ListId)));
+        SendListItems(r.ListId, (int)r.First, r.Count);
+    }
+
+    void OnSearch(SearchMessage s)
+    {
+        Log($"<- SEARCH {s.QueryId} \"{s.Query}\" (answering in 600 ms)");
+        pendingSearch = (s.QueryId, s.Query, sw.ElapsedMilliseconds + 600);
+    }
+
+    /// <summary>A search whose time has come: LISTS naming it, its LIST_INFO and first page.</summary>
+    void AnswerSearchIfDue()
+    {
+        if (pendingSearch is not { } s || sw.ElapsedMilliseconds < s.DueMs) return;
+        pendingSearch = null;
+        searchQuery = s.Query;
+        searchVersion = s.Id;
+        listsVersion++;
+        SendLists($"search \"{s.Query}\"");
+        if (searchQuery.Length == 0) return;
+        Send(new ListInfoMessage("search", searchVersion, (uint)SearchCount(searchQuery)));
+        SendListItems("search", 0, ListItemsMessage.MaxItems);
+    }
+
+    /// <summary>Lyrics synced by word, spread over the song's length: 8 lines, the 4th with backing vocals.</summary>
+    LyricsMessage FakeLyrics()
+    {
+        string[] text =
+        {
+            "City lights are calling out my name", "Running through the static of the night", "Every echo sounds a little the same",
+            "Hold on, hold on to the light", "Paper hearts and velvet skies", "Golden rivers in your eyes",
+            "We were never meant to stay", "Endless gardens far away",
+        };
+        uint duration = Math.Max(nowPlaying.DurationMs, 8000);
+        uint slot = duration / (uint)(text.Length + 1);
+        var lines = new List<LyricLine>();
+        for (int i = 0; i < text.Length; i++)
+        {
+            uint start = slot / 2 + (uint)i * slot, end = start + slot * 9 / 10;
+            var words = text[i].Split(' ');
+            uint per = (end - start) / (uint)words.Length;
+            var timed = words.Select((w, k) => new LyricWord(start + (uint)k * per, start + (uint)(k + 1) * per, w)).ToArray();
+            var background = i == 3 ? new[] { new LyricWord(start + per, start + 3 * per, "(hold"), new LyricWord(start + 3 * per, end, "on)") } : Array.Empty<LyricWord>();
+            lines.Add(new LyricLine(start, end, text[i], LyricLineFlags.None, timed, background));
+        }
+        return new LyricsMessage(nowPlaying.SongId, LyricsKind.SyncedByWord, "FakePhone", 0, lines);
+    }
+
+    void OnLyricsRequest(LyricsRequestMessage r)
+    {
+        Log($"<- LYRICS_REQUEST \"{r.SongId}\"");
+        lyricsWanted = r.SongId != LyricsRequestMessage.Stop;
+        if (!lyricsWanted) return;
+        var lyrics = FakeLyrics();
+        Send(lyrics);
+        Log($"-> LYRICS \"{lyrics.SongId}\", {lyrics.Lines.Count} lines synced by word");
+    }
+
+    /// <summary>The messages of the library features, wherever they arrive. True if handled.</summary>
+    bool OnLibraryMessage(BridgeMessage m)
+    {
+        switch (m)
+        {
+            case ListRequestMessage r: OnListRequest(r); return true;
+            case SearchMessage s: OnSearch(s); return true;
+            case LyricsRequestMessage l: OnLyricsRequest(l); return true;
+            default: return false;
+        }
+    }
+
     BridgeMessage Expect(Func<BridgeMessage, bool> match, string what, int timeoutMs = 5000)
     {
         var deadline = sw.ElapsedMilliseconds + timeoutMs;
@@ -234,6 +362,7 @@ try
             if (left <= 0 || !inbox.TryTake(out var m, (int)left)) throw new TimeoutException("timed out waiting for " + what);
             if (m is CommandMessage c) { OnCommand(c); continue; }
             if (m is QueueRequestMessage qr) { OnQueueRequest(qr); continue; }
+            if (OnLibraryMessage(m)) continue;
             if (m is not StatusMessage && m is not PongMessage) Log("<- " + Describe(m));
             if (match(m)) return m;
         }
@@ -264,6 +393,17 @@ try
             BridgeCommand.MoveQueued => $" index {c.Argument}, uid \"{c.Uid}\" into index {c.TargetIndex}, uid \"{c.TargetUid}\"",
             _ => "",
         };
+        if (c.Command == BridgeCommand.PlayFromList)
+        {
+            Log($"<- COMMAND 12 (PlayFromList) \"{c.ListId}\" position {c.Argument}, key \"{c.Uid}\", {c.How}");
+            if (c.How != PlayHow.PlayList) return; // play next / add to queue: nothing to show here
+            var picked = ListSong(c.ListId, (int)c.Argument);
+            nowPlaying = nowPlaying with { Title = picked.Title, Artist = picked.Artist, SongId = c.Uid };
+            seekOffsetMs = -(long)(played * 1000 / (ulong)rate); // the new song starts at 0
+            SendNowPlaying("playing from a list");
+            if (lyricsWanted) Send(FakeLyrics()); // the phone sends the new song's lyrics by itself
+            return;
+        }
         if (c.Command == BridgeCommand.MoveQueued)
         {
             Log($"<- COMMAND 11 (MoveQueued){arg}");
@@ -300,7 +440,8 @@ try
                 queueCurrent = target;
                 SendQueue("moved on");
                 var song = SongAt(target);
-                nowPlaying = nowPlaying with { Title = song.Title, Artist = song.Artist };
+                nowPlaying = nowPlaying with { Title = song.Title, Artist = song.Artist, SongId = song.Uid };
+                if (lyricsWanted) Send(FakeLyrics() with { SongId = song.Uid });
                 seekOffsetMs = -(long)(played * 1000 / (ulong)rate); // the new song starts at 0
                 break;
             }
@@ -320,11 +461,12 @@ try
     }
 
     var firstSong = SongAt(queueCurrent);
-    nowPlaying = nowPlaying with { Title = firstSong.Title, Artist = firstSong.Artist };
+    nowPlaying = nowPlaying with { Title = firstSong.Title, Artist = firstSong.Artist, SongId = firstSong.Uid };
     Log($"now playing: \"{nowPlaying.Artist}\" – \"{nowPlaying.Title}\", {nowPlaying.DurationMs} ms");
     SendNowPlaying("after WELCOME");
     SendQueue("after WELCOME");
     SendQueueItems(queueCurrent - 20, 71); // the window: 20 before, the current one, 50 after
+    SendLists("after WELCOME");
 
     const uint id = 1;
     if (opusKbps > 0)
@@ -355,6 +497,7 @@ try
 
     void Pump(int waitMs)
     {
+        AnswerSearchIfDue();
         if (sw.ElapsedMilliseconds - lastPing >= 1000)
         {
             Send(new PingMessage(++pingToken));
@@ -385,6 +528,7 @@ try
             }
             else if (m is CommandMessage c) OnCommand(c);
             else if (m is QueueRequestMessage qr) OnQueueRequest(qr);
+            else if (OnLibraryMessage(m)) { }
             else if (m is not PongMessage) Log("<- " + Describe(m));
         }
     }

@@ -70,6 +70,13 @@ internal sealed class BridgeConnection
     /// <summary>The phone's queue as far as it has been sent.</summary>
     public QueueMirror Queue { get; } = new();
 
+    /// <summary>The phone's lists (LISTS), what's loaded of each, and the search.</summary>
+    public ListCatalog Lists { get; } = new();
+
+    /// <summary>The latest LYRICS; whether the PC wants lyrics now (the last LYRICS_REQUEST sent).</summary>
+    public LyricsMessage? Lyrics;
+    public bool? LyricsWanted;
+
     /// <summary>Whether any stream is actually playing (reported PLAYING: not buffering, starved, paused or stalled).</summary>
     public bool AnyStreamPlaying()
     {

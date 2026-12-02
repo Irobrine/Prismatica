@@ -20,6 +20,15 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 }
 
+# From a clean slate: incremental builds trust file dates, and a clock that went back (or a checkout) can leave newer
+# outputs from older sources, which a publish would then pack as they are.
+foreach ($p in @("src\PrismaticaBridge", "src\PrismaticaBridge.Core")) {
+    foreach ($d in @("bin", "obj")) {
+        $dir = Join-Path (Join-Path $root $p) $d
+        if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+    }
+}
+
 Write-Host "== dotnet publish (single file, self-contained, win-x64)" -ForegroundColor Cyan
 dotnet publish (Join-Path $root "src\PrismaticaBridge\PrismaticaBridge.csproj") `
     -c $Configuration `

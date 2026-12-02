@@ -36,6 +36,19 @@ object BridgeProtocol {
     const val QUEUE_ITEMS = 0x0B
     /** PC → phone: the PC wants these positions of the queue. */
     const val QUEUE_REQUEST = 0x0C
+    /** Lists, search and lyrics (docs/pc-bridge.md, "Lists, search and lyrics on the PC"). */
+    const val LISTS = 0x30
+    const val LIST_INFO = 0x31
+    const val LIST_ITEMS = 0x32
+    const val LIST_REQUEST = 0x33
+    const val SEARCH = 0x34
+    const val LYRICS_REQUEST = 0x35
+    const val LYRICS = 0x36
+    const val LIST_SONGS = 1
+    const val LIST_DOWNLOADS = 2
+    const val LIST_LOCAL = 3
+    const val LIST_PLAYLIST = 4
+    const val LIST_SEARCH = 5
     const val QUEUE_ITEMS_MAX = 25
     const val QUEUE_REQUEST_MAX = 100
 
@@ -54,6 +67,8 @@ object BridgeProtocol {
     const val CMD_PLAY_QUEUED = 10
     /** Move a queued song: its u32 index and str uid, then the u32 index and str uid of the song it goes beside. */
     const val CMD_MOVE_QUEUED = 11
+    /** Play from a list: str list id, u32 position, str key, u8 how (0 the list from there, 1 next, 2 at the end). */
+    const val CMD_PLAY_FROM_LIST = 12
     const val STREAM_OPEN = 0x10
     const val STREAM_AUDIO = 0x11
     const val STREAM_PLAY = 0x12

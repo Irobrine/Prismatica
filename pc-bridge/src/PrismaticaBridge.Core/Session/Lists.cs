@@ -1,0 +1,227 @@
+using System.Collections.Immutable;
+using PrismaticaBridge.Core.Protocol;
+
+namespace PrismaticaBridge.Core.Session;
+
+/// <summary>
+/// One list as the window shows it: <see cref="Known"/> once LIST_INFO came (until then <see cref="Count"/> is -1),
+/// its version, length and the songs loaded so far by position. Immutable.
+/// </summary>
+public sealed record ListSnapshot(string Id, bool Known, uint Version, int Count, ImmutableDictionary<int, ListItem> Items, long Revision)
+{
+    public ListItem? ItemAt(int position) => Items.TryGetValue(position, out var item) ? item : null;
+}
+
+/// <summary>
+/// The PC's copy of one of the phone's lists (library songs, downloads, a playlist, search results), paged like the
+/// queue: LIST_INFO sets the version and length (a new version drops what's loaded), LIST_ITEMS of that version fill
+/// positions, other versions' are dropped. Paging (what's missing, what was asked for) is <see cref="PageTracker"/>,
+/// shared with <see cref="QueueMirror"/>. Thread-safe.
+/// </summary>
+public sealed class ListMirror
+{
+    private readonly object _lock = new();
+    private readonly PageTracker _pages = new();
+    private ListSnapshot _snapshot;
+    private long _revision;
+
+    public ListMirror(string id)
+    {
+        Id = id;
+        _snapshot = new ListSnapshot(id, false, 0, -1, ImmutableDictionary<int, ListItem>.Empty, 0);
+    }
+
+    public string Id { get; }
+
+    public ListSnapshot Snapshot
+    {
+        get { lock (_lock) return _snapshot; }
+    }
+
+    /// <summary>A LIST_INFO for this list. Returns true if anything changed.</summary>
+    public bool Apply(ListInfoMessage m)
+    {
+        lock (_lock)
+        {
+            var s = _snapshot;
+            int count = (int)Math.Min(m.Count, int.MaxValue);
+            if (s.Known && s.Version == m.Version && s.Count == count) return false;
+            var items = s.Known && s.Version == m.Version ? s.Items : ImmutableDictionary<int, ListItem>.Empty;
+            // A new version: what was asked for is void. The first LIST_INFO answers a request whose songs follow.
+            if (s.Known && s.Version != m.Version) _pages.Clear();
+            if (count < s.Count) items = items.RemoveRange(items.Keys.Where(k => k >= count).ToArray());
+            _snapshot = new ListSnapshot(Id, true, m.Version, count, items, ++_revision);
+            return true;
+        }
+    }
+
+    /// <summary>A LIST_ITEMS for this list. Returns false if dropped (no LIST_INFO yet, or another version).</summary>
+    public bool Apply(ListItemsMessage m)
+    {
+        lock (_lock)
+        {
+            var s = _snapshot;
+            if (!s.Known || s.Version != m.Version) return false;
+            var b = s.Items.ToBuilder();
+            for (int i = 0; i < m.Items.Count; i++)
+            {
+                long pos = (long)m.First + i;
+                if (pos >= s.Count) break;
+                b[(int)pos] = m.Items[i];
+                _pages.Answered((int)pos);
+            }
+            _snapshot = s with { Items = b.ToImmutable(), Revision = ++_revision };
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Runs in <paramref name="first"/>..<paramref name="last"/> neither loaded nor asked for, at most 100 each. Before
+    /// LIST_INFO the length isn't known: the range itself (from <paramref name="first"/>) is what's missing.
+    /// </summary>
+    public List<(int First, int Count)> MissingRanges(int first, int last, long nowMs, int maxRun = ListRequestMessage.MaxCount)
+    {
+        lock (_lock)
+        {
+            var s = _snapshot;
+            int count = s.Known ? s.Count : last + 1;
+            var items = s.Items;
+            return _pages.MissingRanges(first, last, count, items.ContainsKey, nowMs, maxRun);
+        }
+    }
+
+    public void MarkRequested(int first, int count, long nowMs)
+    {
+        lock (_lock) _pages.MarkRequested(first, count, nowMs);
+    }
+}
+
+/// <summary>Where a search is.</summary>
+public enum SearchStatus
+{
+    /// <summary>No search (or cleared).</summary>
+    None,
+    /// <summary>Sent; the results list hasn't come yet.</summary>
+    Searching,
+    /// <summary>The results are in the list "search".</summary>
+    Answered,
+    /// <summary>Nothing came within <see cref="ListCatalog.SearchTimeoutMs"/>.</summary>
+    NoAnswer,
+}
+
+public sealed record SearchSnapshot(string Query, SearchStatus Status);
+
+/// <summary>The lists (LISTS) and what's loaded of each, and the search: one immutable picture for the window.</summary>
+public sealed record CatalogSnapshot(uint Version, IReadOnlyList<ListEntry> Lists, ImmutableDictionary<string, ListSnapshot> Data, SearchSnapshot Search)
+{
+    public ListSnapshot? DataOf(string id) => Data.TryGetValue(id, out var s) ? s : null;
+}
+
+/// <summary>
+/// The phone's lists for one connection: LISTS (the tabs, in the app's order), a <see cref="ListMirror"/> per list
+/// asked for, and the search. A search clears the old results at once; it counts as answered when the list
+/// <see cref="SearchListId"/> got a LIST_INFO after it was sent and LISTS names it after the query (or, if LISTS is
+/// slow, 1.5 s after that LIST_INFO), and as unanswered after <see cref="SearchTimeoutMs"/>. Thread-safe.
+/// </summary>
+public sealed class ListCatalog
+{
+    public const string SearchListId = "search";
+    public const long SearchTimeoutMs = 20_000;
+    private const long TitleGraceMs = 1500;
+
+    private readonly object _lock = new();
+    private readonly Dictionary<string, ListMirror> _mirrors = new();
+    private ListsMessage _lists = new(0, Array.Empty<ListEntry>());
+    private uint _queryId;
+    private string _query = "";
+    private long _searchSentMs;
+    private long _searchInfoMs = -1;
+
+    /// <summary>The mirror of a list, made when first needed.</summary>
+    public ListMirror Mirror(string id)
+    {
+        lock (_lock)
+        {
+            if (!_mirrors.TryGetValue(id, out var m)) _mirrors[id] = m = new ListMirror(id);
+            return m;
+        }
+    }
+
+    /// <summary>A LISTS: the tabs. Lists that went away are forgotten (the search's results are kept while searching).</summary>
+    public bool Apply(ListsMessage m)
+    {
+        lock (_lock)
+        {
+            if (m.Equals(_lists)) return false;
+            _lists = m;
+            var ids = m.Lists.Select(l => l.Id).ToHashSet();
+            foreach (var gone in _mirrors.Keys.Where(k => !ids.Contains(k) && k != SearchListId).ToArray()) _mirrors.Remove(gone);
+            return true;
+        }
+    }
+
+    public bool Apply(ListInfoMessage m, long nowMs)
+    {
+        var mirror = Mirror(m.ListId);
+        bool changed = mirror.Apply(m);
+        if (m.ListId == SearchListId)
+        {
+            lock (_lock)
+            {
+                if (_query.Length > 0 && _searchInfoMs < 0)
+                {
+                    _searchInfoMs = nowMs;
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    public bool Apply(ListItemsMessage m) => Mirror(m.ListId).Apply(m);
+
+    /// <summary>A new search (an empty query clears): its query id, the old results dropped.</summary>
+    public uint StartSearch(string query, long nowMs)
+    {
+        lock (_lock)
+        {
+            _query = query.Trim();
+            _searchSentMs = nowMs;
+            _searchInfoMs = -1;
+            _mirrors[SearchListId] = new ListMirror(SearchListId);
+            return ++_queryId;
+        }
+    }
+
+    public CatalogSnapshot Snapshot(long nowMs)
+    {
+        lock (_lock)
+        {
+            var data = _mirrors.ToImmutableDictionary(kv => kv.Key, kv => kv.Value.Snapshot);
+            return new CatalogSnapshot(_lists.Version, _lists.Lists, data, new SearchSnapshot(_query, SearchStatusAt(nowMs)));
+        }
+    }
+
+    private SearchStatus SearchStatusAt(long nowMs)
+    {
+        if (_query.Length == 0) return SearchStatus.None;
+        if (_searchInfoMs >= 0)
+        {
+            string? title = _lists.Lists.FirstOrDefault(l => l.Id == SearchListId).Title;
+            bool named = title is not null && string.Equals(title.Trim(), _query, StringComparison.OrdinalIgnoreCase);
+            if (named || nowMs - _searchInfoMs >= TitleGraceMs) return SearchStatus.Answered;
+        }
+        return nowMs - _searchSentMs >= SearchTimeoutMs ? SearchStatus.NoAnswer : SearchStatus.Searching;
+    }
+
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _mirrors.Clear();
+            _lists = new ListsMessage(0, Array.Empty<ListEntry>());
+            _query = "";
+            _searchInfoMs = -1;
+        }
+    }
+}

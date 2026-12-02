@@ -40,7 +40,9 @@ public sealed record BridgeSnapshot(
     long TotalBytesReceived,
     IReadOnlyList<StreamSnapshot> Streams,
     NowPlayingSnapshot? NowPlaying = null,
-    QueueSnapshot? Queue = null);
+    QueueSnapshot? Queue = null,
+    CatalogSnapshot? Lists = null,
+    LyricsMessage? Lyrics = null);
 
 /// <summary>
 /// The PC side of the protocol (docs/pc-bridge.md, "Session" and "Streams"), independent of transport and audio API.
@@ -165,6 +167,12 @@ public sealed class BridgeServer : IDisposable
         DiscardStreams(conn);
         conn.NowPlaying.Set(null, _clock.NowMs, false);
         conn.Queue.Clear();
+        conn.Lists.Clear();
+        lock (_lock)
+        {
+            conn.Lyrics = null;
+            conn.LyricsWanted = null;
+        }
         _log.Info($"connection #{conn.Id} ended: {reason}");
         if (wasCurrent) RaiseChanged();
     }
@@ -210,6 +218,19 @@ public sealed class BridgeServer : IDisposable
                 break;
             case QueueItemsMessage items:
                 if (conn.Queue.Apply(items)) RaiseChanged();
+                break;
+            case ListsMessage lists:
+                if (conn.Lists.Apply(lists)) RaiseChanged();
+                break;
+            case ListInfoMessage info:
+                if (conn.Lists.Apply(info, _clock.NowMs)) RaiseChanged();
+                break;
+            case ListItemsMessage listItems:
+                if (conn.Lists.Apply(listItems)) RaiseChanged();
+                break;
+            case LyricsMessage lyrics:
+                lock (_lock) conn.Lyrics = lyrics;
+                RaiseChanged();
                 break;
             case ByeMessage bye:
                 _log.Info($"connection #{conn.Id}: phone sent BYE {(int)bye.Reason} \"{bye.Message}\"");
@@ -557,6 +578,89 @@ public sealed class BridgeServer : IDisposable
         lock (_lock) return _current is { Phase: ConnectionPhase.Active } c ? c : null;
     }
 
+    // ---- Lists, search and lyrics ----
+
+    /// <summary>
+    /// Asks for positions <paramref name="first"/>.. of a list (LIST_REQUEST with the version the PC has, 0 none; at
+    /// most 100, clamped to the list once its length is known). Marks them asked for. False when not connected.
+    /// </summary>
+    public bool RequestList(string listId, int first, int count)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        var mirror = current.Lists.Mirror(listId);
+        var s = mirror.Snapshot;
+        first = Math.Max(0, first);
+        count = Math.Min(count, ListRequestMessage.MaxCount);
+        if (s.Known) count = Math.Min(count, s.Count - first);
+        if (count <= 0) return false;
+        mirror.MarkRequested(first, count, _clock.NowMs);
+        return current.Send(new ListRequestMessage(listId, s.Known ? s.Version : 0, (uint)first, (ushort)count));
+    }
+
+    /// <summary>Asks for whatever of a list's positions <paramref name="first"/>..<paramref name="last"/> isn't loaded or asked for. Requests sent.</summary>
+    public int RequestListRange(string listId, int first, int last)
+    {
+        var current = ActiveConnection();
+        if (current is null) return 0;
+        int sent = 0;
+        foreach (var (start, count) in current.Lists.Mirror(listId).MissingRanges(first, last, _clock.NowMs))
+            if (RequestList(listId, start, count)) sent++;
+        return sent;
+    }
+
+    /// <summary>
+    /// Searches songs (SEARCH with a new query id; an empty query clears). The old results are dropped at once; the
+    /// answer comes as the list "search". False when not connected.
+    /// </summary>
+    public bool Search(string query)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        uint id = current.Lists.StartSearch(query, _clock.NowMs);
+        _log.Info($"connection #{current.Id}: SEARCH {id} \"{query.Trim()}\"");
+        bool sent = current.Send(new SearchMessage(id, query.Trim()));
+        RaiseChanged();
+        return sent;
+    }
+
+    /// <summary>Plays from a list (COMMAND 12): the list, the song's position and key, and how. False when not connected.</summary>
+    public bool PlayFromList(string listId, int position, string key, PlayHow how)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        _log.Info($"connection #{current.Id}: COMMAND PlayFromList \"{listId}\" {position} \"{key}\" {how}");
+        return current.Send(new CommandMessage(BridgeCommand.PlayFromList, Math.Max(0, position), key, ListId: listId, How: how));
+    }
+
+    /// <summary>
+    /// Whether the PC shows lyrics now: LYRICS_REQUEST for <paramref name="songId"/> when they appear, "-" when they
+    /// go. Sent only when that changes (the phone sends the next song's lyrics by itself). False when not connected.
+    /// </summary>
+    public bool SetLyricsWanted(bool wanted, string songId = "")
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        lock (_lock)
+        {
+            if (current.LyricsWanted == wanted) return true;
+            current.LyricsWanted = wanted;
+        }
+        return current.Send(new LyricsRequestMessage(wanted ? songId : LyricsRequestMessage.Stop));
+    }
+
+    /// <summary>Asks for a song's lyrics now (LYRICS_REQUEST), even if lyrics were already wanted.</summary>
+    public bool RequestLyrics(string songId)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        lock (_lock) current.LyricsWanted = true;
+        return current.Send(new LyricsRequestMessage(songId));
+    }
+
+    /// <summary>Stops lyrics (LYRICS_REQUEST "-"), if they were wanted.</summary>
+    public bool StopLyrics() => SetLyricsWanted(false);
+
     /// <summary>
     /// Plays a queued song (COMMAND 10): its queue index and uid from QUEUE_ITEMS. With the row's
     /// <paramref name="position"/>, that row shows as current at once, until the phone's next QUEUE
@@ -659,9 +763,12 @@ public sealed class BridgeServer : IDisposable
         var nowPlaying = current.NowPlaying.Snapshot();
         current.Queue.Expire(_clock.NowMs);
         var queue = current.Queue.Snapshot;
+        var lists = current.Lists.Snapshot(_clock.NowMs);
+        LyricsMessage? lyrics;
+        lock (_lock) lyrics = current.Lyrics;
         StreamSnapshot[] streams;
         lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();
-        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue);
+        return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue, lists, lyrics);
     }
 
     private void RaiseChanged()

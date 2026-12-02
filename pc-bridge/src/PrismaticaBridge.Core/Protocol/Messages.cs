@@ -22,6 +22,20 @@ public enum MessageType : byte
     /// <summary>PC → phone: positions of the queue it wants (scrolled into view).</summary>
     QueueRequest = 0x0C,
     StreamOpen = 0x10,
+    /// <summary>Phone → PC: the lists the PC can show as tabs ("Lists, search and lyrics on the PC").</summary>
+    Lists = 0x30,
+    /// <summary>Phone → PC: a list's version and length.</summary>
+    ListInfo = 0x31,
+    /// <summary>Phone → PC: up to 25 of a list's songs.</summary>
+    ListItems = 0x32,
+    /// <summary>PC → phone: positions of a list it wants.</summary>
+    ListRequest = 0x33,
+    /// <summary>PC → phone: search songs (results come as the list "search").</summary>
+    Search = 0x34,
+    /// <summary>PC → phone: send lyrics (for a song id; "-": stop).</summary>
+    LyricsRequest = 0x35,
+    /// <summary>Phone → PC: a song's lyrics, plain or synced by line or word.</summary>
+    Lyrics = 0x36,
     StreamAudio = 0x11,
     StreamPlay = 0x12,
     StreamPause = 0x13,
@@ -106,6 +120,22 @@ public enum BridgeCommand : byte
     /// (the songs between move along by one, as a drag in Prismatica's Up next).
     /// </summary>
     MoveQueued = 11,
+    /// <summary>
+    /// Play from a list: <see cref="CommandMessage.ListId"/>, the position (<see cref="CommandMessage.Argument"/>), the
+    /// song's key (<see cref="CommandMessage.Uid"/>) and <see cref="CommandMessage.How"/>.
+    /// </summary>
+    PlayFromList = 12,
+}
+
+/// <summary>COMMAND 12's "how".</summary>
+public enum PlayHow : byte
+{
+    /// <summary>Play the list from this song, as tapping it in that screen does.</summary>
+    PlayList = 0,
+    /// <summary>Play this song next.</summary>
+    PlayNext = 1,
+    /// <summary>Add it to the end of the queue.</summary>
+    AddToQueue = 2,
 }
 
 public static class ProtocolConstants
@@ -169,7 +199,9 @@ public sealed record NowPlayingMessage(
     NowPlayingFlags Flags,
     RepeatMode Repeat,
     uint DurationMs,
-    uint PositionMs) : BridgeMessage
+    uint PositionMs,
+    /// <summary>The song's id (for LYRICS_REQUEST); added later, "" from a phone that doesn't send it.</summary>
+    string SongId = "") : BridgeMessage
 {
     public override MessageType Type => MessageType.NowPlaying;
 
@@ -185,14 +217,147 @@ public sealed record NowPlayingMessage(
 /// (u32 position ms, clamped to 0..u32 max), <see cref="BridgeCommand.SeekBy"/> (i32 ms, clamped) and
 /// <see cref="BridgeCommand.PlayQueued"/> (u32 queue index, then <see cref="Uid"/> as <c>str</c>) and
 /// <see cref="BridgeCommand.MoveQueued"/> (u32 index and <c>str</c> uid of the song, then u32 <see cref="TargetIndex"/>
-/// and <c>str</c> <see cref="TargetUid"/> of the song whose place it takes); otherwise 0 and "".
+/// and <c>str</c> <see cref="TargetUid"/> of the song whose place it takes) and <see cref="BridgeCommand.PlayFromList"/>
+/// (<c>str</c> <see cref="ListId"/>, u32 position, <c>str</c> key in <see cref="Uid"/>, u8 <see cref="How"/>);
+/// otherwise 0 and "".
 /// </summary>
-public sealed record CommandMessage(BridgeCommand Command, long Argument = 0, string Uid = "", long TargetIndex = 0, string TargetUid = "") : BridgeMessage
+public sealed record CommandMessage(
+    BridgeCommand Command,
+    long Argument = 0,
+    string Uid = "",
+    long TargetIndex = 0,
+    string TargetUid = "",
+    string ListId = "",
+    PlayHow How = PlayHow.PlayList) : BridgeMessage
 {
     public override MessageType Type => MessageType.Command;
 
     public static bool TakesArgument(BridgeCommand command) =>
-        command is BridgeCommand.SeekTo or BridgeCommand.SeekBy or BridgeCommand.PlayQueued or BridgeCommand.MoveQueued;
+        command is BridgeCommand.SeekTo or BridgeCommand.SeekBy or BridgeCommand.PlayQueued or BridgeCommand.MoveQueued
+            or BridgeCommand.PlayFromList;
+}
+
+// ---- Lists, search and lyrics (docs/pc-bridge.md, "Lists, search and lyrics on the PC") ----
+
+/// <summary>LISTS' kind byte.</summary>
+public enum ListKind : byte
+{
+    LibrarySongs = 1,
+    Downloads = 2,
+    LocalFiles = 3,
+    Playlist = 4,
+    SearchResults = 5,
+}
+
+/// <summary>One list of LISTS. <see cref="Count"/> is a hint (<see cref="UnknownCount"/>: not known yet); LIST_INFO has the truth.</summary>
+public readonly record struct ListEntry(string Id, ListKind Kind, string Title, uint Count)
+{
+    public const uint UnknownCount = 0xFFFFFFFF;
+}
+
+/// <summary>LISTS: the lists the PC can show as tabs, in the app's order.</summary>
+public sealed record ListsMessage(uint Version, IReadOnlyList<ListEntry> Lists) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Lists;
+
+    public bool Equals(ListsMessage? other) => other is not null && Version == other.Version && Lists.SequenceEqual(other.Lists);
+
+    public override int GetHashCode() => HashCode.Combine(Version, Lists.Count);
+}
+
+/// <summary>LIST_INFO: a list's version (changes when its songs change) and length.</summary>
+public sealed record ListInfoMessage(string ListId, uint Version, uint Count) : BridgeMessage
+{
+    public override MessageType Type => MessageType.ListInfo;
+}
+
+[Flags]
+public enum ListItemFlags : byte
+{
+    None = 0,
+    Explicit = 1 << 0,
+    Downloaded = 1 << 1,
+}
+
+/// <summary>A song of a list: <see cref="Key"/> identifies it in that list (for COMMAND 12).</summary>
+public readonly record struct ListItem(string Key, string Title, string Artist, uint DurationMs, ListItemFlags Flags);
+
+/// <summary>LIST_ITEMS: songs at positions <see cref="First"/>.. of a list's version, at most <see cref="MaxItems"/>.</summary>
+public sealed record ListItemsMessage(string ListId, uint Version, uint First, IReadOnlyList<ListItem> Items) : BridgeMessage
+{
+    public const int MaxItems = 25;
+
+    public override MessageType Type => MessageType.ListItems;
+
+    public bool Equals(ListItemsMessage? other) =>
+        other is not null && ListId == other.ListId && Version == other.Version && First == other.First && Items.SequenceEqual(other.Items);
+
+    public override int GetHashCode() => HashCode.Combine(ListId, Version, First, Items.Count);
+}
+
+/// <summary>LIST_REQUEST: positions of a list the PC wants (<see cref="Version"/> the one it has, 0 none), at most <see cref="MaxCount"/>.</summary>
+public sealed record ListRequestMessage(string ListId, uint Version, uint First, ushort Count) : BridgeMessage
+{
+    public const int MaxCount = 100;
+
+    public override MessageType Type => MessageType.ListRequest;
+}
+
+/// <summary>SEARCH: <see cref="QueryId"/> grows with each search; an empty <see cref="Query"/> clears.</summary>
+public sealed record SearchMessage(uint QueryId, string Query) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Search;
+}
+
+/// <summary>LYRICS_REQUEST: lyrics for <see cref="SongId"/> ("" the song playing; <see cref="Stop"/>: lyrics hidden, send none).</summary>
+public sealed record LyricsRequestMessage(string SongId) : BridgeMessage
+{
+    public const string Stop = "-";
+
+    public override MessageType Type => MessageType.LyricsRequest;
+}
+
+public enum LyricsKind : byte
+{
+    None = 0,
+    Plain = 1,
+    SyncedByLine = 2,
+    SyncedByWord = 3,
+}
+
+[Flags]
+public enum LyricLineFlags : byte
+{
+    None = 0,
+    /// <summary>A gap between parts (an instrumental break).</summary>
+    Gap = 1 << 0,
+    /// <summary>Sung on the other side (a duet's other voice).</summary>
+    OtherSide = 1 << 1,
+}
+
+/// <summary>A word with its times (ms, before the offset).</summary>
+public readonly record struct LyricWord(uint StartMs, uint EndMs, string Text);
+
+/// <summary>A line: its times, text, flags, its words (synced by word) and background words (the backing vocals).</summary>
+public sealed record LyricLine(uint StartMs, uint EndMs, string Text, LyricLineFlags Flags, IReadOnlyList<LyricWord> Words, IReadOnlyList<LyricWord> Background)
+{
+    public bool Equals(LyricLine? other) =>
+        other is not null && StartMs == other.StartMs && EndMs == other.EndMs && Text == other.Text && Flags == other.Flags &&
+        Words.SequenceEqual(other.Words) && Background.SequenceEqual(other.Background);
+
+    public override int GetHashCode() => HashCode.Combine(StartMs, EndMs, Text);
+}
+
+/// <summary>LYRICS: <see cref="OffsetMs"/> (the listener's lyric shift) is added to every line and word time.</summary>
+public sealed record LyricsMessage(string SongId, LyricsKind Kind, string Source, int OffsetMs, IReadOnlyList<LyricLine> Lines) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Lyrics;
+
+    public bool Equals(LyricsMessage? other) =>
+        other is not null && SongId == other.SongId && Kind == other.Kind && Source == other.Source && OffsetMs == other.OffsetMs &&
+        Lines.SequenceEqual(other.Lines);
+
+    public override int GetHashCode() => HashCode.Combine(SongId, Kind, Lines.Count);
 }
 
 /// <summary>QUEUE: <see cref="Current"/> is <see cref="NoCurrent"/> when nothing plays.</summary>

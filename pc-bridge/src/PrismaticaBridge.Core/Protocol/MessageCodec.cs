@@ -47,7 +47,11 @@ public static class MessageCodec
                 break;
             case NowPlayingMessage m:
                 w.Str(m.Title); w.Str(m.Artist); w.Str(m.Album); w.U8((byte)m.Flags); w.U8((byte)m.Repeat);
-                w.U32(m.DurationMs); w.U32(m.PositionMs);
+                w.U32(m.DurationMs); w.U32(m.PositionMs); w.Str(m.SongId);
+                break;
+            case CommandMessage m when m.Command == BridgeCommand.PlayFromList:
+                w.U8((byte)m.Command);
+                w.Str(m.ListId); w.U32((uint)Math.Clamp(m.Argument, 0, uint.MaxValue)); w.Str(m.Uid); w.U8((byte)m.How);
                 break;
             case CommandMessage m:
                 w.U8((byte)m.Command);
@@ -78,6 +82,47 @@ public static class MessageCodec
                     throw new ArgumentException($"QUEUE_REQUEST asks for at most {QueueRequestMessage.MaxCount} positions, not {m.Count}", nameof(message));
                 w.U32(m.Version); w.U32(m.First); w.U16(m.Count);
                 break;
+            case ListsMessage m:
+                if (m.Lists.Count > ushort.MaxValue) throw new ArgumentException("LISTS carries at most 65535 lists", nameof(message));
+                w.U32(m.Version); w.U16((ushort)m.Lists.Count);
+                foreach (var l in m.Lists)
+                {
+                    w.Str(l.Id); w.U8((byte)l.Kind); w.Str(l.Title); w.U32(l.Count);
+                }
+                break;
+            case ListInfoMessage m:
+                w.Str(m.ListId); w.U32(m.Version); w.U32(m.Count);
+                break;
+            case ListItemsMessage m:
+                if (m.Items.Count > ListItemsMessage.MaxItems)
+                    throw new ArgumentException($"LIST_ITEMS carries at most {ListItemsMessage.MaxItems} items, not {m.Items.Count}", nameof(message));
+                w.Str(m.ListId); w.U32(m.Version); w.U32(m.First); w.U16((ushort)m.Items.Count);
+                foreach (var it in m.Items)
+                {
+                    w.Str(it.Key); w.Str(it.Title); w.Str(it.Artist); w.U32(it.DurationMs); w.U8((byte)it.Flags);
+                }
+                break;
+            case ListRequestMessage m:
+                if (m.Count > ListRequestMessage.MaxCount)
+                    throw new ArgumentException($"LIST_REQUEST asks for at most {ListRequestMessage.MaxCount} positions, not {m.Count}", nameof(message));
+                w.Str(m.ListId); w.U32(m.Version); w.U32(m.First); w.U16(m.Count);
+                break;
+            case SearchMessage m:
+                w.U32(m.QueryId); w.Str(m.Query);
+                break;
+            case LyricsRequestMessage m:
+                w.Str(m.SongId);
+                break;
+            case LyricsMessage m:
+                if (m.Lines.Count > ushort.MaxValue) throw new ArgumentException("LYRICS carries at most 65535 lines", nameof(message));
+                w.Str(m.SongId); w.U8((byte)m.Kind); w.Str(m.Source); w.U32(unchecked((uint)m.OffsetMs)); w.U16((ushort)m.Lines.Count);
+                foreach (var line in m.Lines)
+                {
+                    w.U32(line.StartMs); w.U32(line.EndMs); w.Str(line.Text); w.U8((byte)line.Flags);
+                    WriteWords(w, line.Words);
+                    WriteWords(w, line.Background);
+                }
+                break;
             case OutputMessage m:
                 w.Str(m.DeviceName); w.U32(m.SampleRate); w.U16(m.Channels); w.U16(m.BitsPerSample);
                 break;
@@ -107,6 +152,35 @@ public static class MessageCodec
             default:
                 throw new ArgumentException($"unsupported message {message.GetType().Name}", nameof(message));
         }
+    }
+
+    private static void WriteWords(PayloadWriter w, IReadOnlyList<LyricWord> words)
+    {
+        if (words.Count > ushort.MaxValue) throw new ArgumentException("a lyric line carries at most 65535 words");
+        w.U16((ushort)words.Count);
+        foreach (var word in words)
+        {
+            w.U32(word.StartMs); w.U32(word.EndMs); w.Str(word.Text);
+        }
+    }
+
+    private static CommandMessage ReadPlayFromList(ref PayloadReader r)
+    {
+        string list = r.Str();
+        uint position = r.U32();
+        string key = r.Str();
+        var how = (PlayHow)r.U8();
+        return new CommandMessage(BridgeCommand.PlayFromList, position, key, ListId: list, How: how);
+    }
+
+    private static LyricWord[] ReadWords(ref PayloadReader r)
+    {
+        int n = r.U16();
+        // A word is at least 10 bytes (two u32 and an empty string).
+        if ((long)n * 10 > r.Remaining) throw new ProtocolException("LYRICS word count exceeds payload");
+        var words = new LyricWord[n];
+        for (int i = 0; i < n; i++) words[i] = new LyricWord(r.U32(), r.U32(), r.Str());
+        return words;
     }
 
     /// <summary>
@@ -142,12 +216,17 @@ public static class MessageCodec
                 case MessageType.Pong: return new PongMessage(r.U64());
                 case MessageType.Log: return new LogMessage(r.Str());
                 case MessageType.NowPlaying:
-                    return new NowPlayingMessage(r.Str(), r.Str(), r.Str(), (NowPlayingFlags)r.U8(), (RepeatMode)r.U8(), r.U32(), r.U32());
+                {
+                    var np = new NowPlayingMessage(r.Str(), r.Str(), r.Str(), (NowPlayingFlags)r.U8(), (RepeatMode)r.U8(), r.U32(), r.U32());
+                    // The song id came later: a phone that doesn't send it ends here.
+                    return r.Remaining > 0 ? np with { SongId = r.Str() } : np;
+                }
                 case MessageType.Command:
                 {
                     var command = (BridgeCommand)r.U8();
                     return command switch
                     {
+                        BridgeCommand.PlayFromList => ReadPlayFromList(ref r),
                         BridgeCommand.SeekTo => new CommandMessage(command, r.U32()),
                         BridgeCommand.SeekBy => new CommandMessage(command, unchecked((int)r.U32())),
                         BridgeCommand.PlayQueued => new CommandMessage(command, r.U32(), r.Str()),
@@ -173,6 +252,59 @@ public static class MessageCodec
                     if (m.Count > QueueRequestMessage.MaxCount)
                         throw new ProtocolException($"QUEUE_REQUEST for {m.Count} positions (at most {QueueRequestMessage.MaxCount})");
                     return m;
+                }
+                case MessageType.Lists:
+                {
+                    uint version = r.U32();
+                    int n = r.U16();
+                    // An entry is at least 9 bytes (two empty strings, a kind, a count).
+                    if ((long)n * 9 > r.Remaining) throw new ProtocolException("LISTS count exceeds payload");
+                    var lists = new ListEntry[n];
+                    for (int i = 0; i < n; i++) lists[i] = new ListEntry(r.Str(), (ListKind)r.U8(), r.Str(), r.U32());
+                    return new ListsMessage(version, lists);
+                }
+                case MessageType.ListInfo: return new ListInfoMessage(r.Str(), r.U32(), r.U32());
+                case MessageType.ListItems:
+                {
+                    string id = r.Str();
+                    uint version = r.U32(), first = r.U32();
+                    int n = r.U16();
+                    if (n > ListItemsMessage.MaxItems) throw new ProtocolException($"LIST_ITEMS with {n} items (at most {ListItemsMessage.MaxItems})");
+                    // An item is at least 11 bytes (three empty strings, a u32, flags).
+                    if ((long)n * 11 > r.Remaining) throw new ProtocolException("LIST_ITEMS count exceeds payload");
+                    var items = new ListItem[n];
+                    for (int i = 0; i < n; i++) items[i] = new ListItem(r.Str(), r.Str(), r.Str(), r.U32(), (ListItemFlags)r.U8());
+                    return new ListItemsMessage(id, version, first, items);
+                }
+                case MessageType.ListRequest:
+                {
+                    var m = new ListRequestMessage(r.Str(), r.U32(), r.U32(), r.U16());
+                    if (m.Count > ListRequestMessage.MaxCount)
+                        throw new ProtocolException($"LIST_REQUEST for {m.Count} positions (at most {ListRequestMessage.MaxCount})");
+                    return m;
+                }
+                case MessageType.Search: return new SearchMessage(r.U32(), r.Str());
+                case MessageType.LyricsRequest: return new LyricsRequestMessage(r.Str());
+                case MessageType.Lyrics:
+                {
+                    string songId = r.Str();
+                    var kind = (LyricsKind)r.U8();
+                    string source = r.Str();
+                    int offset = unchecked((int)r.U32());
+                    int n = r.U16();
+                    // A line is at least 15 bytes (two u32, an empty string, flags, two empty word lists).
+                    if ((long)n * 15 > r.Remaining) throw new ProtocolException("LYRICS line count exceeds payload");
+                    var lines = new LyricLine[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        uint start = r.U32(), end = r.U32();
+                        string text = r.Str();
+                        var flags = (LyricLineFlags)r.U8();
+                        var words = ReadWords(ref r);
+                        var background = ReadWords(ref r);
+                        lines[i] = new LyricLine(start, end, text, flags, words, background);
+                    }
+                    return new LyricsMessage(songId, kind, source, offset, lines);
                 }
                 case MessageType.Output: return new OutputMessage(r.Str(), r.U32(), r.U16(), r.U16());
                 case MessageType.StreamOpen:

@@ -63,6 +63,16 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("normal-qdrag", playing, null, null),
     ("land-1200-qdrag", playing, null, new Size(1200, 700)),
     ("normal-qpick", playing, null, null),
+    // Lists, search and lyrics (tabs): stacked at the opening size and landscape.
+    ("lib-songs", playing, null, null),
+    ("land-lib-playlist", playing, null, new Size(1200, 700)),
+    ("lib-search-wait", playing, null, null),
+    ("land-lib-search", playing, null, new Size(1200, 700)),
+    ("lib-lyrics-plain", playing, null, null),
+    ("land-lyrics-line", playing, null, new Size(1200, 700)),
+    ("lib-lyrics-karaoke", playing, null, null),
+    ("land-lyrics-karaoke", playing, null, new Size(1200, 700)),
+    ("narrow-lib-tabs", playing, null, new Size(420, 820)), // more tabs than fit: the strip scrolls
 };
 string? only = Environment.GetEnvironmentVariable("SCREENSHOT_ONLY"); // e.g. "wide" to render matching scenes only
 if (only is not null) scenes = scenes.Where(s => s.Name.Contains(only)).ToArray();
@@ -87,6 +97,102 @@ foreach (bool dark in new[] { false, true })
 }
 return failures == 0 ? 0 : 1;
 
+// The phone's lists for the library scenes: a few loaded rows each (nothing answers requests here).
+static ListItem Row(string list, int pos)
+{
+    string[] titles = { "Electric Rivers", "Quiet Skyline", "Golden Echoes", "Broken Midnight", "Endless Gardens", "Neon Signals",
+        "Paper Harbor", "Velvet Motion", "Hollow Static", "Bright Summer", "Around the World (Radio Edit)", "One More Time" };
+    string[] artists = { "The Lanterns", "Mira Vale", "Northbound", "Kito & The Tides", "Seven Owls", "Lumen", "Daft Punk" };
+    int seed = list.Length * 13 + pos;
+    return new ListItem($"{list}:{pos}", titles[seed % titles.Length], artists[seed % artists.Length], (uint)(150_000 + seed * 7919 % 180_000),
+        pos % 5 == 2 ? ListItemFlags.Explicit : 0);
+}
+
+static ListsMessage Catalog(string? search = null)
+{
+    var lists = new List<ListEntry>
+    {
+        new("songs", ListKind.LibrarySongs, "Songs", 1200), new("downloads", ListKind.Downloads, "Downloads", 80),
+        new("local", ListKind.LocalFiles, "Local files", 15), new("pl:1", ListKind.Playlist, "Road trip", 48),
+        new("pl:2", ListKind.Playlist, "Focus", 230), new("pl:6", ListKind.Playlist, "Sunday morning coffee & rain", 33),
+    };
+    if (search is not null) lists.Add(new ListEntry("search", ListKind.SearchResults, search, 17));
+    return new ListsMessage(search is null ? 1u : 2u, lists);
+}
+
+static BridgeMessage[] ListData(string list, int count, int loaded, uint version = 1)
+{
+    var messages = new List<BridgeMessage> { new ListInfoMessage(list, version, (uint)count) };
+    for (int first = 0; first < loaded; first += ListItemsMessage.MaxItems)
+        messages.Add(new ListItemsMessage(list, version, (uint)first,
+            Enumerable.Range(first, Math.Min(ListItemsMessage.MaxItems, loaded - first)).Select(p => Row(list, p)).ToArray()));
+    return messages.ToArray();
+}
+
+// Lyrics around the playing position (83 s): the 4th line being sung at 83.0 s, word by word.
+static LyricsMessage SceneLyrics(LyricsKind kind)
+{
+    string[] text =
+    {
+        "City lights are calling out my name", "Running through the static of the night", "Every echo sounds a little the same",
+        "Hold on, hold on to the light we found", "Paper hearts and velvet skies", "Golden rivers in your eyes",
+        "We were never meant to stay", "Endless gardens far away", "Hold on, hold on", "Until the morning comes",
+    };
+    var lines = new List<LyricLine>();
+    for (int i = 0; i < text.Length; i++)
+    {
+        uint start = (uint)(72_600 + i * 3_000), end = start + 2_800; // the 4th line: 81.6–84.4 s, half sung at 83 s
+        var words = text[i].Split(' ');
+        uint per = (end - start) / (uint)words.Length;
+        var timed = kind == LyricsKind.SyncedByWord
+            ? words.Select((w, k) => new LyricWord(start + (uint)k * per, start + (uint)(k + 1) * per, w)).ToArray()
+            : Array.Empty<LyricWord>();
+        var background = kind == LyricsKind.SyncedByWord && i == 3
+            ? new[] { new LyricWord(start + 200, start + 1400, "(hold"), new LyricWord(start + 1400, end, "on)") }
+            : Array.Empty<LyricWord>();
+        lines.Add(new LyricLine(kind == LyricsKind.Plain ? 0 : start, kind == LyricsKind.Plain ? 0 : end, text[i], LyricLineFlags.None, timed, background));
+    }
+    return new LyricsMessage("", kind, "Scene", 0, lines);
+}
+
+void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnection phone)
+{
+    var library = form.LibraryForTools;
+    bool search = scene.Contains("search");
+    phone.SendAndWait(s => s.Lists?.Lists.Count > 0, Catalog());
+    if (scene.Contains("songs") || scene.Contains("tabs"))
+    {
+        phone.SendAndWait(s => s.Lists?.DataOf("songs")?.Items.Count == 40, ListData("songs", 1200, 40));
+        library.Select("list:songs");
+    }
+    else if (scene.Contains("playlist"))
+    {
+        phone.SendAndWait(s => s.Lists?.DataOf("pl:6")?.Items.Count == 30, ListData("pl:6", 33, 30));
+        library.SelectPlaylist("pl:6");
+    }
+    else if (search)
+    {
+        library.Select("search");
+        library.Search.Box.Text = "daft punk";
+        host.Search("daft punk");
+        if (!scene.Contains("wait"))
+        {
+            phone.SendAndWait(s => s.Lists?.Search.Status == SearchStatus.Answered && s.Lists.DataOf("search")?.Items.Count == 17,
+                new BridgeMessage[] { Catalog("daft punk") }.Concat(ListData("search", 17, 17, 2)).ToArray());
+        }
+    }
+    else if (scene.Contains("lyrics"))
+    {
+        var kind = scene.Contains("plain") ? LyricsKind.Plain : scene.Contains("line") ? LyricsKind.SyncedByLine : LyricsKind.SyncedByWord;
+        var lyrics = SceneLyrics(kind);
+        phone.SendAndWait(s => s.Lyrics is not null, lyrics);
+        library.Select("lyrics");
+    }
+    for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
+    form.RefreshStatus();
+    for (int i = 0; i < 12; i++) { Application.DoEvents(); Thread.Sleep(40); } // the lyrics glide into place
+}
+
 string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, bool dark)
 {
     using var server = new BridgeServer(new BridgeServerOptions { PcName = "TESTPC", TickIntervalMs = 0 }, new FakeAudio());
@@ -110,6 +216,7 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
         host.PlayQueued(153, "song-153", 153); // the row lights up at once; nothing answers here
         form.RefreshStatus();
     }
+    if (scene.Contains("lib") || scene.Contains("lyrics")) SetUpLibrary(scene, form, host, phone!);
     if (drag is { } fraction)
     {
         form.PreviewTimelineDrag(fraction);
@@ -126,6 +233,8 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
         }
         Dump(form, "");
     }
+    form.Refresh(); // paint everything that just moved, before the capture
+    for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
     using var bmp = Snapshot(form);
     int percent = (int)Math.Round(form.DeviceDpi * 100 / 96.0);
     string path = Path.Combine(outDir, $"{percent}-{(dark ? "dark" : "light")}-{scene}.png");
@@ -199,6 +308,10 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public void RequestQueueRange(int first, int last) => _server.RequestQueueRange(first, last);
     public void PlayQueued(uint queueIndex, string uid, int position) => _server.PlayQueued(queueIndex, uid, position);
     public bool MoveQueued(int from, int to) => _server.MoveQueued(from, to);
+    public void RequestListRange(string listId, int first, int last) => _server.RequestListRange(listId, first, last);
+    public void PlayFromList(string listId, int position, string key, PlayHow how) => _server.PlayFromList(listId, position, key, how);
+    public void Search(string query) => _server.Search(query);
+    public void SetLyricsWanted(bool wanted, string songId) => _server.SetLyricsWanted(wanted, songId);
     public void Dispose() => BluetoothHost.Dispose();
 }
 
@@ -206,8 +319,25 @@ sealed class FakeHost : IBridgeHost, IDisposable
 sealed class FakePhoneConnection : IDisposable
 {
     private readonly Socket _client;
+    private NetworkStream? _net;
+    private BridgeServer? _server;
 
     private FakePhoneConnection(Socket client) => _client = client;
+
+    /// <summary>Sends a message as the phone.</summary>
+    public void Send(BridgeMessage m) => _net!.Write(MessageCodec.Encode(m));
+
+    /// <summary>Sends, then waits until the server shows it (<paramref name="taken"/>).</summary>
+    public void SendAndWait(Func<BridgeSnapshot, bool> taken, params BridgeMessage[] messages)
+    {
+        foreach (var m in messages) Send(m);
+        var deadline = Environment.TickCount64 + 3000;
+        while (!taken(_server!.GetSnapshot()))
+        {
+            if (Environment.TickCount64 > deadline) throw new TimeoutException("the server didn't take the phone's messages");
+            Thread.Sleep(10);
+        }
+    }
 
     /// <summary>
     /// With <paramref name="withQueue"/>: a queue of 300 songs, the current one at 150, loaded 120..200 except
@@ -225,6 +355,8 @@ sealed class FakePhoneConnection : IDisposable
 
         var phone = new FakePhoneConnection(client);
         var net = new NetworkStream(client, ownsSocket: false);
+        phone._net = net;
+        phone._server = server;
         void Send(BridgeMessage m) => net.Write(MessageCodec.Encode(m));
         Send(new HelloMessage(ProtocolConstants.Version, 0, "Pixel 9 Pro", "4.2.0"));
         var reader = new MessageReader(net);

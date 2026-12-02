@@ -1,6 +1,7 @@
 package com.prism.music.bridge
 
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.ArrayDeque
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -76,6 +77,24 @@ class BridgeLink(
 
     /** The PC wants queue positions [first] .. [first] + [count] - 1 (it has [version]). Reader thread. */
     @Volatile var onQueueRequest: ((version: Long, first: Int, count: Int) -> Unit)? = null
+
+    /**
+     * The PC asked about lists, searched, wants lyrics, or plays from a list ([type]: LIST_REQUEST, SEARCH,
+     * LYRICS_REQUEST, or COMMAND for CMD_PLAY_FROM_LIST with the payload after the command byte); [payload] is a copy.
+     * Reader thread.
+     */
+    @Volatile var onListMessage: ((type: Int, payload: ByteBuffer) -> Unit)? = null
+
+    /** The lists the PC can show (LISTS), as last told: again to each new connection. */
+    private var lists: ByteArray? = null
+
+    /** Tells the PC the lists there are (small: at once). Any thread. */
+    fun setLists(m: ByteArray) {
+        lock.withLock {
+            lists = m
+            session?.takeIf { it.greeted && it.alive }?.queue(m)
+        }
+    }
 
     /** The queue as last told (QUEUE, then the window of QUEUE_ITEMS around the song playing): again to each new connection. */
     private var queueInfo: ByteArray? = null
@@ -171,9 +190,9 @@ class BridgeLink(
      * Tells the PC what's playing ([title] empty: nothing). Any thread; kept for the next connection too. [flags]: bit 0
      * playing, bit 1 shuffle, bit 2 a next song, bit 3 a previous one; [repeat] 0 off, 1 all, 2 one.
      */
-    fun setNowPlaying(title: String, artist: String, album: String, flags: Int, repeat: Int, durationMs: Long, positionMs: Long) {
+    fun setNowPlaying(title: String, artist: String, album: String, flags: Int, repeat: Int, durationMs: Long, positionMs: Long, songId: String = "") {
         val m = MessageWriter(256).begin(BridgeProtocol.NOW_PLAYING).str(title).str(artist).str(album).u8(flags).u8(repeat)
-            .u32(durationMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).u32(positionMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).finish().toArray()
+            .u32(durationMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).u32(positionMs.coerceIn(0, 0xFFFF_FFFFL).toInt()).str(songId).finish().toArray()
         lock.withLock {
             if (nowPlaying.contentEquals(m)) return
             nowPlaying = m
@@ -441,6 +460,7 @@ class BridgeLink(
                                     // The PC shows what's playing, and the queue, from the start.
                                     nowPlaying?.let { queue(it) }
                                     queueInfo?.let { queue(it); queueBulk(queueWindow, replace = true) }
+                                    lists?.let { queue(it) }
                                 }
                             }
                         }
@@ -463,6 +483,11 @@ class BridgeLink(
                         BridgeProtocol.PONG -> Unit
                         BridgeProtocol.COMMAND -> if (greeted) {
                             val cmd = p.get().toInt() and 0xFF
+                            if (cmd == BridgeProtocol.CMD_PLAY_FROM_LIST) {
+                                val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
+                                runCatching { onListMessage?.invoke(BridgeProtocol.COMMAND, copy) }
+                                continue
+                            }
                             if (cmd == BridgeProtocol.CMD_MOVE_QUEUED) {
                                 fun str(): String? {
                                     if (p.remaining() < 2) return null
@@ -486,6 +511,10 @@ class BridgeLink(
                                 if (p.remaining() >= n) String(ByteArray(n).also { p.get(it) }, Charsets.UTF_8) else null
                             } else null
                             runCatching { onCommand?.invoke(cmd, arg, uid) }
+                        }
+                        BridgeProtocol.LIST_REQUEST, BridgeProtocol.SEARCH, BridgeProtocol.LYRICS_REQUEST -> if (greeted) {
+                            val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
+                            runCatching { onListMessage?.invoke(type, copy) }
                         }
                         BridgeProtocol.QUEUE_REQUEST -> if (greeted && p.remaining() >= 10) {
                             val version = p.int.toLong() and 0xFFFF_FFFFL

@@ -39,12 +39,12 @@ public sealed record QueueSnapshot(uint Version, int Count, int Current, Immutab
 /// </summary>
 public sealed class QueueMirror
 {
-    public const long PendingTimeoutMs = 5000;
+    public const long PendingTimeoutMs = PageTracker.PendingTimeoutMs;
 
     private readonly object _lock = new();
     private QueueSnapshot? _snapshot;
-    /// <summary>Position → when the request for it expires.</summary>
-    private readonly Dictionary<int, long> _pending = new();
+    /// <summary>Positions asked for and not answered yet (shared with the lists' paging).</summary>
+    private readonly PageTracker _pending = new();
     private long _revision;
 
     /// <summary>The queue as known now; null until the first QUEUE.</summary>
@@ -244,7 +244,7 @@ public sealed class QueueMirror
                 long pos = (long)m.First + i;
                 if (pos >= s.Count) break;
                 builder[(int)pos] = m.Items[i];
-                _pending.Remove((int)pos);
+                _pending.Answered((int)pos);
                 if (_pickUid is not null && _pickPosition < 0 && m.Items[i].Uid == _pickUid) _pickPosition = (int)pos;
             }
             _truth = builder.ToImmutable();
@@ -259,37 +259,20 @@ public sealed class QueueMirror
     /// </summary>
     public List<(int First, int Count)> MissingRanges(int first, int last, long nowMs, int maxRun = QueueRequestMessage.MaxCount)
     {
-        var runs = new List<(int, int)>();
         lock (_lock)
         {
             var s = _snapshot;
-            if (s is null || s.Count == 0) return runs;
-            first = Math.Max(0, first);
-            last = Math.Min(s.Count - 1, last);
-            int start = -1;
-            for (int p = first; p <= last + 1; p++)
-            {
-                // The phone's positions: what it sent, not where a move waiting for its answer shows them.
-                bool missing = p <= last && !_truth.ContainsKey(p) &&
-                               !(_pending.TryGetValue(p, out long until) && until > nowMs);
-                if (missing && start < 0) start = p;
-                if (start >= 0 && (!missing || p - start == maxRun))
-                {
-                    runs.Add((start, p - start));
-                    start = missing ? p : -1;
-                }
-            }
+            if (s is null) return new List<(int, int)>();
+            // The phone's positions: what it sent, not where a move waiting for its answer shows them.
+            var truth = _truth;
+            return _pending.MissingRanges(first, last, s.Count, truth.ContainsKey, nowMs, maxRun);
         }
-        return runs;
     }
 
     /// <summary>Positions just asked for: not asked again until answered or <see cref="PendingTimeoutMs"/> passes.</summary>
     public void MarkRequested(int first, int count, long nowMs)
     {
-        lock (_lock)
-        {
-            for (int p = first; p < first + count; p++) _pending[p] = nowMs + PendingTimeoutMs;
-        }
+        lock (_lock) _pending.MarkRequested(first, count, nowMs);
     }
 
     /// <summary>The connection ended: forget everything.</summary>

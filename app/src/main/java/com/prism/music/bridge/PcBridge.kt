@@ -88,6 +88,18 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         // The PC's queue list scrolled to songs it hasn't got: those, from the queue as it is now.
         link.onQueueRequest = { _, first, count -> scope.launch { sendQueueItems(first, count) } }
         link.onMoveQueued = { index, uid, toIndex, toUid -> scope.launch { moveQueued(index, uid, toIndex, toUid) } }
+        // Lists, search and lyrics on the PC (BridgeLists).
+        val lists = BridgeLists(c, link, scope).also { this.lists = it; it.start() }
+        link.onListMessage = { type, payload ->
+            scope.launch {
+                when (type) {
+                    BridgeProtocol.LIST_REQUEST -> lists.request(payload)
+                    BridgeProtocol.SEARCH -> lists.search(payload)
+                    BridgeProtocol.LYRICS_REQUEST -> lists.lyricsRequest(payload)
+                    BridgeProtocol.COMMAND -> lists.play(payload)
+                }
+            }
+        }
         // The PC started playing a stream (after a skip, a seek, buffering): its clock starts from the place now.
         link.onStreamPlaying = { scope.launch { publishNowPlaying() } }
         val pc = c.player
@@ -104,6 +116,9 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                     .debounce(QUEUE_DEBOUNCE_MS)
                     .collect { publishQueue(it) }
             },
+            // The song's lyrics follow it while the PC shows them, and so does the listener's lyric shift.
+            scope.launch { pc.currentSong.collect { lists.songChanged() } },
+            scope.launch { pc.lyricShift.collect { lists.shiftChanged() } },
             // And every 10 s while playing on the PC, so its clock never drifts from what's heard.
             scope.launch {
                 while (true) {
@@ -142,6 +157,9 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         link.onCommand = null
         link.onQueueRequest = null
         link.onMoveQueued = null
+        link.onListMessage = null
+        lists?.stop()
+        lists = null
         link.onStreamPlaying = null
         jobs.forEach { it.cancel() }
         jobs = emptyList()
@@ -152,6 +170,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         player = null
         hooks = null
     }
+
+    private var lists: BridgeLists? = null
 
     /** The bridge is on with a PC picked (the setting). */
     private var wanted = false
@@ -199,7 +219,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         val duration = p.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET && song?.isLive != true } ?: 0L
         link.setNowPlaying(
             song?.title.orEmpty(), song?.let { it.artistText }.orEmpty(), song?.album?.title.orEmpty(),
-            flags, repeat, duration, p.currentPosition.coerceAtLeast(0),
+            flags, repeat, duration, p.currentPosition.coerceAtLeast(0), song?.id.orEmpty(),
         )
     }
 

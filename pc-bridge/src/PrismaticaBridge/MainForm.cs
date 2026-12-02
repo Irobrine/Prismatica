@@ -42,6 +42,7 @@ internal sealed class MainForm : Form
     private RootLayout _root = null!;
     private readonly NowPlayingCard _card;
     private readonly QueueSection _queue = new QueueSection().WithRole(ThemeRole.Surface);
+    private readonly LibrarySection _library;
     private readonly Button _disconnect = new() { Text = "Disconnect", AutoSize = true };
     private readonly Button _btSettings = new() { Text = "Open Bluetooth settings", AutoSize = true };
     private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
@@ -104,7 +105,22 @@ internal sealed class MainForm : Form
         {
             if (_app.MoveQueued(from, to)) RefreshStatus(); // shown moved now
         };
-        column.Add(_queue, gapLogical: 12);
+        // The queue is the first tab; lyrics, search and the phone's lists are the others (LibraryView.cs).
+        _library = new LibrarySection(_queue).WithRole(ThemeRole.Surface);
+        _library.Tabs.Font = new Font(UiFontFamily, 10f);
+        _library.Lists.HeaderFont = new Font(UiFontFamily, 10.5f, FontStyle.Bold);
+        _library.Lists.RequestRange += (id, first, last) => _app.RequestListRange(id, first, last);
+        _library.Search.Results.RequestRange += (id, first, last) => _app.RequestListRange(id, first, last);
+        _library.Lists.PlayFromList += (id, pos, key, how) => _app.PlayFromList(id, pos, key, how);
+        _library.Search.Results.PlayFromList += (id, pos, key, how) => _app.PlayFromList(id, pos, key, how);
+        _library.Search.SearchRequested += query =>
+        {
+            _app.Search(query);
+            RefreshStatus(); // "Searching…" at once
+        };
+        _library.Lyrics.SeekRequested += ms => _app.SendCommand(BridgeCommand.SeekTo, ms);
+        _library.TabChanged += RefreshStatus;
+        column.Add(_library, gapLogical: 12);
         column.Add(_phone, gapLogical: 14);
         column.Add(_bluetooth, gapLogical: 2);
         column.Add(_tcp);
@@ -129,7 +145,7 @@ internal sealed class MainForm : Form
         column.Add(checks, gapLogical: 8);
         column.Add(new WrapLabel { Text = Core.Shortcuts.Hint }.WithRole(ThemeRole.Muted), gapLogical: 8);
         // Stacked, or the queue beside the rest when the window is landscape (RootLayout).
-        _root = new RootLayout(column, _queue) { Dock = DockStyle.Fill };
+        _root = new RootLayout(column, _library) { Dock = DockStyle.Fill };
         Controls.Add(_root);
 
         _volume.Value = Math.Clamp(app.Settings.Percent, 0, 100);
@@ -275,8 +291,18 @@ internal sealed class MainForm : Form
         ShowNowPlaying(force: false);
     }
 
+    /// <summary>The control that has the focus, down through nested containers.</summary>
+    private Control? ActiveControlDeep()
+    {
+        Control? c = ActiveControl;
+        while (c is ContainerControl { ActiveControl: { } inner }) c = inner;
+        return c;
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        // Typing in a text box (the search): Space, the arrows and the rest are the box's, not the window's.
+        if (ActiveControlDeep() is TextBoxBase) return base.ProcessCmdKey(ref msg, keyData);
         // Before any focused control sees the key: a focused button must not also click on Space, and arrows must not
         // move focus or check boxes.
         var action = Core.Shortcuts.Map((int)keyData);
@@ -325,7 +351,7 @@ internal sealed class MainForm : Form
         Theme.Apply(this, _palette);
         Theme.ApplyTitleBar(this, _palette.Dark);
         Theme.ApplyMenu(_menu, _palette);
-        Theme.ApplyMenu(_queue.Menu, _palette);
+        foreach (var m in _library.Menus) Theme.ApplyMenu(m, _palette);
         ShowNowPlaying(force: true);
         Invalidate(true);
     }
@@ -487,6 +513,9 @@ internal sealed class MainForm : Form
     /// <summary>For tools/ScreenshotForm: the queue as if the user were dragging the song at <paramref name="from"/> over <paramref name="to"/>.</summary>
     internal void PreviewQueueDrag(int from, int to) => _queue.List.PreviewDrag(from, to);
 
+    /// <summary>For tools/ScreenshotForm: the tabs (to pick one, type a search).</summary>
+    internal LibrarySection LibraryForTools => _library;
+
     /// <summary>For tools/ScreenshotForm: the queue's songs as the user sees them now.</summary>
     internal QueueList QueueListForTools => _queue.List;
 
@@ -533,7 +562,14 @@ internal sealed class MainForm : Form
         _connected = snap.Connected;
         _nowPlaying = snap.NowPlaying;
         ShowNowPlaying(force: changed);
-        _queue.Show(snap.Connected ? snap.Queue : null);
+        _library.ShowState(snap);
+        _library.Lyrics.SizeScale = _card.CurrentScale;
+        // Lyrics from the phone only while they're shown (the tab, the window); "-" otherwise.
+        if (snap.Connected)
+        {
+            bool wanted = _library.LyricsShown && Visible && WindowState != FormWindowState.Minimized;
+            _app.SetLyricsWanted(wanted, snap.NowPlaying?.Message.SongId ?? "");
+        }
 
         string tip = TrayText(snap);
         _tray.Text = tip.Length > 63 ? tip[..63] : tip;

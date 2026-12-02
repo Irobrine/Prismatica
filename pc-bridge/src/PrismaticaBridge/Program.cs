@@ -36,6 +36,18 @@ internal interface IBridgeHost
 
     /// <summary>Moves the song at queue position <paramref name="from"/> into <paramref name="to"/>'s place (COMMAND 11), shown at once.</summary>
     bool MoveQueued(int from, int to);
+
+    /// <summary>Asks for the positions of a list in this range that aren't loaded or asked for yet.</summary>
+    void RequestListRange(string listId, int first, int last);
+
+    /// <summary>Plays from a list (COMMAND 12).</summary>
+    void PlayFromList(string listId, int position, string key, PlayHow how);
+
+    /// <summary>Searches the phone's songs ("" clears).</summary>
+    void Search(string query);
+
+    /// <summary>Whether lyrics are shown (LYRICS_REQUEST when that changes).</summary>
+    void SetLyricsWanted(bool wanted, string songId);
 }
 
 /// <summary>Wires the server, the audio engine and the listeners together; the UI talks to this.</summary>
@@ -90,6 +102,17 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     }
 
     public bool MoveQueued(int from, int to) => Server.MoveQueued(from, to);
+
+    public void RequestListRange(string listId, int first, int last) => Server.RequestListRange(listId, first, last);
+
+    public void PlayFromList(string listId, int position, string key, PlayHow how)
+    {
+        if (!Server.PlayFromList(listId, position, key, how)) Log.Info("playing from a list: no phone connected");
+    }
+
+    public void Search(string query) => Server.Search(query);
+
+    public void SetLyricsWanted(bool wanted, string songId) => Server.SetLyricsWanted(wanted, songId);
 
     private void StartListening(string? reason = null)
     {

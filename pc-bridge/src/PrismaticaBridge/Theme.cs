@@ -144,6 +144,31 @@ internal static class Theme
                 ApplyScrollBars(list, p.Dark);
                 list.Invalidate();
                 break;
+            case SongList songs:
+                songs.Palette = p;
+                songs.BackColor = back;
+                songs.ForeColor = p.Text;
+                ApplyScrollBars(songs, p.Dark);
+                songs.Invalidate();
+                break;
+            case TabStrip tabs:
+                tabs.Palette = p;
+                tabs.BackColor = back;
+                tabs.ForeColor = p.Text;
+                tabs.Invalidate();
+                break;
+            case LyricsView lyrics:
+                lyrics.Palette = p;
+                lyrics.BackColor = back;
+                lyrics.ForeColor = p.Text;
+                lyrics.Invalidate();
+                break;
+            case TextBox box:
+                // A flat box: a step off the surface it sits on, with the palette's text.
+                box.BackColor = p.Dark ? Blend(Color.White, back, 0.06) : Color.White;
+                box.ForeColor = p.Text;
+                box.BorderStyle = BorderStyle.FixedSingle;
+                break;
             case Label l:
                 l.BackColor = back;
                 l.ForeColor = role == ThemeRole.Muted ? p.Muted : p.Text;

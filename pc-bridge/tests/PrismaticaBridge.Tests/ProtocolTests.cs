@@ -116,7 +116,7 @@ public class ProtocolTests
         var bytes = MessageCodec.Encode(m);
         Assert.Equal(new byte[]
         {
-            0x08, 19, 0, 0, 0,
+            0x08, 21, 0, 0, 0,
             1, 0, (byte)'T',
             2, 0, (byte)'A', (byte)'r',
             0, 0,
@@ -124,6 +124,7 @@ public class ProtocolTests
             1,      // repeat all
             0x04, 0x03, 0x02, 0x01,
             0x0D, 0x0C, 0x0B, 0x0A,
+            0, 0,   // song id: ""
         }, bytes);
         var back = Assert.IsType<NowPlayingMessage>(MessageCodec.Decode(0x08, bytes.AsMemory(5)));
         Assert.True(back.IsPlaying);
@@ -137,7 +138,7 @@ public class ProtocolTests
     public void Command_Layout()
     {
         Assert.Equal(new byte[] { 0x09, 1, 0, 0, 0, 4 }, MessageCodec.Encode(new CommandMessage(BridgeCommand.Next)));
-        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
         // Seek to: u32 position.
         Assert.Equal(new byte[] { 0x09, 5, 0, 0, 0, 8, 0x04, 0x03, 0x02, 0x01 },
             MessageCodec.Encode(new CommandMessage(BridgeCommand.SeekTo, 0x01020304)));

@@ -1,0 +1,1091 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using PrismaticaBridge.Core;
+using PrismaticaBridge.Core.Protocol;
+using PrismaticaBridge.Core.Session;
+
+namespace PrismaticaBridge;
+
+/// <summary>
+/// A row of tabs: muted labels, the selected one in the text colour with an accent underline. A tab can open a
+/// dropdown (the playlists). When the tabs don't fit, the strip scrolls sideways: ‹ › at its ends and the mouse wheel.
+/// </summary>
+internal sealed class TabStrip : Control
+{
+    public sealed record Tab(string Key, string Text, bool Dropdown = false);
+
+    private IReadOnlyList<Tab> _tabs = Array.Empty<Tab>();
+    private string _selected = "";
+    private int _scroll;
+    private int _hover = -1;
+    private Rectangle[] _rects = Array.Empty<Rectangle>();
+    private int _contentWidth;
+    private Font? _boldBase, _bold;
+
+    public TabStrip()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                 ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
+    }
+
+    public Palette Palette { get; set; } = Theme.Light;
+
+    /// <summary>A tab clicked: its key and where it is on screen (for a dropdown under it).</summary>
+    public event Action<string, Rectangle>? TabClicked;
+
+    public string Selected
+    {
+        get => _selected;
+        set
+        {
+            if (_selected == value) return;
+            _selected = value;
+            Arrange();
+            BringSelectedIntoView();
+            Invalidate();
+        }
+    }
+
+    public void SetTabs(IReadOnlyList<Tab> tabs)
+    {
+        if (tabs.SequenceEqual(_tabs)) return;
+        _tabs = tabs;
+        Arrange();
+        BringSelectedIntoView();
+        Invalidate();
+    }
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+    private int ArrowWidth => Px(22);
+    private bool Overflowing => _contentWidth > Width;
+
+    public override Size GetPreferredSize(Size proposedSize) => new(0, Px(36));
+
+    private Font BoldFont()
+    {
+        if (_bold is null || !ReferenceEquals(_boldBase, Font))
+        {
+            _bold?.Dispose();
+            _boldBase = Font;
+            _bold = new Font(Font, FontStyle.Bold);
+        }
+        return _bold;
+    }
+
+    private static string Label(Tab t) => t.Dropdown ? t.Text + " ▾" : t.Text;
+
+    /// <summary>Where each tab is (before scrolling), measured as it is drawn (bold, so selecting doesn't shift them).</summary>
+    private void Arrange()
+    {
+        if (!IsHandleCreated) return;
+        using var g = CreateGraphics();
+        int x = 0, pad = Px(9); // all seven usual tabs fit the window's natural width
+        _rects = new Rectangle[_tabs.Count];
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            int w = TextRenderer.MeasureText(g, Label(_tabs[i]), BoldFont(), Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width + 2 * pad;
+            _rects[i] = new Rectangle(x, 0, w, Height);
+            x += w;
+        }
+        _contentWidth = x;
+        _scroll = Math.Clamp(_scroll, 0, MaxScroll);
+    }
+
+    private int MaxScroll => Math.Max(0, _contentWidth - Width + (Overflowing ? 2 * ArrowWidth : 0));
+    private int Origin => Overflowing ? ArrowWidth - _scroll : 0;
+
+    private void BringSelectedIntoView()
+    {
+        int i = IndexOf(_selected);
+        if (i < 0 || !Overflowing) return;
+        int visible = Width - 2 * ArrowWidth;
+        var r = _rects[i];
+        if (r.Left < _scroll) _scroll = r.Left;
+        else if (r.Right > _scroll + visible) _scroll = r.Right - visible;
+        _scroll = Math.Clamp(_scroll, 0, MaxScroll);
+    }
+
+    private int IndexOf(string key)
+    {
+        for (int i = 0; i < _tabs.Count; i++) if (_tabs[i].Key == key) return i;
+        return -1;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Arrange();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        Arrange();
+        BringSelectedIntoView();
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        Arrange();
+    }
+
+    private int HitTest(Point pt)
+    {
+        int o = Origin;
+        for (int i = 0; i < _rects.Length; i++)
+        {
+            var r = _rects[i];
+            r.Offset(o, 0);
+            if (r.Contains(pt)) return i;
+        }
+        return -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int h = Overflowing && (e.X < ArrowWidth || e.X >= Width - ArrowWidth) ? -1 : HitTest(e.Location);
+        if (h != _hover)
+        {
+            _hover = h;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hover = -1;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        if (Overflowing && e.X < ArrowWidth) { ScrollBy(-1); return; }
+        if (Overflowing && e.X >= Width - ArrowWidth) { ScrollBy(1); return; }
+        int i = HitTest(e.Location);
+        if (i < 0) return;
+        var r = _rects[i];
+        r.Offset(Origin, 0);
+        TabClicked?.Invoke(_tabs[i].Key, RectangleToScreen(r));
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (!Overflowing) return;
+        ScrollBy(e.Delta > 0 ? -1 : 1);
+        if (e is HandledMouseEventArgs h) h.Handled = true;
+    }
+
+    /// <summary>Scrolls a tab's width at a time.</summary>
+    private void ScrollBy(int direction)
+    {
+        _scroll = Math.Clamp(_scroll + direction * Px(90), 0, MaxScroll);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var p = Palette;
+        g.Clear(BackColor);
+        if (_rects.Length != _tabs.Count) Arrange();
+        using (var line = new SolidBrush(Theme.Blend(p.Border, BackColor, 0.6))) g.FillRectangle(line, 0, Height - Math.Max(1, Px(1)), Width, Math.Max(1, Px(1)));
+
+        int origin = Origin;
+        var clip = Overflowing ? new Rectangle(ArrowWidth, 0, Width - 2 * ArrowWidth, Height) : ClientRectangle;
+        g.SetClip(clip);
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            var r = _rects[i];
+            r.Offset(origin, 0);
+            bool selected = _tabs[i].Key == _selected;
+            Color color = selected ? p.Text : i == _hover ? Theme.Blend(p.Text, p.Muted, 0.6) : p.Muted;
+            TextRenderer.DrawText(g, Label(_tabs[i]), selected ? BoldFont() : Font, r, color,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            if (selected)
+            {
+                int bar = Math.Max(2, Px(3)), inset = Px(10);
+                using var accent = new SolidBrush(p.Accent);
+                g.FillRectangle(accent, r.X + inset, r.Bottom - bar, r.Width - 2 * inset, bar);
+            }
+        }
+        g.ResetClip();
+
+        if (Overflowing)
+        {
+            // ‹ › over a fade of the background, so tabs slide under them.
+            foreach (bool left in new[] { true, false })
+            {
+                var r = left ? new Rectangle(0, 0, ArrowWidth, Height) : new Rectangle(Width - ArrowWidth, 0, ArrowWidth, Height);
+                using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, r);
+                bool can = left ? _scroll > 0 : _scroll < MaxScroll;
+                TextRenderer.DrawText(g, left ? "‹" : "›", BoldFont(), r, can ? p.Text : Theme.Blend(p.Muted, BackColor, 0.5),
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _bold?.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>
+/// One of the phone's lists (library songs, downloads, local files, a playlist, search results): owner-drawn rows
+/// like the queue's (<see cref="SongRowPainter"/>), one per position, "…" until loaded. Double-click or Enter plays
+/// from that song.
+/// </summary>
+internal sealed class SongList : ListBox
+{
+    private const int WmVScroll = 0x0115, WmMouseWheel = 0x020A;
+
+    public SongList()
+    {
+        DrawMode = DrawMode.OwnerDrawFixed;
+        IntegralHeight = false;
+        BorderStyle = BorderStyle.None;
+        SelectionMode = SelectionMode.One;
+        DoubleBuffered = true;
+        ItemHeight = Math.Min(255, RowHeight);
+    }
+
+    public ListSnapshot? List { get; private set; }
+    public Palette Palette { get; set; } = Theme.Light;
+
+    public event Action<int>? PlayRequested;
+    public event Action? UserScrolled;
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+    public int RowHeight => Px(30);
+    public int VisibleRows => Math.Max(1, (ClientSize.Height + RowHeight - 1) / RowHeight);
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ItemHeight = Math.Min(255, RowHeight);
+    }
+
+    /// <summary>Shows a list (null: none). A different list starts at <paramref name="top"/>.</summary>
+    public void Show(ListSnapshot? list, int top = 0)
+    {
+        var old = List;
+        List = list;
+        int count = list is { Known: true } ? list.Count : 0;
+        bool otherList = old?.Id != list?.Id;
+        if (Items.Count != count || otherList)
+        {
+            int keepTop = otherList ? top : TopIndex;
+            BeginUpdate();
+            try
+            {
+                Items.Clear();
+                if (count > 0)
+                {
+                    Items.AddRange(Enumerable.Range(0, count).Select(i => (object)i).ToArray());
+                    TopIndex = Math.Clamp(keepTop, 0, count - 1);
+                }
+            }
+            finally
+            {
+                EndUpdate();
+            }
+        }
+        else if (old?.Revision != list?.Revision)
+        {
+            Invalidate();
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg is WmVScroll or WmMouseWheel) UserScrolled?.Invoke();
+    }
+
+    protected override bool IsInputKey(Keys keyData) => keyData == Keys.Enter || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Enter && SelectedIndex >= 0)
+        {
+            PlayRequested?.Invoke(SelectedIndex);
+            e.Handled = true;
+        }
+        else if (e.KeyCode is Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End)
+        {
+            UserScrolled?.Invoke();
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        int i = IndexFromPoint(e.Location);
+        if (e.Button == MouseButtons.Right && i >= 0 && i < Items.Count) SelectedIndex = i; // the menu acts on this row
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        int i = IndexFromPoint(e.Location);
+        if (e.Button == MouseButtons.Left && i >= 0 && i < Items.Count) PlayRequested?.Invoke(i);
+    }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        if (e.Index < 0) return;
+        var p = Palette;
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        Color back = selected ? (p.Dark ? p.ButtonHover : Theme.Blend(Color.Black, p.Surface, 0.06)) : p.Surface;
+        using (var b = new SolidBrush(back)) e.Graphics.FillRectangle(b, e.Bounds);
+        var item = List?.ItemAt(e.Index);
+        SongRowPainter.DrawText(e.Graphics, e.Bounds, Font, Font, p, back, false, DeviceDpi,
+            item is { } it ? (it.Title, it.Artist, it.DurationMs) : null,
+            item is { } f && (f.Flags & ListItemFlags.Explicit) != 0 ? "🅴" : null);
+    }
+}
+
+/// <summary>
+/// A list's page: its title and length over its <see cref="SongList"/>, loading rows as they come into view (20 more
+/// either side, 150 ms after scrolling stops) and a menu: Play from here, Play next, Add to queue. Each list keeps its
+/// own scroll position while the page shows another.
+/// </summary>
+internal sealed class ListPage : Panel
+{
+    private const int MarginRows = 20;
+
+    private readonly Label _title = new() { AutoSize = true, UseMnemonic = false };
+    private readonly Label _count = new() { AutoSize = true, UseMnemonic = false };
+    private readonly Label _empty = new() { AutoSize = true, UseMnemonic = false };
+    private readonly System.Windows.Forms.Timer _requestTimer = new() { Interval = 150 };
+    private readonly Dictionary<string, int> _tops = new();
+    private readonly bool _header;
+
+    public ListPage(bool header = true)
+    {
+        _header = header;
+        DoubleBuffered = true;
+        _count.WithRole(ThemeRole.Muted);
+        _empty.WithRole(ThemeRole.Muted);
+        Controls.Add(_title);
+        Controls.Add(_count);
+        Controls.Add(List);
+        Controls.Add(_empty);
+        _empty.BringToFront();
+        _title.Visible = _count.Visible = header;
+        List.UserScrolled += ScheduleRequest;
+        List.Resize += (_, _) => ScheduleRequest();
+        List.PlayRequested += pos => Play(pos, PlayHow.PlayList);
+        _requestTimer.Tick += (_, _) =>
+        {
+            _requestTimer.Stop();
+            RequestVisible();
+        };
+
+        var play = new ToolStripMenuItem("Play from here", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayList));
+        var next = new ToolStripMenuItem("Play next", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayNext));
+        var add = new ToolStripMenuItem("Add to queue", null, (_, _) => Play(List.SelectedIndex, PlayHow.AddToQueue));
+        Menu.Items.AddRange(new ToolStripItem[] { play, new ToolStripSeparator(), next, add });
+        Menu.Opening += (_, e) =>
+        {
+            bool loaded = List.List?.ItemAt(List.SelectedIndex) is not null;
+            if (List.SelectedIndex < 0) { e.Cancel = true; return; }
+            play.Enabled = next.Enabled = add.Enabled = loaded;
+        };
+        List.ContextMenuStrip = Menu;
+    }
+
+    public SongList List { get; } = new();
+    public ContextMenuStrip Menu { get; } = new();
+
+    /// <summary>Wants positions of a list from the phone (list id, first, last).</summary>
+    public event Action<string, int, int>? RequestRange;
+
+    /// <summary>Play from a list: list id, position, key, how.</summary>
+    public event Action<string, int, string, PlayHow>? PlayFromList;
+
+    public Font HeaderFont { set => _title.Font = value; }
+
+    /// <summary>The text over an empty list ("Loading…", "No songs").</summary>
+    public string EmptyText { set { _empty.Text = value; PerformLayout(); } }
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+    private int HeaderHeight => _header ? Math.Max(_title.PreferredHeight, _count.PreferredHeight) + Px(6) : 0;
+
+    private void Play(int pos, PlayHow how)
+    {
+        if (List.List is { } l && l.ItemAt(pos) is { } item) PlayFromList?.Invoke(l.Id, pos, item.Key, how);
+    }
+
+    /// <summary>Shows a list (its tab's title) or nothing.</summary>
+    public void Show(ListSnapshot? list, string title)
+    {
+        if (List.List is { } old && old.Id != list?.Id) _tops[old.Id] = List.TopIndex;
+        bool other = List.List?.Id != list?.Id;
+        List.Show(list, list is not null && _tops.TryGetValue(list.Id, out int top) ? top : 0);
+        _title.Text = title;
+        _count.Text = list is { Known: true } ? (list.Count == 1 ? "1 song" : $"{list.Count:N0} songs") : "";
+        bool empty = list is not { Known: true } || list.Count == 0;
+        _empty.Visible = empty;
+        if (empty) _empty.Text = list is { Known: true } ? "No songs" : "Loading…";
+        if (other || (list is not null && VisibleHasMissing(list))) ScheduleRequest();
+        if (other) PerformLayout();
+    }
+
+    private bool VisibleHasMissing(ListSnapshot l)
+    {
+        if (!l.Known) return true;
+        int top = List.TopIndex, last = Math.Min(l.Count - 1, top + List.VisibleRows);
+        for (int i = top; i <= last; i++) if (!l.Items.ContainsKey(i)) return true;
+        return false;
+    }
+
+    private void ScheduleRequest()
+    {
+        _requestTimer.Stop();
+        _requestTimer.Start();
+    }
+
+    private void RequestVisible()
+    {
+        if (List.List is not { } l) return;
+        int top = List.TopIndex;
+        int last = top + List.VisibleRows + MarginRows;
+        if (l.Known) last = Math.Min(l.Count - 1, last);
+        if (last < 0) return;
+        RequestRange?.Invoke(l.Id, Math.Max(0, top - MarginRows), last);
+    }
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        int x = Px(14), w = Math.Max(1, Width - 2 * x), y = _header ? Px(10) : 0;
+        if (_header)
+        {
+            var t = _title.PreferredSize;
+            var c = _count.PreferredSize;
+            int lineH = Math.Max(t.Height, c.Height);
+            int titleW = Math.Min(t.Width, Math.Max(0, w - c.Width - Px(6)));
+            _title.SetBounds(x, y + lineH - t.Height, titleW, t.Height);
+            _count.SetBounds(x + titleW + Px(6), y + lineH - c.Height, Math.Min(c.Width, Math.Max(0, w - titleW - Px(6))), c.Height);
+            y += HeaderHeight;
+        }
+        List.SetBounds(0, y, Width, Math.Max(0, Height - y - Px(6)));
+        var e = _empty.PreferredSize;
+        _empty.SetBounds(x, y + Px(6), e.Width, e.Height);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _requestTimer.Dispose();
+            Menu.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>
+/// Search: a box (Enter searches, Esc clears and goes to the results), a line saying where the search is
+/// ("Searching…", "No answer from the phone", how many found), and the results (the list "search") below.
+/// </summary>
+internal sealed class SearchPage : Panel
+{
+    private readonly Label _status = new() { AutoSize = true, UseMnemonic = false };
+    private string _shownQuery = "";
+
+    public SearchPage()
+    {
+        DoubleBuffered = true;
+        _status.WithRole(ThemeRole.Muted);
+        Box.PlaceholderText = "Search songs";
+        Box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                SearchRequested?.Invoke(Box.Text.Trim());
+                e.Handled = e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                if (Box.Text.Length > 0) SearchRequested?.Invoke("");
+                Box.Text = "";
+                Results.List.Focus();
+                e.Handled = e.SuppressKeyPress = true;
+            }
+        };
+        Controls.Add(Box);
+        Controls.Add(_status);
+        Controls.Add(Results);
+    }
+
+    public TextBox Box { get; } = new() { BorderStyle = BorderStyle.FixedSingle };
+    public ListPage Results { get; } = new(header: false);
+
+    /// <summary>The query to search ("" clears).</summary>
+    public event Action<string>? SearchRequested;
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+
+    public void Show(SearchSnapshot? search, ListSnapshot? results)
+    {
+        var s = search ?? new SearchSnapshot("", SearchStatus.None);
+        string status = s.Status switch
+        {
+            SearchStatus.None => "Type and press Enter to search the phone's songs.",
+            SearchStatus.Searching => $"Searching for “{s.Query}”…",
+            SearchStatus.NoAnswer => "No answer from the phone.",
+            _ => results is { Known: true, Count: 0 } ? $"No songs found for “{s.Query}”."
+                : results is { Known: true } r ? $"{r.Count:N0} {(r.Count == 1 ? "song" : "songs")} for “{s.Query}”" : $"Searching for “{s.Query}”…",
+        };
+        if (_status.Text != status)
+        {
+            _status.Text = status;
+            PerformLayout();
+        }
+        // The box keeps what the user types; a search started elsewhere (none yet) would fill it.
+        if (s.Query != _shownQuery && !Box.Focused && Box.Text.Length == 0) Box.Text = s.Query;
+        _shownQuery = s.Query;
+        Results.Show(s.Status == SearchStatus.Answered ? results : null, "Results");
+        Results.EmptyText = s.Status == SearchStatus.Answered && results is { Known: true } ? "" : "";
+        Results.List.Visible = s.Status == SearchStatus.Answered;
+    }
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        int x = Px(14), w = Math.Max(1, Width - 2 * x), y = Px(10);
+        int boxH = Box.PreferredHeight;
+        Box.SetBounds(x, y, w, boxH);
+        y += boxH + Px(8);
+        var st = _status.PreferredSize;
+        _status.SetBounds(x, y, Math.Min(st.Width, w), st.Height);
+        y += st.Height + Px(4);
+        Results.SetBounds(0, y, Width, Math.Max(0, Height - y));
+    }
+}
+
+/// <summary>
+/// Lyrics: plain ones as text; synced ones with the line being sung highlighted (larger, bold, the accent), lines sung
+/// dimmed, the view gliding to keep the current line about a third of the way down (unless the user scrolled with
+/// the wheel in the last 5 s); synced by word, karaoke: the words of the current line fill with the accent as they are
+/// sung, background vocals smaller and in italics under it. Timing is the window's own clock (where the PC plays,
+/// which only moves while it plays) plus the lyrics' offset. It redraws ~30 times a second only while shown and
+/// playing. Clicking a synced line seeks there.
+/// </summary>
+internal sealed class LyricsView : Control
+{
+    private const long UserScrollHoldMs = 5000;
+
+    private LyricsMessage? _lyrics;
+    private string _message = "";
+    private long _basePositionMs;
+    private bool _advancing;
+    private readonly Stopwatch _since = Stopwatch.StartNew();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly System.Windows.Forms.Timer _frame = new() { Interval = 33 };
+    private float _scroll;
+    private bool _snapScroll = true;
+    private long _userScrolledAtMs = long.MinValue / 2;
+    private float _scale = 1f;
+    private readonly List<Font> _fonts = new();
+    private Font? _lineFont, _currentFont, _backgroundFont;
+    private int _fontDpi;
+    private float _fontScale;
+    private LyricsLayout? _layout;
+    private int _shownLine = -2;
+
+    public LyricsView()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                 ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
+        _frame.Tick += (_, _) => Invalidate();
+    }
+
+    public Palette Palette { get; set; } = Theme.Light;
+
+    /// <summary>Clicking a synced line: seek to this position (ms).</summary>
+    public event Action<long>? SeekRequested;
+
+    /// <summary>Grows with the now-playing card in a big window.</summary>
+    public float SizeScale
+    {
+        set
+        {
+            float v = Math.Clamp(value, 1f, 2f);
+            if (Math.Abs(v - _scale) < 0.02f) return;
+            _scale = v;
+            _layout = null;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// What to show: the lyrics (or null with a message: "Loading lyrics…", "No lyrics for this song", "Nothing
+    /// playing"), and the clock: the position now and whether it moves.
+    /// </summary>
+    public void Show(LyricsMessage? lyrics, string message, long positionMs, bool advancing)
+    {
+        if (!ReferenceEquals(lyrics, _lyrics))
+        {
+            _lyrics = lyrics;
+            _layout = null;
+            _shownLine = -2;
+            _scroll = 0;
+            _snapScroll = true;
+        }
+        _message = lyrics is null ? message : "";
+        _basePositionMs = positionMs;
+        _advancing = advancing;
+        _since.Restart();
+        UpdateTimer();
+        Invalidate();
+    }
+
+    private bool Synced => _lyrics is { Kind: LyricsKind.SyncedByLine or LyricsKind.SyncedByWord, Lines.Count: > 0 };
+
+    /// <summary>The frame timer runs only while shown, synced lyrics are up and the song plays.</summary>
+    public void UpdateTimer()
+    {
+        bool run = Visible && Parent is not null && FindForm() is { Visible: true, WindowState: not FormWindowState.Minimized } && Synced && _advancing;
+        if (run != _frame.Enabled) _frame.Enabled = run;
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        UpdateTimer();
+    }
+
+    /// <summary>The position now: the last one known, carried on while playing (at most 0.3 s, until the next refresh).</summary>
+    private long PositionNow => _basePositionMs + (_advancing ? Math.Min(_since.ElapsedMilliseconds, 300) : 0);
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+
+    private void EnsureFonts()
+    {
+        if (_lineFont is not null && _fontDpi == DeviceDpi && Math.Abs(_fontScale - _scale) < 0.001f) return;
+        foreach (var f in _fonts) f.Dispose();
+        _fonts.Clear();
+        string family = Font.FontFamily.Name;
+        // Font points are drawn at the system DPI; follow the font WinForms gave this control at its DPI.
+        float basePt = Font.SizeInPoints;
+        Font Make(float pt, FontStyle style) { var f = new Font(family, pt, style); _fonts.Add(f); return f; }
+        _lineFont = Make(basePt * 1.35f * _scale, FontStyle.Regular);
+        _currentFont = Make(basePt * 1.6f * _scale, FontStyle.Bold);
+        _backgroundFont = Make(basePt * 1.05f * _scale, FontStyle.Italic);
+        _fontDpi = DeviceDpi;
+        _fontScale = _scale;
+        _layout = null;
+    }
+
+    // ---- Layout: each line's words placed on wrapped rows, the current line in its larger font ----
+
+    private sealed record PlacedWord(int Index, string Text, RectangleF Box, bool Background);
+
+    private sealed record LineLayout(float Top, float Height, List<PlacedWord> Words);
+
+    private sealed record LyricsLayout(int Width, int Current, List<LineLayout> Lines, float Height);
+
+    private static string[] WordsOf(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    private LyricsLayout BuildLayout(Graphics g, int width, int current)
+    {
+        EnsureFonts();
+        var lyrics = _lyrics!;
+        var lines = new List<LineLayout>();
+        float y = Px(16), padX = Px(18);
+        float maxW = Math.Max(Px(40), width - 2 * padX);
+        const TextFormatFlags measure = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+        for (int i = 0; i < lyrics.Lines.Count; i++)
+        {
+            var line = lyrics.Lines[i];
+            var font = i == current && Synced ? _currentFont! : _lineFont!;
+            float space = TextRenderer.MeasureText(g, " ", font, Size.Empty, measure).Width * 0.6f + Px(2);
+            var placed = new List<PlacedWord>();
+            float top = y, x = 0, rowH = font.GetHeight(g);
+            bool wordSynced = lyrics.Kind == LyricsKind.SyncedByWord && line.Words.Count > 0;
+            var words = wordSynced ? line.Words.Select(w => w.Text.Trim()).ToArray() : WordsOf(line.Text);
+            if (words.Length == 0) words = new[] { line.Flags.HasFlag(LyricLineFlags.Gap) ? "♪" : " " };
+            for (int w = 0; w < words.Length; w++)
+            {
+                float ww = TextRenderer.MeasureText(g, words[w], font, Size.Empty, measure).Width;
+                if (x > 0 && x + ww > maxW) { x = 0; y += rowH; }
+                placed.Add(new PlacedWord(wordSynced ? w : -1, words[w], new RectangleF(padX + x, y, ww, rowH), false));
+                x += ww + space;
+            }
+            y += rowH;
+            if (line.Background.Count > 0)
+            {
+                var bf = _backgroundFont!;
+                float bh = bf.GetHeight(g), bx = 0, bspace = space * 0.8f;
+                y += Px(2);
+                for (int w = 0; w < line.Background.Count; w++)
+                {
+                    string t = line.Background[w].Text.Trim();
+                    float ww = TextRenderer.MeasureText(g, t, bf, Size.Empty, measure).Width;
+                    if (bx > 0 && bx + ww > maxW) { bx = 0; y += bh; }
+                    placed.Add(new PlacedWord(w, t, new RectangleF(padX + bx, y, ww, bh), true));
+                    bx += ww + bspace;
+                }
+                y += bh;
+            }
+            lines.Add(new LineLayout(top, y - top, placed));
+            y += Px(i == current ? 14 : 10);
+        }
+        return new LyricsLayout(width, current, lines, y + Px(16));
+    }
+
+    // ---- Drawing ----
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var p = Palette;
+        g.Clear(BackColor);
+        if (_lyrics is null || _lyrics.Kind == LyricsKind.None || _lyrics.Lines.Count == 0)
+        {
+            string text = _lyrics is null ? _message : "No lyrics for this song";
+            TextRenderer.DrawText(g, text, Font, new Rectangle(Px(18), Px(16), Math.Max(1, Width - Px(36)), Height), p.Muted,
+                TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
+            return;
+        }
+
+        long position = PositionNow;
+        var at = LyricsTiming.At(_lyrics, position);
+        int current = Synced ? at.Line : -1;
+        if (_layout is null || _layout.Width != Width || _layout.Current != current)
+            _layout = BuildLayout(g, Width, current);
+        var layout = _layout;
+
+        // Glide to keep the current line about a third of the way down, unless the user is scrolling.
+        float maxScroll = Math.Max(0, layout.Height - Height);
+        if (Synced && current >= 0 && _clock.ElapsedMilliseconds - _userScrolledAtMs > UserScrollHoldMs)
+        {
+            float target = Math.Clamp(layout.Lines[current].Top - Height / 3f, 0, maxScroll);
+            _scroll = _snapScroll || current != _shownLine && Math.Abs(target - _scroll) > Height ? target : _scroll + (target - _scroll) * 0.18f;
+            _snapScroll = false;
+        }
+        _scroll = Math.Clamp(_scroll, 0, maxScroll);
+        _shownLine = current;
+
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+        long t = position - _lyrics.OffsetMs;
+        for (int i = 0; i < layout.Lines.Count; i++)
+        {
+            var ll = layout.Lines[i];
+            float top = ll.Top - _scroll;
+            if (top > Height || top + ll.Height < 0) continue;
+            bool isCurrent = i == current;
+            bool sung = Synced && current >= 0 && (i < current || isCurrent && at.InGap);
+            var line = _lyrics.Lines[i];
+            Color baseColor = !Synced ? p.Text : sung ? Theme.Blend(p.Muted, BackColor, 0.55) : isCurrent ? p.Text : p.Muted;
+            if (isCurrent && !at.InGap && _lyrics.Kind == LyricsKind.SyncedByLine) baseColor = p.Accent;
+            var font = isCurrent && Synced ? _currentFont! : _lineFont!;
+            foreach (var w in ll.Words)
+            {
+                var box = w.Box;
+                box.Offset(0, -_scroll);
+                var r = Rectangle.Round(box);
+                var f = w.Background ? _backgroundFont! : font;
+                Color c = w.Background ? Theme.Blend(baseColor, BackColor, 0.7) : baseColor;
+                TextRenderer.DrawText(g, w.Text, f, r, c, flags);
+                // Karaoke: the sung part of each word of the current line, in the accent.
+                if (isCurrent && !at.InGap && _lyrics.Kind == LyricsKind.SyncedByWord && w.Index >= 0)
+                {
+                    var words = w.Background ? line.Background : line.Words;
+                    if (w.Index >= words.Count) continue;
+                    float fraction = LyricsTiming.WordFraction(words[w.Index], t);
+                    if (fraction <= 0) continue;
+                    var fill = new Rectangle(r.X, r.Y, (int)Math.Ceiling(r.Width * fraction), r.Height);
+                    var state = g.Save();
+                    g.SetClip(fill);
+                    TextRenderer.DrawText(g, w.Text, f, r, w.Background ? Theme.Blend(p.Accent, BackColor, 0.75) : p.Accent, flags);
+                    g.Restore(state);
+                }
+            }
+        }
+
+        // A thin scroll mark at the right when the lyrics are longer than the view.
+        if (maxScroll > 0)
+        {
+            float frac = Height / layout.Height;
+            float h = Math.Max(Px(24), Height * frac), y = (Height - h) * (_scroll / maxScroll);
+            using var mark = new SolidBrush(Theme.Blend(p.Muted, BackColor, 0.4));
+            g.FillRectangle(mark, Width - Px(5), y, Px(3), h);
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        _scroll -= e.Delta / 120f * Px(60);
+        _userScrolledAtMs = _clock.ElapsedMilliseconds;
+        Invalidate();
+        if (e is HandledMouseEventArgs h) h.Handled = true;
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || !Synced || _layout is null) return;
+        float y = e.Y + _scroll;
+        for (int i = 0; i < _layout.Lines.Count; i++)
+        {
+            var ll = _layout.Lines[i];
+            if (y >= ll.Top && y < ll.Top + ll.Height)
+            {
+                _userScrolledAtMs = long.MinValue / 2; // follow the song again from there
+                SeekRequested?.Invoke(LyricsTiming.LineStartMs(_lyrics!, i));
+                return;
+            }
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        Cursor = Synced ? Cursors.Hand : Cursors.Default;
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        _layout = null;
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        _layout = null;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _frame.Dispose();
+            foreach (var f in _fonts) f.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>
+/// The tabs under the card (beside it in a landscape window): Queue | Lyrics | Search | the phone's own lists (Songs,
+/// Downloads, Local files, by their titles from LISTS) | Playlists ▾. Playlists can be many, so they share one tab whose
+/// dropdown lists them all; once one is picked the tab shows its name. In the window's column it takes the height left
+/// over (a few rows at least).
+/// </summary>
+internal sealed class LibrarySection : Panel, IColumnFill
+{
+    private const string QueueKey = "queue", LyricsKey = "lyrics", SearchKey = "search", PlaylistsKey = "playlists";
+    private const string ListPrefix = "list:";
+    private const int MinRows = 4, OpeningRows = 8;
+
+    private readonly ContextMenuStrip _playlistMenu = new();
+    private string _selected = QueueKey;
+    private string? _playlistId;
+    private CatalogSnapshot? _catalog;
+    private int _queueCount = -1;
+
+    public LibrarySection(QueueSection queue)
+    {
+        DoubleBuffered = true;
+        Queue = queue;
+        Tabs.WithRole(ThemeRole.Surface);
+        Controls.Add(Tabs);
+        Controls.Add(Queue);
+        Controls.Add(Lists);
+        Controls.Add(Search);
+        Controls.Add(Lyrics);
+        Tabs.TabClicked += OnTabClicked;
+        Lists.Visible = Search.Visible = Lyrics.Visible = false;
+    }
+
+    public TabStrip Tabs { get; } = new();
+    public QueueSection Queue { get; }
+    public ListPage Lists { get; } = new();
+    public SearchPage Search { get; } = new();
+    public LyricsView Lyrics { get; } = new();
+
+    /// <summary>The menus to theme with the window.</summary>
+    public IEnumerable<ToolStrip> Menus => new ToolStrip[] { Queue.Menu, Lists.Menu, Search.Results.Menu, _playlistMenu };
+
+    /// <summary>The lyrics tab is the one showing (lyrics wanted from the phone).</summary>
+    public bool LyricsShown => _selected == LyricsKey && Visible;
+
+    /// <summary>The selected tab's key (for tools/ScreenshotForm and tests).</summary>
+    public string SelectedTab => _selected;
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+    private int TabsHeight => Tabs.GetPreferredSize(Size.Empty).Height;
+
+    // IColumnFill: the queue's sizes under the tabs; the other pages as tall as the space allows.
+    public int MinHeight(int width) => TabsHeight + Queue.MinHeight(width);
+
+    public int MaxHeight(int width) => _selected == QueueKey
+        ? TabsHeight + Queue.MaxHeight(width)
+        : TabsHeight + Queue.MinHeight(width) + Math.Max(0, Math.Max(OpeningRows, ListRows()) - MinRows) * Queue.List.RowHeight;
+
+    public int OpeningHeight(int width) => TabsHeight + Queue.OpeningHeight(width);
+
+    private int ListRows() => _selected switch
+    {
+        LyricsKey => 18,
+        SearchKey => 12,
+        _ when CurrentList() is { Known: true } l => l.Count + 1,
+        _ => OpeningRows,
+    };
+
+    private ListSnapshot? CurrentList()
+    {
+        string? id = _selected == PlaylistsKey ? _playlistId : _selected.StartsWith(ListPrefix) ? _selected[ListPrefix.Length..] : null;
+        return id is null ? null : _catalog?.DataOf(id);
+    }
+
+    /// <summary>Picks a tab (by key: "queue", "lyrics", "search", "list:&lt;id&gt;", "playlists").</summary>
+    public void Select(string key)
+    {
+        if (key == _selected) return;
+        _selected = key;
+        Tabs.Selected = key;
+        Queue.Visible = key == QueueKey;
+        Lyrics.Visible = key == LyricsKey;
+        Search.Visible = key == SearchKey;
+        Lists.Visible = key.StartsWith(ListPrefix) || key == PlaylistsKey;
+        if (key == SearchKey) Search.Box.Focus();
+        ShowSelectedList();
+        (Parent as ColumnPanel)?.ItemChanged();
+        PerformLayout();
+        TabChanged?.Invoke();
+    }
+
+    /// <summary>The tab changed (the window refreshes lyrics wanted and the like at once).</summary>
+    public event Action? TabChanged;
+
+    /// <summary>For tools/ScreenshotForm: picks a playlist as if from the dropdown.</summary>
+    internal void SelectPlaylist(string id)
+    {
+        _playlistId = id;
+        Select(PlaylistsKey);
+        ShowSelectedList();
+        UpdateTabs();
+    }
+
+    private void OnTabClicked(string key, Rectangle screen)
+    {
+        if (key != PlaylistsKey)
+        {
+            Select(key);
+            return;
+        }
+        // Playlists: the dropdown under the tab, the one showing checked.
+        _playlistMenu.Items.Clear();
+        foreach (var pl in Playlists())
+        {
+            string count = pl.Count == ListEntry.UnknownCount ? "" : $"   ({pl.Count:N0})";
+            var item = new ToolStripMenuItem(pl.Title.Replace("&", "&&") + count) { Checked = pl.Id == _playlistId && _selected == PlaylistsKey };
+            string id = pl.Id;
+            item.Click += (_, _) => SelectPlaylist(id);
+            _playlistMenu.Items.Add(item);
+        }
+        if (_playlistMenu.Items.Count == 0) return;
+        _playlistMenu.Show(new Point(screen.Left, screen.Bottom));
+    }
+
+    private IEnumerable<ListEntry> Playlists() =>
+        _catalog?.Lists.Where(l => l.Kind == ListKind.Playlist) ?? Enumerable.Empty<ListEntry>();
+
+    private void UpdateTabs()
+    {
+        var tabs = new List<TabStrip.Tab> { new(QueueKey, "Queue"), new(LyricsKey, "Lyrics"), new(SearchKey, "Search") };
+        if (_catalog is { } c)
+        {
+            foreach (var l in c.Lists.Where(l => l.Kind is ListKind.LibrarySongs or ListKind.Downloads or ListKind.LocalFiles))
+                tabs.Add(new TabStrip.Tab(ListPrefix + l.Id, string.IsNullOrWhiteSpace(l.Title) ? DefaultTitle(l.Kind) : l.Title));
+            var playlists = Playlists().ToList();
+            if (playlists.Count > 0)
+            {
+                string? name = playlists.FirstOrDefault(p => p.Id == _playlistId).Title;
+                tabs.Add(new TabStrip.Tab(PlaylistsKey, name ?? "Playlists", Dropdown: true));
+            }
+        }
+        Tabs.SetTabs(tabs);
+        // A list that went away: back to the queue.
+        if (!tabs.Any(t => t.Key == _selected)) Select(QueueKey);
+        if (_selected == PlaylistsKey && _playlistId is not null && !Playlists().Any(p => p.Id == _playlistId)) Select(QueueKey);
+    }
+
+    private static string DefaultTitle(ListKind kind) => kind switch
+    {
+        ListKind.LibrarySongs => "Songs",
+        ListKind.Downloads => "Downloads",
+        ListKind.LocalFiles => "Local files",
+        _ => "List",
+    };
+
+    private void ShowSelectedList()
+    {
+        if (!Lists.Visible) return;
+        string? id = _selected == PlaylistsKey ? _playlistId : _selected[ListPrefix.Length..];
+        var entry = _catalog?.Lists.FirstOrDefault(l => l.Id == id);
+        var data = id is null ? null : _catalog?.DataOf(id) ?? new ListSnapshot(id, false, 0, -1, System.Collections.Immutable.ImmutableDictionary<int, ListItem>.Empty, 0);
+        Lists.Show(data, entry?.Title is { Length: > 0 } t ? t : DefaultTitle(entry?.Kind ?? ListKind.Playlist));
+    }
+
+    /// <summary>The latest state, with each status refresh.</summary>
+    public void ShowState(BridgeSnapshot snap)
+    {
+        _catalog = snap.Connected ? snap.Lists : null;
+        UpdateTabs();
+        Queue.Show(snap.Connected ? snap.Queue : null);
+        int queueCount = snap.Connected ? snap.Queue?.Count ?? 0 : 0;
+        if (queueCount != _queueCount)
+        {
+            _queueCount = queueCount;
+            (Parent as ColumnPanel)?.ItemChanged();
+        }
+        ShowSelectedList();
+        Search.Show(_catalog?.Search, _catalog?.DataOf(ListCatalog.SearchListId));
+
+        var np = snap.Connected ? snap.NowPlaying : null;
+        var lyrics = snap.Connected ? snap.Lyrics : null;
+        string songId = np?.Message.SongId ?? "";
+        bool matches = lyrics is not null && (songId.Length == 0 || lyrics.SongId == songId);
+        string message = np is null || np.Message.IsEmpty ? "Nothing playing" : "Loading lyrics…";
+        Lyrics.Show(matches ? lyrics : null, message, np?.PositionMs ?? 0, np?.Advancing == true);
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        Lyrics.UpdateTimer();
+    }
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        int th = TabsHeight;
+        Tabs.SetBounds(0, 0, Width, th);
+        var area = new Rectangle(0, th, Width, Math.Max(0, Height - th));
+        foreach (Control page in new Control[] { Queue, Lists, Search, Lyrics }) page.Bounds = area;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _playlistMenu.Dispose();
+        base.Dispose(disposing);
+    }
+}

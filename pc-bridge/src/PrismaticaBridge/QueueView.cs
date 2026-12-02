@@ -5,6 +5,60 @@ using PrismaticaBridge.Core.Session;
 namespace PrismaticaBridge;
 
 /// <summary>
+/// A song row's text, shared by the queue and the lists: "Title — Artist" on one line (title in
+/// <paramref name="titleFont"/>, artist muted, an ellipsis where it doesn't fit) and the duration on the right; a row
+/// not loaded yet shows "…". Played rows are dimmed.
+/// </summary>
+internal static class SongRowPainter
+{
+    private const TextFormatFlags Flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+                                          TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+    // Measured without the ellipsis: with it (and no width) the measure is the ellipsis itself.
+    private const TextFormatFlags Measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+    public static void DrawText(Graphics g, Rectangle r, Font font, Font titleFont, Palette p, Color back, bool played, int dpi,
+        (string Title, string Artist, uint DurationMs)? song, string? badge = null)
+    {
+        int Px(float logical) => (int)Math.Round(logical * dpi / 96f);
+        int left = r.X + Px(12), right = r.Right - Px(10);
+        if (song is not { } it)
+        {
+            TextRenderer.DrawText(g, "…", font, new Rectangle(left, r.Y, Math.Max(0, right - left), r.Height), Theme.Blend(p.Muted, back, 0.7), Flags);
+            return;
+        }
+
+        Color title = played ? Theme.Blend(p.Text, back, 0.5) : p.Text;
+        Color muted = played ? Theme.Blend(p.Muted, back, 0.6) : p.Muted;
+
+        if (it.DurationMs > 0)
+        {
+            string duration = MainForm.FormatTime(it.DurationMs);
+            int w = TextRenderer.MeasureText(g, duration, font, Size.Empty, Measure).Width;
+            TextRenderer.DrawText(g, duration, font, new Rectangle(right - w, r.Y, w, r.Height), muted, Flags | TextFormatFlags.Right);
+            right -= w + Px(12);
+        }
+        if (!string.IsNullOrEmpty(badge))
+        {
+            // A small muted mark before the duration (e.g. "E" for explicit).
+            int w = TextRenderer.MeasureText(g, badge, font, Size.Empty, Measure).Width;
+            if (right - w > left + Px(60))
+            {
+                TextRenderer.DrawText(g, badge, font, new Rectangle(right - w, r.Y, w, r.Height), muted, Flags);
+                right -= w + Px(10);
+            }
+        }
+        if (right <= left) return;
+
+        string text = string.IsNullOrWhiteSpace(it.Title) ? "(untitled)" : it.Title;
+        int titleWidth = Math.Min(TextRenderer.MeasureText(g, text, titleFont, Size.Empty, Measure).Width, right - left);
+        TextRenderer.DrawText(g, text, titleFont, new Rectangle(left, r.Y, titleWidth, r.Height), title, Flags);
+        int x = left + titleWidth;
+        if (!string.IsNullOrWhiteSpace(it.Artist) && right - x > Px(24))
+            TextRenderer.DrawText(g, " — " + it.Artist, font, new Rectangle(x, r.Y, right - x, r.Height), muted, Flags);
+    }
+}
+
+/// <summary>
 /// The queue's rows: an owner-drawn list box with one fixed-height row per position, so thousands of songs cost no
 /// controls (an item is just its position; what it shows comes from <see cref="Queue"/>). A row shows "Title — Artist"
 /// on one line with an ellipsis and the duration on the right; played rows are dimmed, the current one has an accent bar,
@@ -352,37 +406,9 @@ internal sealed class QueueList : ListBox
         if (current)
             using (var bar = new SolidBrush(p.Accent)) g.FillRectangle(bar, r.X, r.Y + Px(4), Px(3), r.Height - Px(8));
 
-        const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
-                                      TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
-        // Measured without the ellipsis: with it (and no width) the measure is the ellipsis itself.
-        const TextFormatFlags measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-        int left = r.X + Px(12), right = r.Right - Px(10);
         var item = q?.ItemAt(source);
-        if (item is not { } it)
-        {
-            TextRenderer.DrawText(g, "…", Font, new Rectangle(left, r.Y, right - left, r.Height), Theme.Blend(p.Muted, back, 0.7), flags);
-            return;
-        }
-
-        Color title = played ? Theme.Blend(p.Text, back, 0.5) : p.Text;
-        Color muted = played ? Theme.Blend(p.Muted, back, 0.6) : p.Muted;
-
-        if (it.DurationMs > 0)
-        {
-            string duration = MainForm.FormatTime(it.DurationMs);
-            int w = TextRenderer.MeasureText(g, duration, Font, Size.Empty, measure).Width;
-            TextRenderer.DrawText(g, duration, Font, new Rectangle(right - w, r.Y, w, r.Height), muted, flags | TextFormatFlags.Right);
-            right -= w + Px(12);
-        }
-        if (right <= left) return;
-
-        var font = current ? BoldFont() : Font;
-        string text = string.IsNullOrWhiteSpace(it.Title) ? "(untitled)" : it.Title;
-        int titleWidth = Math.Min(TextRenderer.MeasureText(g, text, font, Size.Empty, measure).Width, right - left);
-        TextRenderer.DrawText(g, text, font, new Rectangle(left, r.Y, titleWidth, r.Height), title, flags);
-        int x = left + titleWidth;
-        if (!string.IsNullOrWhiteSpace(it.Artist) && right - x > Px(24))
-            TextRenderer.DrawText(g, " — " + it.Artist, Font, new Rectangle(x, r.Y, right - x, r.Height), muted, flags);
+        SongRowPainter.DrawText(g, r, Font, current ? BoldFont() : Font, p, back, played, DeviceDpi,
+            item is { } it ? (it.Title, it.Artist, it.DurationMs) : null);
     }
 
     protected override void Dispose(bool disposing)
