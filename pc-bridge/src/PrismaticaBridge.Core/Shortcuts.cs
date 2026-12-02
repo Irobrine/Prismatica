@@ -15,6 +15,10 @@ public enum ShortcutAction
     NextTab,
     /// <summary>The previous tab (wrapping).</summary>
     PreviousTab,
+    /// <summary>The next pill of the tab shown (Search's, Library's, Home's; on Playlists, the next playlist), wrapping.</summary>
+    NextPill,
+    /// <summary>The previous pill (wrapping).</summary>
+    PreviousPill,
 }
 
 /// <summary>
@@ -25,6 +29,8 @@ public enum ShortcutAction
 public static class Shortcuts
 {
     public const int Tab = 0x09, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
+    /// <summary>The key left of 1 (` on a US keyboard: VK_OEM_3).</summary>
+    public const int Backtick = 0xC0;
     public const int Shift = 0x10000, Control = 0x20000, Alt = 0x40000;
 
     /// <summary>Left/Right seek this far (COMMAND 9).</summary>
@@ -48,6 +54,8 @@ public static class Shortcuts
         Control | Right => ShortcutAction.Next,
         Control | Tab => ShortcutAction.NextTab,
         Control | Shift | Tab => ShortcutAction.PreviousTab,
+        Control | Backtick => ShortcutAction.NextPill,
+        Control | Shift | Backtick => ShortcutAction.PreviousPill,
         _ => ShortcutAction.None,
     };
 
@@ -55,7 +63,8 @@ public static class Shortcuts
     /// Whether the shortcut also works while typing in a text box (the search and list filter boxes): switching tabs
     /// does; Space and the arrows are the box's there.
     /// </summary>
-    public static bool WorksWhileTyping(ShortcutAction action) => action is ShortcutAction.NextTab or ShortcutAction.PreviousTab;
+    public static bool WorksWhileTyping(ShortcutAction action) =>
+        action is ShortcutAction.NextTab or ShortcutAction.PreviousTab or ShortcutAction.NextPill or ShortcutAction.PreviousPill;
 
     /// <summary>How the shortcut is written in tooltips and the hint line.</summary>
     public static string Label(ShortcutAction action) => action switch
@@ -69,10 +78,12 @@ public static class Shortcuts
         ShortcutAction.Next => "Ctrl+→",
         ShortcutAction.NextTab => "Ctrl+Tab",
         ShortcutAction.PreviousTab => "Ctrl+Shift+Tab",
+        ShortcutAction.NextPill => "Ctrl+`",
+        ShortcutAction.PreviousPill => "Ctrl+Shift+`",
         _ => "",
     };
 
     /// <summary>The one-line hint under the window's controls.</summary>
     public static string Hint =>
-        "Keys: Space play/pause · ←/→ 5 s · ↑/↓ volume · Ctrl+←/→ previous/next · Ctrl+Tab tabs";
+        "Keys: Space play/pause · ←/→ 5 s · ↑/↓ volume · Ctrl+←/→ previous/next · Ctrl+Tab tabs · Ctrl+` pills";
 }

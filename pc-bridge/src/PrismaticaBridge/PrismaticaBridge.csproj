@@ -11,6 +11,8 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <Version>1.0.0</Version>
     <Product>Prismatica Bridge</Product>
+    <!-- The exe's icon in Explorer and the taskbar: AppIcon.Create's design (the window and tray draw it at run time). -->
+    <ApplicationIcon>PrismaticaBridge.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- NAudio uses classic COM interop: never trim. -->
     <PublishTrimmed>false</PublishTrimmed>

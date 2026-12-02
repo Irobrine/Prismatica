@@ -5,6 +5,7 @@ namespace PrismaticaBridge.Tests;
 public class ShortcutsTests
 {
     // WinForms Keys values (the test project doesn't reference WinForms): Space, Left, Up, Right, Down and modifiers.
+    private const int Backtick = 0xC0;
     private const int Tab = 0x09, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28, Enter = 0x0D, A = 0x41;
     private const int Shift = 0x10000, Ctrl = 0x20000, Alt = 0x40000;
 
@@ -18,6 +19,8 @@ public class ShortcutsTests
     [InlineData(Ctrl | Right, ShortcutAction.Next)]
     [InlineData(Ctrl | Tab, ShortcutAction.NextTab)]
     [InlineData(Ctrl | Shift | Tab, ShortcutAction.PreviousTab)]
+    [InlineData(Ctrl | Backtick, ShortcutAction.NextPill)]
+    [InlineData(Ctrl | Shift | Backtick, ShortcutAction.PreviousPill)]
     public void Keys_MapToActions(int keyData, ShortcutAction action) => Assert.Equal(action, Shortcuts.Map(keyData));
 
     [Theory]
@@ -32,6 +35,9 @@ public class ShortcutsTests
     {
         Assert.True(Shortcuts.WorksWhileTyping(Shortcuts.Map(Ctrl | Tab)));
         Assert.True(Shortcuts.WorksWhileTyping(Shortcuts.Map(Ctrl | Shift | Tab)));
+        Assert.True(Shortcuts.WorksWhileTyping(Shortcuts.Map(Ctrl | Backtick)));
+        Assert.True(Shortcuts.WorksWhileTyping(Shortcuts.Map(Ctrl | Shift | Backtick)));
+        Assert.Equal(ShortcutAction.None, Shortcuts.Map(Backtick)); // plain ` is typed
         foreach (var key in new[] { Space, Left, Right, Up, Down, Ctrl | Left, Ctrl | Right })
             Assert.False(Shortcuts.WorksWhileTyping(Shortcuts.Map(key)));
     }

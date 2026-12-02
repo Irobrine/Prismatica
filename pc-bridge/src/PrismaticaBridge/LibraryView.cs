@@ -361,6 +361,17 @@ internal sealed class PillBar : Control
         PillPicked?.Invoke(_pills[i].Id);
     }
 
+    /// <summary>Picks the next (+1) or previous (-1) pill, wrapping, as a click on it would (Ctrl+`, Ctrl+Shift+`).</summary>
+    public void Step(int direction)
+    {
+        if (_pills.Count == 0 || !Visible) return;
+        int i = -1;
+        for (int k = 0; k < _pills.Count; k++) if (_pills[k].Id == Selected) { i = k; break; }
+        int next = i < 0 ? 0 : ((i + direction) % _pills.Count + _pills.Count) % _pills.Count;
+        Selected = _pills[next].Id;
+        PillPicked?.Invoke(_pills[next].Id);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -1619,6 +1630,23 @@ internal sealed class LibrarySection : Panel, IColumnFill
             return;
         }
         Select(key);
+    }
+
+    /// <summary>
+    /// The next (+1) or previous (-1) pill of the tab shown, wrapping (Ctrl+`, Ctrl+Shift+`): Search's, Home's, Library's;
+    /// on Playlists, the next playlist. Other tabs have none.
+    /// </summary>
+    public void SelectPillRelative(int direction)
+    {
+        if (PillTabOf(_selected) is not null) ListPills.Step(direction);
+        else if (_selected == SearchKey) Search.Pills.Step(direction);
+        else if (_selected == PlaylistsKey)
+        {
+            var ids = Playlists().Select(p => p.Id).ToList();
+            if (ids.Count == 0) return;
+            int i = _playlistId is null ? -1 : ids.IndexOf(_playlistId);
+            SelectPlaylist(ids[i < 0 ? 0 : ((i + direction) % ids.Count + ids.Count) % ids.Count]);
+        }
     }
 
     /// <summary>The tab changed (the window refreshes lyrics wanted and the like at once).</summary>

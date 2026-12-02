@@ -585,6 +585,12 @@ internal sealed class MainForm : Form
             case Core.ShortcutAction.PreviousTab:
                 _library.SelectRelative(-1);
                 return true;
+            case Core.ShortcutAction.NextPill:
+                _library.SelectPillRelative(1);
+                return true;
+            case Core.ShortcutAction.PreviousPill:
+                _library.SelectPillRelative(-1);
+                return true;
             case Core.ShortcutAction.PlayPause:
                 if (_connected) _app.SendCommand(BridgeCommand.PlayPause);
                 return true;
