@@ -7,6 +7,7 @@ local.properties
 .DS_Store
 captures/
 *.apk
+*.exe
 *.aab
 *.jks
 *.keystore
