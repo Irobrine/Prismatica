@@ -1202,7 +1202,8 @@ private fun PlayerButtonGlyph(
         PlayerButton.ADD_TO_PLAYLIST -> BottomGlyph(PrismIcons.PlaylistAdd, tr(R.string.add_to_playlist), false, { onButton(b) }, width)
         PlayerButton.SHARE -> BottomGlyph(PrismIcons.Share, tr(R.string.share), false, { onButton(b) }, width, enabled = !s.isLocal)
         PlayerButton.EQUALIZER -> BottomGlyph(PrismIcons.Equalizer, tr(R.string.equalizer), false, { onButton(b) }, width)
-        // Play on a PC: a tap turns it on or off (the settings first when no PC is picked yet); held, its settings.
+        // Play on a PC: a tap disconnects from the PC or connects again (turns the bridge on when it's off; the settings
+        // first when no PC is picked yet); held, its settings. The bridge stays on: only the connection comes and goes.
         PlayerButton.PC -> {
             val settings = com.prism.music.ui.theme.LocalAppSettings.current
             val bridge = settings.sound.pcBridge
@@ -1212,11 +1213,21 @@ private fun PlayerButtonGlyph(
             val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
                 if (ok) c.settings.setPcBridgeOn(true)
             }
+            val connected = bridge.on && state is com.prism.music.bridge.BridgeLink.State.Connected
+            val trying = bridge.on && state is com.prism.music.bridge.BridgeLink.State.Connecting
             BottomGlyph(
-                PrismIcons.Laptop, if (bridge.on) tr(R.string.pc_bridge_connected, pcName) else tr(R.string.play_on_a_pc), bridge.on,
+                PrismIcons.Laptop,
+                when {
+                    connected -> tr(R.string.pc_bridge_connected, pcName)
+                    trying -> tr(R.string.disconnect)
+                    bridge.on -> tr(R.string.spot_reconnect)
+                    else -> tr(R.string.play_on_a_pc)
+                },
+                connected,
                 {
                     when {
-                        bridge.on -> c.settings.setPcBridgeOn(false)
+                        connected || trying -> c.pcBridge.disconnect()
+                        bridge.on && bridge.address.isNotBlank() -> c.pcBridge.reconnect()
                         bridge.address.isBlank() -> onButton(b)
                         !c.pcBridge.permitted() -> ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
                         else -> c.settings.setPcBridgeOn(true)

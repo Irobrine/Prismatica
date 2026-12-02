@@ -200,10 +200,12 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             resume.cancel()
             leave()
             link.stop()
+            picked = null
             doorbell?.stop()
             doorbell = null
             return
         }
+        picked = address to name.ifBlank { address }
         link.start(BluetoothPc(address, name.ifBlank { address }))
         if (doorbell?.address != address) {
             doorbell?.stop()
@@ -362,6 +364,32 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     /** "Connect" after the PC ended it, or to skip the wait between attempts. */
     fun connectNow() = link.retryNow()
 
+    /** The PC the bridge is set to use (address, name), while it's on. */
+    private var picked: Pair<String, String>? = null
+
+    /**
+     * Disconnect, from the player's PC button: the music comes back to the phone and carries on, the link ends (the PC
+     * hears it was ended on the phone), and the bridge stays on: [reconnect], the PC's Reconnect or the next start of the
+     * app connect again.
+     */
+    fun disconnect() {
+        AudioDiagnostics.log("bridge", "disconnected on the phone")
+        resume.cancel()
+        leave()
+        link.stop(BridgeProtocol.BYE_USER)
+    }
+
+    /** Connect again to the PC picked, after [disconnect] (or the PC's Disconnect). */
+    fun reconnect() {
+        val (address, name) = picked ?: return
+        if (!wanted) return
+        when (link.state.value) {
+            is BridgeLink.State.Connected -> Unit
+            is BridgeLink.State.Connecting -> link.retryNow()
+            else -> link.start(BluetoothPc(address, name))
+        }
+    }
+
     private fun connected() {
         val p = player ?: return
         link.remoteLog("routing to the PC (player ${stateName(p.playbackState)}, ${if (p.playWhenReady) "playing" else "paused"} at ${p.currentPosition} ms)")
@@ -497,7 +525,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                         runCatching { knock.close() }
                         if (!from.equals(address, ignoreCase = true)) continue
                         AudioDiagnostics.log("bridge", "the PC asks the phone to connect")
-                        if (!link.ready.value) link.retryNow()
+                        // Also after a Disconnect on the phone, which stopped the link (retrying alone wouldn't start it).
+                        if (!link.ready.value) android.os.Handler(android.os.Looper.getMainLooper()).post { reconnect() }
                     }
                 } catch (e: Exception) {
                     // Bluetooth turned off, or stopped: listened for again a little later.
