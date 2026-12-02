@@ -86,6 +86,33 @@ public class LyricsStateTests
     }
 
     [Fact]
+    public void LateExtrasOfTheSongBefore_DontReplaceTheShownOnes()
+    {
+        var s = new LyricsState();
+        s.Apply(Lyrics("new"));
+        var mine = LyricsExtraCodecTests.Japanese("new");
+        s.Apply(mine);
+        s.Apply(LyricsExtraCodecTests.Japanese("old")); // the song before's, sent late
+        Assert.Same(mine, s.CurrentExtra);
+        s.Apply(Lyrics("new")); // its lyrics again (a new offset): still its own
+        Assert.Same(mine, s.CurrentExtra);
+    }
+
+    [Fact]
+    public void ExtrasBeforeTheirLyrics_WhileOthersShow_WaitForTheirLyrics()
+    {
+        var s = new LyricsState();
+        s.Apply(Lyrics("a"));
+        var a = LyricsExtraCodecTests.Japanese("a");
+        s.Apply(a);
+        var b = LyricsExtraCodecTests.Japanese("b");
+        s.Apply(b);
+        Assert.Same(a, s.CurrentExtra);
+        s.Apply(Lyrics("b"));
+        Assert.Same(b, s.CurrentExtra);
+    }
+
+    [Fact]
     public void ExtrasBeforeTheirLyrics_AreKept_UntilTheLyricsCome()
     {
         var s = new LyricsState();

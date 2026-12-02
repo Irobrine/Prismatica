@@ -40,6 +40,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
@@ -729,6 +730,9 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             val lyrics = cached?.second ?: if (song.isEpisode || song.isLive) null else withContext(Dispatchers.IO) {
                 withTimeoutOrNull(20_000) { runCatching { c.lyrics.auto(song) }.getOrNull() }
             }?.let(::cleaned)
+            // Cancelled meanwhile (the next song): runCatching took the cancellation for a failure, and this song's "no
+            // lyrics" would have been kept and sent.
+            ensureActive()
             if (lyrics != null || cached == null) lyricsCache = song.id to lyrics
             link.sendQueueItems(listOf(encodeLyrics(song.id, lyrics, c.player.lyricShift.value)))
             sendExtras(song, lyrics, force = true)
@@ -781,6 +785,9 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             val readable = lines.any { l -> l.text.any { ch -> ch.isDigit() || Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HAN } }
             val ruby = if (!furiganaOn || !japanese || !readable || !c.romanizer.furiganaReady) null
             else runCatching { c.romanizer.furigana(lines) }.getOrNull()
+            // Cancelled meanwhile (another song's came after): runCatching swallowed the cancellation, and these, sent
+            // late, replaced the new song's on the PC (no romaji or furigana until the lyrics were asked for again).
+            ensureActive()
             link.sendQueueItems(listOf(encodeExtras(song.id, lines, if (roman == null) RomanizeMode.OFF else mode, above, roman, ruby)))
         }
     }

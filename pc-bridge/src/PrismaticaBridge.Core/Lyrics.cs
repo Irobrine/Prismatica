@@ -25,12 +25,25 @@ public sealed class LyricsState
 
     public void Apply(LyricsMessage lyrics)
     {
+        if (_pending is not null && _pending.SongId == lyrics.SongId) Extra = _pending;
+        _pending = null;
         if (Extra is not null && Extra.SongId != lyrics.SongId) Extra = null;
         Lyrics = lyrics;
     }
 
-    /// <summary>Kept even before its song's LYRICS (it may come first); it replaces earlier extras.</summary>
-    public void Apply(LyricsExtraMessage extra) => Extra = extra;
+    /// <summary>Extras for a song whose LYRICS hasn't come yet, while those shown have their own.</summary>
+    private LyricsExtraMessage? _pending;
+
+    /// <summary>
+    /// Kept even before its song's LYRICS (it may come first). Extras for another song than the lyrics shown don't replace
+    /// theirs (a late set for the song before used to, and the romaji and furigana went until the lyrics were asked for
+    /// again): they wait for their song's LYRICS.
+    /// </summary>
+    public void Apply(LyricsExtraMessage extra)
+    {
+        if (Lyrics is not null && extra.SongId != Lyrics.SongId && Extra is not null && Extra.SongId == Lyrics.SongId) _pending = extra;
+        else Extra = extra;
+    }
 
     /// <summary>The extras of the lyrics there now, or null.</summary>
     public LyricsExtraMessage? CurrentExtra => Lyrics is not null && Extra is not null && Extra.SongId == Lyrics.SongId ? Extra : null;
@@ -39,6 +52,7 @@ public sealed class LyricsState
     {
         Lyrics = null;
         Extra = null;
+        _pending = null;
     }
 }
 
