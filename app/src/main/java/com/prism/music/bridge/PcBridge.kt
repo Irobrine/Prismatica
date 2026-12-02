@@ -400,7 +400,11 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     private fun switchOutputs(p: ExoPlayer) {
         hooks?.beforeSwitch()
         if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) return
-        p.seekTo(p.currentMediaItemIndex, p.currentPosition)
+        // Not to the very place it is: Media3 does nothing for a seek to the current position (to the millisecond) while
+        // ready, and the outputs then stayed as they were (the phone went on playing on its own with the PC "on", or
+        // waited on a PC that was gone). A millisecond back (forward at the start) can't be heard and always rebuilds them.
+        val at = p.currentPosition.coerceAtLeast(0)
+        p.seekTo(p.currentMediaItemIndex, if (at > 0) at - 1 else 1)
     }
 
     /** A paired device, as the PC picker lists it. */

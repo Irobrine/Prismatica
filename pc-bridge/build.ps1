@@ -22,6 +22,8 @@ if (-not $SkipTests) {
 
 # From a clean slate: incremental builds trust file dates, and a clock that went back (or a checkout) can leave newer
 # outputs from older sources, which a publish would then pack as they are.
+# The output too: publish only copies a file over one that looks older, so an exe dated in the future stays.
+if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 foreach ($p in @("src\PrismaticaBridge", "src\PrismaticaBridge.Core")) {
     foreach ($d in @("bin", "obj")) {
         $dir = Join-Path (Join-Path $root $p) $d

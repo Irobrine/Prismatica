@@ -112,24 +112,51 @@ class BridgeAudioOutput internal constructor(
     /** What a feed of the renderer should cover: a second (the PC holds far more; [LinkStream.room] limits it). */
     override fun getBufferSizeInFrames(): Long = rate.toLong()
 
+    /**
+     * The position, as a clock: while the PC plays it runs in real time and is pulled gently towards what the PC reports
+     * (every 100 ms, dated by the link's round trip), so the lyrics and the progress move smoothly with what's heard
+     * instead of stepping with each report. A big difference (a seek, a stall) is taken at once. Never back, never past
+     * what the PC has.
+     */
+    private var clock = 0.0
+    private var clockAt = 0L
+    private var clockRunning = false
+
     override fun getPositionUs(): Long {
         val now = System.nanoTime()
         var frames: Long
         var underruns: Long
+        var advancing = false
+        var cap = Long.MAX_VALUE
         stream.lock.withLock {
             frames = stream.pcPlayed
             underruns = stream.pcUnderruns
             // Played to the end on the PC: all of it, exactly (an Opus stream's frames, counted at 48 kHz and brought
             // back to the song's rate, can come out a frame short, and the player would wait for that frame forever).
             if (stream.pcState == BridgeProtocol.STATE_ENDED) frames = stream.acceptedFrames
-            // Between the PC's reports (every 100 ms) the position moves on in real time, but no further than the PC
-            // had, and not at all once its reports stop coming (a link going down keeps the last place confirmed).
+            // Between the PC's reports the position moves on in real time, but no further than the PC had, and not at all
+            // once its reports stop coming (a link going down keeps the last place confirmed).
             val age = now - stream.statusAt
             if (playing && stream.pcState == BridgeProtocol.STATE_PLAYING && stream.statusAt != 0L && age in 0 until FRESH_NS) {
-                val more = age * rate / 1_000_000_000L
-                frames = minOf(frames + more, stream.pcReceived, stream.acceptedFrames)
+                advancing = true
+                cap = minOf(stream.pcReceived, stream.acceptedFrames)
+                frames = minOf(frames + age * rate / 1_000_000_000L, cap)
             }
         }
+        if (!advancing) {
+            clockRunning = false
+        } else if (!clockRunning || now - clockAt > FRESH_NS) {
+            clock = maxOf(frames, reported).toDouble()
+            clockRunning = true
+        } else {
+            val dt = (now - clockAt).toDouble()
+            var next = clock + dt * rate / 1e9
+            val err = frames - next
+            next += if (kotlin.math.abs(err) > SNAP_S * rate) err else err * minOf(1.0, dt / SLEW_NS)
+            clock = next
+            frames = minOf(next.toLong(), cap)
+        }
+        clockAt = now
         if (frames < reported) frames = reported
         reported = frames
         if (!advancingSaid && frames > 0) {
@@ -182,6 +209,9 @@ class BridgeAudioOutput internal constructor(
     }
 
     companion object {
+        /** The clock follows the PC's reports over this long, and jumps to them past [SNAP_S] seconds apart. */
+        private const val SLEW_NS = 400_000_000.0
+        private const val SNAP_S = 0.25
         /** How long a PC report is good for: past it the position waits for the next one. */
         private const val FRESH_NS = 500_000_000L
         /** A stream starts on the PC once this much is there (and again after running dry). */

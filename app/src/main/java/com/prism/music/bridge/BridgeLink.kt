@@ -63,6 +63,13 @@ class BridgeLink(
     internal val lock = ReentrantLock()
     private val wake = lock.newCondition()
 
+    /**
+     * The link's round trip (PING to PONG), smoothed, in ns: a STATUS is about half of it old when it arrives, so the
+     * place it gives is dated that much earlier (the phone's clock for the lyrics then runs with the PC, not behind it).
+     */
+    @Volatile var rttNanos = 0L
+        private set
+
     /** What's playing, as the last NOW_PLAYING; sent again to each new connection once it's greeted. */
     private var nowPlaying: ByteArray? = null
 
@@ -471,7 +478,8 @@ class BridgeLink(
                         }
                         BridgeProtocol.STATUS -> {
                             val lines = BridgeProtocol.readStatus(p)
-                            val now = System.nanoTime()
+                            // When the PC took these figures: half a round trip ago.
+                            val now = System.nanoTime() - rttNanos / 2
                             var started = false
                             lock.withLock {
                                 for (l in lines) streams[l.id]?.let { if (it.status(l, now)) started = true }
@@ -480,7 +488,11 @@ class BridgeLink(
                             }
                             if (started) runCatching { onStreamPlaying?.invoke() }
                         }
-                        BridgeProtocol.PONG -> Unit
+                        BridgeProtocol.PONG -> if (p.remaining() >= 8) {
+                            val rtt = System.nanoTime() - p.long
+                            // Ignore what can't be a round trip (a PONG for a ping of another session, a clock jump).
+                            if (rtt in 0..MAX_RTT_NS) rttNanos = if (rttNanos == 0L) rtt else (rttNanos * 3 + rtt) / 4
+                        }
                         BridgeProtocol.COMMAND -> if (greeted) {
                             val cmd = p.get().toInt() and 0xFF
                             if (cmd == BridgeProtocol.CMD_PLAY_FROM_LIST) {
@@ -642,6 +654,7 @@ class BridgeLink(
         private const val PING_STREAMING_NS = 1_000_000_000L
         private const val STATS_LINE_NS = 10_000_000_000L
         private const val BULK_EVERY_NS = 500_000_000L
+        private const val MAX_RTT_NS = 2_000_000_000L
         /** Audio short of a whole FLAC block goes once nothing new has come for this long. */
         internal const val PARTIAL_NS = 100_000_000L
     }

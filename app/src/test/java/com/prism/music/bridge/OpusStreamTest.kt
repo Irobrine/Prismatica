@@ -172,6 +172,51 @@ class OpusStreamTest {
         assertTrue(sqrt(err / 46_000) < 1e-3)
     }
 
+    /**
+     * A long Opus stream in irregular pieces (as a player hands audio over: 1 to 6000 frames at a time, music-like and
+     * noisy): every message parses exactly, packet lengths stay within Opus' 1275 bytes, and the counts add up. Also
+     * written as a capture for the PC's replay test (build/bridge-capture-opus-long).
+     */
+    @Test fun aLongIrregularStreamStaysWellFormed() {
+        val rnd = java.util.Random(11)
+        val frames = 48_000 * 30
+        val src = IntArray(frames * 2) { i ->
+            val f = i / 2
+            val v = 9000 * sin(2 * PI * 220 * f / 48_000.0) + 5000 * sin(2 * PI * (300 + f % 2000) * f / 48_000.0) + rnd.nextGaussian() * 2500
+            v.toInt().coerceIn(-32768, 32767)
+        }
+        val e = OpusStreamEncoder(48_000, 2, 16, 256)
+        val session = java.io.ByteArrayOutputStream()
+        val hello = BridgeProtocol.hello("Test phone", "test").finish()
+        session.write(hello.bytes, 0, hello.size)
+        val open = MessageWriter().begin(BridgeProtocol.STREAM_OPEN).u32(1).u8(e.codec).u32(e.wireRate).u8(2).u8(16).u32(3).u32(1000).f32(1f)
+            .also { e.openExtra(it) }.finish()
+        session.write(open.bytes, 0, open.size)
+        val msg = MessageWriter()
+        var at = 0
+        var announced = 0L
+        while (at < frames) {
+            val n = minOf(1 + rnd.nextInt(6000), frames - at)
+            val last = at + n == frames
+            if (e.encode(1, src.copyOfRange(at * 2, (at + n) * 2), n, last, msg)) {
+                val a = parse(msg)
+                assertEquals(announced, a.first)
+                announced += a.count
+                for (p in a.packets) assertTrue("packet of ${p.size} bytes", p.size in 1..1275)
+                session.write(msg.bytes, 0, msg.size)
+            }
+            at += n
+        }
+        assertEquals(frames.toLong(), announced)
+        val drain = MessageWriter().begin(BridgeProtocol.STREAM_DRAIN).u32(1).finish()
+        session.write(drain.bytes, 0, drain.size)
+        val dir = File("build/bridge-capture-opus-long").apply { mkdirs() }
+        File(dir, "session.bin").writeBytes(session.toByteArray())
+        val pcm = ByteBuffer.allocate(src.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        src.forEach { pcm.putShort(it.toShort()) }
+        File(dir, "expected-1.pcm").writeBytes(pcm.array())
+    }
+
     /** A capture of an Opus session for the PC app's replay test (decoded there with Concentus's C# port). */
     @Test fun writesAnOpusCapture() {
         val src = sine(48_000, 2, 1.5, hz = 440.0)
