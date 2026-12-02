@@ -5560,6 +5560,8 @@
     <string name="nothing_snoozed">Nincs elhalasztva</string>
     <string name="nothing_snoozed_body">Halassz el egy számot, hogy egy ideig ne kerüljön a Prism által magától épített sorba. A saját lejátszás, a Sorba helyezés és a Következőként indítás továbbra is működik.</string>
     <string name="snoozed_n_tracks">%1$d szám elhalasztva</string>
+    <string name="auto_snooze_after">Automatikus elhalasztás ennyi után</string>
+    <string name="auto_snooze_after_info">Egy szám magától elhalasztódik a fenti napokra, ha ennyiszer lejátszották. Lejátszásnak számít ennyi után: %1$s. Hagyd üresen a kikapcsoláshoz.</string>
     <string name="invalid_number">Érvénytelen szám</string>
     <string name="eq_refused">Az Android most nem engedélyezi a hangeffektusokat. A telefon újraindítása megoldja.</string>
     <string name="time_until_sleep">Idő az elalvásig</string>

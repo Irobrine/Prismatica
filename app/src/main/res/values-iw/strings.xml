@@ -5635,6 +5635,8 @@
     <string name="nothing_snoozed">אין שירים בדחייה</string>
     <string name="nothing_snoozed_body">דחו שיר כדי להשאיר אותו זמן מה מחוץ לתור שפריזם בונה בעצמו. השמעה ידנית, הוספה לתור והשמעה הבאה עדיין עובדות.</string>
     <string name="snoozed_n_tracks">%1$d שירים נדחו</string>
+    <string name="auto_snooze_after">דחייה אוטומטית אחרי</string>
+    <string name="auto_snooze_after_info">שיר נדחה מעצמו, לימים שלמעלה, אחרי שהושמע מספר פעמים כזה. נספר כהשמעה אחרי: %1$s. השאירו ריק כדי לכבות.</string>
     <string name="invalid_number">מספר לא תקין</string>
     <string name="eq_refused">Android מסרב כרגע להפעיל אפקטי קול. הפעלה מחדש של הטלפון פותרת את זה.</string>
     <string name="time_until_sleep">זמן עד לשינה</string>

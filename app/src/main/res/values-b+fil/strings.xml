@@ -5560,6 +5560,8 @@
     <string name="nothing_snoozed">Walang naka-snooze</string>
     <string name="nothing_snoozed_body">I-snooze ang isang track para hindi ito mapunta sa awtomatikong pila ng Prism nang ilang panahon. Gumagana pa rin ang pag-play mo mismo, pagdagdag sa pila, at pag-play sa susunod.</string>
     <string name="snoozed_n_tracks">%1$d track ang naka-snooze</string>
+    <string name="auto_snooze_after">Awtomatikong i-snooze pagkatapos ng</string>
+    <string name="auto_snooze_after_info">Kusang ina-snooze ang isang track, para sa mga araw sa itaas, kapag na-play na ito nang ganito karaming beses. Binibilang bilang play pagkalipas ng: %1$s. Iwanang blangko para i-off.</string>
     <string name="invalid_number">Di-wastong numero</string>
     <string name="eq_refused">Tinatanggihan ngayon ng Android ang mga sound effect. Maaayos ito ng pag-restart ng phone.</string>
     <string name="time_until_sleep">Oras bago matulog</string>

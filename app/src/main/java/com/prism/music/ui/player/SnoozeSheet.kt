@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
+import com.prism.music.data.AutoSnooze
 import com.prism.music.data.SnoozeDuration
 import com.prism.music.data.SnoozedTrack
 import com.prism.music.data.shown
@@ -73,6 +74,7 @@ fun SnoozeSheet(highlightSongId: String? = null, onDismiss: () -> Unit) {
     val nav = LocalNavigator.current
     val tracks by c.snoozes.tracks.collectAsState()
     val defaultDays by c.snoozes.defaultDays.collectAsState()
+    val autoAfterPlays by c.snoozes.autoAfterPlays.collectAsState()
     // A snooze that runs out while the list is open goes: the list is asked again every half minute.
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -101,6 +103,10 @@ fun SnoozeSheet(highlightSongId: String? = null, onDismiss: () -> Unit) {
             }
         },
         onDismiss = onDismiss,
+        autoAfterPlays = autoAfterPlays,
+        onAutoAfterPlays = { c.snoozes.setAutoAfterPlays(it) },
+        // What a play is, as Settings → Recommendations & history has it ("Counts as a play after").
+        countAfter = com.prism.music.data.PlayCount.label(c.settings.current.behavior.playCountSeconds),
     )
 }
 
@@ -121,6 +127,9 @@ internal fun SnoozeSheetContent(
     onUnsnooze: (String) -> Unit,
     onOpen: (Song) -> Unit,
     onDismiss: () -> Unit,
+    autoAfterPlays: Int = AutoSnooze.OFF,
+    onAutoAfterPlays: (Int) -> Unit = {},
+    countAfter: String = "",
 ) {
     val scheme = MaterialTheme.colorScheme
     PrismSheet(
@@ -141,6 +150,7 @@ internal fun SnoozeSheetContent(
                 Text(tr(R.string.snoozed_tracks), style = MaterialTheme.typography.titleLarge)
             }
             SnoozeDefaultDays(defaultDays, onDefaultDays)
+            SnoozeAutoAfter(autoAfterPlays, onAutoAfterPlays, countAfter)
             SnoozeList(
                 records = records, now = now, highlightSongId = highlightSongId,
                 onDays = onDays, onUnsnooze = onUnsnooze, onOpen = onOpen,
@@ -198,6 +208,61 @@ internal fun SnoozeDefaultDays(days: Int, onSave: (Int) -> Unit) {
         }
         Text(
             if (invalid) tr(R.string.invalid_number) else tr(R.string.snooze_for_info),
+            Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (invalid) scheme.error else scheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Auto snooze: how many plays snooze a track by itself (blank or 0: off). A play is one "Counts as a play after" keeps
+ * ([countAfter] is that setting's label, said under the field). Anything else is "Invalid number" and turns it off.
+ */
+@Composable
+internal fun SnoozeAutoAfter(plays: Int, onSave: (Int) -> Unit, countAfter: String = "") {
+    val scheme = MaterialTheme.colorScheme
+    val shown = if (plays <= AutoSnooze.OFF) "" else plays.toString()
+    var text by remember(plays) { mutableStateOf(shown) }
+    var committed by remember(plays) { mutableStateOf(shown) }
+    var invalid by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    fun commit() {
+        if (text == committed) return
+        val before = AutoSnooze.parse(committed) ?: AutoSnooze.OFF
+        val parsed = AutoSnooze.parse(text)
+        invalid = parsed == null
+        val n = parsed ?: AutoSnooze.OFF
+        text = if (n <= AutoSnooze.OFF) "" else n.toString()
+        committed = text
+        if (n != before) onSave(n)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(tr(R.string.auto_snooze_after), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+            PrismTextField(
+                text,
+                { text = it.take(4); invalid = AutoSnooze.parse(it) == null },
+                Modifier.width(76.dp).onFocusChanged {
+                    if (!it.isFocused && focused) commit()
+                    focused = it.isFocused
+                }.testTag("snoozeAutoAfter"),
+                singleLine = true, isError = invalid,
+                placeholder = { Text(tr(R.string.off)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { commit(); focus.clearFocus() }),
+            )
+            Text(
+                trp(R.plurals.plays_word, plays.takeIf { it > 0 } ?: 100), Modifier.padding(start = 6.dp),
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            if (invalid) tr(R.string.invalid_number) else tr(R.string.auto_snooze_after_info, countAfter),
             Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
             style = MaterialTheme.typography.bodySmall,
             color = if (invalid) scheme.error else scheme.onSurfaceVariant,

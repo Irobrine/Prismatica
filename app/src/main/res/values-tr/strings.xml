@@ -5560,6 +5560,8 @@
     <string name="nothing_snoozed">Ertelenen parça yok</string>
     <string name="nothing_snoozed_body">Prism kendi oluşturduğu sıraya bir süre girmesin diye bir parçayı ertele. Kendin çalmaya, sıraya eklemeye ve sıradaki olarak çalmaya devam edebilirsin.</string>
     <string name="snoozed_n_tracks">%1$d parça ertelendi</string>
+    <string name="auto_snooze_after">Otomatik ertele (dinleme sayısı)</string>
+    <string name="auto_snooze_after_info">Bir parça bu kadar kez çalındığında yukarıdaki gün sayısı kadar kendiliğinden ertelenir. Dinleme sayılma süresi: %1$s. Kapatmak için boş bırakın.</string>
     <string name="invalid_number">Geçersiz sayı</string>
     <string name="eq_refused">Android şu anda ses efektlerine izin vermiyor. Telefonu yeniden başlatmak sorunu çözer.</string>
     <string name="time_until_sleep">Uykuya kadar süre</string>

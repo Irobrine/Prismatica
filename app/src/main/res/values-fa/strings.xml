@@ -5560,6 +5560,8 @@
     <string name="nothing_snoozed">چیزی به تعویق نیفتاده</string>
     <string name="nothing_snoozed_body">یک آهنگ را به تعویق بیندازید تا مدتی از صفی که Prism خودش می‌سازد بیرون بماند. پخش دستی، افزودن به صف و پخش بعدی همچنان کار می‌کند.</string>
     <string name="snoozed_n_tracks">%1$d آهنگ به تعویق افتاد</string>
+    <string name="auto_snooze_after">تعویق خودکار پس از</string>
+    <string name="auto_snooze_after_info">یک آهنگ پس از این تعداد پخش، خودبه‌خود برای روزهای بالا به تعویق می‌افتد. پخش حساب می‌شود پس از: %1$s. برای خاموش کردن خالی بگذارید.</string>
     <string name="invalid_number">عدد نامعتبر</string>
     <string name="eq_refused">Android در حال حاضر جلوه‌های صوتی را رد می‌کند. راه‌اندازی دوباره گوشی آن را درست می‌کند.</string>
     <string name="time_until_sleep">زمان تا خواب</string>

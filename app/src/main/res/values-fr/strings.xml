@@ -5635,6 +5635,8 @@
     <string name="nothing_snoozed">Aucun titre reporté</string>
     <string name="nothing_snoozed_body">Reportez un titre pour le tenir un moment hors de la file que Prism crée seul. Le lire vous-même fonctionne toujours, comme Ajouter à la file et Lire ensuite.</string>
     <string name="snoozed_n_tracks">%1$d titres reportés</string>
+    <string name="auto_snooze_after">Reporter automatiquement après</string>
+    <string name="auto_snooze_after_info">Reporte un titre tout seul, pour les jours ci-dessus, une fois écouté ce nombre de fois. Compte comme une écoute après : %1$s. Laissez vide pour désactiver.</string>
     <string name="invalid_number">Nombre invalide</string>
     <string name="eq_refused">Android refuse actuellement les effets sonores. Redémarrer le téléphone règle le problème.</string>
     <string name="time_until_sleep">Temps avant l\'endormissement</string>

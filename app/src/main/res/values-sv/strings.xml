@@ -5560,6 +5560,8 @@
     <string name="nothing_snoozed">Inget uppskjutet</string>
     <string name="nothing_snoozed_body">Skjut upp en låt för att hålla den ett tag utanför kön som Prism bygger själv. Att spela den själv fungerar fortfarande, liksom Lägg i kön och Spela nästa.</string>
     <string name="snoozed_n_tracks">%1$d låtar uppskjutna</string>
+    <string name="auto_snooze_after">Skjut upp automatiskt efter</string>
+    <string name="auto_snooze_after_info">En låt skjuts upp av sig själv, i dagarna ovan, när den har spelats så här många gånger. Räknas som spelning efter: %1$s. Lämna tomt för att stänga av.</string>
     <string name="invalid_number">Ogiltigt nummer</string>
     <string name="eq_refused">Android vägrar just nu ljudeffekter. Det löser sig om du startar om telefonen.</string>
     <string name="time_until_sleep">Tid till insomning</string>

@@ -5560,6 +5560,8 @@
     <string name="nothing_snoozed">কিছু স্নুজ করা নেই</string>
     <string name="nothing_snoozed_body">একটি ট্র্যাক স্নুজ করে কিছু সময়ের জন্য Prism-এর নিজে তৈরি কিউয়ের বাইরে রাখুন। নিজে চালানো, কিউতে যোগ করা এবং পরেরটি চালানো এখনও কাজ করে।</string>
     <string name="snoozed_n_tracks">%1$d ট্র্যাক স্নুজ করা হয়েছে</string>
+    <string name="auto_snooze_after">স্বয়ংক্রিয় স্নুজ এর পরে</string>
+    <string name="auto_snooze_after_info">একটি ট্র্যাক এতবার চালানো হলে উপরের দিনগুলোর জন্য নিজে থেকেই স্নুজ হয়। প্লে হিসেবে গণ্য হয় এর পরে: %1$s। বন্ধ করতে খালি রাখুন।</string>
     <string name="invalid_number">অবৈধ সংখ্যা</string>
     <string name="eq_refused">Android এখন সাউন্ড ইফেক্ট দিচ্ছে না। ফোন রিস্টার্ট করলে ঠিক হয়ে যায়।</string>
     <string name="time_until_sleep">ঘুম পর্যন্ত সময়</string>

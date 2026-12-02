@@ -2912,6 +2912,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 c.db.plays().insert(PlayEventEntity(songId = song.id, timestamp = System.currentTimeMillis(), playedMs = ms, source = source, excluded = excluded))
                 c.milestones.afterPlay()
             }
+            // Auto snooze (the snoozed tracks' list): the same plays add up, and enough of them snooze the track.
+            c.snoozes.countPlay(song)
         }
     }
 

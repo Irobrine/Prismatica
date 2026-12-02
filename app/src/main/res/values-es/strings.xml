@@ -5635,6 +5635,8 @@
     <string name="nothing_snoozed">Nada pospuesto</string>
     <string name="nothing_snoozed_body">Pospón una pista para mantenerla fuera de la cola que crea Prism por sí mismo durante un tiempo. Reproducirla tú mismo sigue funcionando, igual que Añadir a la cola y Reproducir después.</string>
     <string name="snoozed_n_tracks">%1$d pistas pospuestas</string>
+    <string name="auto_snooze_after">Posponer automáticamente tras</string>
+    <string name="auto_snooze_after_info">Pospone una pista por sí solo, durante los días de arriba, cuando se ha reproducido tantas veces. Cuenta como reproducción después de: %1$s. Déjalo vacío para desactivarlo.</string>
     <string name="invalid_number">Número no válido</string>
     <string name="eq_refused">Android está rechazando los efectos de sonido en este momento. Reiniciar el teléfono lo arregla.</string>
     <string name="time_until_sleep">Tiempo hasta que se apague</string>

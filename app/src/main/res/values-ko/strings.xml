@@ -5485,6 +5485,8 @@
     <string name="nothing_snoozed">스누즈한 트랙이 없습니다</string>
     <string name="nothing_snoozed_body">트랙을 스누즈하면 한동안 Prism이 자동으로 만드는 대기열에 들어가지 않습니다. 직접 재생하거나 대기열에 추가하거나 다음으로 재생할 수 있습니다.</string>
     <string name="snoozed_n_tracks">%1$d개 트랙을 스누즈했습니다</string>
+    <string name="auto_snooze_after">자동 스누즈 재생 횟수</string>
+    <string name="auto_snooze_after_info">트랙이 이 횟수만큼 재생되면 위의 기간 동안 자동으로 스누즈됩니다. 재생으로 세는 시점: %1$s. 비워 두면 꺼집니다.</string>
     <string name="invalid_number">잘못된 숫자</string>
     <string name="eq_refused">Android가 지금 음향 효과를 거부하고 있어요. 휴대전화를 다시 시작하면 해결돼요.</string>
     <string name="time_until_sleep">취침까지 남은 시간</string>

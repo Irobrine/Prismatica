@@ -5710,6 +5710,8 @@
     <string name="nothing_snoozed">Nic nie odłożono</string>
     <string name="nothing_snoozed_body">Odłóż utwór, aby przez jakiś czas nie trafiał do kolejki, którą Prism tworzy sam. Odtwarzanie go ręcznie nadal działa, podobnie jak Dodaj do kolejki i Odtwórz następny.</string>
     <string name="snoozed_n_tracks">Odłożono %1$d utworów</string>
+    <string name="auto_snooze_after">Automatycznie odłóż po</string>
+    <string name="auto_snooze_after_info">Utwór sam zostanie odłożony na powyższe dni, gdy zostanie odtworzony tyle razy. Liczy się jako odtworzenie po: %1$s. Zostaw puste, aby wyłączyć.</string>
     <string name="invalid_number">Nieprawidłowa liczba</string>
     <string name="eq_refused">Android odmawia teraz efektów dźwiękowych. Pomaga ponowne uruchomienie telefonu.</string>
     <string name="time_until_sleep">Czas do zaśnięcia</string>

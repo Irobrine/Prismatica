@@ -5485,6 +5485,8 @@
     <string name="nothing_snoozed">Belum ada yang ditunda</string>
     <string name="nothing_snoozed_body">Tunda sebuah trek untuk menjaganya sementara di luar antrean yang dibuat Prism sendiri. Memutarnya sendiri, menambahkannya ke antrean, dan memutarnya berikutnya tetap berfungsi.</string>
     <string name="snoozed_n_tracks">%1$d trek ditunda</string>
+    <string name="auto_snooze_after">Tunda otomatis setelah</string>
+    <string name="auto_snooze_after_info">Trek ditunda dengan sendirinya, selama hari di atas, setelah diputar sebanyak ini. Dihitung sebagai putaran setelah: %1$s. Biarkan kosong untuk mematikan.</string>
     <string name="invalid_number">Angka tidak valid</string>
     <string name="eq_refused">Android sedang menolak efek suara. Memulai ulang ponsel akan memperbaikinya.</string>
     <string name="time_until_sleep">Waktu hingga tidur</string>

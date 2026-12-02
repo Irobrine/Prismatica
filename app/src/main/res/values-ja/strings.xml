@@ -5485,6 +5485,8 @@
     <string name="nothing_snoozed">スヌーズ中の曲はありません</string>
     <string name="nothing_snoozed_body">曲をスヌーズすると、しばらく Prism が自動で作るキューに入りません。自分で再生したり、キューに追加したり、次に再生したりすることはできます。</string>
     <string name="snoozed_n_tracks">%1$d 曲をスヌーズしました</string>
+    <string name="auto_snooze_after">自動スヌーズまでの再生回数</string>
+    <string name="auto_snooze_after_info">曲がこの回数再生されると、上記の日数だけ自動でスヌーズされます。再生としてカウントするまで: %1$s。空欄でオフになります。</string>
     <string name="invalid_number">無効な数値</string>
     <string name="eq_refused">Android がいまサウンドエフェクトを拒否しています。スマホを再起動すると直ります。</string>
     <string name="time_until_sleep">スリープまでの時間</string>

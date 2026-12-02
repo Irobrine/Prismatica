@@ -56,6 +56,25 @@ object SnoozeDuration {
 }
 
 /**
+ * Snoozing a track by itself once it has been played enough (the snoozed tracks' list → "Auto snooze after"). A play is
+ * what Replay and History keep: heard for "Counts as a play after" (Settings → Recommendations & history), not while
+ * history is paused, and never a podcast episode. 0 is off.
+ */
+object AutoSnooze {
+    const val OFF = 0
+
+    /** The most plays it can be set to. */
+    const val MAX_PLAYS = 999
+
+    /** [text] as a number of plays: blank or 0 is off; null when it isn't a whole number up to [MAX_PLAYS]. */
+    fun parse(text: String): Int? {
+        val t = text.trim()
+        if (t.isEmpty()) return OFF
+        return t.toIntOrNull()?.takeIf { it in 0..MAX_PLAYS }
+    }
+}
+
+/**
  * The snoozed tracks (1.8.5), kept on this phone by song id: a track, when it wakes, and what it shows as.
  * Kept in SharedPreferences, read in at start like [SongVersions]' picks, and shown in Compose at once.
  *
@@ -74,7 +93,45 @@ class SnoozeStore(context: Context, private val now: () -> Long = System::curren
     private val _defaultDays = MutableStateFlow(readDefaultDays())
     val defaultDays: StateFlow<Int> = _defaultDays
 
+    /**
+     * Auto snooze: a track is snoozed (for [defaultDays]) once it has been played this many times since it last woke or
+     * was let back in. 0: off. Plays are counted only while it's on, kept by song id beside the records.
+     */
+    private val playCounts: SharedPreferences = context.getSharedPreferences("snooze_play_counts", Context.MODE_PRIVATE)
+    private val _autoAfterPlays = MutableStateFlow(prefs.getInt(KEY_AUTO_AFTER_PLAYS, AutoSnooze.OFF).coerceIn(0, AutoSnooze.MAX_PLAYS))
+    val autoAfterPlays: StateFlow<Int> = _autoAfterPlays
+
     init { prune() }
+
+    /** How many plays snooze a track by itself (0: off). Turning it off forgets the plays counted so far. */
+    @Synchronized
+    fun setAutoAfterPlays(plays: Int) {
+        val n = plays.coerceIn(0, AutoSnooze.MAX_PLAYS)
+        prefs.edit().putInt(KEY_AUTO_AFTER_PLAYS, n).apply()
+        if (n == AutoSnooze.OFF) playCounts.edit().clear().apply()
+        _autoAfterPlays.value = n
+    }
+
+    /** The plays [songId] has toward Auto snooze. */
+    fun playsCounted(songId: String): Int = playCounts.getInt(songId, 0)
+
+    /**
+     * One play of [song] that counts (the caller has checked "Counts as a play after" and a paused history): with Auto
+     * snooze on, it adds up, and the play that reaches the number snoozes the track. A track snoozed already, or an
+     * episode, doesn't count. Returns whether this play snoozed it.
+     */
+    @Synchronized
+    fun countPlay(song: Song, at: Long = now()): Boolean {
+        val after = _autoAfterPlays.value
+        if (after <= AutoSnooze.OFF || song.isEpisode || isSnoozed(song.id, at)) return false
+        val plays = playCounts.getInt(song.id, 0) + 1
+        if (plays >= after) {
+            snooze(listOf(song), at = at)
+            return true
+        }
+        playCounts.edit().putInt(song.id, plays).apply()
+        return false
+    }
 
     /** The days the player's button and Select many give a snooze. */
     @Synchronized
@@ -115,13 +172,17 @@ class SnoozeStore(context: Context, private val now: () -> Long = System::curren
         val wake = SnoozeDuration.until(days, at)
         val ed = prefs.edit()
         val next = _tracks.value.toMutableMap()
+        val counted = playCounts.edit()
         var covered = 0
         for (song in songs.distinctBy { it.id }) {
             next[song.id] = SnoozedTrack(song, wake, at)
             ed.putString(song.id, encode(next.getValue(song.id)))
+            // Auto snooze counts again from nothing once this snooze is over.
+            counted.remove(song.id)
             covered++
         }
         ed.apply()
+        counted.apply()
         _tracks.value = next
         return covered
     }
@@ -131,6 +192,7 @@ class SnoozeStore(context: Context, private val now: () -> Long = System::curren
     fun unsnooze(songId: String) {
         if (_tracks.value[songId] == null) return
         prefs.edit().remove(songId).apply()
+        playCounts.edit().remove(songId).apply()
         _tracks.value = _tracks.value - songId
     }
 
@@ -179,5 +241,6 @@ class SnoozeStore(context: Context, private val now: () -> Long = System::curren
     private companion object {
         /** Kept beside the records; a song's id is never this. */
         const val KEY_DEFAULT_DAYS = "default_days"
+        const val KEY_AUTO_AFTER_PLAYS = "auto_after_plays"
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
+import com.prism.music.data.AutoSnooze
 import com.prism.music.data.SnoozeDuration
 import com.prism.music.data.SnoozeStore
 import com.prism.music.data.SnoozedTrack
@@ -26,6 +27,7 @@ import com.prism.music.data.prefs.PlayerButton
 import com.prism.music.data.prefs.SettingsRepository
 import com.prism.music.ui.Routes
 import com.prism.music.ui.components.SelectionPlan
+import com.prism.music.ui.player.SnoozeAutoAfter
 import com.prism.music.ui.player.SnoozeDefaultDays
 import com.prism.music.ui.player.SnoozeList
 import com.prism.music.ui.player.snoozeTarget
@@ -68,6 +70,7 @@ class SnoozeTest {
 
     private fun clearPrefs() {
         context.getSharedPreferences("snoozed_tracks", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("snooze_play_counts", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Before fun startFresh() = clearPrefs()
@@ -198,6 +201,72 @@ class SnoozeTest {
         assertEquals(listOf(b.id), picked.map { it.id })
     }
 
+    // ---------------------------------------------------------------- Auto snooze
+
+    @Test fun autoSnoozeIsOffUntilSetAndCountsNothingMeanwhile() {
+        val s = store()
+        assertEquals(AutoSnooze.OFF, s.autoAfterPlays.value)
+        repeat(10) { assertFalse(s.countPlay(a)) }
+        assertFalse(s.isSnoozed(a))
+        assertEquals("plays aren't kept while it's off", 0, s.playsCounted(a.id))
+    }
+
+    @Test fun theNthPlaySnoozesTheTrackForTheDefaultDays() {
+        val s = store()
+        s.setDefaultDays(12)
+        s.setAutoAfterPlays(3)
+        assertFalse(s.countPlay(a))
+        assertFalse(s.countPlay(a))
+        assertFalse(s.countPlay(b))
+        assertEquals(2, s.playsCounted(a.id))
+        assertTrue("the third play snoozes it", s.countPlay(a))
+        assertTrue(s.isSnoozed(a))
+        assertFalse("each track counts its own plays", s.isSnoozed(b))
+        assertEquals(12, SnoozeDuration.daysLeft(s.until(a.id), now))
+        assertEquals("the count starts again", 0, s.playsCounted(a.id))
+        assertFalse("plays while snoozed don't count", s.countPlay(a))
+        assertEquals(0, s.playsCounted(a.id))
+        // Once it wakes, it takes the full number again.
+        now += 13 * day
+        assertFalse(s.countPlay(a))
+        assertFalse(s.countPlay(a))
+        assertTrue(s.countPlay(a))
+    }
+
+    @Test fun autoSnoozeSurvivesARestartAndUnsnoozingStartsTheCountAgain() {
+        val s = store()
+        s.setAutoAfterPlays(3)
+        s.countPlay(a)
+        s.countPlay(a)
+        val afterRestart = store()
+        assertEquals(3, afterRestart.autoAfterPlays.value)
+        assertEquals(2, afterRestart.playsCounted(a.id))
+        afterRestart.snooze(listOf(a))
+        afterRestart.unsnooze(a.id)
+        assertEquals(0, afterRestart.playsCounted(a.id))
+        assertFalse("the records aren't mixed with the setting", afterRestart.tracks.value.containsKey("auto_after_plays"))
+    }
+
+    @Test fun autoSnoozeLeavesEpisodesAloneAndTurningItOffForgetsTheCount() {
+        val s = store()
+        s.setAutoAfterPlays(1)
+        assertFalse(s.countPlay(episode))
+        assertFalse(s.isSnoozed(episode))
+        s.setAutoAfterPlays(5)
+        s.countPlay(a)
+        s.setAutoAfterPlays(AutoSnooze.OFF)
+        assertEquals(0, s.playsCounted(a.id))
+    }
+
+    @Test fun autoSnoozeReadsBlankAsOffAndRefusesWhatIsNotANumber() {
+        assertEquals(AutoSnooze.OFF, AutoSnooze.parse(""))
+        assertEquals(AutoSnooze.OFF, AutoSnooze.parse("0"))
+        assertEquals(5, AutoSnooze.parse(" 5 "))
+        assertNull(AutoSnooze.parse("abc"))
+        assertNull(AutoSnooze.parse("-1"))
+        assertNull(AutoSnooze.parse("1000"))
+    }
+
     @Test fun selectManySnoozesTheSongsOnceAndNeverEpisodes() {
         val picked = listOf(a, a.copy(title = "Alpha (another upload)"), episode)
         assertEquals(listOf(a), SelectionPlan.snooze(picked))
@@ -271,6 +340,22 @@ class SnoozeTest {
         compose.onNodeWithTag("snoozeDefaultDays", useUnmergedTree = true).performImeAction()
         assertEquals("refused, and 30 stored", 30, saved)
         compose.onNodeWithText("30").assertExists()
+    }
+
+    @Test fun theAutoSnoozeFieldSavesANumberAndTurnsOffForTheRest() {
+        var saved: Int? = null
+        compose.setContent {
+            SnoozeAutoAfter(AutoSnooze.OFF, { saved = it }, "10 s")
+        }
+        compose.onNodeWithText(tr(R.string.auto_snooze_after_info, "10 s")).assertExists()
+        compose.onNodeWithTag("snoozeAutoAfter", useUnmergedTree = true).performTextInput("4")
+        compose.onNodeWithTag("snoozeAutoAfter", useUnmergedTree = true).performImeAction()
+        assertEquals(4, saved)
+        compose.onNodeWithTag("snoozeAutoAfter", useUnmergedTree = true).performTextClearance()
+        compose.onNodeWithTag("snoozeAutoAfter", useUnmergedTree = true).performTextInput("abc")
+        compose.onNodeWithText(tr(R.string.invalid_number)).assertExists()
+        compose.onNodeWithTag("snoozeAutoAfter", useUnmergedTree = true).performImeAction()
+        assertEquals("refused: off", AutoSnooze.OFF, saved)
     }
 
     @Test fun holdingTheSnoozeGlyphOpensItsListAndATapDoesnt() {

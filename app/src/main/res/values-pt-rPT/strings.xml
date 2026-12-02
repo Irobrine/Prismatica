@@ -5635,6 +5635,8 @@
     <string name="nothing_snoozed">Nada adiado</string>
     <string name="nothing_snoozed_body">Adia uma faixa para a manter algum tempo fora da fila que o Prism cria sozinho. Reproduzir tu mesmo continua a funcionar, tal como Adicionar à fila e Reproduzir a seguir.</string>
     <string name="snoozed_n_tracks">%1$d faixas adiadas</string>
+    <string name="auto_snooze_after">Adiar automaticamente após</string>
+    <string name="auto_snooze_after_info">Adia uma faixa sozinho, pelos dias acima, quando é reproduzida este número de vezes. Conta como reprodução após: %1$s. Deixa vazio para desativar.</string>
     <string name="invalid_number">Número inválido</string>
     <string name="eq_refused">O Android está a recusar efeitos de som neste momento. Reiniciar o telemóvel resolve.</string>
     <string name="time_until_sleep">Tempo até adormecer</string>

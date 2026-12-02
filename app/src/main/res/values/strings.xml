@@ -4393,6 +4393,8 @@
     <string name="nothing_snoozed">Nothing snoozed</string>
     <string name="nothing_snoozed_body">Snooze a track to keep it out of the queue Prism builds by itself, for a while. Playing it yourself still works, as does Add to the queue and Play next.</string>
     <string name="snoozed_n_tracks">Snoozed %1$d tracks</string>
+    <string name="auto_snooze_after">Auto snooze after</string>
+    <string name="auto_snooze_after_info">Snoozes a track by itself, for the days above, once it has been played this many times. Counts as a play after: %1$s. Leave it empty to turn it off.</string>
     <string name="invalid_number">Invalid number</string>
     <string name="the_player_s_menu_its_tiles_and_actions">The player\'s ⋯ menu: its tiles and what it shows</string>
     <string name="and_the_sky_lit_up">And the sky lit up</string>

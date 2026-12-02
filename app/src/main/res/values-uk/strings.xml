@@ -5710,6 +5710,8 @@
     <string name="nothing_snoozed">Нічого не відкладено</string>
     <string name="nothing_snoozed_body">Відкладіть трек, щоб він якийсь час не потрапляв у чергу, яку Prism збирає сам. Відтворити його вручну, додати в чергу чи поставити наступним і далі можна.</string>
     <string name="snoozed_n_tracks">Відкладено: %1$d</string>
+    <string name="auto_snooze_after">Автоматично відкласти після</string>
+    <string name="auto_snooze_after_info">Трек сам відкладається на вказані вище дні, коли його прослухали стільки разів. Вважати прослуховуванням після: %1$s. Залиште порожнім, щоб вимкнути.</string>
     <string name="invalid_number">Невірне число</string>
     <string name="eq_refused">Android зараз відмовляється створювати звукові ефекти. Допоможе перезапуск телефона.</string>
     <string name="time_until_sleep">Час до сну</string>
