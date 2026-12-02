@@ -85,6 +85,12 @@ internal static class Theme
             case Button b:
                 StyleButton(b, p, role, back);
                 break;
+            case RoundCheckBox rcb:
+                rcb.Palette = p;
+                rcb.BackColor = back;
+                rcb.ForeColor = p.Text;
+                rcb.Invalidate();
+                break;
             case CheckBox cb:
                 cb.BackColor = back;
                 cb.ForeColor = p.Text;

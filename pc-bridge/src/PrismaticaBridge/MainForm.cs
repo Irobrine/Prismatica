@@ -48,8 +48,8 @@ internal sealed class MainForm : Form
     /// <summary>Reconnect's progress ("Asking the phone to connect…", or why it didn't); hidden when there's nothing to say.</summary>
     private readonly WrapLabel _reconnectStatus = new WrapLabel().WithRole(ThemeRole.Muted);
     private readonly Button _btSettings = new RoundButton { Text = "Open Bluetooth settings", AutoSize = true };
-    private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
-    private readonly CheckBox _accept = new() { Text = "Accept connections", AutoSize = true };
+    private readonly RoundCheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
+    private readonly RoundCheckBox _accept = new() { Text = "Accept connections", AutoSize = true };
     private readonly ContextMenuStrip _menu = new();
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _trayDisconnect;

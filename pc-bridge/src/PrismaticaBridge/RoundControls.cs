@@ -167,6 +167,90 @@ internal sealed class RoundButton : Button
 }
 
 /// <summary>
+/// A check box in Windows 11's look, like the rounded buttons and dropdowns: a rounded square, outlined when off and
+/// filled with the accent and a tick when on (hover and pressed a step off), the text beside it, and the buttons' focus
+/// ring for the keyboard. Colours from <see cref="Palette"/>.
+/// </summary>
+internal sealed class RoundCheckBox : CheckBox
+{
+    private bool _hover, _pressed;
+
+    public RoundCheckBox()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+    }
+
+    public Palette Palette { get; set; } = Theme.Light;
+
+    private float Px(float logical) => logical * DeviceDpi / 96f;
+    private int BoxSize => (int)Math.Round(Px(20));
+    private int Gap => (int)Math.Round(Px(8));
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var t = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        return new Size(BoxSize + Gap + t.Width + (int)Px(2), Math.Max(BoxSize, t.Height) + (int)Px(8));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = _pressed = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var p = Palette;
+        Color back = BackColor;
+        g.Clear(back);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        float s = BoxSize - 1f;
+        var box = new RectangleF(0.5f, (Height - BoxSize) / 2f + 0.5f, s, s);
+        float radius = Px(4);
+        if (Checked)
+        {
+            Color fill = !Enabled ? Theme.Blend(p.Accent, back, 0.45)
+                : _pressed ? Theme.Blend(Color.Black, p.Accent, 0.14)
+                : _hover ? Theme.Blend(Color.White, p.Accent, 0.12) : p.Accent;
+            Rounded.Fill(g, box, radius, fill);
+            using var pen = new Pen(p.OnAccent, Math.Max(1.5f, Px(1.8f))) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawLines(pen, new[]
+            {
+                new PointF(box.X + s * 0.26f, box.Y + s * 0.52f),
+                new PointF(box.X + s * 0.43f, box.Y + s * 0.68f),
+                new PointF(box.X + s * 0.75f, box.Y + s * 0.34f),
+            });
+        }
+        else
+        {
+            Color fill = !Enabled ? back : _pressed ? Theme.Blend(p.Text, p.ButtonBack, 0.12) : _hover ? Theme.Blend(p.Text, p.ButtonBack, 0.06) : p.ButtonBack;
+            Rounded.Fill(g, box, radius, fill);
+            Rounded.Stroke(g, box, radius, Enabled ? Theme.Blend(p.Text, back, 0.55) : Theme.Blend(p.Muted, back, 0.5), Math.Max(1f, Px(1f)));
+        }
+        if (Focused && ShowFocusCues)
+        {
+            float o = Px(2.5f);
+            Rounded.Stroke(g, RectangleF.Inflate(box, o, o), radius + o, p.Text, Math.Max(1.5f, Px(1.6f)));
+        }
+        g.SmoothingMode = SmoothingMode.None;
+        var text = new Rectangle(BoxSize + Gap, 0, Math.Max(1, Width - BoxSize - Gap), Height);
+        TextRenderer.DrawText(g, Text, Font, text, Enabled ? ForeColor : p.Muted, back,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+}
+
+/// <summary>
 /// A drop-down list in the look of Windows 11's ComboBox: closed, a rounded field (a 1 px edge a little off its raised
 /// fill) with the choice and a thin chevron; open, a rounded popup list on a raised layer with tall items, the one
 /// under the mouse or keyboard filled with the accent. Keyboard: Up/Down/Home/End choose while closed, Alt+Down, F4,
@@ -355,16 +439,22 @@ internal sealed class ThemedComboBox : Control
             : _hover ? Theme.Blend(p.Text, p.ButtonBack, 0.05) : p.ButtonBack;
         Rounded.Fill(g, box, radius, fill);
         Rounded.Stroke(g, box, radius, Enabled ? p.FieldBorder : Theme.Blend(p.FieldBorder, outer, 0.5));
-        // Focus (or open): Windows 11's accent line along the bottom, inside the rounded edge.
-        if (Focused || DroppedDown)
+        // Open: Windows 11's accent line along the bottom, inside the rounded edge. Not once it's closed again (it keeps
+        // the focus, and the line stayed under the choice); the keyboard's focus shows as the buttons' ring instead.
+        if (DroppedDown)
         {
             using var clip = Rounded.Path(box, radius);
             var state = g.Save();
             g.SetClip(clip);
             using var line = new SolidBrush(p.Accent);
-            float h = Math.Max(1.5f, Px(DroppedDown ? 1.5f : 2f));
+            float h = Math.Max(1.5f, Px(1.5f));
             g.FillRectangle(line, 0, Height - h - 0.5f, Width, h + 1);
             g.Restore(state);
+        }
+        else if (Focused && ShowFocusCues)
+        {
+            float inset = Px(1.5f);
+            Rounded.Stroke(g, RectangleF.Inflate(box, -inset, -inset), Math.Max(1, radius - inset), p.Text, Math.Max(1.5f, Px(1.6f)));
         }
 
         // The chevron: a thin "˅" at the right.
