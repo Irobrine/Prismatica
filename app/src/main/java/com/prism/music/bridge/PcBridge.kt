@@ -87,6 +87,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         link.onCommand = { cmd, arg, uid -> scope.launch { command(cmd, arg, uid) } }
         // The PC's queue list scrolled to songs it hasn't got: those, from the queue as it is now.
         link.onQueueRequest = { _, first, count -> scope.launch { sendQueueItems(first, count) } }
+        link.onMoveQueued = { index, uid, toIndex, toUid -> scope.launch { moveQueued(index, uid, toIndex, toUid) } }
         // The PC started playing a stream (after a skip, a seek, buffering): its clock starts from the place now.
         link.onStreamPlaying = { scope.launch { publishNowPlaying() } }
         val pc = c.player
@@ -140,6 +141,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     fun detach() {
         link.onCommand = null
         link.onQueueRequest = null
+        link.onMoveQueued = null
         link.onStreamPlaying = null
         jobs.forEach { it.cancel() }
         jobs = emptyList()
@@ -214,9 +216,14 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             .u32(if (view.current < 0) -1 else view.current).finish().toArray()
         // The songs around the one playing go with a change; a queue that only moved on needs just its place.
         val window = if (!changed) null else {
-            val from = (maxOf(view.current, 0) - QUEUE_BEFORE).coerceAtLeast(0)
-            val to = (maxOf(view.current, 0) + QUEUE_AFTER).coerceAtMost(view.entries.size)
-            itemMessages(view, from, to - from)
+            // The songs around the one playing first (what the PC's list shows at once), then the rest of the window.
+            val cur = maxOf(view.current, 0)
+            val first = itemMessages(view, (cur - 5).coerceAtLeast(0), minOf(BridgeProtocol.QUEUE_ITEMS_MAX, view.entries.size - (cur - 5).coerceAtLeast(0)))
+            val firstFrom = (cur - 5).coerceAtLeast(0)
+            val firstTo = firstFrom + minOf(BridgeProtocol.QUEUE_ITEMS_MAX, view.entries.size - firstFrom)
+            val from = (cur - QUEUE_BEFORE).coerceAtLeast(0)
+            val to = (cur + QUEUE_AFTER).coerceAtMost(view.entries.size)
+            first + itemMessages(view, firstTo, (to - firstTo).coerceAtLeast(0)) + itemMessages(view, from, (firstFrom - from).coerceAtLeast(0))
         }
         link.setQueue(info, window)
     }
@@ -244,6 +251,25 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             at += n
         }
         return out
+    }
+
+    /**
+     * A song moved in the PC's queue, beside another: as a drag in Up next moves it (in the list, or shuffled, in the play
+     * order only), to the other song's place, the songs between moving along. Only songs still to come move. Main thread.
+     */
+    private fun moveQueued(index: Int, uid: String, toIndex: Int, toUid: String) {
+        val pc = c.player
+        val q = pc.queue.value
+        val song = q.firstOrNull { it.index == index && it.uid == uid } ?: q.firstOrNull { it.uid == uid } ?: return
+        val target = q.firstOrNull { it.index == toIndex && it.uid == toUid } ?: q.firstOrNull { it.uid == toUid } ?: return
+        if (song.index == target.index) return
+        val next = pc.upNext.value
+        val from = next.indexOf(song.index)
+        val to = next.indexOf(target.index)
+        if (from < 0 || to < 0) return
+        AudioDiagnostics.log("bridge", "the PC moved ${song.uid} beside ${target.uid}")
+        if (!pc.shuffle.value) pc.move(song.index, target.index)
+        else pc.moveInPlayOrder(song.index, target.index, after = to > from)
     }
 
     /** A press of one of Prismatica Bridge's buttons. Main thread. */
@@ -411,7 +437,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     private companion object {
         const val NOW_PLAYING_EVERY_MS = 10_000L
         const val RECONCILE_EVERY_MS = 5_000L
-        const val QUEUE_DEBOUNCE_MS = 300L
+        /** Changes of the queue that come together (a jump moves the place and the order) go as one, this soon. */
+        const val QUEUE_DEBOUNCE_MS = 100L
         /** The songs sent with a change of the queue: this many before the one playing and after it (about 10 KB). */
         const val QUEUE_BEFORE = 20
         const val QUEUE_AFTER = 50

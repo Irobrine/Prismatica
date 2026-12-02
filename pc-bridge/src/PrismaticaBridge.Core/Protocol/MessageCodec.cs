@@ -51,9 +51,15 @@ public static class MessageCodec
                 break;
             case CommandMessage m:
                 w.U8((byte)m.Command);
-                if (m.Command is BridgeCommand.SeekTo or BridgeCommand.PlayQueued) w.U32((uint)Math.Clamp(m.Argument, 0, uint.MaxValue));
+                if (m.Command is BridgeCommand.SeekTo or BridgeCommand.PlayQueued or BridgeCommand.MoveQueued)
+                    w.U32((uint)Math.Clamp(m.Argument, 0, uint.MaxValue));
                 else if (m.Command == BridgeCommand.SeekBy) w.U32(unchecked((uint)(int)Math.Clamp(m.Argument, int.MinValue, int.MaxValue)));
-                if (m.Command == BridgeCommand.PlayQueued) w.Str(m.Uid);
+                if (m.Command is BridgeCommand.PlayQueued or BridgeCommand.MoveQueued) w.Str(m.Uid);
+                if (m.Command == BridgeCommand.MoveQueued)
+                {
+                    w.U32((uint)Math.Clamp(m.TargetIndex, 0, uint.MaxValue));
+                    w.Str(m.TargetUid);
+                }
                 break;
             case QueueMessage m:
                 w.U32(m.Version); w.U32(m.Count); w.U32(m.Current);
@@ -145,6 +151,7 @@ public static class MessageCodec
                         BridgeCommand.SeekTo => new CommandMessage(command, r.U32()),
                         BridgeCommand.SeekBy => new CommandMessage(command, unchecked((int)r.U32())),
                         BridgeCommand.PlayQueued => new CommandMessage(command, r.U32(), r.Str()),
+                        BridgeCommand.MoveQueued => new CommandMessage(command, r.U32(), r.Str(), r.U32(), r.Str()),
                         _ => new CommandMessage(command),
                     };
                 }

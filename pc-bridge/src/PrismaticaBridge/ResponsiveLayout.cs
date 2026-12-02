@@ -94,6 +94,104 @@ internal sealed class WrapLabel : Label
     }
 }
 
+/// <summary>
+/// The window's content, in one of two arrangements:
+/// <list type="bullet">
+/// <item>stacked: the column (card, queue, status) as wide as the window;</item>
+/// <item>side by side, when the window is landscape (width ≥ 1.3 × height) and wide enough for the column at its
+/// natural width plus a queue at least <see cref="QueueMinLogical"/> wide: the column (card and status) on the
+/// left, the queue on the right at the window's full height.</item>
+/// </list>
+/// It switches back a few percent below where it switched over (width ≥ 1.25 × height, 97 % of the width needed), so a
+/// window dragged across the line doesn't flip back and forth. Side by side, the left column is 42 % of the width
+/// between its natural width and <see cref="LeftMaxLogical"/> (so the card grows a little, to about 1.25×, not to
+/// 1.6×), the queue takes the rest up to <see cref="QueueMaxLogical"/>, and the pair is centered beyond that.
+/// </summary>
+internal sealed class RootLayout : Panel
+{
+    public const int LeftNaturalLogical = 560;
+    public const int LeftMaxLogical = 680;
+    public const int QueueMinLogical = 320;
+    public const int QueueMaxLogical = 900;
+    private const float EnterRatio = 1.3f, LeaveRatio = 1.25f;
+
+    private readonly ColumnPanel _column;
+    private readonly Control _queue;
+    private bool _side;
+
+    public RootLayout(ColumnPanel column, Control queue)
+    {
+        DoubleBuffered = true;
+        _column = column;
+        _queue = queue;
+        Controls.Add(column);
+    }
+
+    /// <summary>The queue is beside the column (landscape) rather than in it.</summary>
+    public bool SideBySide => _side;
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        int w = ClientSize.Width, h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        int pad = Px(16);
+        int need = Px(LeftNaturalLogical + QueueMinLogical) + pad;
+        bool side = _side
+            ? w >= need * 0.97 && w >= h * LeaveRatio
+            : w >= need && w >= h * EnterRatio;
+        SuspendLayout();
+        try
+        {
+            if (side != _side) Switch(side);
+            if (!side)
+            {
+                _column.SetBounds(0, 0, w, h);
+                return;
+            }
+            // The left region includes the column's own padding on both sides; that right padding is the gap.
+            int left = Math.Clamp(w * 42 / 100, Px(LeftNaturalLogical), Px(LeftMaxLogical));
+            int queue = Math.Max(Px(QueueMinLogical) / 2, Math.Min(w - left - pad, Px(QueueMaxLogical)));
+            int x = Math.Max(0, (w - (left + queue + pad)) / 2);
+            _column.SetBounds(x, 0, left, h);
+            _queue.SetBounds(x + left, pad, queue, Math.Max(0, h - 2 * pad));
+        }
+        finally
+        {
+            ResumeLayout(false);
+        }
+    }
+
+    private void Switch(bool side)
+    {
+        _side = side;
+        _column.SuspendLayout();
+        try
+        {
+            if (side)
+            {
+                _column.SetDetached(_queue, true);
+                Controls.Add(_queue); // moves it out of the column (same window: its scroll position stays)
+            }
+            else
+            {
+                _column.SetDetached(_queue, false); // back into the column, in its place
+            }
+        }
+        finally
+        {
+            _column.ResumeLayout(true);
+        }
+    }
+
+    protected override void OnResize(EventArgs eventargs)
+    {
+        base.OnResize(eventargs);
+        PerformLayout();
+    }
+}
+
 /// <summary>An item of <see cref="ColumnPanel"/> that takes the height left over (the queue list).</summary>
 internal interface IColumnFill
 {
@@ -148,6 +246,19 @@ internal sealed class ColumnPanel : Panel
         PerformLayout();
     }
 
+    private readonly HashSet<Control> _detached = new();
+
+    /// <summary>
+    /// Lends an item to another container (the queue beside the column in a landscape window), or takes it back. A
+    /// detached item is left out of the column; taking it back makes it the column's child again in its old place.
+    /// </summary>
+    public void SetDetached(Control control, bool detached)
+    {
+        if (detached ? !_detached.Add(control) : !_detached.Remove(control)) return;
+        if (!detached) Controls.Add(control);
+        PerformLayout();
+    }
+
     private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
 
     /// <summary>The content's height at a client width (without a scrollbar), for the window's opening size.</summary>
@@ -170,7 +281,7 @@ internal sealed class ColumnPanel : Panel
         for (int i = 0; i < _items.Count; i++)
         {
             var (c, gap) = _items[i];
-            if (_hidden.Contains(c)) continue;
+            if (_hidden.Contains(c) || _detached.Contains(c)) continue;
             fixedTotal += Px(gap);
             if (c is IColumnFill) continue;
             heights[i] = HeightOf(c, column);
@@ -178,7 +289,7 @@ internal sealed class ColumnPanel : Panel
         }
         for (int i = 0; i < _items.Count; i++)
         {
-            if (_items[i].Control is not IColumnFill fill || _hidden.Contains(_items[i].Control)) continue;
+            if (_items[i].Control is not IColumnFill fill || _hidden.Contains(_items[i].Control) || _detached.Contains(_items[i].Control)) continue;
             int min = fill.MinHeight(column), max = Math.Max(min, fill.MaxHeight(column));
             heights[i] = clientHeight is int h
                 ? Math.Clamp(h - fixedTotal, min, max)
@@ -190,7 +301,7 @@ internal sealed class ColumnPanel : Panel
         for (int i = 0; i < _items.Count; i++)
         {
             var (c, gap) = _items[i];
-            if (_hidden.Contains(c)) continue;
+            if (_hidden.Contains(c) || _detached.Contains(c)) continue;
             y += Px(gap);
             if (apply) c.SetBounds(x, y + AutoScrollPosition.Y, column, heights[i]);
             y += heights[i];

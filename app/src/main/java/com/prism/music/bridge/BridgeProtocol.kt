@@ -52,6 +52,8 @@ object BridgeProtocol {
     const val CMD_SEEK_BY = 9
     /** Play a queued song: the u32 queue index and the str uid that follow. */
     const val CMD_PLAY_QUEUED = 10
+    /** Move a queued song: its u32 index and str uid, then the u32 index and str uid of the song it goes beside. */
+    const val CMD_MOVE_QUEUED = 11
     const val STREAM_OPEN = 0x10
     const val STREAM_AUDIO = 0x11
     const val STREAM_PLAY = 0x12

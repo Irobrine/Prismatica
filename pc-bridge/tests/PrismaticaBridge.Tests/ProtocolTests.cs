@@ -26,6 +26,7 @@ public class ProtocolTests
         yield return new object[] { new NowPlayingMessage("", "", "", NowPlayingFlags.None, RepeatMode.Off, 0, 0) };
         yield return new object[] { new CommandMessage(BridgeCommand.Repeat) };
         yield return new object[] { new CommandMessage(BridgeCommand.PlayQueued, 4_000_000_000, "uid-ß-42") };
+        yield return new object[] { new CommandMessage(BridgeCommand.MoveQueued, 152, "song-ä", 4_000_000_000, "") };
         yield return new object[] { new QueueMessage(7, 300, 150) };
         yield return new object[] { new QueueMessage(1, 0, QueueMessage.NoCurrent) };
         yield return new object[] { new QueueItemsMessage(7, 120, new[] { new QueueItem("a", 3, "Tïtle", "Ärtist", 215_000), new QueueItem("", 0, "", "", 0) }) };
@@ -80,6 +81,25 @@ public class ProtocolTests
         Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x0B, payload));
 
     [Fact]
+    public void Command11_Layout()
+    {
+        // u8 11, u32 index + str uid of the song, u32 index + str uid of the song whose place it takes.
+        Assert.Equal(new byte[] { 0x09, 16, 0, 0, 0, 11, 152, 0, 0, 0, 1, 0, (byte)'a', 154, 0, 0, 0, 2, 0, (byte)'b', (byte)'c' },
+            MessageCodec.Encode(new CommandMessage(BridgeCommand.MoveQueued, 152, "a", 154, "bc")));
+        // The target is only sent with command 11.
+        Assert.Equal(new byte[] { 0x09, 8, 0, 0, 0, 10, 3, 0, 0, 0, 1, 0, (byte)'x' },
+            MessageCodec.Encode(new CommandMessage(BridgeCommand.PlayQueued, 3, "x", 9, "ignored")));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 11, 1, 0, 0, 0, 1, 0, (byte)'a' })]                       // no target
+    [InlineData(new byte[] { 11, 1, 0, 0, 0, 1, 0, (byte)'a', 2, 0, 0, 0 })]           // target uid missing
+    [InlineData(new byte[] { 11, 1, 0, 0, 0, 1, 0, (byte)'a', 2, 0, 0, 0, 5, 0, 1 })]  // target uid cut short
+    [InlineData(new byte[] { 11, 1, 0 })]                                              // index cut short
+    public void Command11_Malformed_Throws(byte[] payload) =>
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x09, payload));
+
+    [Fact]
     public void Queue_AndCommand10_Truncated_Throw()
     {
         Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x0A, new byte[] { 1, 0, 0, 0, 2, 0, 0, 0 }));
@@ -117,7 +137,7 @@ public class ProtocolTests
     public void Command_Layout()
     {
         Assert.Equal(new byte[] { 0x09, 1, 0, 0, 0, 4 }, MessageCodec.Encode(new CommandMessage(BridgeCommand.Next)));
-        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, Enum.GetValues<BridgeCommand>().Select(c => (byte)c).ToArray());
         // Seek to: u32 position.
         Assert.Equal(new byte[] { 0x09, 5, 0, 0, 0, 8, 0x04, 0x03, 0x02, 0x01 },
             MessageCodec.Encode(new CommandMessage(BridgeCommand.SeekTo, 0x01020304)));

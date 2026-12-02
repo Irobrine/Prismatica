@@ -100,6 +100,12 @@ public enum BridgeCommand : byte
     /// its uid (the phone plays the song with that uid, at that index if it's still there).
     /// </summary>
     PlayQueued = 10,
+    /// <summary>
+    /// Move a queued song: <see cref="CommandMessage.Argument"/>/<see cref="CommandMessage.Uid"/> the song,
+    /// <see cref="CommandMessage.TargetIndex"/>/<see cref="CommandMessage.TargetUid"/> the song whose place it takes
+    /// (the songs between move along by one, as a drag in Prismatica's Up next).
+    /// </summary>
+    MoveQueued = 11,
 }
 
 public static class ProtocolConstants
@@ -177,14 +183,16 @@ public sealed record NowPlayingMessage(
 /// <summary>
 /// COMMAND. <see cref="Argument"/> is sent only for the commands that take one: <see cref="BridgeCommand.SeekTo"/>
 /// (u32 position ms, clamped to 0..u32 max), <see cref="BridgeCommand.SeekBy"/> (i32 ms, clamped) and
-/// <see cref="BridgeCommand.PlayQueued"/> (u32 queue index, then <see cref="Uid"/> as <c>str</c>); otherwise 0 and "".
+/// <see cref="BridgeCommand.PlayQueued"/> (u32 queue index, then <see cref="Uid"/> as <c>str</c>) and
+/// <see cref="BridgeCommand.MoveQueued"/> (u32 index and <c>str</c> uid of the song, then u32 <see cref="TargetIndex"/>
+/// and <c>str</c> <see cref="TargetUid"/> of the song whose place it takes); otherwise 0 and "".
 /// </summary>
-public sealed record CommandMessage(BridgeCommand Command, long Argument = 0, string Uid = "") : BridgeMessage
+public sealed record CommandMessage(BridgeCommand Command, long Argument = 0, string Uid = "", long TargetIndex = 0, string TargetUid = "") : BridgeMessage
 {
     public override MessageType Type => MessageType.Command;
 
     public static bool TakesArgument(BridgeCommand command) =>
-        command is BridgeCommand.SeekTo or BridgeCommand.SeekBy or BridgeCommand.PlayQueued;
+        command is BridgeCommand.SeekTo or BridgeCommand.SeekBy or BridgeCommand.PlayQueued or BridgeCommand.MoveQueued;
 }
 
 /// <summary>QUEUE: <see cref="Current"/> is <see cref="NoCurrent"/> when nothing plays.</summary>

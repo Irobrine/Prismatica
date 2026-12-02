@@ -31,8 +31,11 @@ internal interface IBridgeHost
     /// <summary>Asks the phone for the queue positions in this range that aren't loaded or asked for yet.</summary>
     void RequestQueueRange(int first, int last);
 
-    /// <summary>Plays a song of the queue (COMMAND 10).</summary>
-    void PlayQueued(uint queueIndex, string uid);
+    /// <summary>Plays a song of the queue (COMMAND 10); its row (<paramref name="position"/>) shows as current at once.</summary>
+    void PlayQueued(uint queueIndex, string uid, int position);
+
+    /// <summary>Moves the song at queue position <paramref name="from"/> into <paramref name="to"/>'s place (COMMAND 11), shown at once.</summary>
+    bool MoveQueued(int from, int to);
 }
 
 /// <summary>Wires the server, the audio engine and the listeners together; the UI talks to this.</summary>
@@ -81,10 +84,12 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
 
     public void RequestQueueRange(int first, int last) => Server.RequestQueueRange(first, last);
 
-    public void PlayQueued(uint queueIndex, string uid)
+    public void PlayQueued(uint queueIndex, string uid, int position)
     {
-        if (!Server.PlayQueued(queueIndex, uid)) Log.Info("playing a queued song: no phone connected");
+        if (!Server.PlayQueued(queueIndex, uid, position)) Log.Info("playing a queued song: no phone connected");
     }
+
+    public bool MoveQueued(int from, int to) => Server.MoveQueued(from, to);
 
     private void StartListening(string? reason = null)
     {

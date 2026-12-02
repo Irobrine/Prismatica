@@ -184,14 +184,21 @@ try
     // window around the current song after WELCOME, more on QUEUE_REQUEST in chunks of 25, COMMAND 10 / next /
     // previous move the current song (QUEUE + NOW_PLAYING).
     const int queueLength = 300;
-    const uint queueVersion = 1;
+    uint queueVersion = 1;
     int queueCurrent = 150;
+    // The play order: song ids by position. COMMAND 11 reorders it (and bumps the version).
+    var order = Enumerable.Range(0, queueLength).ToList();
     string[] adjectives = { "Electric", "Quiet", "Golden", "Broken", "Endless", "Neon", "Paper", "Velvet", "Hollow", "Bright" };
     string[] nouns = { "Rivers", "Skyline", "Echoes", "Midnight", "Gardens", "Signals", "Harbor", "Motion", "Static", "Summer", "Glass" };
     string[] artists = { "The Lanterns", "Mira Vale", "Northbound", "Kito & The Tides", "Seven Owls", "Lumen", "Ada Frost" };
-    QueueItem SongAt(int pos) => new($"song-{pos}", (uint)pos,
-        $"{adjectives[pos % adjectives.Length]} {nouns[pos * 7 % nouns.Length]}{(pos % 13 == 0 ? " (Extended Mix)" : "")}",
-        artists[pos * 3 % artists.Length], (uint)(150_000 + pos * 7919 % 180_000));
+    QueueItem SongAt(int pos)
+    {
+        int id = order[pos];
+        return new($"song-{id}", (uint)pos,
+            $"{adjectives[id % adjectives.Length]} {nouns[id * 7 % nouns.Length]}{(id % 13 == 0 ? " (Extended Mix)" : "")}",
+            artists[id * 3 % artists.Length], (uint)(150_000 + id * 7919 % 180_000));
+    }
+    int PositionOf(string uid) => order.FindIndex(id => $"song-{id}" == uid);
 
     void SendQueue(string why)
     {
@@ -254,8 +261,27 @@ try
         {
             BridgeCommand.SeekTo or BridgeCommand.SeekBy => $" {c.Argument} ms",
             BridgeCommand.PlayQueued => $" index {c.Argument}, uid \"{c.Uid}\"",
+            BridgeCommand.MoveQueued => $" index {c.Argument}, uid \"{c.Uid}\" into index {c.TargetIndex}, uid \"{c.TargetUid}\"",
             _ => "",
         };
+        if (c.Command == BridgeCommand.MoveQueued)
+        {
+            Log($"<- COMMAND 11 (MoveQueued){arg}");
+            int from = PositionOf(c.Uid), to = PositionOf(c.TargetUid);
+            if (from <= queueCurrent || to <= queueCurrent || from == to)
+            {
+                Log("   (not two songs to come: ignored)");
+                return;
+            }
+            // It takes the target's place; the songs between move along by one.
+            int id = order[from];
+            order.RemoveAt(from);
+            order.Insert(to, id);
+            queueVersion++;
+            SendQueue("moved a song");
+            SendQueueItems(queueCurrent - 20, 71);
+            return;
+        }
         Log($"<- COMMAND {(byte)c.Command} ({c.Command}){arg}");
         switch (c.Command)
         {
@@ -268,9 +294,7 @@ try
                     BridgeCommand.Next => queueCurrent + 1,
                     BridgeCommand.Previous => queueCurrent - 1,
                     // The uid decides; the index is where it was (here they never move).
-                    _ => c.Argument < queueLength && SongAt((int)c.Argument).Uid == c.Uid
-                        ? (int)c.Argument
-                        : Enumerable.Range(0, queueLength).FirstOrDefault(p => SongAt(p).Uid == c.Uid, -1),
+                    _ => c.Argument < queueLength && SongAt((int)c.Argument).Uid == c.Uid ? (int)c.Argument : PositionOf(c.Uid),
                 };
                 if (target < 0 || target >= queueLength) { Log("   (no such song: ignored)"); return; }
                 queueCurrent = target;

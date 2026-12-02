@@ -71,6 +71,9 @@ class BridgeLink(
      */
     @Volatile var onCommand: ((cmd: Int, arg: Long, uid: String?) -> Unit)? = null
 
+    /** The PC moved a queued song ([index]/[uid]) beside another ([toIndex]/[toUid]). Reader thread. */
+    @Volatile var onMoveQueued: ((index: Int, uid: String, toIndex: Int, toUid: String) -> Unit)? = null
+
     /** The PC wants queue positions [first] .. [first] + [count] - 1 (it has [version]). Reader thread. */
     @Volatile var onQueueRequest: ((version: Long, first: Int, count: Int) -> Unit)? = null
 
@@ -79,14 +82,18 @@ class BridgeLink(
     private var queueWindow: List<ByteArray> = emptyList()
 
     /**
-     * Tells the PC the queue changed or moved on ([info], a QUEUE) and, when its songs changed, the songs around the one
-     * playing ([window], QUEUE_ITEMS; empty when only the place moved). Both go after audio. Any thread.
+     * Tells the PC the queue changed or moved on ([info], a QUEUE, small: it goes at once, so the PC marks the song
+     * playing as soon as it changes) and, when its songs changed, the songs around the one playing ([window],
+     * QUEUE_ITEMS, after audio; null when only the place moved). Any thread.
      */
     fun setQueue(info: ByteArray, window: List<ByteArray>?) {
         lock.withLock {
             queueInfo = info
             if (window != null) queueWindow = window
-            session?.takeIf { it.greeted && it.alive }?.queueBulk(listOf(info) + window.orEmpty(), replace = window != null)
+            session?.takeIf { it.greeted && it.alive }?.let { s ->
+                if (window != null) s.queueBulk(window, replace = true)
+                s.queue(info)
+            }
         }
     }
 
@@ -433,7 +440,7 @@ class BridgeLink(
                                     _ready.value = true
                                     // The PC shows what's playing, and the queue, from the start.
                                     nowPlaying?.let { queue(it) }
-                                    queueInfo?.let { queueBulk(listOf(it) + queueWindow, replace = true) }
+                                    queueInfo?.let { queue(it); queueBulk(queueWindow, replace = true) }
                                 }
                             }
                         }
@@ -456,6 +463,19 @@ class BridgeLink(
                         BridgeProtocol.PONG -> Unit
                         BridgeProtocol.COMMAND -> if (greeted) {
                             val cmd = p.get().toInt() and 0xFF
+                            if (cmd == BridgeProtocol.CMD_MOVE_QUEUED) {
+                                fun str(): String? {
+                                    if (p.remaining() < 2) return null
+                                    val n = p.short.toInt() and 0xFFFF
+                                    return if (p.remaining() >= n) String(ByteArray(n).also { p.get(it) }, Charsets.UTF_8) else null
+                                }
+                                val index = if (p.remaining() >= 4) p.int else -1
+                                val uid = str()
+                                val toIndex = if (p.remaining() >= 4) p.int else -1
+                                val toUid = str()
+                                if (index >= 0 && toIndex >= 0 && uid != null && toUid != null) runCatching { onMoveQueued?.invoke(index, uid, toIndex, toUid) }
+                                continue
+                            }
                             val arg = when {
                                 p.remaining() < 4 -> 0L
                                 cmd == BridgeProtocol.CMD_SEEK_TO || cmd == BridgeProtocol.CMD_PLAY_QUEUED -> p.int.toLong() and 0xFFFF_FFFFL

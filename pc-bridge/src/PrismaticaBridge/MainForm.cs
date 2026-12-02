@@ -38,7 +38,8 @@ internal sealed class MainForm : Form
     private readonly WrapLabel _output = new();
     private readonly WrapLabel _link = new();
     private readonly WrapLabel _streams = new();
-    private readonly ColumnPanel _column = new() { Dock = DockStyle.Fill };
+    private readonly ColumnPanel _column = new();
+    private RootLayout _root = null!;
     private readonly NowPlayingCard _card;
     private readonly QueueSection _queue = new QueueSection().WithRole(ThemeRole.Surface);
     private readonly Button _disconnect = new() { Text = "Disconnect", AutoSize = true };
@@ -94,7 +95,15 @@ internal sealed class MainForm : Form
         // The queue takes whatever height is left (a few rows at least), shrinking before the rest has to scroll.
         _queue.HeaderFont = new Font(UiFontFamily, 10.5f, FontStyle.Bold);
         _queue.RequestRange += (first, last) => _app.RequestQueueRange(first, last);
-        _queue.PlayQueued += (index, uid) => _app.PlayQueued(index, uid);
+        _queue.PlayQueued += (index, uid, position) =>
+        {
+            _app.PlayQueued(index, uid, position);
+            RefreshStatus(); // the picked row lights up now, not at the next tick
+        };
+        _queue.MoveQueued += (from, to) =>
+        {
+            if (_app.MoveQueued(from, to)) RefreshStatus(); // shown moved now
+        };
         column.Add(_queue, gapLogical: 12);
         column.Add(_phone, gapLogical: 14);
         column.Add(_bluetooth, gapLogical: 2);
@@ -119,7 +128,9 @@ internal sealed class MainForm : Form
         checks.Controls.Add(_autostart);
         column.Add(checks, gapLogical: 8);
         column.Add(new WrapLabel { Text = Core.Shortcuts.Hint }.WithRole(ThemeRole.Muted), gapLogical: 8);
-        Controls.Add(column);
+        // Stacked, or the queue beside the rest when the window is landscape (RootLayout).
+        _root = new RootLayout(column, _queue) { Dock = DockStyle.Fill };
+        Controls.Add(_root);
 
         _volume.Value = Math.Clamp(app.Settings.Percent, 0, 100);
         UpdateVolumeText();
@@ -314,6 +325,7 @@ internal sealed class MainForm : Form
         Theme.Apply(this, _palette);
         Theme.ApplyTitleBar(this, _palette.Dark);
         Theme.ApplyMenu(_menu, _palette);
+        Theme.ApplyMenu(_queue.Menu, _palette);
         ShowNowPlaying(force: true);
         Invalidate(true);
     }
@@ -469,8 +481,14 @@ internal sealed class MainForm : Form
 
     /// <summary>For tools/ScreenshotForm: the content's scrollbars and the card's scale factor.</summary>
     internal string LayoutReport =>
-        $"hscroll {_column.HorizontalScroll.Visible}, vscroll {_column.VerticalScroll.Visible}, queue top row {_queue.List.TopIndex} of {_queue.List.Items.Count}, " +
+        $"{(_root.SideBySide ? "side by side" : "stacked")}, hscroll {_column.HorizontalScroll.Visible}, vscroll {_column.VerticalScroll.Visible}, queue top row {_queue.List.TopIndex} of {_queue.List.Items.Count}, " +
         $"card scale {_card.CurrentScale:0.00}, card {_card.Bounds}";
+
+    /// <summary>For tools/ScreenshotForm: the queue as if the user were dragging the song at <paramref name="from"/> over <paramref name="to"/>.</summary>
+    internal void PreviewQueueDrag(int from, int to) => _queue.List.PreviewDrag(from, to);
+
+    /// <summary>For tools/ScreenshotForm: the queue's songs as the user sees them now.</summary>
+    internal QueueList QueueListForTools => _queue.List;
 
     /// <summary>For tools/ScreenshotForm: the timeline as if the user were dragging it to <paramref name="fraction"/>.</summary>
     internal void PreviewTimelineDrag(double fraction) => _timeline.PreviewDrag(fraction);

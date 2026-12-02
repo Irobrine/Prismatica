@@ -354,6 +354,11 @@ class BridgeLinkTest {
         assertEquals("at most 100 asked for", Triple(1L, 50, 100), requests.poll(5, java.util.concurrent.TimeUnit.SECONDS))
         pc.send(MessageWriter().begin(BridgeProtocol.COMMAND).u8(BridgeProtocol.CMD_PLAY_QUEUED).u32(7).str("u7").finish())
         assertEquals("7:u7", uids.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        // A song moved beside another: both by index and uid.
+        val moves = java.util.concurrent.LinkedBlockingQueue<String>()
+        l.onMoveQueued = { i, u, ti, tu -> moves += "$i:$u>$ti:$tu" }
+        pc.send(MessageWriter().begin(BridgeProtocol.COMMAND).u8(BridgeProtocol.CMD_MOVE_QUEUED).u32(12).str("u12").u32(15).str("u15").finish())
+        assertEquals("12:u12>15:u15", moves.poll(5, java.util.concurrent.TimeUnit.SECONDS))
         // A move on (no window): only QUEUE.
         l.setQueue(MessageWriter().begin(BridgeProtocol.QUEUE).u32(1).u32(300).u32(11).finish().toArray(), null)
         waitFor("the move") { pc.of(BridgeProtocol.QUEUE).size == 2 }

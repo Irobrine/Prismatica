@@ -512,20 +512,44 @@ public sealed class BridgeServer : IDisposable
     /// Asks the phone to act as if one of its playback buttons was pressed (COMMAND). Any thread. Returns false when no
     /// phone is connected (nothing is sent).
     /// </summary>
-    public bool SendCommand(BridgeCommand command, long argument = 0, string uid = "")
+    public bool SendCommand(BridgeCommand command, long argument = 0, string uid = "", long targetIndex = 0, string targetUid = "")
     {
         var current = ActiveConnection();
         if (current is null) return false;
         if (!CommandMessage.TakesArgument(command)) argument = 0;
-        if (command != BridgeCommand.PlayQueued) uid = "";
+        if (command is not (BridgeCommand.PlayQueued or BridgeCommand.MoveQueued)) uid = "";
+        if (command != BridgeCommand.MoveQueued)
+        {
+            targetIndex = 0;
+            targetUid = "";
+        }
         string arg = command switch
         {
             BridgeCommand.SeekTo or BridgeCommand.SeekBy => $" {argument} ms",
             BridgeCommand.PlayQueued => $" index {argument}, uid \"{uid}\"",
+            BridgeCommand.MoveQueued => $" index {argument}, uid \"{uid}\" into index {targetIndex}, uid \"{targetUid}\"",
             _ => "",
         };
         _log.Info($"connection #{current.Id}: COMMAND {command}{arg}");
-        return current.Send(new CommandMessage(command, argument, uid ?? ""));
+        return current.Send(new CommandMessage(command, argument, uid ?? "", targetIndex, targetUid ?? ""));
+    }
+
+    /// <summary>
+    /// Moves the song at queue position <paramref name="from"/> into the place of the one at <paramref name="to"/>
+    /// (COMMAND 11 with both songs' queue index and uid), shown moved at once until the phone's answer
+    /// (<see cref="QueueMirror.Move"/>). Only songs still to come, to places still to come, both loaded. False if
+    /// not connected or it can't be moved.
+    /// </summary>
+    public bool MoveQueued(int from, int to)
+    {
+        var current = ActiveConnection();
+        var q = current?.Queue.Snapshot;
+        if (current is null || q is null) return false;
+        if (!q.Items.TryGetValue(from, out var song) || !q.Items.TryGetValue(to, out var target)) return false;
+        if (!current.Queue.Move(from, to, _clock.NowMs)) return false;
+        bool sent = SendCommand(BridgeCommand.MoveQueued, song.QueueIndex, song.Uid, target.QueueIndex, target.Uid);
+        RaiseChanged();
+        return sent;
     }
 
     private BridgeConnection? ActiveConnection()
@@ -533,8 +557,19 @@ public sealed class BridgeServer : IDisposable
         lock (_lock) return _current is { Phase: ConnectionPhase.Active } c ? c : null;
     }
 
-    /// <summary>Plays a queued song (COMMAND 10): its queue index and uid from QUEUE_ITEMS. False when not connected.</summary>
-    public bool PlayQueued(uint queueIndex, string uid) => SendCommand(BridgeCommand.PlayQueued, queueIndex, uid);
+    /// <summary>
+    /// Plays a queued song (COMMAND 10): its queue index and uid from QUEUE_ITEMS. With the row's
+    /// <paramref name="position"/>, that row shows as current at once, until the phone's next QUEUE
+    /// (<see cref="QueueMirror.Pick"/>). False when not connected.
+    /// </summary>
+    public bool PlayQueued(uint queueIndex, string uid, int position = -1)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        if (position >= 0) current.Queue.Pick(uid, position, _clock.NowMs);
+        if (SendCommand(BridgeCommand.PlayQueued, queueIndex, uid)) { RaiseChanged(); return true; }
+        return false;
+    }
 
     /// <summary>
     /// Asks the phone for queue positions <paramref name="first"/>.. (QUEUE_REQUEST of the version known now, at most
@@ -622,6 +657,7 @@ public sealed class BridgeServer : IDisposable
         if (current is null) return new BridgeSnapshot(false, null, null, null, total, Array.Empty<StreamSnapshot>());
         current.NowPlaying.Sample(_clock.NowMs, current.AnyStreamPlaying());
         var nowPlaying = current.NowPlaying.Snapshot();
+        current.Queue.Expire(_clock.NowMs);
         var queue = current.Queue.Snapshot;
         StreamSnapshot[] streams;
         lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();

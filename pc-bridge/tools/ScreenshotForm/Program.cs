@@ -54,6 +54,15 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("wide-long", longSong, null, new Size(1100, 750)),
     ("wide-playing", playing, null, new Size(1100, 750)),
     ("huge-playing", playing, null, new Size(1900, 1000)),
+    // Landscape: the queue beside the card and status (and one just under the switch, still stacked).
+    ("land-1200", playing, null, new Size(1200, 700)),
+    ("land-1600-long", longSong, null, new Size(1600, 900)),
+    ("land-max", playing, null, new Size(1920, 1040)),
+    ("land-below", playing, null, new Size(1000, 800)),
+    // The queue being reordered (the song at 152 dragged over 154) and a song just picked (153, before the phone answers).
+    ("normal-qdrag", playing, null, null),
+    ("land-1200-qdrag", playing, null, new Size(1200, 700)),
+    ("normal-qpick", playing, null, null),
 };
 string? only = Environment.GetEnvironmentVariable("SCREENSHOT_ONLY"); // e.g. "wide" to render matching scenes only
 if (only is not null) scenes = scenes.Where(s => s.Name.Contains(only)).ToArray();
@@ -95,6 +104,12 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
     if (size is { } z) form.Size = new Size(z.Width * form.DeviceDpi / 96, z.Height * form.DeviceDpi / 96);
     for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
     form.RefreshStatus();
+    if (scene.Contains("qdrag")) form.PreviewQueueDrag(152, 154);
+    if (scene.Contains("qpick"))
+    {
+        host.PlayQueued(153, "song-153", 153); // the row lights up at once; nothing answers here
+        form.RefreshStatus();
+    }
     if (drag is { } fraction)
     {
         form.PreviewTimelineDrag(fraction);
@@ -182,7 +197,8 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public void SendCommand(BridgeCommand command, long argument = 0) => Console.WriteLine($"COMMAND {command} {argument}");
     // The real server: asking marks positions pending (the fake phone here doesn't answer, so they stay placeholders).
     public void RequestQueueRange(int first, int last) => _server.RequestQueueRange(first, last);
-    public void PlayQueued(uint queueIndex, string uid) => Console.WriteLine($"PLAY QUEUED {queueIndex} {uid}");
+    public void PlayQueued(uint queueIndex, string uid, int position) => _server.PlayQueued(queueIndex, uid, position);
+    public bool MoveQueued(int from, int to) => _server.MoveQueued(from, to);
     public void Dispose() => BluetoothHost.Dispose();
 }
 

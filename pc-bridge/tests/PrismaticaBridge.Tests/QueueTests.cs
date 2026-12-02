@@ -104,6 +104,200 @@ public class QueueMirrorTests
     }
 }
 
+public class QueuePickAndMoveTests
+{
+    private static QueueItem Song(int id, int pos) => new($"u{id}", (uint)pos, $"Title {id}", "Artist", 200_000);
+
+    /// <summary>A mirror of version 1: 20 songs, ids = positions, all loaded, current 5.</summary>
+    private static QueueMirror Mirror()
+    {
+        var q = new QueueMirror();
+        q.Apply(new QueueMessage(1, 20, 5));
+        q.Apply(new QueueItemsMessage(1, 0, Enumerable.Range(0, 20).Select(i => Song(i, i)).ToArray()));
+        return q;
+    }
+
+    private static string[] Uids(QueueMirror q, int first, int last) =>
+        Enumerable.Range(first, last - first + 1).Select(p => q.Snapshot!.ItemAt(p)?.Uid ?? "?").ToArray();
+
+    // ---- Pick (instant highlight) ----
+
+    [Fact]
+    public void Pick_ShowsAtOnce_ThenTheNextQueueWins()
+    {
+        var q = Mirror();
+        q.Pick("u12", 12, 1000);
+        Assert.Equal(12, q.Snapshot!.Highlighted);
+        Assert.Equal(5, q.Snapshot.Current); // the phone's own is unchanged
+        q.Apply(new QueueMessage(1, 20, 12)); // the phone confirms
+        Assert.Equal(12, q.Snapshot!.Highlighted);
+        Assert.Equal(-2, q.Snapshot.ShownCurrent);
+    }
+
+    [Fact]
+    public void Pick_AnyQueueAfterIt_IsTheTruth()
+    {
+        var q = Mirror();
+        q.Pick("u12", 12, 1000);
+        q.Apply(new QueueMessage(1, 20, 6)); // the phone went elsewhere (or ignored it)
+        Assert.Equal(6, q.Snapshot!.Highlighted);
+        var same = Mirror();
+        same.Pick("u12", 12, 1000);
+        same.Apply(new QueueMessage(1, 20, 5)); // even a QUEUE that changes nothing ends the pick
+        Assert.Equal(5, same.Snapshot!.Highlighted);
+    }
+
+    [Fact]
+    public void Pick_DroppedAfter3s_WithoutAnswer()
+    {
+        var q = Mirror();
+        q.Pick("u12", 12, 1000);
+        q.Expire(3999);
+        Assert.Equal(12, q.Snapshot!.Highlighted);
+        q.Expire(1000 + QueueMirror.PickTimeoutMs);
+        Assert.Equal(5, q.Snapshot!.Highlighted);
+    }
+
+    [Fact]
+    public void Pick_FollowsTheUid_IntoANewVersion_WithoutTheOldCurrent()
+    {
+        var q = Mirror();
+        q.Pick("u12", 12, 1000);
+        // Reshuffled after the jump: version 2, and its current isn't the old 5.
+        q.Apply(new QueueMessage(2, 20, 0));
+        Assert.Equal(0, q.Snapshot!.Highlighted); // the new list's current until the uid is found, never 5
+        q.Apply(new QueueItemsMessage(2, 0, new[] { Song(7, 0), Song(3, 1), Song(12, 2) }));
+        Assert.Equal(2, q.Snapshot!.Highlighted); // the picked song, where it is now
+        q.Apply(new QueueMessage(2, 20, 2)); // the phone's next QUEUE of that version: its truth
+        Assert.Equal(-2, q.Snapshot!.ShownCurrent);
+        Assert.Equal(2, q.Snapshot.Highlighted);
+    }
+
+    [Fact]
+    public void Pick_OutOfRange_OrWithoutQueue_DoesNothing()
+    {
+        var empty = new QueueMirror();
+        empty.Pick("u1", 1, 0);
+        Assert.Null(empty.Snapshot);
+        var q = Mirror();
+        q.Pick("u99", 99, 0);
+        Assert.Equal(5, q.Snapshot!.Highlighted);
+    }
+
+    // ---- Move (optimistic reorder) ----
+
+    [Theory]
+    [InlineData(8, 12, new[] { 7, 9, 10, 11, 12, 8, 13 })]  // down: the ones between move up
+    [InlineData(12, 8, new[] { 7, 12, 8, 9, 10, 11, 13 })]  // up: the ones between move down
+    public void Move_ShowsTheNewOrderAtOnce(int from, int to, int[] idsAt7To13)
+    {
+        var q = Mirror();
+        Assert.True(q.Move(from, to, 1000));
+        Assert.True(q.Snapshot!.MovePending);
+        Assert.Equal(idsAt7To13.Select(i => $"u{i}").ToArray(), Uids(q, 7, 13));
+        Assert.Equal(20, q.Snapshot.Items.Count);
+    }
+
+    [Theory]
+    [InlineData(3, 10)]  // a song already played
+    [InlineData(5, 10)]  // the current one
+    [InlineData(10, 4)]  // to a place already played
+    [InlineData(10, 10)] // onto itself
+    [InlineData(10, 25)] // past the end
+    public void Move_OnlySongsToCome_ToPlacesToCome(int from, int to)
+    {
+        var q = Mirror();
+        long rev = q.Snapshot!.Revision;
+        Assert.False(q.Move(from, to, 0));
+        Assert.Equal(rev, q.Snapshot!.Revision);
+        Assert.False(q.Snapshot.MovePending);
+    }
+
+    [Fact]
+    public void Move_NotLoaded_CantMove()
+    {
+        var q = new QueueMirror();
+        q.Apply(new QueueMessage(1, 50, 0));
+        q.Apply(new QueueItemsMessage(1, 0, Enumerable.Range(0, 10).Select(i => Song(i, i)).ToArray()));
+        Assert.False(q.Move(3, 30, 0));
+        Assert.False(q.Move(30, 3, 0));
+    }
+
+    [Fact]
+    public void Move_UndoneAfter3s_WithoutAnswer()
+    {
+        var q = Mirror();
+        q.Move(8, 12, 1000);
+        q.Expire(3999);
+        Assert.True(q.Snapshot!.MovePending);
+        q.Expire(1000 + QueueMirror.MoveTimeoutMs);
+        Assert.False(q.Snapshot!.MovePending);
+        Assert.Equal(Enumerable.Range(7, 7).Select(i => $"u{i}").ToArray(), Uids(q, 7, 13));
+    }
+
+    [Fact]
+    public void Move_StaysThroughTheSameVersion_TheNewVersionReplacesIt_WithoutFlickerBack()
+    {
+        var q = Mirror();
+        q.Move(8, 12, 1000);
+        // The queue moving on (same version) before the phone's answer: still shown moved.
+        q.Apply(new QueueMessage(1, 20, 6));
+        Assert.True(q.Snapshot!.MovePending);
+        Assert.Equal("u8", q.Snapshot.ItemAt(12)?.Uid);
+
+        // The phone's answer: version 2, items not sent yet. The moved order stays as a stand-in, nothing jumps back.
+        q.Apply(new QueueMessage(2, 20, 6));
+        var s = q.Snapshot!;
+        Assert.False(s.MovePending);
+        Assert.Empty(s.Items);
+        Assert.Equal("u8", s.ItemAt(12)?.Uid);
+        Assert.Equal("u9", s.ItemAt(8)?.Uid);
+        // ...but still asked for (stand-ins aren't loaded).
+        Assert.Equal(new[] { (0, 20) }, q.MissingRanges(0, 19, 2000));
+
+        // The phone's own items replace the stand-ins position by position.
+        q.Apply(new QueueItemsMessage(2, 8, new[] { Song(9, 8), Song(10, 9) }));
+        Assert.Equal("u9", q.Snapshot!.ItemAt(8)?.Uid);
+        Assert.Equal("u8", q.Snapshot.ItemAt(12)?.Uid);
+        // A later, unrelated new version drops the stand-ins.
+        q.Apply(new QueueMessage(3, 20, 6));
+        Assert.Null(q.Snapshot!.ItemAt(12));
+    }
+
+    [Fact]
+    public void Move_ItemsArrivingMeanwhile_AreShownMovedToo()
+    {
+        var q = new QueueMirror();
+        q.Apply(new QueueMessage(1, 30, 0));
+        q.Apply(new QueueItemsMessage(1, 0, Enumerable.Range(0, 10).Select(i => Song(i, i)).ToArray()));
+        q.Move(2, 9, 0);
+        q.Apply(new QueueItemsMessage(1, 10, new[] { Song(10, 10) })); // after the moved range: unaffected
+        Assert.Equal("u10", q.Snapshot!.ItemAt(10)?.Uid);
+        Assert.Equal("u2", q.Snapshot.ItemAt(9)?.Uid);
+        Assert.Equal("u3", q.Snapshot.ItemAt(2)?.Uid);
+    }
+
+    [Fact]
+    public void TwoMoves_BeforeTheAnswer_Compose()
+    {
+        var q = Mirror();
+        q.Move(8, 12, 0);  // 7 9 10 11 12 8 13
+        q.Move(12, 9, 0);  // 7 9 8 10 11 12 13
+        Assert.Equal(new[] { "u7", "u9", "u8", "u10", "u11", "u12", "u13" }, Uids(q, 7, 13));
+    }
+
+    [Theory]
+    [InlineData(8, 12, 8, 12)]
+    [InlineData(8, 12, 9, 8)]
+    [InlineData(8, 12, 12, 11)]
+    [InlineData(8, 12, 13, 13)]
+    [InlineData(12, 8, 8, 9)]
+    [InlineData(12, 8, 11, 12)]
+    [InlineData(12, 8, 7, 7)]
+    public void MovedPosition_Maps(int from, int to, int k, int expected) =>
+        Assert.Equal(expected, QueueMirror.MovedPosition(k, from, to));
+}
+
 public class QueueSessionTests : IDisposable
 {
     private readonly ManualClock _clock = new();
@@ -185,6 +379,33 @@ public class QueueSessionTests : IDisposable
         Assert.Equal(new QueueRequestMessage(9, 110, 10), phone.Next());
         Assert.False(_server.RequestQueue(120, 5)); // past the end
         phone.ExpectNothingQueued();
+    }
+
+    [Fact]
+    public void MoveQueued_SendsCommand11_AndShowsTheMove_PlayQueued_HighlightsAtOnce()
+    {
+        Assert.False(_server.MoveQueued(10, 12));
+        using var phone = new TestPhone(_server);
+        phone.Hello();
+        phone.Send(new QueueMessage(4, 50, 5));
+        phone.Send(Items(4, 0, 25));
+        Sync(phone, 1);
+
+        Assert.False(_server.MoveQueued(3, 12)); // a song already played
+        Assert.True(_server.MoveQueued(10, 12));
+        Assert.Equal(new CommandMessage(BridgeCommand.MoveQueued, 10, "u10", 12, "u12"), phone.Next());
+        var q = _server.GetSnapshot().Queue!;
+        Assert.True(q.MovePending);
+        Assert.Equal("u10", q.ItemAt(12)?.Uid);
+
+        Assert.True(_server.PlayQueued(20, "u20", 20));
+        Assert.Equal(new CommandMessage(BridgeCommand.PlayQueued, 20, "u20"), phone.Next());
+        Assert.Equal(20, _server.GetSnapshot().Queue!.Highlighted);
+        _clock.NowMs = QueueMirror.PickTimeoutMs; // nothing from the phone: both undone
+        q = _server.GetSnapshot().Queue!;
+        Assert.Equal(5, q.Highlighted);
+        Assert.False(q.MovePending);
+        Assert.Equal("u12", q.ItemAt(12)?.Uid);
     }
 
     [Fact]

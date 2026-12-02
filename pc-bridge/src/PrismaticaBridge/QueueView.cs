@@ -150,8 +150,33 @@ internal sealed class QueueList : ListBox
 
     protected override bool IsInputKey(Keys keyData) => keyData == Keys.Enter || base.IsInputKey(keyData);
 
+    /// <summary>Move the song at the first position into the second's place (a drag, Alt+Up/Down, the menu).</summary>
+    public event Action<int, int>? MoveRequested;
+
+    /// <summary>A row that can be moved, or be moved onto: a song still to come (after the current one), loaded.</summary>
+    public bool IsMovable(int position) =>
+        Queue is { } q && position > q.Highlighted && position < q.Count && q.Items.ContainsKey(position);
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (_dragFrom >= 0 && e.KeyCode == Keys.Escape)
+        {
+            EndDrag(commit: false);
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
+        // Alt+Up / Alt+Down: the selected song one place, among the songs to come.
+        if (e.Alt && e.KeyCode is Keys.Up or Keys.Down && SelectedIndex >= 0)
+        {
+            int from = SelectedIndex, to = from + (e.KeyCode == Keys.Up ? -1 : 1);
+            if (IsMovable(from) && IsMovable(to))
+            {
+                MoveRequested?.Invoke(from, to);
+                SelectedIndex = to;
+            }
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Enter && SelectedIndex >= 0)
         {
@@ -172,6 +197,115 @@ internal sealed class QueueList : ListBox
         if (e.Button == MouseButtons.Left && i >= 0 && i < Items.Count) PlayRequested?.Invoke(i);
     }
 
+    // ---- Dragging a song to another place among the songs to come ----
+
+    private int _dragFrom = -1, _dragTo = -1;
+    private int _pressed = -1;
+    private Point _pressedAt;
+    private readonly System.Windows.Forms.Timer _dragScroll = new() { Interval = 60 };
+
+    /// <summary>A drag is under way (or shown, for the screenshot tool): from where, and where it would drop now.</summary>
+    public (int From, int To)? Drag => _dragFrom >= 0 ? (_dragFrom, _dragTo) : null;
+
+    /// <summary>For tools/ScreenshotForm: the look of dragging the row at <paramref name="from"/> over <paramref name="to"/>.</summary>
+    internal void PreviewDrag(int from, int to)
+    {
+        _dragFrom = from;
+        _dragTo = to;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        int i = IndexFromPoint(e.Location);
+        if (e.Button == MouseButtons.Right && i >= 0 && i < Items.Count) SelectedIndex = i; // the menu acts on this row
+        base.OnMouseDown(e);
+        _pressed = e.Button == MouseButtons.Left && IsMovable(i) ? i : -1;
+        _pressedAt = e.Location;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_dragFrom < 0)
+        {
+            if (_pressed < 0 || (MouseButtons & MouseButtons.Left) == 0) return;
+            var slop = SystemInformation.DragSize;
+            if (Math.Abs(e.X - _pressedAt.X) < slop.Width && Math.Abs(e.Y - _pressedAt.Y) < slop.Height) return;
+            _dragFrom = _dragTo = _pressed;
+            Capture = true;
+            _dragScroll.Tick -= DragScrollTick;
+            _dragScroll.Tick += DragScrollTick;
+            _dragScroll.Start();
+        }
+        UpdateDragTarget(e.Y);
+    }
+
+    /// <summary>The drop target follows the row under the cursor, only among the songs to come (and loaded).</summary>
+    private void UpdateDragTarget(int y)
+    {
+        if (_dragFrom < 0 || Queue is not { } q) return;
+        int row = TopIndex + (int)Math.Floor((double)y / RowHeight);
+        row = Math.Clamp(row, q.Highlighted + 1, q.Count - 1);
+        if (row != _dragTo && (row == _dragFrom || IsMovable(row)))
+        {
+            _dragTo = row;
+            Invalidate();
+        }
+    }
+
+    /// <summary>Near the top or bottom edge while dragging: scroll a row at a time.</summary>
+    private void DragScrollTick(object? sender, EventArgs e)
+    {
+        if (_dragFrom < 0) { _dragScroll.Stop(); return; }
+        int y = PointToClient(Cursor.Position).Y, edge = Px(24);
+        int step = y < edge ? -1 : y > ClientSize.Height - edge ? 1 : 0;
+        if (step == 0) return;
+        int top = Math.Clamp(TopIndex + step, 0, Math.Max(0, Items.Count - 1));
+        if (top == TopIndex) return;
+        TopIndex = top;
+        UserScrolled?.Invoke();
+        UpdateDragTarget(y);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        _pressed = -1;
+        if (_dragFrom >= 0 && e.Button == MouseButtons.Left) EndDrag(commit: true);
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        // Capture taken away mid-drag (Alt+Tab, a dialog): nothing was dropped.
+        if (_dragFrom >= 0 && !Capture && (MouseButtons & MouseButtons.Left) != 0) EndDrag(commit: false);
+    }
+
+    private void EndDrag(bool commit)
+    {
+        int from = _dragFrom, to = _dragTo;
+        _dragFrom = _dragTo = -1;
+        _dragScroll.Stop();
+        Capture = false;
+        Invalidate();
+        if (commit && from >= 0 && to >= 0 && to != from) // dropped on itself: nothing to do
+        {
+            MoveRequested?.Invoke(from, to);
+            SelectedIndex = to;
+        }
+    }
+
+    /// <summary>While dragging, the row drawn at <paramref name="row"/>: the others make room for the dragged one.</summary>
+    private int SourceOf(int row)
+    {
+        int from = _dragFrom, to = _dragTo;
+        if (from < 0 || from == to) return row;
+        if (row == to) return from;
+        if (from < to) return row >= from && row < to ? row + 1 : row;
+        return row > to && row <= from ? row - 1 : row;
+    }
+
     private Font BoldFont()
     {
         if (_bold is null || !ReferenceEquals(_boldBase, Font))
@@ -190,12 +324,31 @@ internal sealed class QueueList : ListBox
         var q = Queue;
         var g = e.Graphics;
         var r = e.Bounds;
-        bool current = q is not null && e.Index == q.Current;
-        bool played = q is not null && q.Current >= 0 && e.Index < q.Current;
-        bool selected = (e.State & DrawItemState.Selected) != 0;
+        bool dragging = _dragFrom >= 0;
+        bool lifted = dragging && e.Index == _dragTo;
+        int source = SourceOf(e.Index);
+        bool current = q is not null && e.Index == q.Highlighted;
+        bool played = q is not null && q.Highlighted >= 0 && e.Index < q.Highlighted;
+        // While dragging, the list's own selection follows the mouse: not shown, the lifted row is.
+        bool selected = !dragging && (e.State & DrawItemState.Selected) != 0;
 
         Color back = current ? p.AccentTint : selected ? (p.Dark ? p.ButtonHover : Theme.Blend(Color.Black, p.Surface, 0.06)) : p.Surface;
-        using (var b = new SolidBrush(back)) g.FillRectangle(b, r);
+        if (lifted)
+        {
+            // The dragged song, lifted where it would drop: a soft shadow, a raised face and an accent outline.
+            back = p.Dark ? Theme.Blend(Color.White, p.Surface, 0.08) : Color.White;
+            using (var under = new SolidBrush(p.Surface)) g.FillRectangle(under, r);
+            using (var shadow = new SolidBrush(Theme.Blend(Color.Black, p.Surface, p.Dark ? 0.45 : 0.12)))
+                g.FillRectangle(shadow, r.X + Px(4), r.Y + Px(3), r.Width - Px(6), r.Height - Px(3));
+            var face = new Rectangle(r.X + Px(2), r.Y + Px(1), r.Width - Px(6), r.Height - Px(4));
+            using (var b = new SolidBrush(back)) g.FillRectangle(b, face);
+            using (var outline = new Pen(p.Accent, Math.Max(1, Px(1.5f))))
+                g.DrawRectangle(outline, face.X, face.Y, face.Width - 1, face.Height - 1);
+        }
+        else
+        {
+            using (var b = new SolidBrush(back)) g.FillRectangle(b, r);
+        }
         if (current)
             using (var bar = new SolidBrush(p.Accent)) g.FillRectangle(bar, r.X, r.Y + Px(4), Px(3), r.Height - Px(8));
 
@@ -204,7 +357,7 @@ internal sealed class QueueList : ListBox
         // Measured without the ellipsis: with it (and no width) the measure is the ellipsis itself.
         const TextFormatFlags measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         int left = r.X + Px(12), right = r.Right - Px(10);
-        var item = q?.ItemAt(e.Index);
+        var item = q?.ItemAt(source);
         if (item is not { } it)
         {
             TextRenderer.DrawText(g, "…", Font, new Rectangle(left, r.Y, right - left, r.Height), Theme.Blend(p.Muted, back, 0.7), flags);
@@ -234,7 +387,11 @@ internal sealed class QueueList : ListBox
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _bold?.Dispose();
+        if (disposing)
+        {
+            _bold?.Dispose();
+            _dragScroll.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
@@ -279,24 +436,76 @@ internal sealed class QueueSection : Panel, IColumnFill
             ScheduleRequest();
         };
         List.Resize += (_, _) => ScheduleRequest();
-        List.PlayRequested += pos =>
-        {
-            if (List.Queue?.ItemAt(pos) is { } item) PlayQueued?.Invoke(item.QueueIndex, item.Uid);
-        };
+        List.PlayRequested += Play;
+        List.MoveRequested += (from, to) => MoveQueued?.Invoke(from, to);
         _requestTimer.Tick += (_, _) =>
         {
             _requestTimer.Stop();
             RequestVisible();
         };
+
+        // A row's menu: play it, move it to play next, or to the end.
+        _menuPlay = new ToolStripMenuItem("Play", null, (_, _) => Play(List.SelectedIndex));
+        _menuNext = new ToolStripMenuItem("Move to next", null, (_, _) => MoveSelected(toNext: true));
+        _menuEnd = new ToolStripMenuItem("Move to end", null, (_, _) => MoveSelected(toNext: false));
+        Menu.Items.AddRange(new ToolStripItem[] { _menuPlay, new ToolStripSeparator(), _menuNext, _menuEnd });
+        Menu.Opening += (_, e) =>
+        {
+            int row = List.SelectedIndex;
+            var q = List.Queue;
+            if (q is null || row < 0 || row >= q.Count) { e.Cancel = true; return; }
+            _menuPlay.Enabled = q.ItemAt(row) is not null;
+            _menuNext.Enabled = NextTarget(row) >= 0;
+            _menuEnd.Enabled = EndTarget(row) >= 0;
+        };
+        List.ContextMenuStrip = Menu;
     }
 
     public QueueList List { get; } = new();
+
+    /// <summary>The rows' context menu (themed by the form).</summary>
+    public ContextMenuStrip Menu { get; } = new();
+
+    private readonly ToolStripMenuItem _menuPlay, _menuNext, _menuEnd;
+
+    private void Play(int pos)
+    {
+        if (List.Queue?.ItemAt(pos) is { } item) PlayQueued?.Invoke(item.QueueIndex, item.Uid, pos);
+    }
+
+    /// <summary>"Move to next": the place right after the current song, unless the row is already there.</summary>
+    private int NextTarget(int row)
+    {
+        if (List.Queue is not { } q) return -1;
+        int target = q.Highlighted + 1;
+        return row != target && List.IsMovable(row) && List.IsMovable(target) ? target : -1;
+    }
+
+    /// <summary>"Move to end": the queue's last place, only when its last song is loaded (its uid is needed).</summary>
+    private int EndTarget(int row)
+    {
+        if (List.Queue is not { } q) return -1;
+        int target = q.Count - 1;
+        return row != target && List.IsMovable(row) && List.IsMovable(target) ? target : -1;
+    }
+
+    private void MoveSelected(bool toNext)
+    {
+        int row = List.SelectedIndex;
+        int target = toNext ? NextTarget(row) : EndTarget(row);
+        if (target < 0) return;
+        MoveQueued?.Invoke(row, target);
+        List.SelectedIndex = target;
+    }
+
+    /// <summary>Move the song at the first position into the second's place.</summary>
+    public event Action<int, int>? MoveQueued;
 
     /// <summary>Wants these positions from the phone (first, last).</summary>
     public event Action<int, int>? RequestRange;
 
     /// <summary>Plays a song: its queue index and uid.</summary>
-    public event Action<uint, string>? PlayQueued;
+    public event Action<uint, string, int>? PlayQueued;
 
     /// <summary>The header's font (bold, set by the form).</summary>
     public Font HeaderFont { set => _header.Font = value; }
@@ -328,7 +537,7 @@ internal sealed class QueueSection : Panel, IColumnFill
             PerformLayout();
         }
 
-        int current = queue?.Current ?? -1;
+        int current = queue?.Highlighted ?? -1;
         bool versionChanged = queue?.Version != _shownVersion;
         if (current != _shownCurrent || versionChanged)
         {
@@ -386,7 +595,11 @@ internal sealed class QueueSection : Panel, IColumnFill
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _requestTimer.Dispose();
+        if (disposing)
+        {
+            _requestTimer.Dispose();
+            Menu.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
