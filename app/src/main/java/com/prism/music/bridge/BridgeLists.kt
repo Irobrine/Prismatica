@@ -33,6 +33,8 @@ import com.prism.music.ui.screens.sortedByKey
 import com.prism.music.data.listShown
 import com.prism.music.data.openArtist
 import com.prism.music.data.model.quickPicks
+import com.prism.music.data.model.speedDial
+import com.prism.music.data.db.mergeUploads
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,9 +98,14 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         jobs = listOf(
             // The catalog follows the library: songs liked, downloads done, local files found, playlists made or saved.
             scope.launch {
-                merge(lib.likedShown, c.downloadState, c.localMusic.tracks, pl.lists, pl.playlists, lib.playlists, lib.albums, lib.artists, pl.albums, c.settings.flow)
+                merge(lib.likedShown, c.downloadState, c.localMusic.tracks, pl.lists, pl.playlists, lib.playlists, lib.albums, lib.artists, pl.albums, c.settings.flow, com.prism.music.ui.screens.homeShelfCache)
                     .debounce(CATALOG_DEBOUNCE_MS)
                     .collect { rebuild() }
+            },
+            // Home's YouTube shelves as the phone last kept them, until it loads Home again.
+            scope.launch {
+                keptShelves = runCatching { c.homeCache.read() }.getOrNull().orEmpty()
+                rebuild()
             },
             // Romanization and furigana follow the phone's settings (and its pick for the song, and a dictionary coming).
             scope.launch {
@@ -150,15 +157,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         keep(Entry(LIB_ALBUMS, BridgeProtocol.LIST_LIBRARY, tr(R.string.albums), -1, { QueueSource(QueueKind.OTHER, tr(R.string.albums)) }) { libraryAlbums() })
         keep(Entry(LIB_ARTISTS, BridgeProtocol.LIST_LIBRARY, tr(R.string.artists), -1, { QueueSource(QueueKind.OTHER, tr(R.string.artists)) }) { libraryArtists() })
         keep(Entry(LIB_HISTORY, BridgeProtocol.LIST_LIBRARY, tr(R.string.history), -1, { QueueSource(QueueKind.OTHER, tr(R.string.history)) }) { rows(history()) })
-        val home = com.prism.music.data.prefs.HomeSections.inSeason(c.settings.current.homeLayout, c.seasonal.today()).filter { it.visible }
-        for (s in home) when (s.key) {
-            com.prism.music.data.prefs.HomeSections.MADE_FOR_YOU -> s.titled().let { t ->
-                keep(Entry(HOME_MADE_FOR_YOU, BridgeProtocol.LIST_HOME, t, -1, { QueueSource(QueueKind.OTHER, t) }) { madeForYou() })
-            }
-            com.prism.music.data.prefs.HomeSections.QUICK_PICKS -> s.titled().let { t ->
-                keep(Entry(HOME_QUICK_PICKS, BridgeProtocol.LIST_HOME, t, -1, { QueueSource(QueueKind.OTHER, t) }) { rows(quickPicks()) })
-            }
-        }
+        for (s in homeLayout()) homeEntry(s)?.let { if (it.id !in next) keep(it) }
         search?.let { next[it.id] = it }
         opened?.let { next[it.id] = it }
         val changed = next.keys.toList() != entries.keys.toList() || next.values.any { it.countHint != (entries[it.id]?.countHint ?: -2) || it.title != entries[it.id]?.title }
@@ -244,6 +243,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             is AlbumItem -> 1 to tr(R.string.album)
             is ArtistItem -> 2 to tr(R.string.artist)
             is PodcastItem -> 4 to tr(R.string.podcast)
+            is com.prism.music.data.model.MoodItem -> 3 to tr(R.string.moods_genres)
             else -> 3 to tr(R.string.playlist)
         }
         // A page that opens: what kind in bits 4-6, and under it what the phone's search shows.
@@ -461,7 +461,191 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         return (made + yours).distinctBy { it.id }.map { PlaylistItem(MIX_PREFIX + it.id, it.title, it.subtitle, null) }
     }
 
-    private suspend fun mixSongs(id: String): List<Song> = (c.forYou.mix(id) ?: c.yourMusic.mix(id))?.songs.orEmpty()
+    private suspend fun mixSongs(id: String): List<Song> =
+        (if (id.startsWith(com.prism.music.data.seasonal.HolidayMixes.PREFIX)) c.seasonal.mix(id) else c.forYou.mix(id) ?: c.yourMusic.mix(id))?.songs.orEmpty()
+
+    /** What a page opens into, as its screen in Prismatica: its songs (or, for a mood, its playlists), and how they play. */
+    private fun pageOf(row: BrowseItem): Pair<QueueSource, suspend () -> List<BrowseItem>>? = when (row) {
+        is AlbumItem -> QueueSource(QueueKind.ALBUM, row.title, originId = row.id, page = row) to suspend { rows(c.ytm.album(row.id).songs) }
+        is ArtistItem -> QueueSource(QueueKind.PLAYLIST, tr(R.string.top_songs, row.title), originId = row.id) to suspend { rows(artistSongs(row.id)) }
+        is PodcastItem -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.playlistId, page = row) to suspend { rows(c.ytm.podcast(row.id).episodes.map { it.song }) }
+        is com.prism.music.data.model.MoodItem -> QueueSource(QueueKind.OTHER, row.title) to suspend {
+            // A mood or genre: its shelves' playlists (and what else they hold), as its page lists them.
+            c.ytm.browseShelves(row.id, row.params)
+                .filter { !com.prism.music.data.meta.Genres.isRegional(it.title) }
+                .flatMap { sh -> sh.items.filter { (it !is com.prism.music.data.model.MoodItem && it !is PlaylistItem) || !com.prism.music.data.meta.Genres.isRegional(it.title) } }
+                .distinctBy { it.id }
+        }
+        is PlaylistItem -> when {
+            row.id == NAV_LIKED -> QueueSource(QueueKind.LIBRARY, row.title) to suspend { rows(c.library.likedShown.value) }
+            row.id == NAV_DOWNLOADS -> QueueSource(QueueKind.PLAYLIST, row.title, originId = "downloads") to suspend { rows(c.downloads.completedSongs()) }
+            row.id.startsWith(GENRE_PREFIX) -> QueueSource(QueueKind.PLAYLIST, row.title, originId = "liked") to suspend { rows(genreSongs(row.id.removePrefix(GENRE_PREFIX))) }
+            row.id.startsWith(MIX_PREFIX) -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix(MIX_PREFIX)) to suspend { rows(mixSongs(row.id.removePrefix(MIX_PREFIX))) }
+            // A station (an artist's radio, a mix of YouTube Music's): played as the radio it is.
+            row.isMix -> QueueSource(QueueKind.RADIO, row.title) to suspend { rows(c.radio(row.seedVideoId, row.id, row.params, keepFirst = true).songs) }
+            else -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix("VL"), page = row) to suspend { rows(playlistSongs(row.id)) }
+        }
+        else -> null
+    }
+
+    // ------------------------------------------------------------------ Home, every section as the phone shows it
+
+    /** Home's shelves from YouTube Music, as the phone has them now (or kept them last). */
+    @Volatile private var keptShelves: List<com.prism.music.data.model.Shelf> = emptyList()
+
+    private fun homeShelves(): List<com.prism.music.data.model.Shelf> = com.prism.music.ui.screens.homeShelfCache.value.ifEmpty { keptShelves }
+
+    private fun knownShelves(): Map<String, String> =
+        c.app.getSharedPreferences("home_shelf_ids", android.content.Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+
+    /** Home's sections as the phone shows them: the listener's layout (in season), then YouTube's shelves added by themselves. */
+    private fun homeLayout(): List<com.prism.music.data.prefs.HomeSectionConfig> {
+        val s = c.settings.current
+        val layout = com.prism.music.data.prefs.HomeSections.inSeason(s.homeLayout, c.seasonal.today()).filter { it.visible }
+        val shelves = homeShelves()
+        if (!s.autoAddSections || shelves.isEmpty()) return layout
+        val placed = com.prism.music.ui.screens.matchShelves(s.homeLayout.map { it.key }.filter { it.startsWith(com.prism.music.data.prefs.HomeSections.YT_PREFIX) }, shelves, knownShelves()).values
+        val picks = shelves.quickPicks(s.accountName)
+        val dial = shelves.speedDial(s.accountName)?.takeIf { s.homeLayout.any { it.key == com.prism.music.data.prefs.HomeSections.SPEED_DIAL && it.visible } }
+        val extra = com.prism.music.ui.screens.extraShelves(shelves, s.homeLayout.map { it.key }.toSet(), placed, picks, picks, dial, s.homeHideKinds)
+            .map { com.prism.music.data.prefs.HomeSectionConfig(com.prism.music.data.prefs.HomeSections.shelfKey(it.title), it.title) }
+        return layout + extra
+    }
+
+    private fun offline(songs: List<Song>): List<Song> = if (c.network.online.value) songs else songs.filter { c.availableOffline(it.id) }
+
+    /** One section of Home as a list: its rows (songs, or pages that open) and how its songs play. */
+    private fun homeEntry(cfg: com.prism.music.data.prefs.HomeSectionConfig): Entry? {
+        val key = cfg.key
+        val title = cfg.titled()
+        val id = when (key) { com.prism.music.data.prefs.HomeSections.MADE_FOR_YOU -> HOME_MADE_FOR_YOU; com.prism.music.data.prefs.HomeSections.QUICK_PICKS -> HOME_QUICK_PICKS; else -> "home:$key" }
+        val songs = cfg.style == com.prism.music.data.prefs.SectionStyle.LIST
+        val load: suspend () -> List<BrowseItem> = when {
+            key == com.prism.music.data.prefs.HomeSections.MADE_FOR_YOU -> { { madeForYou() } }
+            key == com.prism.music.data.prefs.HomeSections.QUICK_PICKS -> { { rows(quickPicks()) } }
+            key == com.prism.music.data.prefs.HomeSections.REPLAY -> { { rows(replaySongs()) } }
+            key == com.prism.music.data.prefs.HomeSections.GREETING -> { { greeting() } }
+            key == com.prism.music.data.prefs.HomeSections.NEW_RELEASES -> { { newReleases() } }
+            key == com.prism.music.data.prefs.HomeSections.RECENT -> { {
+                val collections = c.recentCollections.items.value
+                if (c.settings.current.behavior.recentShows == com.prism.music.data.prefs.RecentShows.COLLECTIONS && collections.isNotEmpty()) collections
+                else rows(offline(c.library.recent.value).take(20))
+            } }
+            key == com.prism.music.data.prefs.HomeSections.GENRES -> { { topGenres() } }
+            key == com.prism.music.data.prefs.HomeSections.MOODS -> { { if (!c.network.online.value) emptyList() else c.taste.rank(c.ytm.moodsAndGenres()).picks.take(12) } }
+            key == com.prism.music.data.prefs.HomeSections.LIKED -> { { rows(offline(c.library.likedShown.value).take(20)) } }
+            key == com.prism.music.data.prefs.HomeSections.DOWNLOADS -> { { withContext(Dispatchers.IO) { if (c.downloadState.value.isEmpty()) emptyList() else rows(c.downloads.completedSongs().take(20)) } } }
+            key == com.prism.music.data.prefs.HomeSections.SPEED_DIAL -> { { speedDial() } }
+            key == com.prism.music.data.prefs.HomeSections.ON_REPEAT -> { { rows(c.yourMusic.sections(offlineOnly = !c.network.online.value).onRepeat) } }
+            key == com.prism.music.data.prefs.HomeSections.REPEAT_REWIND -> { { rows(c.yourMusic.sections(offlineOnly = !c.network.online.value).repeatRewind) } }
+            key == com.prism.music.data.prefs.HomeSections.FORGOTTEN -> { { rows(c.yourMusic.sections(offlineOnly = !c.network.online.value).forgotten) } }
+            key == com.prism.music.data.prefs.HomeSections.SEASONAL -> { {
+                if (!c.network.online.value) emptyList()
+                else com.prism.music.data.seasonal.HolidayMixes.on(c.seasonal.today()).map { m -> PlaylistItem(MIX_PREFIX + m.id, tr(m.name), tr(m.blurb), null) }
+            } }
+            key == com.prism.music.data.prefs.HomeSections.NEW_TO_YOU || key == com.prism.music.data.prefs.HomeSections.DEEP_CUTS -> { {
+                val mixId = if (key == com.prism.music.data.prefs.HomeSections.NEW_TO_YOU) com.prism.music.data.foryou.Discover.NEW else com.prism.music.data.foryou.Discover.DEEP
+                runCatching { c.discover.refresh(mixId) }
+                rows(offline((c.discover.mixes.value[mixId] ?: c.forYou.mix(mixId))?.songs.orEmpty()))
+            } }
+            key == com.prism.music.data.prefs.HomeSections.ON_THIS_DAY -> { {
+                val today = c.seasonal.today()
+                runCatching { c.discover.loadOnThisDay(today) }
+                rows(offline(c.discover.onThisDaySongs(today)))
+            } }
+            key.startsWith("pin:") || key.startsWith("rule:") -> { {
+                rows(offline(runCatching { com.prism.music.ui.screens.OwnSections.songs(c, key) }.getOrDefault(emptyList())).take(if (songs) 20 else 30))
+            } }
+            // YouTube Music's own shelves (and keys this version doesn't know, as the phone falls back to them).
+            else -> { { youtubeShelf(key) } }
+        }
+        return Entry(id, BridgeProtocol.LIST_HOME, title, -1, { QueueSource(QueueKind.OTHER, title) }, load)
+    }
+
+    /** A YouTube Music shelf of Home, matched as the phone matches it (its title, or its "more" link in another language). */
+    private fun youtubeShelf(key: String): List<BrowseItem> {
+        if (!c.network.online.value) return emptyList()
+        val s = c.settings.current
+        val shelves = homeShelves()
+        val shelf = com.prism.music.ui.screens.matchShelves(listOf(key), shelves, knownShelves())[key]
+            ?: shelves.firstOrNull { com.prism.music.data.prefs.HomeSections.shelfKey(it.title) == key } ?: return emptyList()
+        if (com.prism.music.ui.screens.shelfKind(shelf) in s.homeHideKinds) return emptyList()
+        return ExplicitFilter.items(s.behavior.explicitContent, shelf.items).distinctBy { it.id + "|" + it.title }
+    }
+
+    /** Replay: this year's most played songs so far. */
+    private suspend fun replaySongs(): List<Song> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val start = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.DAY_OF_YEAR, 1); set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val ids = runCatching { c.db.plays().topSongs(start, now, 50).mergeUploads().map { it.songId } }.getOrDefault(emptyList())
+        val byId = runCatching { c.db.songs().getAll(ids).associateBy { it.id } }.getOrDefault(emptyMap())
+        ids.mapNotNull { byId[it]?.toSong() }
+    }
+
+    /** The shortcut tiles: Liked songs and Downloads, the playlists pinned there, then the albums played last. */
+    private fun greeting(): List<BrowseItem> {
+        val s = c.settings.current
+        val out = ArrayList<BrowseItem>()
+        for (sc in s.homeShortcuts) when (sc) {
+            com.prism.music.data.prefs.HomeShortcut.LIKED -> out += PlaylistItem(NAV_LIKED, tr(R.string.liked_songs), "", null)
+            com.prism.music.data.prefs.HomeShortcut.DOWNLOADS -> out += PlaylistItem(NAV_DOWNLOADS, tr(R.string.downloads), "", null)
+            else -> Unit // the others open a screen, with no songs of their own
+        }
+        val lists = c.prismLibrary.lists.value
+        for (p in s.homePlaylists) {
+            if (p.id.startsWith(PrismLibrary.PREFIX)) {
+                val l = lists.firstOrNull { it.id == p.id } ?: continue
+                out += l.item()
+            } else out += PlaylistItem(p.id, p.title, "", p.thumbnail)
+        }
+        val recent = c.library.recent.value.distinctBy { s0 ->
+            s0.album?.id ?: s0.album?.title?.let { "t:" + it.lowercase() + "|" + s0.primaryArtist.lowercase() } ?: s0.id
+        }.take(s.homeRecentTiles)
+        for (song in recent) {
+            val albumId = song.album?.id
+            out += if (albumId != null) AlbumItem(albumId, song.album?.title.orEmpty(), song.primaryArtist, song.thumbnail) else SongItem(song)
+        }
+        return out
+    }
+
+    /** New from your artists: releases of the last 30 days, newest first (only starred artists', if so set). */
+    private suspend fun newReleases(): List<BrowseItem> {
+        if (!c.network.online.value) return emptyList()
+        val today = java.time.LocalDate.now()
+        var list = c.db.releases().fresh(today.year - 1).filter { com.prism.music.data.foryou.ReleaseRadar.isRecent(it, today, 30) }
+        if (c.library.sortOf(com.prism.music.data.foryou.ReleaseRadar.STARRED_ONLY) != null)
+            list = com.prism.music.data.foryou.ReleaseRadar.fromFavorites(list, c.artistPrefs.favorites.value.map { it.id }.toSet())
+        return list.take(15).map { AlbumItem(it.id, it.title, "${it.kind} · ${it.artistName}", it.thumbnail, it.playlistId) }
+    }
+
+    /** Your top genres, from your liked songs: each opens your liked songs of that genre. */
+    private suspend fun topGenres(): List<BrowseItem> {
+        val sample = c.library.likedShown.value.take(150)
+        val genres = c.meta.cachedGenres(sample)
+        return com.prism.music.ui.tv.tvTopGenres(sample, genres).take(8).map { (g, songs) ->
+            PlaylistItem(GENRE_PREFIX + g, com.prism.music.data.meta.Genres.shown(g), tr(R.string.liked_songs), songs.firstOrNull()?.thumbnail)
+        }
+    }
+
+    private suspend fun genreSongs(genre: String): List<Song> {
+        val liked = c.library.likedShown.value
+        val genres = c.meta.cachedGenres(liked)
+        return liked.filter { genres[it.id] == genre }
+    }
+
+    /** Speed dial: YouTube Music's tiles and yours, as the phone puts them together. */
+    private suspend fun speedDial(): List<BrowseItem> {
+        val s = c.settings.current
+        val dial = homeShelves().speedDial(s.accountName)?.items.orEmpty()
+        val mine = runCatching { com.prism.music.ui.screens.speedDialFromHistory(c) }.getOrDefault(emptyList())
+        val more = (c.library.recent.value + c.library.likedShown.value).filter { !it.isEpisode && !it.isLive }.map(::SongItem)
+        val tiles = com.prism.music.ui.screens.speedDialTiles(dial, mine, more, s.speedDialYouTubeOnly && dial.size >= 3, s.behavior.speedDialYoursFirst)
+        val shown = if (c.network.online.value) tiles else tiles.filter { it is SongItem && c.availableOffline(it.id) }
+        return if (shown.size < 3) emptyList() else shown
+    }
 
     /**
      * Quick picks as Home shows them: YouTube Music's (Home's source setting), else today's set the phone made (it's
@@ -502,17 +686,9 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
 
     private fun open(from: Entry, row: BrowseItem) {
         AudioDiagnostics.log("bridge", "the PC opens ${row.id} from ${from.id}")
-        val (source, load) = when (row) {
-            is AlbumItem -> QueueSource(QueueKind.ALBUM, row.title, originId = row.id, page = row) to suspend { c.ytm.album(row.id).songs }
-            is ArtistItem -> QueueSource(QueueKind.PLAYLIST, tr(R.string.top_songs, row.title), originId = row.id) to suspend { artistSongs(row.id) }
-            is PodcastItem -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.playlistId, page = row) to suspend { c.ytm.podcast(row.id).episodes.map { it.song } }
-            is PlaylistItem -> if (row.id.startsWith(MIX_PREFIX)) {
-                QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix(MIX_PREFIX)) to suspend { mixSongs(row.id.removePrefix(MIX_PREFIX)) }
-            } else QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix("VL"), page = row) to suspend { playlistSongs(row.id) }
-            else -> return
-        }
+        val (source, load) = pageOf(row) ?: return
         val e = Entry(OPENED, BridgeProtocol.LIST_OPENED, row.title, -1, { source }) {
-            withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { runCatching { load() }.getOrNull() } }.orEmpty().let(::rows)
+            withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { runCatching { load() }.getOrNull() } }.orEmpty()
         }
         e.version = ((opened?.version ?: 0L) + 1) and 0xFFFF_FFFFL
         opened = e
@@ -631,6 +807,10 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         const val HOME_QUICK_PICKS = "home:quick_picks"
         /** A Made for you mix among a list's pages: a playlist row whose id is this and the mix's. */
         private const val MIX_PREFIX = "mix:"
+        /** Home's shortcut tiles and genres among a list's pages: playlist rows that open these. */
+        private const val NAV_LIKED = "nav:liked"
+        private const val NAV_DOWNLOADS = "nav:downloads"
+        private const val GENRE_PREFIX = "genre:"
         private const val HISTORY_LIMIT = 300
         private const val CATALOG_DEBOUNCE_MS = 1_000L
         private const val EXTRAS_DEBOUNCE_MS = 300L
