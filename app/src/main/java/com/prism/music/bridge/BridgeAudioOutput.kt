@@ -109,8 +109,12 @@ class BridgeAudioOutput internal constructor(
     override fun isOffloadedPlayback() = false
     override fun getAudioSessionId() = config.audioSessionId
     override fun getSampleRate() = rate
-    /** What a feed of the renderer should cover: a second (the PC holds far more; [LinkStream.room] limits it). */
-    override fun getBufferSizeInFrames(): Long = rate.toLong()
+    /**
+     * Small, like a phone's own output: Media3 only uses it to decide how long the playback thread may sleep (half of it),
+     * and at a second it woke twice a second, so the player's position (the lyrics, the progress) moved in half-second
+     * steps. How much goes to the PC is limited by [LinkStream.room], not by this.
+     */
+    override fun getBufferSizeInFrames(): Long = rate / 25L
 
     /**
      * The position, as a clock: while the PC plays it runs in real time and is pulled gently towards what the PC reports
