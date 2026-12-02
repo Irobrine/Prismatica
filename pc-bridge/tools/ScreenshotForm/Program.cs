@@ -35,28 +35,36 @@ Application.SetCompatibleTextRenderingDefault(false);
 
 var playing = new NowPlayingMessage("Test Title", "Test Artist", "Test Album",
     NowPlayingFlags.Playing | NowPlayingFlags.HasNext | NowPlayingFlags.HasPrevious, RepeatMode.All, 225_000, 83_000);
-var scenes = new (string Name, NowPlayingMessage? Song, double? Drag)[]
+var longSong = new NowPlayingMessage(
+    "A Very Long Song Title That Goes On And On (Extended Live Version) [Remastered 2024] & More",
+    "Somebody & The Band With An Extremely Long Name", "Live at the Very Long Venue Name, Disc 2",
+    NowPlayingFlags.Shuffle | NowPlayingFlags.HasPrevious, RepeatMode.One, 4_000_000, 3_725_000);
+// Window sizes in 96-DPI units (the whole window); null: the size it opens at.
+var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size)[]
 {
-    ("disconnected", null, null),
-    ("playing", playing, null),
-    ("paused-long", new NowPlayingMessage(
-        "A Very Long Song Title That Goes On And On (Extended Live Version) [Remastered 2024] & More",
-        "Somebody & The Band With An Extremely Long Name", "",
-        NowPlayingFlags.Shuffle | NowPlayingFlags.HasPrevious, RepeatMode.One, 4_000_000, 3_725_000), null),
-    ("dragging", playing, 0.7),
-    // The window resized bigger than it opens (it's resizable): the card and its sliders stretch.
-    ("wide", playing, null),
+    ("normal-disconnected", null, null, null),
+    ("normal-playing", playing, null, null),
+    ("normal-long", longSong, null, null),
+    ("normal-dragging", playing, 0.7, null),
+    ("min-long", longSong, null, new Size(360, 300)),
+    ("min-disconnected", null, null, new Size(360, 300)),
+    ("narrow-long", longSong, null, new Size(420, 820)),
+    ("wide-long", longSong, null, new Size(1100, 750)),
+    ("wide-playing", playing, null, new Size(1100, 750)),
+    ("huge-playing", playing, null, new Size(1900, 1000)),
 };
+string? only = Environment.GetEnvironmentVariable("SCREENSHOT_ONLY"); // e.g. "wide" to render matching scenes only
+if (only is not null) scenes = scenes.Where(s => s.Name.Contains(only)).ToArray();
 
 int failures = 0;
 foreach (bool dark in new[] { false, true })
 {
     Theme.ForcedDark = dark;
-    foreach (var (name, song, drag) in scenes)
+    foreach (var (name, song, drag, size) in scenes)
     {
         try
         {
-            string file = Capture(name, song, drag, dark);
+            string file = Capture(name, song, drag, size, dark);
             Console.WriteLine(file);
         }
         catch (Exception e)
@@ -68,7 +76,7 @@ foreach (bool dark in new[] { false, true })
 }
 return failures == 0 ? 0 : 1;
 
-string Capture(string scene, NowPlayingMessage? song, double? drag, bool dark)
+string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, bool dark)
 {
     using var server = new BridgeServer(new BridgeServerOptions { PcName = "TESTPC", TickIntervalMs = 0 }, new FakeAudio());
     using var host = new FakeHost(server);
@@ -82,7 +90,7 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, bool dark)
     };
     form.Show();
     for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
-    if (scene == "wide") form.Size = new Size(form.Width * 17 / 10, form.Height * 13 / 10);
+    if (size is { } z) form.Size = new Size(z.Width * form.DeviceDpi / 96, z.Height * form.DeviceDpi / 96);
     for (int i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(20); }
     form.RefreshStatus();
     if (drag is { } fraction)
@@ -106,7 +114,7 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, bool dark)
     string path = Path.Combine(outDir, $"{percent}-{(dark ? "dark" : "light")}-{scene}.png");
     bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     form.Hide();
-    return $"{path} ({bmp.Width}x{bmp.Height}, client {form.ClientSize.Width}x{form.ClientSize.Height}, dpi {form.DeviceDpi})";
+    return $"{path} ({bmp.Width}x{bmp.Height}, client {form.ClientSize.Width}x{form.ClientSize.Height}, dpi {form.DeviceDpi}; {form.LayoutReport})";
 }
 
 static Bitmap Snapshot(Form form)

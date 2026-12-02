@@ -145,6 +145,8 @@ internal static class Theme
                 c.ForeColor = p.Text;
                 break;
         }
+        // A scrolling panel's scrollbar is drawn by Windows: its dark Explorer look in dark mode.
+        if (c is ScrollableControl { AutoScroll: true }) ApplyScrollBars(c, p.Dark);
 
         foreach (Control child in c.Controls) Apply(child, p, onSurface);
     }
@@ -214,6 +216,37 @@ internal static class Theme
         catch (Exception)
         {
             // dwmapi missing or the attribute unknown: keep the default title bar.
+        }
+    }
+
+    // ---- Scrollbars ----
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string? subAppName, string? subIdList);
+
+    /// <summary>Dark or light scrollbars on <paramref name="c"/> (Windows 10 1809+), now and whenever its handle is made again.</summary>
+    private static void ApplyScrollBars(Control c, bool dark)
+    {
+        void Set()
+        {
+            try { SetWindowTheme(c.Handle, dark ? "DarkMode_Explorer" : "Explorer", null); }
+            catch (Exception) { /* uxtheme missing: the default scrollbar */ }
+        }
+        if (c.IsHandleCreated) Set();
+        c.HandleCreated -= ScrollHandleCreated;
+        c.HandleCreated += ScrollHandleCreated;
+        ScrollDark[c] = dark;
+        if (c.IsHandleCreated) c.Invalidate(true);
+    }
+
+    private static readonly Dictionary<Control, bool> ScrollDark = new();
+
+    private static void ScrollHandleCreated(object? sender, EventArgs e)
+    {
+        if (sender is Control c && ScrollDark.TryGetValue(c, out bool dark))
+        {
+            try { SetWindowTheme(c.Handle, dark ? "DarkMode_Explorer" : "Explorer", null); }
+            catch (Exception) { }
         }
     }
 

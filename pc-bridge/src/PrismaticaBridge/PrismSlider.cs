@@ -69,10 +69,28 @@ internal sealed class PrismSlider : Control
     /// <summary>The user let go (or a wheel notch): the value to act on.</summary>
     public event Action<double>? ValueCommitted;
 
-    public override Size GetPreferredSize(Size proposedSize) => new(LogicalToDeviceUnits(200), LogicalToDeviceUnits(24));
+    private float _scale = 1f;
 
-    private float ThumbRadius => LogicalToDeviceUnits(_dragging || _hover ? 8 : 6);
-    private float Inset => LogicalToDeviceUnits(9); // room for the largest thumb at both ends
+    /// <summary>Size factor for the track, thumb and height (the now-playing card grows with a wide window).</summary>
+    public float SizeScale
+    {
+        get => _scale;
+        set
+        {
+            float v = Math.Clamp(value, 0.5f, 3f);
+            if (Math.Abs(v - _scale) < 0.001f) return;
+            _scale = v;
+            Invalidate();
+        }
+    }
+
+    /// <summary>Logical (96 DPI) units times <see cref="SizeScale"/>, in device pixels.</summary>
+    private float Px(float logical) => logical * _scale * DeviceDpi / 96f;
+
+    public override Size GetPreferredSize(Size proposedSize) => new((int)Px(200), (int)Math.Ceiling(Px(24)));
+
+    private float ThumbRadius => Px(_dragging || _hover ? 8 : 6);
+    private float Inset => Px(9); // room for the largest thumb at both ends
 
     private double ValueAt(int x)
     {
@@ -171,7 +189,7 @@ internal sealed class PrismSlider : Control
         float inset = Inset;
         float w = Width - 2 * inset;
         if (w <= 0) return;
-        float h = LogicalToDeviceUnits(_hover || _dragging ? 5 : 4);
+        float h = Px(_hover || _dragging ? 5 : 4);
         float cy = Height / 2f;
         float frac = _maximum > 0 ? (float)(_value / _maximum) : 0;
         float x = inset + w * frac;
@@ -185,7 +203,7 @@ internal sealed class PrismSlider : Control
         float r = ThumbRadius;
         using (var thumb = new SolidBrush(fill)) g.FillEllipse(thumb, x - r, cy - r, 2 * r, 2 * r);
         // A ring of the background around the thumb keeps it apart from the fill at any size.
-        using var ring = new Pen(BackColor, LogicalToDeviceUnits(2));
+        using var ring = new Pen(BackColor, Px(2));
         g.DrawEllipse(ring, x - r, cy - r, 2 * r, 2 * r);
     }
 

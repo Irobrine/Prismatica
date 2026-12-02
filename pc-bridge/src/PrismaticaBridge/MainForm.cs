@@ -14,9 +14,10 @@ internal sealed class MainForm : Form
     private readonly IBridgeHost _app;
 
     // Now playing (the card at the top).
-    private readonly OneLineLabel _npTitle = new() { Font = new Font(UiFontFamily, 14f, FontStyle.Bold), Margin = new Padding(0) };
-    private readonly OneLineLabel _npArtist = new() { Font = new Font(UiFontFamily, 10.5f), Margin = new Padding(0, 2, 0, 0) };
-    private readonly OneLineLabel _npAlbum = new() { Font = new Font(UiFontFamily, 9f), Margin = new Padding(0, 1, 0, 0) };
+    // Fonts and sizes of the card's parts are set by NowPlayingCard as it scales with the window.
+    private readonly WrapLabel _npTitle = new() { MaxLines = 2 };
+    private readonly WrapLabel _npArtist = new() { MaxLines = 2 };
+    private readonly WrapLabel _npAlbum = new() { MaxLines = 2 };
     private readonly Label _npElapsed = new() { AutoSize = true };
     private readonly PrismSlider _timeline = new();
     private readonly Label _npDuration = new() { AutoSize = true };
@@ -30,12 +31,15 @@ internal sealed class MainForm : Form
     private readonly Button _repeat = TransportButton(Glyphs.RepeatAll, "Repeat");
     private readonly ToolTip _tips = new();
 
-    private readonly Label _bluetooth = new() { AutoSize = true };
-    private readonly Label _tcp = new() { AutoSize = true, Visible = false };
-    private readonly Label _phone = new() { AutoSize = true, UseMnemonic = false, Font = new Font(UiFontFamily, 11f, FontStyle.Bold) };
-    private readonly Label _output = new() { AutoSize = true, UseMnemonic = false };
-    private readonly Label _link = new() { AutoSize = true };
-    private readonly Label _streams = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
+    // Status lines wrap to the column's width (ColumnPanel sizes them).
+    private readonly WrapLabel _bluetooth = new();
+    private readonly WrapLabel _tcp = new();
+    private readonly WrapLabel _phone = new() { Font = new Font(UiFontFamily, 11f, FontStyle.Bold) };
+    private readonly WrapLabel _output = new();
+    private readonly WrapLabel _link = new();
+    private readonly WrapLabel _streams = new();
+    private readonly ColumnPanel _column = new() { Dock = DockStyle.Fill };
+    private readonly NowPlayingCard _card;
     private readonly Button _disconnect = new() { Text = "Disconnect", AutoSize = true };
     private readonly Button _btSettings = new() { Text = "Open Bluetooth settings", AutoSize = true };
     private readonly CheckBox _autostart = new() { Text = "Start with Windows", AutoSize = true };
@@ -75,45 +79,41 @@ internal sealed class MainForm : Form
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Prismatica Bridge";
-        // Resizable and maximizable: the card and its sliders stretch with the window; it never gets smaller than what
-        // the content needs (set once laid out, OnLoad), and keeps its size between runs.
+        // Resizable and maximizable. The content is one column that wraps to the window's width (and scrolls when the
+        // window is shorter than it); the now-playing card grows with a wider window. See ResponsiveLayout.cs.
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
-        Padding = new Padding(16);
         Font = SystemFonts.MessageBoxFont ?? Font;
         Icon = AppIcon.Create();
 
-        var layout = _layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, MinimumSize = new Size(480, 0), AutoScroll = true };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        layout.Controls.Add(BuildNowPlayingCard());
-        layout.Controls.Add(_phone);
-        layout.Controls.Add(_bluetooth);
-        layout.Controls.Add(_tcp);
-        layout.Controls.Add(Spacer());
-        layout.Controls.Add(_output);
-        layout.Controls.Add(_link);
-        layout.Controls.Add(_streams);
-        layout.Controls.Add(Spacer());
+        _card = BuildNowPlayingCard();
+        var column = _column;
+        column.Add(_card);
+        column.Add(_phone, gapLogical: 14);
+        column.Add(_bluetooth, gapLogical: 2);
+        column.Add(_tcp);
+        column.SetItemVisible(_tcp, false);
+        column.Add(_output, gapLogical: 8);
+        column.Add(_link);
+        column.Add(_streams);
 
-        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        // Rows of buttons and check boxes wrap onto another line when the window is narrow.
+        var buttons = new FlowLayoutPanel { WrapContents = true, Margin = new Padding(0) };
         buttons.Controls.Add(_disconnect);
         buttons.Controls.Add(_btSettings);
-        layout.Controls.Add(buttons);
-        layout.Controls.Add(new Label
+        column.Add(buttons, gapLogical: 10);
+        column.Add(new WrapLabel
         {
             Text = "The phone and this PC must be paired once in Bluetooth settings (on either device). " +
                    "Then turn on the PC bridge in Prismatica.",
-            AutoSize = true, MaximumSize = new Size(520, 0),
-        }.WithRole(ThemeRole.Muted));
-        layout.Controls.Add(Spacer());
-        var checks = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        }.WithRole(ThemeRole.Muted), gapLogical: 2);
+        var checks = new FlowLayoutPanel { WrapContents = true, Margin = new Padding(0) };
         checks.Controls.Add(_accept);
         checks.Controls.Add(_autostart);
-        layout.Controls.Add(checks);
-        layout.Controls.Add(new Label { Text = Core.Shortcuts.Hint, AutoSize = true, Margin = new Padding(3, 10, 3, 0) }
-            .WithRole(ThemeRole.Muted));
-        Controls.Add(layout);
+        column.Add(checks, gapLogical: 8);
+        column.Add(new WrapLabel { Text = Core.Shortcuts.Hint }.WithRole(ThemeRole.Muted), gapLogical: 8);
+        Controls.Add(column);
 
         _volume.Value = Math.Clamp(app.Settings.Percent, 0, 100);
         UpdateVolumeText();
@@ -186,41 +186,20 @@ internal sealed class MainForm : Form
         ResumeLayout(true);
     }
 
-    private Control BuildNowPlayingCard()
+    private NowPlayingCard BuildNowPlayingCard()
     {
-        var card = new TableLayoutPanel
-        {
-            AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill,
-            Padding = new Padding(14, 12, 14, 8), Margin = new Padding(0, 0, 0, 14),
-        }.WithRole(ThemeRole.Surface);
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        _npTitle.Dock = DockStyle.Fill;
-        _npArtist.Dock = DockStyle.Fill;
-        _npAlbum.Dock = DockStyle.Fill;
         _npAlbum.WithRole(ThemeRole.Muted);
-        card.Controls.Add(_npTitle);
-        card.Controls.Add(_npArtist);
-        card.Controls.Add(_npAlbum);
-
-        // Elapsed | timeline | duration.
-        var progress = new SliderRow(_npElapsed, _timeline, _npDuration) { Dock = DockStyle.Fill, Margin = new Padding(0, 8, 0, 0) };
         _npElapsed.WithRole(ThemeRole.Muted);
         _npDuration.WithRole(ThemeRole.Muted);
-        card.Controls.Add(progress);
-
-        var transport = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.None, Margin = new Padding(0, 4, 0, 0) };
-        foreach (var b in new[] { _shuffle, _previous, _playPause, _next, _repeat }) transport.Controls.Add(b);
-        card.Controls.Add(transport);
-
-        // Speaker | volume | percent.
-        if (IconFont is not null) _speaker.Font = new Font(IconFont, 12f);
         _speaker.WithRole(ThemeRole.Muted);
         _volumeText.WithRole(ThemeRole.Muted);
-        card.Controls.Add(new SliderRow(_speaker, _volume, _volumeText) { Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) });
-        return card;
+        // Title, artist, album; elapsed | timeline | duration; the buttons; speaker | volume | percent.
+        return new NowPlayingCard(_npTitle, _npArtist, _npAlbum,
+            _npElapsed, _timeline, _npDuration,
+            new[] { _shuffle, _previous, _playPause, _next, _repeat }, _playPause,
+            _speaker, _volume, _volumeText,
+            UiFontFamily, IconFont, Font.SizeInPoints).WithRole(ThemeRole.Surface);
     }
-
-    private static Control Spacer() => new Panel { Height = 8, Width = 1, Margin = new Padding(0) };
 
     private void UpdateVolumeText()
     {
@@ -333,21 +312,29 @@ internal sealed class MainForm : Form
         Invalidate(true);
     }
 
-    private TableLayoutPanel _layout = null!;
     private bool _sized;
 
+    /// <summary>The window's opening width (client area, 96-DPI units) when it has no saved size.</summary>
+    internal const int NaturalClientWidthLogical = 560;
+
+    /// <summary>The smallest the window may get (the whole window, 96-DPI units).</summary>
+    internal static readonly Size MinimumLogical = new(360, 300);
+
     /// <summary>
-    /// First shown: the window takes the content's own size, which is also its smallest; then the size it had last time
-    /// (stored in 96-DPI units, so it follows a change of scaling), and maximized if it was.
+    /// First shown: the natural width and the content's height at it (capped by the screen), or the size it had last
+    /// time (stored in 96-DPI units, so it follows a change of scaling), and maximized if it was. It can be made much
+    /// smaller than that, down to <see cref="MinimumLogical"/>: the content wraps and scrolls.
     /// </summary>
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
         if (_sized) return;
         _sized = true;
-        var content = _layout.GetPreferredSize(Size.Empty);
-        ClientSize = new Size(content.Width + Padding.Horizontal, content.Height + Padding.Vertical);
-        MinimumSize = Size;
+        MinimumSize = new Size(Scale96(MinimumLogical.Width), Scale96(MinimumLogical.Height));
+        int width = Scale96(NaturalClientWidthLogical);
+        var screen = Screen.FromControl(this).WorkingArea;
+        int chrome = Height - ClientSize.Height;
+        ClientSize = new Size(width, Math.Min(_column.MeasureHeight(width), Math.Max(100, screen.Height - chrome)));
         var s = _app.Settings;
         if (s.WindowWidth is int w && s.WindowHeight is int h)
         {
@@ -474,6 +461,10 @@ internal sealed class MainForm : Form
         base.Dispose(disposing);
     }
 
+    /// <summary>For tools/ScreenshotForm: the content's scrollbars and the card's scale factor.</summary>
+    internal string LayoutReport =>
+        $"hscroll {_column.HorizontalScroll.Visible}, vscroll {_column.VerticalScroll.Visible}, card scale {_card.CurrentScale:0.00}, card {_card.Bounds}";
+
     /// <summary>For tools/ScreenshotForm: the timeline as if the user were dragging it to <paramref name="fraction"/>.</summary>
     internal void PreviewTimelineDrag(double fraction) => _timeline.PreviewDrag(fraction);
 
@@ -485,7 +476,7 @@ internal sealed class MainForm : Form
         _bluetooth.Text = "Bluetooth: " + DescribeListener(_app.BluetoothHost, unavailable: "no Bluetooth adapter, or Bluetooth is off (retrying)");
         if (_app.TcpHost is { } tcp)
         {
-            _tcp.Visible = true;
+            _column.SetItemVisible(_tcp, true);
             _tcp.Text = "TCP (testing): " + DescribeListener(tcp, unavailable: "can't listen");
         }
 
@@ -740,75 +731,6 @@ internal sealed class MainForm : Form
 }
 
 /// <summary>
-/// A label that stays on one line: as wide as its text up to <see cref="MaxLogicalWidth"/> (at 96 DPI), and cut with
-/// an ellipsis (full text in a tooltip) when longer, so a long song title neither wraps nor widens the window.
-/// </summary>
-internal sealed class OneLineLabel : Label
-{
-    private static readonly ToolTip Tips = new();
-    private string _full = "";
-
-    public OneLineLabel()
-    {
-        AutoSize = true;
-        UseMnemonic = false; // an "&" in a title is text
-    }
-
-    public int MaxLogicalWidth { get; set; } = 440;
-
-    /// <summary>The whole text; <see cref="Control.Text"/> shows it cut to fit, with "…".</summary>
-    public string FullText
-    {
-        get => _full;
-        set
-        {
-            _full = value ?? "";
-            Fit();
-        }
-    }
-
-    protected override void OnFontChanged(EventArgs e)
-    {
-        base.OnFontChanged(e);
-        Fit();
-    }
-
-    protected override void OnDpiChangedAfterParent(EventArgs e)
-    {
-        base.OnDpiChangedAfterParent(e);
-        Fit();
-    }
-
-    private void Fit()
-    {
-        // Measured as the label itself lays out (its preferred size, in the pixels it draws in at its DPI);
-        // TextRenderer without a device context measures at another scale under per-monitor DPI.
-        int max = LogicalToDeviceUnits(MaxLogicalWidth);
-        bool Fits(string s)
-        {
-            Text = s;
-            return GetPreferredSize(new Size(int.MaxValue, int.MaxValue)).Width <= max;
-        }
-        string shown = _full;
-        if (!Fits(shown))
-        {
-            // Longest prefix (binary search) that fits with the ellipsis.
-            int lo = 0, hi = _full.Length;
-            while (lo < hi)
-            {
-                int mid = (lo + hi + 1) / 2;
-                if (Fits(_full[..mid].TrimEnd() + "…")) lo = mid;
-                else hi = mid - 1;
-            }
-            if (lo > 0 && char.IsHighSurrogate(_full[lo - 1])) lo--;
-            shown = _full[..lo].TrimEnd() + "…";
-        }
-        Text = shown;
-        Tips.SetToolTip(this, shown == _full ? null : _full);
-    }
-}
-
-/// <summary>
 /// Label | slider | label across the width it is given (elapsed | timeline | duration; speaker | volume | percent).
 /// It asks for no width of its own (a stretched slider would otherwise keep the window as wide as it once was) and
 /// keeps its height and the slider's place while the labels are hidden or change width, so nothing jumps.
@@ -852,6 +774,13 @@ internal sealed class SliderRow : Panel
     }
 
     private int _leftWidth, _rightWidth;
+
+    /// <summary>The side labels' fonts changed: measure their widths afresh.</summary>
+    public void ResetColumns()
+    {
+        _leftWidth = _rightWidth = 0;
+        PerformLayout();
+    }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
