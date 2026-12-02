@@ -73,6 +73,14 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("lib-lyrics-karaoke", playing, null, null),
     ("land-lyrics-karaoke", playing, null, new Size(1200, 700)),
     ("narrow-lib-tabs", playing, null, new Size(420, 820)), // more tabs than fit: the strip scrolls
+    // Search with the phone's pills (Top results picked) and mixed results (pages, songs); a list searched inside.
+    ("lib-search-pills", playing, null, null),
+    ("land-lib-search-pills", playing, null, new Size(1200, 700)),
+    ("lib-filter", playing, null, null),
+    ("land-lib-filter", playing, null, new Size(1200, 700)),
+    // A Japanese line timed by character, at 83 s in the middle of 名前を (名 sung, 前 half, を not yet).
+    ("lib-lyrics-japanese", playing, null, null),
+    ("land-lyrics-japanese", playing, null, new Size(1200, 700)),
 };
 string? only = Environment.GetEnvironmentVariable("SCREENSHOT_ONLY"); // e.g. "wide" to render matching scenes only
 if (only is not null) scenes = scenes.Where(s => s.Name.Contains(only)).ToArray();
@@ -117,7 +125,37 @@ static ListsMessage Catalog(string? search = null)
         new("pl:2", ListKind.Playlist, "Focus", 230), new("pl:6", ListKind.Playlist, "Sunday morning coffee & rain", 33),
     };
     if (search is not null) lists.Add(new ListEntry("search", ListKind.SearchResults, search, 17));
-    return new ListsMessage(search is null ? 1u : 2u, lists);
+    return new ListsMessage(search is null ? 1u : 2u, lists, ScenePills());
+}
+
+// The phone's pills, in its order (the first is the one search starts on).
+static SearchPill[] ScenePills() => new SearchPill[]
+{
+    new("TOP", "Top results"), new("SONGS", "Songs"), new("VIDEOS", "Videos"), new("ALBUMS", "Albums"),
+    new("ARTISTS", "Artists"), new("FEATURED_PLAYLISTS", "Featured playlists"), new("PLAYLISTS", "Community playlists"),
+    new("PODCASTS", "Podcasts"), new("EPISODES", "Episodes"), new("LIVE", "Live"), new("PHONE", "On this phone"),
+};
+
+// Top results for "daft punk": an artist, an album, a playlist and a podcast, then songs.
+static BridgeMessage[] MixedResults()
+{
+    var rows = new List<ListItem>
+    {
+        new("artist:1", "Daft Punk", "Artist", 0, ListItem.PageFlags(PageKind.Artist)),
+        new("album:2", "Discovery", "Album · Daft Punk · 2001", 0, ListItem.PageFlags(PageKind.Album)),
+        new("playlist:3", "Daft Punk essentials", "Playlist · 48 songs", 0, ListItem.PageFlags(PageKind.Playlist)),
+        new("podcast:4", "The French Touch hour", "Podcast · Radio Nova", 0, ListItem.PageFlags(PageKind.Podcast)),
+    };
+    string[] songs = { "One More Time", "Around the World", "Harder, Better, Faster, Stronger", "Digital Love", "Get Lucky", "Instant Crush",
+        "Something About Us", "Veridis Quo", "Aerodynamic", "Robot Rock", "Technologic", "Da Funk", "Lose Yourself to Dance" };
+    for (int i = 0; i < songs.Length; i++)
+        rows.Add(new ListItem($"search:{i + 4}", songs[i], i % 4 == 3 ? "Daft Punk, Pharrell Williams" : "Daft Punk",
+            (uint)(200_000 + i * 17_000), i == 4 ? ListItemFlags.Explicit : 0));
+    return new BridgeMessage[]
+    {
+        new ListInfoMessage("search", 2, (uint)rows.Count),
+        new ListItemsMessage("search", 2, 0, rows.Take(ListItemsMessage.MaxItems).ToArray()),
+    };
 }
 
 static BridgeMessage[] ListData(string list, int count, int loaded, uint version = 1)
@@ -155,12 +193,50 @@ static LyricsMessage SceneLyrics(LyricsKind kind)
     return new LyricsMessage("", kind, "Scene", 0, lines);
 }
 
+// The 4th line Japanese, timed by character: 君の (81.6–82.4 s), 名前を (82.4–83.6 s), 呼んで (83.6–84.4 s);
+// at 83.0 s 名 is sung, 前 half, を not yet: the fill stops in the middle of a word.
+static LyricsMessage JapaneseLyrics()
+{
+    var baseLyrics = SceneLyrics(LyricsKind.SyncedByWord);
+    static LyricWord Word(uint start, string text) =>
+        new(start, start + (uint)(text.Length * 400), text)
+        {
+            Parts = Enumerable.Range(0, text.Length).Select(c => new LyricPart(start + (uint)(c * 400), start + (uint)((c + 1) * 400), 1)).ToArray(),
+        };
+    var words = new[] { Word(81_600, "君の"), Word(82_400, "名前を"), Word(83_600, "呼んで") };
+    var lines = baseLyrics.Lines.ToArray();
+    lines[3] = new LyricLine(81_600, 84_400, "君の名前を呼んで", LyricLineFlags.None, words, Array.Empty<LyricWord>());
+    lines[4] = lines[4] with { Text = "夜空に光る星のように", Words = new[] { new LyricWord(84_600, 87_400, "夜空に光る星のように") } };
+    return baseLyrics with { Lines = lines };
+}
+
 void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnection phone)
 {
     var library = form.LibraryForTools;
     bool search = scene.Contains("search");
     phone.SendAndWait(s => s.Lists?.Lists.Count > 0, Catalog());
-    if (scene.Contains("songs") || scene.Contains("tabs"))
+    if (scene.Contains("pills"))
+    {
+        library.Select("search");
+        library.Search.Box.Text = "daft punk";
+        host.Search("daft punk", "TOP");
+        phone.SendAndWait(s => s.Lists?.Search.Status == SearchStatus.Answered && s.Lists.DataOf("search")?.Items.Count == 17,
+            new BridgeMessage[] { Catalog("daft punk") }.Concat(MixedResults()).ToArray());
+    }
+    else if (scene.Contains("filter"))
+    {
+        // The songs searched inside for "night": what the phone answers for that filter, the box focused.
+        library.Select("list:songs");
+        host.SetListFilter("songs", "night");
+        var matches = new[] { "Broken Midnight", "Late Night Drive", "Midnight City", "Night Owl", "Static of the Night", "Neon Nights" };
+        phone.SendAndWait(s => s.Lists?.DataOf("songs") is { Filter: "night", Known: true, Items.Count: 6 },
+            new ListInfoMessage("songs", 1, 6, "night"),
+            new ListItemsMessage("songs", 1, 0, matches.Select((t, i) => new ListItem($"songs:{i * 97}", t, Row("songs", i).Artist, (uint)(180_000 + i * 21_000), 0)).ToArray(), "night"));
+        library.Lists.FilterBox.Text = "night";
+        library.Lists.FilterBox.Focus();
+        library.Lists.FilterBox.SelectionStart = library.Lists.FilterBox.Text.Length;
+    }
+    else if (scene.Contains("songs") || scene.Contains("tabs"))
     {
         phone.SendAndWait(s => s.Lists?.DataOf("songs")?.Items.Count == 40, ListData("songs", 1200, 40));
         library.Select("list:songs");
@@ -184,7 +260,7 @@ void SetUpLibrary(string scene, MainForm form, FakeHost host, FakePhoneConnectio
     else if (scene.Contains("lyrics"))
     {
         var kind = scene.Contains("plain") ? LyricsKind.Plain : scene.Contains("line") ? LyricsKind.SyncedByLine : LyricsKind.SyncedByWord;
-        var lyrics = SceneLyrics(kind);
+        var lyrics = scene.Contains("japanese") ? JapaneseLyrics() : SceneLyrics(kind);
         phone.SendAndWait(s => s.Lyrics is not null, lyrics);
         library.Select("lyrics");
     }
@@ -310,7 +386,9 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public bool MoveQueued(int from, int to) => _server.MoveQueued(from, to);
     public void RequestListRange(string listId, int first, int last) => _server.RequestListRange(listId, first, last);
     public void PlayFromList(string listId, int position, string key, PlayHow how) => _server.PlayFromList(listId, position, key, how);
-    public void Search(string query) => _server.Search(query);
+    public void Search(string query, string? pill = null) => _server.Search(query, pill);
+    public void SetListFilter(string listId, string filter) => _server.SetListFilter(listId, filter);
+    public void OpenPage(string listId, int position, string key) => _server.OpenPage(listId, position, key);
     public void SetLyricsWanted(bool wanted, string songId) => _server.SetLyricsWanted(wanted, songId);
     public void Dispose() => BluetoothHost.Dispose();
 }

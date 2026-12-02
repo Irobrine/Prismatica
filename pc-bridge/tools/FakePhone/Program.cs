@@ -241,56 +241,131 @@ try
     };
     uint listsVersion = 1;
     string searchQuery = "";
+    string searchPill = "SONGS";
     uint searchVersion = 0;
-    (uint Id, string Query, long DueMs)? pendingSearch = null;
+    (uint Id, string Query, string Pill, long DueMs)? pendingSearch = null;
     bool lyricsWanted = false;
+    // Search's pills, in the order the phone shows them; the first is the one search starts on.
+    var pills = new SearchPill[]
+    {
+        new("TOP", "Top results"), new("SONGS", "Songs"), new("VIDEOS", "Videos"), new("ALBUMS", "Albums"),
+        new("ARTISTS", "Artists"), new("FEATURED_PLAYLISTS", "Featured playlists"), new("PLAYLISTS", "Community playlists"),
+        new("PODCASTS", "Podcasts"), new("EPISODES", "Episodes"), new("LIVE", "Live"), new("PHONE", "On this phone"),
+    };
+    // The page opened last (OPEN): its title and songs' count; it shows as the list "open".
+    (string Title, int Count)? openPage = null;
+    uint openVersion = 0;
+
+    /// <summary>What a pill finds: pages of this kind (or songs).</summary>
+    PageKind PillPages(string pill) => pill switch
+    {
+        "ALBUMS" => PageKind.Album,
+        "ARTISTS" => PageKind.Artist,
+        "FEATURED_PLAYLISTS" or "PLAYLISTS" => PageKind.Playlist,
+        "PODCASTS" => PageKind.Podcast,
+        _ => PageKind.None,
+    };
+
+    /// <summary>A search result: songs; pages for the pills that find them; Top results: an album, artist, playlist first.</summary>
+    ListItem SearchResult(int pos)
+    {
+        string q = char.ToUpper(searchQuery[0]) + searchQuery[1..];
+        int seed = (searchQuery.GetHashCode() & 0x7FFF) + pos * 31;
+        var kind = searchPill == "TOP" ? pos switch { 0 => PageKind.Artist, 1 => PageKind.Album, 2 => PageKind.Playlist, _ => PageKind.None } : PillPages(searchPill);
+        if (kind != PageKind.None)
+        {
+            string artist = artists[seed % artists.Length];
+            (string title, string under) = kind switch
+            {
+                PageKind.Artist => (pos == 0 ? q : $"{q} {nouns[seed % nouns.Length]}", "Artist"),
+                PageKind.Album => ($"{adjectives[seed % adjectives.Length]} {nouns[seed / 3 % nouns.Length]}", $"Album · {artist} · {2001 + seed % 23}"),
+                PageKind.Playlist => ($"{q} essentials", $"Playlist · {12 + seed % 90} songs"),
+                _ => ($"The {q} hour", $"Podcast · {artist}"),
+            };
+            return new ListItem($"{kind.ToString().ToLowerInvariant()}:{pos}", title, under, 0, ListItem.PageFlags(kind));
+        }
+        var flags = pos % 7 == 3 ? ListItemFlags.Explicit : 0;
+        return new ListItem($"search:{pos}", $"{q} {nouns[seed % nouns.Length]}", artists[seed % artists.Length], (uint)(120_000 + seed * 7919 % 200_000), flags);
+    }
 
     ListItem ListSong(string list, int pos)
     {
+        if (list == "search") return SearchResult(pos);
         int seed = (list.GetHashCode() & 0x7FFF) + pos * 31;
         var flags = (pos % 11 == 0 ? ListItemFlags.Explicit : 0) | (list == "downloads" ? ListItemFlags.Downloaded : 0);
-        string title = list == "search" ? $"{char.ToUpper(searchQuery[0])}{searchQuery[1..]} {nouns[seed % nouns.Length]}"
-            : $"{adjectives[seed % adjectives.Length]} {nouns[seed / 3 % nouns.Length]}";
+        string title = list == "open" ? $"{openPage?.Title} — part {pos + 1}" : $"{adjectives[seed % adjectives.Length]} {nouns[seed / 3 % nouns.Length]}";
         return new ListItem($"{list}:{pos}", title, artists[seed % artists.Length], (uint)(120_000 + seed * 7919 % 200_000), flags);
     }
 
-    int ListCount(string list) => list == "search" ? SearchCount(searchQuery) : catalog.FirstOrDefault(l => l.Id == list).Count;
-    int SearchCount(string q) => q.Length == 0 || q.StartsWith("zz") ? 0 : q.Length * 7 % 40 + 3;
-    uint ListVersion(string list) => list == "search" ? searchVersion : 1;
+    int ListCount(string list) => list switch
+    {
+        "search" => SearchCount(searchQuery),
+        "open" => openPage?.Count ?? 0,
+        _ => catalog.FirstOrDefault(l => l.Id == list).Count,
+    };
+    int SearchCount(string q) => q.Length == 0 || q.StartsWith("zz") ? 0 : PillPages(searchPill) != PageKind.None ? 8 : q.Length * 7 % 40 + 3;
+    uint ListVersion(string list) => list switch { "search" => searchVersion, "open" => openVersion, _ => 1 };
+
+    /// <summary>
+    /// A list's songs for a filter: those with every typed word in their title or artist (as the phone's own search of a
+    /// list finds them). Positions are within these.
+    /// </summary>
+    List<ListItem> Filtered(string list, string filter)
+    {
+        var all = Enumerable.Range(0, ListCount(list)).Select(p => ListSong(list, p));
+        var words = filter.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return all.Where(s => words.All(w => s.Title.Contains(w, StringComparison.OrdinalIgnoreCase) || s.Artist.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
 
     void SendLists(string why)
     {
         var entries = catalog.Select(l => new ListEntry(l.Id, l.Kind, l.Title, (uint)l.Count)).ToList();
         if (searchQuery.Length > 0) entries.Add(new ListEntry("search", ListKind.SearchResults, searchQuery, (uint)SearchCount(searchQuery)));
-        Send(new ListsMessage(listsVersion, entries));
-        Log($"-> LISTS ({why}) v{listsVersion}, {entries.Count} lists");
+        if (openPage is { } page) entries.Add(new ListEntry("open", ListKind.OpenedPage, page.Title, (uint)page.Count));
+        Send(new ListsMessage(listsVersion, entries, pills));
+        Log($"-> LISTS ({why}) v{listsVersion}, {entries.Count} lists, {pills.Length} pills");
     }
 
-    void SendListItems(string list, int first, int count)
+    void SendListItems(string list, int first, int count, string filter = "")
     {
-        int total = ListCount(list);
+        var songs = filter.Length > 0 ? Filtered(list, filter) : null;
+        int total = songs?.Count ?? ListCount(list);
         first = Math.Max(0, first);
         count = Math.Min(count, total - first);
         for (int start = first; start < first + count; start += ListItemsMessage.MaxItems)
         {
             int n = Math.Min(ListItemsMessage.MaxItems, first + count - start);
-            Send(new ListItemsMessage(list, ListVersion(list), (uint)start, Enumerable.Range(start, n).Select(p => ListSong(list, p)).ToArray()));
+            var items = Enumerable.Range(start, n).Select(p => songs is null ? ListSong(list, p) : songs[p]).ToArray();
+            Send(new ListItemsMessage(list, ListVersion(list), (uint)start, items, filter));
         }
-        if (count > 0) Log($"-> LIST_ITEMS \"{list}\" {first}..{first + count - 1}");
+        if (count > 0) Log($"-> LIST_ITEMS \"{list}\"{(filter.Length > 0 ? $" filtered \"{filter}\"" : "")} {first}..{first + count - 1}");
     }
 
     void OnListRequest(ListRequestMessage r)
     {
-        Log($"<- LIST_REQUEST \"{r.ListId}\" v{r.Version} {r.First}..{r.First + r.Count - 1}");
-        if (r.ListId != "search" && !catalog.Any(l => l.Id == r.ListId)) { Log("   (no such list)"); return; }
-        Send(new ListInfoMessage(r.ListId, ListVersion(r.ListId), (uint)ListCount(r.ListId)));
-        SendListItems(r.ListId, (int)r.First, r.Count);
+        Log($"<- LIST_REQUEST \"{r.ListId}\" v{r.Version} {r.First}..{r.First + r.Count - 1}{(r.Filter.Length > 0 ? $" filter \"{r.Filter}\"" : "")}");
+        if (r.ListId is not ("search" or "open") && !catalog.Any(l => l.Id == r.ListId)) { Log("   (no such list)"); return; }
+        int count = r.Filter.Length > 0 ? Filtered(r.ListId, r.Filter).Count : ListCount(r.ListId);
+        Send(new ListInfoMessage(r.ListId, ListVersion(r.ListId), (uint)count, r.Filter));
+        SendListItems(r.ListId, (int)r.First, r.Count, r.Filter);
     }
 
     void OnSearch(SearchMessage s)
     {
-        Log($"<- SEARCH {s.QueryId} \"{s.Query}\" (answering in 600 ms)");
-        pendingSearch = (s.QueryId, s.Query, sw.ElapsedMilliseconds + 600);
+        Log($"<- SEARCH {s.QueryId} \"{s.Query}\" pill {s.Pill ?? "(none)"} (answering in 600 ms)");
+        pendingSearch = (s.QueryId, s.Query, s.Pill ?? "SONGS", sw.ElapsedMilliseconds + 600);
+    }
+
+    void OnOpen(OpenMessage o)
+    {
+        Log($"<- OPEN \"{o.ListId}\" position {o.Position}, key \"{o.Key}\"");
+        var row = ListSong(o.ListId, (int)o.Position);
+        openPage = (row.Title, row.PageKind == PageKind.Artist ? 20 : 12);
+        openVersion++;
+        listsVersion++;
+        SendLists($"opened \"{row.Title}\"");
+        Send(new ListInfoMessage("open", openVersion, (uint)openPage.Value.Count));
+        SendListItems("open", 0, ListItemsMessage.MaxItems);
     }
 
     /// <summary>A search whose time has come: LISTS naming it, its LIST_INFO and first page.</summary>
@@ -299,15 +374,34 @@ try
         if (pendingSearch is not { } s || sw.ElapsedMilliseconds < s.DueMs) return;
         pendingSearch = null;
         searchQuery = s.Query;
+        searchPill = s.Pill;
         searchVersion = s.Id;
         listsVersion++;
-        SendLists($"search \"{s.Query}\"");
+        SendLists($"search \"{s.Query}\" ({s.Pill})");
         if (searchQuery.Length == 0) return;
         Send(new ListInfoMessage("search", searchVersion, (uint)SearchCount(searchQuery)));
         SendListItems("search", 0, ListItemsMessage.MaxItems);
     }
 
-    /// <summary>Lyrics synced by word, spread over the song's length: 8 lines, the 4th with backing vocals.</summary>
+    /// <summary>Words spread evenly over start..end, each in parts of one character, evenly over the word's time.</summary>
+    static LyricWord[] JapaneseWords(uint start, uint end, params string[] words)
+    {
+        int chars = words.Sum(w => w.Length);
+        double perChar = (end - start) / (double)chars;
+        var result = new LyricWord[words.Length];
+        int at = 0;
+        for (int i = 0; i < words.Length; i++)
+        {
+            uint ws = start + (uint)(at * perChar), we = start + (uint)((at + words[i].Length) * perChar);
+            var parts = Enumerable.Range(0, words[i].Length)
+                .Select(c => new LyricPart(start + (uint)((at + c) * perChar), start + (uint)((at + c + 1) * perChar), 1)).ToArray();
+            result[i] = new LyricWord(ws, we, words[i]) { Parts = parts };
+            at += words[i].Length;
+        }
+        return result;
+    }
+
+    /// <summary>Lyrics synced by word, spread over the song's length: 8 lines, the 4th with backing vocals, the 6th Japanese by character.</summary>
     LyricsMessage FakeLyrics()
     {
         string[] text =
@@ -326,6 +420,13 @@ try
             uint per = (end - start) / (uint)words.Length;
             var timed = words.Select((w, k) => new LyricWord(start + (uint)k * per, start + (uint)(k + 1) * per, w)).ToArray();
             var background = i == 3 ? new[] { new LyricWord(start + per, start + 3 * per, "(hold"), new LyricWord(start + 3 * per, end, "on)") } : Array.Empty<LyricWord>();
+            if (i == 5)
+            {
+                // A Japanese line timed by character, as Prismatica times CJK words: each word's parts are its characters.
+                timed = JapaneseWords(start, end, "君の", "名前を", "呼んで");
+                lines.Add(new LyricLine(start, end, "君の名前を呼んで", LyricLineFlags.None, timed, Array.Empty<LyricWord>()));
+                continue;
+            }
             lines.Add(new LyricLine(start, end, text[i], LyricLineFlags.None, timed, background));
         }
         return new LyricsMessage(nowPlaying.SongId, LyricsKind.SyncedByWord, "FakePhone", 0, lines);
@@ -348,6 +449,7 @@ try
         {
             case ListRequestMessage r: OnListRequest(r); return true;
             case SearchMessage s: OnSearch(s); return true;
+            case OpenMessage o: OnOpen(o); return true;
             case LyricsRequestMessage l: OnLyricsRequest(l); return true;
             default: return false;
         }
@@ -397,7 +499,8 @@ try
         {
             Log($"<- COMMAND 12 (PlayFromList) \"{c.ListId}\" position {c.Argument}, key \"{c.Uid}\", {c.How}");
             if (c.How != PlayHow.PlayList) return; // play next / add to queue: nothing to show here
-            var picked = ListSong(c.ListId, (int)c.Argument);
+            // The phone finds the song by its key (a filtered list's positions differ from the whole list's).
+            var picked = int.TryParse(c.Uid.Split(':').LastOrDefault(), out int at) ? ListSong(c.ListId, at) : ListSong(c.ListId, (int)c.Argument);
             nowPlaying = nowPlaying with { Title = picked.Title, Artist = picked.Artist, SongId = c.Uid };
             seekOffsetMs = -(long)(played * 1000 / (ulong)rate); // the new song starts at 0
             SendNowPlaying("playing from a list");

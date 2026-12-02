@@ -89,9 +89,20 @@ public static class MessageCodec
                 {
                     w.Str(l.Id); w.U8((byte)l.Kind); w.Str(l.Title); w.U32(l.Count);
                 }
+                // Search's pills (added later): only when there are some to say, as an older phone leaves them out.
+                if (m.Pills is { } pills)
+                {
+                    if (pills.Count > byte.MaxValue) throw new ArgumentException("LISTS carries at most 255 pills", nameof(message));
+                    w.U8((byte)pills.Count);
+                    foreach (var p in pills)
+                    {
+                        w.Str(p.Id); w.Str(p.Label);
+                    }
+                }
                 break;
             case ListInfoMessage m:
                 w.Str(m.ListId); w.U32(m.Version); w.U32(m.Count);
+                if (m.Filter.Length > 0) w.Str(m.Filter); // the filter answered (added later; empty: left out)
                 break;
             case ListItemsMessage m:
                 if (m.Items.Count > ListItemsMessage.MaxItems)
@@ -101,14 +112,20 @@ public static class MessageCodec
                 {
                     w.Str(it.Key); w.Str(it.Title); w.Str(it.Artist); w.U32(it.DurationMs); w.U8((byte)it.Flags);
                 }
+                if (m.Filter.Length > 0) w.Str(m.Filter);
                 break;
             case ListRequestMessage m:
                 if (m.Count > ListRequestMessage.MaxCount)
                     throw new ArgumentException($"LIST_REQUEST asks for at most {ListRequestMessage.MaxCount} positions, not {m.Count}", nameof(message));
                 w.Str(m.ListId); w.U32(m.Version); w.U32(m.First); w.U16(m.Count);
+                if (m.Filter.Length > 0) w.Str(m.Filter); // optional: only the songs matching it
                 break;
             case SearchMessage m:
                 w.U32(m.QueryId); w.Str(m.Query);
+                if (m.Pill is not null) w.Str(m.Pill); // optional: absent, the phone searches songs
+                break;
+            case OpenMessage m:
+                w.Str(m.ListId); w.U32(m.Position); w.Str(m.Key);
                 break;
             case LyricsRequestMessage m:
                 w.Str(m.SongId);
@@ -121,6 +138,28 @@ public static class MessageCodec
                     w.U32(line.StartMs); w.U32(line.EndMs); w.Str(line.Text); w.U8((byte)line.Flags);
                     WriteWords(w, line.Words);
                     WriteWords(w, line.Background);
+                }
+                // Words timed in parts (added later): only when there are some, so a message without any is laid
+                // out exactly as before.
+                var parted = new List<(int Line, int Word, bool Background, IReadOnlyList<LyricPart> Parts)>();
+                for (int l = 0; l < m.Lines.Count; l++)
+                {
+                    for (int i = 0; i < m.Lines[l].Words.Count; i++)
+                        if (m.Lines[l].Words[i].Parts is { Count: > 0 } p) parted.Add((l, i, false, p));
+                    for (int i = 0; i < m.Lines[l].Background.Count; i++)
+                        if (m.Lines[l].Background[i].Parts is { Count: > 0 } p) parted.Add((l, i, true, p));
+                }
+                if (parted.Count > 0)
+                {
+                    w.U16((ushort)parted.Count);
+                    foreach (var (line, word, background, parts) in parted)
+                    {
+                        w.U16((ushort)line); w.U16((ushort)word); w.U8(background ? (byte)1 : (byte)0); w.U16((ushort)parts.Count);
+                        foreach (var part in parts)
+                        {
+                            w.U32(part.StartMs); w.U32(part.EndMs); w.U16(part.Length);
+                        }
+                    }
                 }
                 break;
             case OutputMessage m:
@@ -171,6 +210,31 @@ public static class MessageCodec
         string key = r.Str();
         var how = (PlayHow)r.U8();
         return new CommandMessage(BridgeCommand.PlayFromList, position, key, ListId: list, How: how);
+    }
+
+    /// <summary>
+    /// The parts block: each entry names a word (line, index, background or not) and its parts. An entry whose word
+    /// doesn't exist, or whose parts don't cover the word's text exactly, is read past and ignored (that word keeps
+    /// filling as a whole); a block cut short is a broken message.
+    /// </summary>
+    private static void ReadParts(ref PayloadReader r, LyricWord[][] main, LyricWord[][] background)
+    {
+        int n = r.U16();
+        // An entry is at least 7 bytes (line, word, flag, part count).
+        if ((long)n * 7 > r.Remaining) throw new ProtocolException("LYRICS parts count exceeds payload");
+        for (int e = 0; e < n; e++)
+        {
+            int line = r.U16(), word = r.U16();
+            bool isBackground = r.U8() == 1;
+            int count = r.U16();
+            // A part is 10 bytes.
+            if ((long)count * 10 > r.Remaining) throw new ProtocolException("LYRICS part count exceeds payload");
+            var parts = new LyricPart[count];
+            for (int i = 0; i < count; i++) parts[i] = new LyricPart(r.U32(), r.U32(), r.U16());
+            var words = line < main.Length ? (isBackground ? background[line] : main[line]) : null;
+            if (words is null || word >= words.Length || !LyricWord.PartsFit(words[word].Text, parts)) continue;
+            words[word] = words[word] with { Parts = parts };
+        }
     }
 
     private static LyricWord[] ReadWords(ref PayloadReader r)
@@ -261,9 +325,23 @@ public static class MessageCodec
                     if ((long)n * 9 > r.Remaining) throw new ProtocolException("LISTS count exceeds payload");
                     var lists = new ListEntry[n];
                     for (int i = 0; i < n; i++) lists[i] = new ListEntry(r.Str(), (ListKind)r.U8(), r.Str(), r.U32());
-                    return new ListsMessage(version, lists);
+                    // Search's pills (added later; absent from older phones).
+                    SearchPill[]? pills = null;
+                    if (r.Remaining > 0)
+                    {
+                        int np = r.U8();
+                        // A pill is at least 4 bytes (two empty strings).
+                        if ((long)np * 4 > r.Remaining) throw new ProtocolException("LISTS pill count exceeds payload");
+                        pills = new SearchPill[np];
+                        for (int i = 0; i < np; i++) pills[i] = new SearchPill(r.Str(), r.Str());
+                    }
+                    return new ListsMessage(version, lists, pills);
                 }
-                case MessageType.ListInfo: return new ListInfoMessage(r.Str(), r.U32(), r.U32());
+                case MessageType.ListInfo:
+                {
+                    var info = new ListInfoMessage(r.Str(), r.U32(), r.U32());
+                    return r.Remaining > 0 ? info with { Filter = r.Str() } : info;
+                }
                 case MessageType.ListItems:
                 {
                     string id = r.Str();
@@ -274,16 +352,21 @@ public static class MessageCodec
                     if ((long)n * 11 > r.Remaining) throw new ProtocolException("LIST_ITEMS count exceeds payload");
                     var items = new ListItem[n];
                     for (int i = 0; i < n; i++) items[i] = new ListItem(r.Str(), r.Str(), r.Str(), r.U32(), (ListItemFlags)r.U8());
-                    return new ListItemsMessage(id, version, first, items);
+                    return new ListItemsMessage(id, version, first, items, r.Remaining > 0 ? r.Str() : "");
                 }
                 case MessageType.ListRequest:
                 {
                     var m = new ListRequestMessage(r.Str(), r.U32(), r.U32(), r.U16());
                     if (m.Count > ListRequestMessage.MaxCount)
                         throw new ProtocolException($"LIST_REQUEST for {m.Count} positions (at most {ListRequestMessage.MaxCount})");
-                    return m;
+                    return r.Remaining > 0 ? m with { Filter = r.Str() } : m;
                 }
-                case MessageType.Search: return new SearchMessage(r.U32(), r.Str());
+                case MessageType.Search:
+                {
+                    var s = new SearchMessage(r.U32(), r.Str());
+                    return r.Remaining > 0 ? s with { Pill = r.Str() } : s;
+                }
+                case MessageType.Open: return new OpenMessage(r.Str(), r.U32(), r.Str());
                 case MessageType.LyricsRequest: return new LyricsRequestMessage(r.Str());
                 case MessageType.Lyrics:
                 {
@@ -295,15 +378,19 @@ public static class MessageCodec
                     // A line is at least 15 bytes (two u32, an empty string, flags, two empty word lists).
                     if ((long)n * 15 > r.Remaining) throw new ProtocolException("LYRICS line count exceeds payload");
                     var lines = new LyricLine[n];
+                    var mainWords = new LyricWord[n][];
+                    var backWords = new LyricWord[n][];
                     for (int i = 0; i < n; i++)
                     {
                         uint start = r.U32(), end = r.U32();
                         string text = r.Str();
                         var flags = (LyricLineFlags)r.U8();
-                        var words = ReadWords(ref r);
-                        var background = ReadWords(ref r);
-                        lines[i] = new LyricLine(start, end, text, flags, words, background);
+                        mainWords[i] = ReadWords(ref r);
+                        backWords[i] = ReadWords(ref r);
+                        lines[i] = new LyricLine(start, end, text, flags, mainWords[i], backWords[i]);
                     }
+                    // Words timed in parts (added later; absent from older phones' messages).
+                    if (r.Remaining > 0) ReadParts(ref r, mainWords, backWords);
                     return new LyricsMessage(songId, kind, source, offset, lines);
                 }
                 case MessageType.Output: return new OutputMessage(r.Str(), r.U32(), r.U16(), r.U16());

@@ -113,10 +113,17 @@ internal sealed class MainForm : Form
         _library.Search.Results.RequestRange += (id, first, last) => _app.RequestListRange(id, first, last);
         _library.Lists.PlayFromList += (id, pos, key, how) => _app.PlayFromList(id, pos, key, how);
         _library.Search.Results.PlayFromList += (id, pos, key, how) => _app.PlayFromList(id, pos, key, how);
-        _library.Search.SearchRequested += query =>
+        _library.Search.SearchRequested += (query, pill) =>
         {
-            _app.Search(query);
+            _app.Search(query, pill);
             RefreshStatus(); // "Searching…" at once
+        };
+        _library.Lists.OpenPage += (id, pos, key) => _app.OpenPage(id, pos, key);
+        _library.Search.Results.OpenPage += (id, pos, key) => _app.OpenPage(id, pos, key);
+        _library.Lists.FilterChanged += (id, filter) =>
+        {
+            _app.SetListFilter(id, filter);
+            RefreshStatus(); // the list empties at once and loads for the filter
         };
         _library.Lyrics.SeekRequested += ms => _app.SendCommand(BridgeCommand.SeekTo, ms);
         _library.TabChanged += RefreshStatus;
@@ -301,13 +308,20 @@ internal sealed class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        // Typing in a text box (the search): Space, the arrows and the rest are the box's, not the window's.
-        if (ActiveControlDeep() is TextBoxBase) return base.ProcessCmdKey(ref msg, keyData);
         // Before any focused control sees the key: a focused button must not also click on Space, and arrows must not
         // move focus or check boxes.
         var action = Core.Shortcuts.Map((int)keyData);
+        // Typing in a text box (search, a list's filter): Space, the arrows and the rest are the box's, not the
+        // window's; only switching tabs (Ctrl+Tab) works there too.
+        if (ActiveControlDeep() is TextBoxBase && !Core.Shortcuts.WorksWhileTyping(action)) return base.ProcessCmdKey(ref msg, keyData);
         switch (action)
         {
+            case Core.ShortcutAction.NextTab:
+                _library.SelectRelative(1);
+                return true;
+            case Core.ShortcutAction.PreviousTab:
+                _library.SelectRelative(-1);
+                return true;
             case Core.ShortcutAction.PlayPause:
                 if (_connected) _app.SendCommand(BridgeCommand.PlayPause);
                 return true;

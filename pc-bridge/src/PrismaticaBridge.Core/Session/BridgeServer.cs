@@ -595,7 +595,34 @@ public sealed class BridgeServer : IDisposable
         if (s.Known) count = Math.Min(count, s.Count - first);
         if (count <= 0) return false;
         mirror.MarkRequested(first, count, _clock.NowMs);
-        return current.Send(new ListRequestMessage(listId, s.Known ? s.Version : 0, (uint)first, (ushort)count));
+        return current.Send(new ListRequestMessage(listId, s.Known ? s.Version : 0, (uint)first, (ushort)count, s.Filter));
+    }
+
+    /// <summary>
+    /// Shows only a list's songs matching <paramref name="filter"/> ("" the whole list), as the phone's own search of a
+    /// list finds them: what's loaded goes, positions are then within the matches. False when not connected.
+    /// </summary>
+    public bool SetListFilter(string listId, string filter)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        if (current.Lists.Mirror(listId).SetFilter(filter)) RaiseChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Opens a page found in a list (a row with <see cref="ListItemFlags.Page"/>: an album, artist, playlist or show):
+    /// OPEN; the phone loads it into the list "open" and announces it. False when not connected.
+    /// </summary>
+    public bool OpenPage(string listId, int position, string key)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        current.Lists.NoteOpen();
+        _log.Info($"connection #{current.Id}: OPEN \"{listId}\" {position} \"{key}\"");
+        bool sent = current.Send(new OpenMessage(listId, (uint)Math.Max(0, position), key));
+        RaiseChanged();
+        return sent;
     }
 
     /// <summary>Asks for whatever of a list's positions <paramref name="first"/>..<paramref name="last"/> isn't loaded or asked for. Requests sent.</summary>
@@ -613,13 +640,15 @@ public sealed class BridgeServer : IDisposable
     /// Searches songs (SEARCH with a new query id; an empty query clears). The old results are dropped at once; the
     /// answer comes as the list "search". False when not connected.
     /// </summary>
-    public bool Search(string query)
+    public bool Search(string query, string? pill = null)
     {
         var current = ActiveConnection();
         if (current is null) return false;
-        uint id = current.Lists.StartSearch(query, _clock.NowMs);
-        _log.Info($"connection #{current.Id}: SEARCH {id} \"{query.Trim()}\"");
-        bool sent = current.Send(new SearchMessage(id, query.Trim()));
+        // A pill only to a phone that offers pills (an older one doesn't know the field).
+        if (current.Lists.Snapshot(_clock.NowMs).Pills.Count == 0) pill = null;
+        uint id = current.Lists.StartSearch(query, _clock.NowMs, pill);
+        _log.Info($"connection #{current.Id}: SEARCH {id} \"{query.Trim()}\"{(pill is null ? "" : $" ({pill})")}");
+        bool sent = current.Send(new SearchMessage(id, query.Trim(), pill));
         RaiseChanged();
         return sent;
     }

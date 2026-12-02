@@ -48,6 +48,9 @@ internal sealed class TabStrip : Control
         }
     }
 
+    /// <summary>The tabs' keys, in order.</summary>
+    public IReadOnlyList<string> Keys => _tabs.Select(t => t.Key).ToList();
+
     public void SetTabs(IReadOnlyList<Tab> tabs)
     {
         if (tabs.SequenceEqual(_tabs)) return;
@@ -240,6 +243,157 @@ internal sealed class TabStrip : Control
 }
 
 /// <summary>
+/// Search's pills, as the phone shows them: a row of rounded toggles in the phone's order, the selected one filled with
+/// the accent. When they don't fit they wrap onto more rows (<see cref="HeightFor"/>).
+/// </summary>
+internal sealed class PillBar : Control
+{
+    private IReadOnlyList<SearchPill> _pills = Array.Empty<SearchPill>();
+    private string? _selected;
+    private Rectangle[] _rects = Array.Empty<Rectangle>();
+    private int _hover = -1;
+    private int _laidOutWidth = -1;
+
+    public PillBar()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                 ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
+    }
+
+    public Palette Palette { get; set; } = Theme.Light;
+
+    /// <summary>A pill picked (its id).</summary>
+    public event Action<string>? PillPicked;
+
+    public IReadOnlyList<SearchPill> Pills => _pills;
+
+    public string? Selected
+    {
+        get => _selected;
+        set
+        {
+            if (_selected == value) return;
+            _selected = value;
+            Invalidate();
+        }
+    }
+
+    public void SetPills(IReadOnlyList<SearchPill> pills)
+    {
+        if (pills.SequenceEqual(_pills)) return;
+        _pills = pills;
+        _laidOutWidth = -1;
+        Invalidate();
+    }
+
+    private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+    private int PillHeight => Px(28);
+    private int Gap => Px(6);
+
+    /// <summary>The pills placed for a width: rows that wrap. Returns the height they take (0 with no pills).</summary>
+    public int HeightFor(int width)
+    {
+        if (_pills.Count == 0) return 0;
+        Arrange(width);
+        return _rects.Length == 0 ? 0 : _rects.Max(r => r.Bottom);
+    }
+
+    private void Arrange(int width)
+    {
+        if (width == _laidOutWidth && _rects.Length == _pills.Count) return;
+        _laidOutWidth = width;
+        _rects = new Rectangle[_pills.Count];
+        int x = 0, y = 0, h = PillHeight, pad = Px(12);
+        // Measured on this control's own surface (its DPI), as it draws.
+        using var g = IsHandleCreated ? CreateGraphics() : null;
+        for (int i = 0; i < _pills.Count; i++)
+        {
+            const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            int w = (g is null ? TextRenderer.MeasureText(_pills[i].Label, Font, Size.Empty, flags)
+                               : TextRenderer.MeasureText(g, _pills[i].Label, Font, Size.Empty, flags)).Width + 2 * pad;
+            if (x > 0 && x + w > width) { x = 0; y += h + Gap; }
+            _rects[i] = new Rectangle(x, y, w, h);
+            x += w + Gap;
+        }
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        _laidOutWidth = -1;
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        _laidOutWidth = -1;
+    }
+
+    private int HitTest(Point p)
+    {
+        for (int i = 0; i < _rects.Length; i++) if (_rects[i].Contains(p)) return i;
+        return -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int h = HitTest(e.Location);
+        if (h != _hover) { _hover = h; Invalidate(); }
+        Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hover = -1;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        int i = HitTest(e.Location);
+        if (e.Button != MouseButtons.Left || i < 0) return;
+        Selected = _pills[i].Id;
+        PillPicked?.Invoke(_pills[i].Id);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var p = Palette;
+        g.Clear(BackColor);
+        Arrange(Width);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        for (int i = 0; i < _pills.Count && i < _rects.Length; i++)
+        {
+            var r = _rects[i];
+            bool on = _pills[i].Id == _selected;
+            using var path = Rounded(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), r.Height / 2f);
+            Color fill = on ? p.Accent : i == _hover ? (p.Dark ? p.ButtonHover : Theme.Blend(Color.Black, BackColor, 0.05)) : BackColor;
+            using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+            if (!on)
+                using (var pen = new Pen(Theme.Blend(p.Muted, BackColor, 0.55), Math.Max(1, Px(1)))) g.DrawPath(pen, path);
+            TextRenderer.DrawText(g, _pills[i].Label, Font, r, on ? p.OnAccent : p.Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+    }
+
+    private static GraphicsPath Rounded(RectangleF r, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        path.AddArc(r.X, r.Y, d, d, 90, 180);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 180);
+        path.CloseFigure();
+        return path;
+    }
+}
+
+/// <summary>
 /// One of the phone's lists (library songs, downloads, local files, a playlist, search results): owner-drawn rows
 /// like the queue's (<see cref="SongRowPainter"/>), one per position, "…" until loaded. Double-click or Enter plays
 /// from that song.
@@ -280,7 +434,7 @@ internal sealed class SongList : ListBox
         var old = List;
         List = list;
         int count = list is { Known: true } ? list.Count : 0;
-        bool otherList = old?.Id != list?.Id;
+        bool otherList = old?.Id != list?.Id || old?.Filter != list?.Filter; // another filter: other songs, from the top
         if (Items.Count != count || otherList)
         {
             int keepTop = otherList ? top : TopIndex;
@@ -349,16 +503,36 @@ internal sealed class SongList : ListBox
         Color back = selected ? (p.Dark ? p.ButtonHover : Theme.Blend(Color.Black, p.Surface, 0.06)) : p.Surface;
         using (var b = new SolidBrush(back)) e.Graphics.FillRectangle(b, e.Bounds);
         var item = List?.ItemAt(e.Index);
+        if (item is { IsPage: true } page)
+        {
+            // A page (album, artist, playlist, show): its kind as a mark on the right, what the phone shows under it as
+            // the subtitle, no duration; opened rather than played.
+            SongRowPainter.DrawText(e.Graphics, e.Bounds, Font, Font, p, back, false, DeviceDpi,
+                (page.Title, page.Artist, 0u), PageLabel(page.PageKind));
+            return;
+        }
         SongRowPainter.DrawText(e.Graphics, e.Bounds, Font, Font, p, back, false, DeviceDpi,
             item is { } it ? (it.Title, it.Artist, it.DurationMs) : null,
             item is { } f && (f.Flags & ListItemFlags.Explicit) != 0 ? "🅴" : null);
     }
+
+    /// <summary>What a page row says it is.</summary>
+    public static string PageLabel(PageKind kind) => kind switch
+    {
+        PageKind.Album => "Album  ›",
+        PageKind.Artist => "Artist  ›",
+        PageKind.Playlist => "Playlist  ›",
+        PageKind.Podcast => "Podcast  ›",
+        _ => "Open  ›",
+    };
 }
 
 /// <summary>
-/// A list's page: its title and length over its <see cref="SongList"/>, loading rows as they come into view (20 more
-/// either side, 150 ms after scrolling stops) and a menu: Play from here, Play next, Add to queue. Each list keeps its
-/// own scroll position while the page shows another.
+/// A list's page: its title and length, a box to search inside the list (filtered by the phone, 300 ms after typing
+/// stops; Esc clears it), then its <see cref="SongList"/>, loading rows as they come into view (20 more either side,
+/// 150 ms after scrolling stops) and a menu: Play from here, Play next, Add to queue (a page row: Open only). Each
+/// list keeps its own scroll position while the page shows another; its filter is cleared when the page shows
+/// another list.
 /// </summary>
 internal sealed class ListPage : Panel
 {
@@ -368,21 +542,55 @@ internal sealed class ListPage : Panel
     private readonly Label _count = new() { AutoSize = true, UseMnemonic = false };
     private readonly Label _empty = new() { AutoSize = true, UseMnemonic = false };
     private readonly System.Windows.Forms.Timer _requestTimer = new() { Interval = 150 };
+    private readonly System.Windows.Forms.Timer _filterTimer = new() { Interval = 300 };
     private readonly Dictionary<string, int> _tops = new();
     private readonly bool _header;
+    private readonly bool _filterable;
 
-    public ListPage(bool header = true)
+    public ListPage(bool header = true, bool filterable = false)
     {
         _header = header;
+        _filterable = filterable;
         DoubleBuffered = true;
         _count.WithRole(ThemeRole.Muted);
         _empty.WithRole(ThemeRole.Muted);
         Controls.Add(_title);
         Controls.Add(_count);
+        Controls.Add(FilterBox);
         Controls.Add(List);
         Controls.Add(_empty);
         _empty.BringToFront();
         _title.Visible = _count.Visible = header;
+        FilterBox.Visible = filterable;
+        FilterBox.PlaceholderText = "Search in this list";
+        FilterBox.TextChanged += (_, _) =>
+        {
+            // Typing: the phone filters once it pauses.
+            _filterTimer.Stop();
+            _filterTimer.Start();
+        };
+        FilterBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                FilterBox.Text = "";
+                ApplyFilter();
+                e.Handled = e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Enter)
+            {
+                ApplyFilter();
+                e.Handled = e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Down && List.Items.Count > 0)
+            {
+                // Down into the results.
+                if (List.SelectedIndex < 0) List.SelectedIndex = 0;
+                List.Focus();
+                e.Handled = e.SuppressKeyPress = true;
+            }
+        };
+        _filterTimer.Tick += (_, _) => ApplyFilter();
         List.UserScrolled += ScheduleRequest;
         List.Resize += (_, _) => ScheduleRequest();
         List.PlayRequested += pos => Play(pos, PlayHow.PlayList);
@@ -392,15 +600,21 @@ internal sealed class ListPage : Panel
             RequestVisible();
         };
 
+        var open = new ToolStripMenuItem("Open", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayList));
         var play = new ToolStripMenuItem("Play from here", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayList));
+        var separator = new ToolStripSeparator();
         var next = new ToolStripMenuItem("Play next", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayNext));
         var add = new ToolStripMenuItem("Add to queue", null, (_, _) => Play(List.SelectedIndex, PlayHow.AddToQueue));
-        Menu.Items.AddRange(new ToolStripItem[] { play, new ToolStripSeparator(), next, add });
+        Menu.Items.AddRange(new ToolStripItem[] { open, play, separator, next, add });
         Menu.Opening += (_, e) =>
         {
-            bool loaded = List.List?.ItemAt(List.SelectedIndex) is not null;
             if (List.SelectedIndex < 0) { e.Cancel = true; return; }
-            play.Enabled = next.Enabled = add.Enabled = loaded;
+            var item = List.List?.ItemAt(List.SelectedIndex);
+            bool page = item is { IsPage: true };
+            // A page only opens: playing it next or queueing it isn't a thing.
+            open.Visible = page;
+            play.Visible = separator.Visible = next.Visible = add.Visible = !page;
+            play.Enabled = next.Enabled = add.Enabled = item is not null;
         };
         List.ContextMenuStrip = Menu;
     }
@@ -408,11 +622,20 @@ internal sealed class ListPage : Panel
     public SongList List { get; } = new();
     public ContextMenuStrip Menu { get; } = new();
 
+    /// <summary>Search inside the list (shown when the page is filterable).</summary>
+    public TextBox FilterBox { get; } = new() { BorderStyle = BorderStyle.FixedSingle };
+
     /// <summary>Wants positions of a list from the phone (list id, first, last).</summary>
     public event Action<string, int, int>? RequestRange;
 
     /// <summary>Play from a list: list id, position, key, how.</summary>
     public event Action<string, int, string, PlayHow>? PlayFromList;
+
+    /// <summary>Open a page row: list id, position, key.</summary>
+    public event Action<string, int, string>? OpenPage;
+
+    /// <summary>Show only a list's songs matching a filter ("" all): list id, filter.</summary>
+    public event Action<string, string>? FilterChanged;
 
     public Font HeaderFont { set => _title.Font = value; }
 
@@ -424,22 +647,60 @@ internal sealed class ListPage : Panel
 
     private void Play(int pos, PlayHow how)
     {
-        if (List.List is { } l && l.ItemAt(pos) is { } item) PlayFromList?.Invoke(l.Id, pos, item.Key, how);
+        if (List.List is not { } l || l.ItemAt(pos) is not { } item) return;
+        if (item.IsPage)
+        {
+            if (how == PlayHow.PlayList) OpenPage?.Invoke(l.Id, pos, item.Key); // double-click, Enter, Open
+            return;
+        }
+        PlayFromList?.Invoke(l.Id, pos, item.Key, how);
+    }
+
+    /// <summary>The box's text to the phone as the list's filter (if it changed).</summary>
+    private void ApplyFilter()
+    {
+        _filterTimer.Stop();
+        if (List.List is not { } l) return;
+        string filter = FilterBox.Text.Trim();
+        if (filter == l.Filter) return;
+        _tops.Remove(l.Id);
+        FilterChanged?.Invoke(l.Id, filter);
     }
 
     /// <summary>Shows a list (its tab's title) or nothing.</summary>
     public void Show(ListSnapshot? list, string title)
     {
-        if (List.List is { } old && old.Id != list?.Id) _tops[old.Id] = List.TopIndex;
+        if (List.List is { } old && old.Id != list?.Id)
+        {
+            _tops[old.Id] = List.TopIndex;
+            // Leaving a list clears its filter: it shows whole when it comes back.
+            if (_filterable)
+            {
+                _filterTimer.Stop();
+                if (old.Filter.Length > 0)
+                {
+                    _tops.Remove(old.Id);
+                    FilterChanged?.Invoke(old.Id, "");
+                }
+                FilterBox.Text = "";
+                _filterTimer.Stop();
+            }
+        }
         bool other = List.List?.Id != list?.Id;
+        bool otherFilter = List.List?.Filter != list?.Filter;
         List.Show(list, list is not null && _tops.TryGetValue(list.Id, out int top) ? top : 0);
         _title.Text = title;
-        _count.Text = list is { Known: true } ? (list.Count == 1 ? "1 song" : $"{list.Count:N0} songs") : "";
+        bool filtered = list is { Filter.Length: > 0 };
+        _count.Text = list is { Known: true }
+            ? filtered ? (list.Count == 1 ? "1 match" : $"{list.Count:N0} matches") : (list.Count == 1 ? "1 song" : $"{list.Count:N0} songs")
+            : "";
         bool empty = list is not { Known: true } || list.Count == 0;
         _empty.Visible = empty;
-        if (empty) _empty.Text = list is { Known: true } ? "No songs" : "Loading…";
-        if (other || (list is not null && VisibleHasMissing(list))) ScheduleRequest();
-        if (other) PerformLayout();
+        if (empty)
+            _empty.Text = list is not { Known: true } ? (filtered ? "Searching…" : "Loading…")
+                : filtered ? $"No songs match “{list.Filter}”." : "No songs";
+        if (other || otherFilter || (list is not null && VisibleHasMissing(list))) ScheduleRequest();
+        if (other || otherFilter) PerformLayout();
     }
 
     private bool VisibleHasMissing(ListSnapshot l)
@@ -479,6 +740,12 @@ internal sealed class ListPage : Panel
             _count.SetBounds(x + titleW + Px(6), y + lineH - c.Height, Math.Min(c.Width, Math.Max(0, w - titleW - Px(6))), c.Height);
             y += HeaderHeight;
         }
+        if (_filterable)
+        {
+            int boxH = FilterBox.PreferredHeight;
+            FilterBox.SetBounds(x, y, w, boxH);
+            y += boxH + Px(6);
+        }
         List.SetBounds(0, y, Width, Math.Max(0, Height - y - Px(6)));
         var e = _empty.PreferredSize;
         _empty.SetBounds(x, y + Px(6), e.Width, e.Height);
@@ -489,6 +756,7 @@ internal sealed class ListPage : Panel
         if (disposing)
         {
             _requestTimer.Dispose();
+            _filterTimer.Dispose();
             Menu.Dispose();
         }
         base.Dispose(disposing);
@@ -496,8 +764,10 @@ internal sealed class ListPage : Panel
 }
 
 /// <summary>
-/// Search: a box (Enter searches, Esc clears and goes to the results), a line saying where the search is
-/// ("Searching…", "No answer from the phone", how many found), and the results (the list "search") below.
+/// Search: a box (Enter searches, Esc clears and goes to the results), the phone's pills under it (the first one
+/// picked to start with, and again whenever the search is cleared; picking one searches again with it), a line saying
+/// where the search is ("Searching…", "No answer from the phone", how many found), and the results (the list "search")
+/// below: songs, and for the pills that find them, pages that open.
 /// </summary>
 internal sealed class SearchPage : Panel
 {
@@ -513,29 +783,51 @@ internal sealed class SearchPage : Panel
         {
             if (e.KeyCode == Keys.Enter)
             {
-                SearchRequested?.Invoke(Box.Text.Trim());
+                SearchRequested?.Invoke(Box.Text.Trim(), Pills.Selected);
                 e.Handled = e.SuppressKeyPress = true;
             }
             else if (e.KeyCode == Keys.Escape)
             {
-                if (Box.Text.Length > 0) SearchRequested?.Invoke("");
+                if (Box.Text.Length > 0) SearchRequested?.Invoke("", null);
                 Box.Text = "";
+                ResetPill();
                 Results.List.Focus();
                 e.Handled = e.SuppressKeyPress = true;
             }
         };
+        // A pill: the same query again with it (nothing typed yet: it waits for the query).
+        Pills.PillPicked += pill =>
+        {
+            string query = Box.Text.Trim();
+            if (query.Length > 0) SearchRequested?.Invoke(query, pill);
+        };
         Controls.Add(Box);
+        Controls.Add(Pills);
         Controls.Add(_status);
         Controls.Add(Results);
     }
 
     public TextBox Box { get; } = new() { BorderStyle = BorderStyle.FixedSingle };
+    public PillBar Pills { get; } = new();
     public ListPage Results { get; } = new(header: false);
 
-    /// <summary>The query to search ("" clears).</summary>
-    public event Action<string>? SearchRequested;
+    /// <summary>The query to search ("" clears), and the pill picked (null: no pills, an older phone).</summary>
+    public event Action<string, string?>? SearchRequested;
 
     private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
+
+    /// <summary>Back to the first pill, the one search starts on (as the phone opens Search on it).</summary>
+    public void ResetPill() => Pills.Selected = Pills.Pills.Count > 0 ? Pills.Pills[0].Id : null;
+
+    /// <summary>The phone's pills (from LISTS): the first is picked when there was none or the picked one went away.</summary>
+    public void SetPills(IReadOnlyList<SearchPill> pills)
+    {
+        bool changed = !pills.SequenceEqual(Pills.Pills);
+        Pills.SetPills(pills);
+        if (Pills.Selected is null || !pills.Any(p => p.Id == Pills.Selected)) ResetPill();
+        Pills.Visible = pills.Count > 0;
+        if (changed) PerformLayout();
+    }
 
     public void Show(SearchSnapshot? search, ListSnapshot? results)
     {
@@ -545,8 +837,8 @@ internal sealed class SearchPage : Panel
             SearchStatus.None => "Type and press Enter to search the phone's songs.",
             SearchStatus.Searching => $"Searching for “{s.Query}”…",
             SearchStatus.NoAnswer => "No answer from the phone.",
-            _ => results is { Known: true, Count: 0 } ? $"No songs found for “{s.Query}”."
-                : results is { Known: true } r ? $"{r.Count:N0} {(r.Count == 1 ? "song" : "songs")} for “{s.Query}”" : $"Searching for “{s.Query}”…",
+            _ => results is { Known: true, Count: 0 } ? $"Nothing found for “{s.Query}”."
+                : results is { Known: true } r ? $"{r.Count:N0} {(r.Count == 1 ? "result" : "results")} for “{s.Query}”" : $"Searching for “{s.Query}”…",
         };
         if (_status.Text != status)
         {
@@ -567,6 +859,12 @@ internal sealed class SearchPage : Panel
         int boxH = Box.PreferredHeight;
         Box.SetBounds(x, y, w, boxH);
         y += boxH + Px(8);
+        int pillsH = Pills.Visible ? Pills.HeightFor(w) : 0;
+        if (pillsH > 0)
+        {
+            Pills.SetBounds(x, y, w, pillsH);
+            y += pillsH + Px(8);
+        }
         var st = _status.PreferredSize;
         _status.SetBounds(x, y, Math.Min(st.Width, w), st.Height);
         y += st.Height + Px(4);
@@ -692,7 +990,32 @@ internal sealed class LyricsView : Control
 
     // ---- Layout: each line's words placed on wrapped rows, the current line in its larger font ----
 
-    private sealed record PlacedWord(int Index, string Text, RectangleF Box, bool Background);
+    /// <summary>
+    /// A word where it is drawn. <see cref="PartEdges"/>: for a word timed in parts, where each part starts and ends
+    /// across the drawn word (parts + 1 offsets from its left edge, measured with its font), for the fill by parts.
+    /// </summary>
+    private sealed record PlacedWord(int Index, string Text, RectangleF Box, bool Background, float[]? PartEdges = null);
+
+    /// <summary>
+    /// The x offset of each part boundary in the drawn (trimmed) word: the width of the text before it, measured as
+    /// the word is drawn. Null for a word without valid parts.
+    /// </summary>
+    private static float[]? MeasurePartEdges(Graphics g, LyricWord word, Font font, TextFormatFlags flags)
+    {
+        if (word.Parts is not { Count: > 0 } parts || !LyricWord.PartsFit(word.Text, parts)) return null;
+        string text = word.Text;
+        int lead = text.Length - text.TrimStart().Length;
+        string shown = text.Trim();
+        var edges = new float[parts.Count + 1];
+        int index = 0;
+        for (int i = 0; i <= parts.Count; i++)
+        {
+            int k = Math.Clamp(index - lead, 0, shown.Length);
+            edges[i] = k == 0 ? 0 : TextRenderer.MeasureText(g, shown[..k], font, Size.Empty, flags).Width;
+            if (i < parts.Count) index += parts[i].Length;
+        }
+        return edges;
+    }
 
     private sealed record LineLayout(float Top, float Height, List<PlacedWord> Words);
 
@@ -722,7 +1045,8 @@ internal sealed class LyricsView : Control
             {
                 float ww = TextRenderer.MeasureText(g, words[w], font, Size.Empty, measure).Width;
                 if (x > 0 && x + ww > maxW) { x = 0; y += rowH; }
-                placed.Add(new PlacedWord(wordSynced ? w : -1, words[w], new RectangleF(padX + x, y, ww, rowH), false));
+                var edges = wordSynced ? MeasurePartEdges(g, line.Words[w], font, measure) : null;
+                placed.Add(new PlacedWord(wordSynced ? w : -1, words[w], new RectangleF(padX + x, y, ww, rowH), false, edges));
                 x += ww + space;
             }
             y += rowH;
@@ -736,7 +1060,7 @@ internal sealed class LyricsView : Control
                     string t = line.Background[w].Text.Trim();
                     float ww = TextRenderer.MeasureText(g, t, bf, Size.Empty, measure).Width;
                     if (bx > 0 && bx + ww > maxW) { bx = 0; y += bh; }
-                    placed.Add(new PlacedWord(w, t, new RectangleF(padX + bx, y, ww, bh), true));
+                    placed.Add(new PlacedWord(w, t, new RectangleF(padX + bx, y, ww, bh), true, MeasurePartEdges(g, line.Background[w], bf, measure)));
                     bx += ww + bspace;
                 }
                 y += bh;
@@ -807,13 +1131,24 @@ internal sealed class LyricsView : Control
                 {
                     var words = w.Background ? line.Background : line.Words;
                     if (w.Index >= words.Count) continue;
+                    Color accent = w.Background ? Theme.Blend(p.Accent, BackColor, 0.75) : p.Accent;
+                    if (w.PartEdges is { } edges)
+                    {
+                        // Timed in parts (Japanese, Chinese): each part's own characters fill as that part is sung.
+                        var progress = LyricsTiming.PartProgress(words[w.Index], t);
+                        for (int k = 0; k < progress.Count && k + 1 < edges.Length; k++)
+                        {
+                            float fr = progress[k].Fraction;
+                            if (fr <= 0) continue;
+                            float x0 = edges[k], x1 = edges[k + 1];
+                            FillClipped(g, w.Text, f, r, accent, flags,
+                                new RectangleF(r.X + x0, r.Y, (x1 - x0) * fr, r.Height));
+                        }
+                        continue;
+                    }
                     float fraction = LyricsTiming.WordFraction(words[w.Index], t);
                     if (fraction <= 0) continue;
-                    var fill = new Rectangle(r.X, r.Y, (int)Math.Ceiling(r.Width * fraction), r.Height);
-                    var state = g.Save();
-                    g.SetClip(fill);
-                    TextRenderer.DrawText(g, w.Text, f, r, w.Background ? Theme.Blend(p.Accent, BackColor, 0.75) : p.Accent, flags);
-                    g.Restore(state);
+                    FillClipped(g, w.Text, f, r, accent, flags, new RectangleF(r.X, r.Y, r.Width * fraction, r.Height));
                 }
             }
         }
@@ -826,6 +1161,17 @@ internal sealed class LyricsView : Control
             using var mark = new SolidBrush(Theme.Blend(p.Muted, BackColor, 0.4));
             g.FillRectangle(mark, Width - Px(5), y, Px(3), h);
         }
+    }
+
+    /// <summary>The word drawn again in <paramref name="color"/>, only inside <paramref name="area"/> (the sung part).</summary>
+    private static void FillClipped(Graphics g, string text, Font font, Rectangle at, Color color, TextFormatFlags flags, RectangleF area)
+    {
+        if (area.Width <= 0) return;
+        var state = g.Save();
+        g.SetClip(new Rectangle((int)Math.Floor(area.X), at.Y, (int)Math.Ceiling(area.Right) - (int)Math.Floor(area.X), at.Height));
+        // TextRenderer ignores the Graphics clip unless told to keep it: without this the whole word would turn accent.
+        TextRenderer.DrawText(g, text, font, at, color, flags | TextFormatFlags.PreserveGraphicsClipping);
+        g.Restore(state);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -917,7 +1263,7 @@ internal sealed class LibrarySection : Panel, IColumnFill
 
     public TabStrip Tabs { get; } = new();
     public QueueSection Queue { get; }
-    public ListPage Lists { get; } = new();
+    public ListPage Lists { get; } = new(filterable: true);
     public SearchPage Search { get; } = new();
     public LyricsView Lyrics { get; } = new();
 
@@ -966,11 +1312,41 @@ internal sealed class LibrarySection : Panel, IColumnFill
         Lyrics.Visible = key == LyricsKey;
         Search.Visible = key == SearchKey;
         Lists.Visible = key.StartsWith(ListPrefix) || key == PlaylistsKey;
-        if (key == SearchKey) Search.Box.Focus();
         ShowSelectedList();
+        // The box to type in, ready: search's, or the list's own search (as the phone opens them).
+        if (key == SearchKey)
+        {
+            if (Search.Box.Text.Length == 0) Search.ResetPill(); // a fresh search starts on the first pill
+            Search.Box.Focus();
+        }
+        else if (Lists.Visible)
+        {
+            Lists.FilterBox.Focus();
+        }
         (Parent as ColumnPanel)?.ItemChanged();
         PerformLayout();
         TabChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// The next (+1) or previous (-1) tab, wrapping (Ctrl+Tab, Ctrl+Shift+Tab). Onto Playlists with none picked yet:
+    /// the first playlist.
+    /// </summary>
+    public void SelectRelative(int direction)
+    {
+        var keys = Tabs.Keys.ToList();
+        if (keys.Count == 0) return;
+        int i = keys.IndexOf(_selected);
+        int next = ((i < 0 ? 0 : i + direction) % keys.Count + keys.Count) % keys.Count;
+        string key = keys[next];
+        if (key == PlaylistsKey && (_playlistId is null || !Playlists().Any(p => p.Id == _playlistId)))
+        {
+            var first = Playlists().FirstOrDefault();
+            if (first.Id is null) return;
+            SelectPlaylist(first.Id);
+            return;
+        }
+        Select(key);
     }
 
     /// <summary>The tab changed (the window refreshes lyrics wanted and the like at once).</summary>
@@ -1014,7 +1390,8 @@ internal sealed class LibrarySection : Panel, IColumnFill
         var tabs = new List<TabStrip.Tab> { new(QueueKey, "Queue"), new(LyricsKey, "Lyrics"), new(SearchKey, "Search") };
         if (_catalog is { } c)
         {
-            foreach (var l in c.Lists.Where(l => l.Kind is ListKind.LibrarySongs or ListKind.Downloads or ListKind.LocalFiles))
+            // The phone's own lists in its order, and a page opened from search (one at a time).
+            foreach (var l in c.Lists.Where(l => l.Kind is ListKind.LibrarySongs or ListKind.Downloads or ListKind.LocalFiles or ListKind.OpenedPage))
                 tabs.Add(new TabStrip.Tab(ListPrefix + l.Id, string.IsNullOrWhiteSpace(l.Title) ? DefaultTitle(l.Kind) : l.Title));
             var playlists = Playlists().ToList();
             if (playlists.Count > 0)
@@ -1034,8 +1411,11 @@ internal sealed class LibrarySection : Panel, IColumnFill
         ListKind.LibrarySongs => "Songs",
         ListKind.Downloads => "Downloads",
         ListKind.LocalFiles => "Local files",
+        ListKind.OpenedPage => "Page",
         _ => "List",
     };
+
+    private int _seenOpenSerial;
 
     private void ShowSelectedList()
     {
@@ -1051,6 +1431,21 @@ internal sealed class LibrarySection : Panel, IColumnFill
     {
         _catalog = snap.Connected ? snap.Lists : null;
         UpdateTabs();
+        if (_catalog is { } cat)
+        {
+            Search.SetPills(cat.Pills);
+            // A page the user opened (OPEN) is announced: show it.
+            if (cat.OpenSerial != _seenOpenSerial)
+            {
+                _seenOpenSerial = cat.OpenSerial;
+                var opened = cat.Lists.FirstOrDefault(l => l.Kind == ListKind.OpenedPage);
+                if (opened.Id is not null) Select(ListPrefix + opened.Id);
+            }
+        }
+        else
+        {
+            Search.SetPills(Array.Empty<SearchPill>());
+        }
         Queue.Show(snap.Connected ? snap.Queue : null);
         int queueCount = snap.Connected ? snap.Queue?.Count ?? 0 : 0;
         if (queueCount != _queueCount)

@@ -43,8 +43,14 @@ internal interface IBridgeHost
     /// <summary>Plays from a list (COMMAND 12).</summary>
     void PlayFromList(string listId, int position, string key, PlayHow how);
 
-    /// <summary>Searches the phone's songs ("" clears).</summary>
-    void Search(string query);
+    /// <summary>Searches the phone ("" clears) with a pill (null: none, an older phone).</summary>
+    void Search(string query, string? pill = null);
+
+    /// <summary>Shows only a list's songs matching a filter ("" the whole list), filtered by the phone.</summary>
+    void SetListFilter(string listId, string filter);
+
+    /// <summary>Opens a page found in a list (OPEN).</summary>
+    void OpenPage(string listId, int position, string key);
 
     /// <summary>Whether lyrics are shown (LYRICS_REQUEST when that changes).</summary>
     void SetLyricsWanted(bool wanted, string songId);
@@ -110,7 +116,14 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
         if (!Server.PlayFromList(listId, position, key, how)) Log.Info("playing from a list: no phone connected");
     }
 
-    public void Search(string query) => Server.Search(query);
+    public void Search(string query, string? pill = null) => Server.Search(query, pill);
+
+    public void SetListFilter(string listId, string filter) => Server.SetListFilter(listId, filter);
+
+    public void OpenPage(string listId, int position, string key)
+    {
+        if (!Server.OpenPage(listId, position, key)) Log.Info("opening a page: no phone connected");
+    }
 
     public void SetLyricsWanted(bool wanted, string songId) => Server.SetLyricsWanted(wanted, songId);
 

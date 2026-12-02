@@ -95,6 +95,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                 when (type) {
                     BridgeProtocol.LIST_REQUEST -> lists.request(payload)
                     BridgeProtocol.SEARCH -> lists.search(payload)
+                    BridgeProtocol.OPEN -> lists.open(payload)
                     BridgeProtocol.LYRICS_REQUEST -> lists.lyricsRequest(payload)
                     BridgeProtocol.COMMAND -> lists.play(payload)
                 }

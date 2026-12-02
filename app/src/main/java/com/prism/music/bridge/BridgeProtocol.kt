@@ -44,11 +44,13 @@ object BridgeProtocol {
     const val SEARCH = 0x34
     const val LYRICS_REQUEST = 0x35
     const val LYRICS = 0x36
+    const val OPEN = 0x37
     const val LIST_SONGS = 1
     const val LIST_DOWNLOADS = 2
     const val LIST_LOCAL = 3
     const val LIST_PLAYLIST = 4
     const val LIST_SEARCH = 5
+    const val LIST_OPENED = 6
     const val QUEUE_ITEMS_MAX = 25
     const val QUEUE_REQUEST_MAX = 100
 

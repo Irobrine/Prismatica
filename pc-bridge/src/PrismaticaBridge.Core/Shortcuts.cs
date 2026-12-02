@@ -11,6 +11,10 @@ public enum ShortcutAction
     VolumeDown,
     Previous,
     Next,
+    /// <summary>The next tab of the lists area (wrapping).</summary>
+    NextTab,
+    /// <summary>The previous tab (wrapping).</summary>
+    PreviousTab,
 }
 
 /// <summary>
@@ -20,7 +24,7 @@ public enum ShortcutAction
 /// </summary>
 public static class Shortcuts
 {
-    public const int Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
+    public const int Tab = 0x09, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
     public const int Shift = 0x10000, Control = 0x20000, Alt = 0x40000;
 
     /// <summary>Left/Right seek this far (COMMAND 9).</summary>
@@ -42,8 +46,16 @@ public static class Shortcuts
         Down => ShortcutAction.VolumeDown,
         Control | Left => ShortcutAction.Previous,
         Control | Right => ShortcutAction.Next,
+        Control | Tab => ShortcutAction.NextTab,
+        Control | Shift | Tab => ShortcutAction.PreviousTab,
         _ => ShortcutAction.None,
     };
+
+    /// <summary>
+    /// Whether the shortcut also works while typing in a text box (the search and list filter boxes): switching tabs
+    /// does; Space and the arrows are the box's there.
+    /// </summary>
+    public static bool WorksWhileTyping(ShortcutAction action) => action is ShortcutAction.NextTab or ShortcutAction.PreviousTab;
 
     /// <summary>How the shortcut is written in tooltips and the hint line.</summary>
     public static string Label(ShortcutAction action) => action switch
@@ -55,10 +67,12 @@ public static class Shortcuts
         ShortcutAction.VolumeDown => "↓",
         ShortcutAction.Previous => "Ctrl+←",
         ShortcutAction.Next => "Ctrl+→",
+        ShortcutAction.NextTab => "Ctrl+Tab",
+        ShortcutAction.PreviousTab => "Ctrl+Shift+Tab",
         _ => "",
     };
 
     /// <summary>The one-line hint under the window's controls.</summary>
     public static string Hint =>
-        "Keys: Space play/pause · ←/→ 5 s · ↑/↓ volume · Ctrl+←/→ previous/next";
+        "Keys: Space play/pause · ←/→ 5 s · ↑/↓ volume · Ctrl+←/→ previous/next · Ctrl+Tab tabs";
 }

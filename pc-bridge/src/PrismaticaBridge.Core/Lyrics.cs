@@ -37,12 +37,47 @@ public static class LyricsTiming
         return new LyricsPosition(line, gap, Fractions(l.Words, t), Fractions(l.Background, t));
     }
 
-    /// <summary>How much of a word is sung at <paramref name="t"/> (a time without the offset): 0 before, 1 after.</summary>
+    /// <summary>
+    /// How much of a word is sung at <paramref name="t"/> (a time without the offset): 0 before, 1 after. A word timed
+    /// in parts (syllables, characters) fills part by part: the share of its characters sung, each part counting its
+    /// own characters by its own progress.
+    /// </summary>
     public static float WordFraction(LyricWord word, long t)
     {
-        if (t <= word.StartMs) return 0f;
-        if (t >= word.EndMs || word.EndMs <= word.StartMs) return 1f;
-        return (float)(t - word.StartMs) / (word.EndMs - word.StartMs);
+        if (word.Parts is { Count: > 0 } parts && LyricWord.PartsFit(word.Text, parts))
+        {
+            float sung = 0;
+            foreach (var p in parts) sung += p.Length * Fraction(p.StartMs, p.EndMs, t);
+            return word.Text.Length == 0 ? 1f : sung / word.Text.Length;
+        }
+        return Fraction(word.StartMs, word.EndMs, t);
+    }
+
+    /// <summary>How much of one part is sung at <paramref name="t"/> (without the offset): its characters fill by this.</summary>
+    public static float PartFraction(LyricPart part, long t) => Fraction(part.StartMs, part.EndMs, t);
+
+    /// <summary>
+    /// Per part of a word: the characters it covers (start index, length in UTF-16 units) and how much of it is sung.
+    /// Empty for a word without (valid) parts: it fills as a whole by <see cref="WordFraction"/>.
+    /// </summary>
+    public static IReadOnlyList<(int Start, int Length, float Fraction)> PartProgress(LyricWord word, long t)
+    {
+        if (word.Parts is not { Count: > 0 } parts || !LyricWord.PartsFit(word.Text, parts)) return Array.Empty<(int, int, float)>();
+        var result = new (int, int, float)[parts.Count];
+        int start = 0;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            result[i] = (start, parts[i].Length, PartFraction(parts[i], t));
+            start += parts[i].Length;
+        }
+        return result;
+    }
+
+    private static float Fraction(uint start, uint end, long t)
+    {
+        if (t <= start) return 0f;
+        if (t >= end || end <= start) return 1f;
+        return (float)(t - start) / (end - start);
     }
 
     private static float[] Fractions(IReadOnlyList<LyricWord> words, long t)

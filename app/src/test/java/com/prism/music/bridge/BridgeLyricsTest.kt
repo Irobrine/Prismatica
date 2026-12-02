@@ -1,6 +1,7 @@
 package com.prism.music.bridge
 
 import com.prism.music.data.lyrics.LyricLine
+import com.prism.music.data.lyrics.LyricPart
 import com.prism.music.data.lyrics.LyricWord
 import com.prism.music.data.lyrics.Lyrics
 import com.prism.music.data.prefs.LyricsSource
@@ -43,6 +44,30 @@ class BridgeLyricsTest {
         assertEquals(0, b.short.toInt()); assertEquals(0, b.short.toInt())
         assertEquals(6000, b.int); assertEquals(7000, b.int); assertEquals("Second voice", b.str()); assertEquals(2, b.get().toInt())
         assertEquals(0, b.short.toInt()); assertEquals(0, b.short.toInt())
+        // No word timed in parts.
+        assertEquals(0, b.short.toInt())
+        assertEquals(0, b.remaining())
+    }
+
+    /** Words timed in parts (Japanese, a character each) follow the lines, by line and word; untimed words don't. */
+    @Test fun wordPartsFollowTheLines() {
+        val sung = LyricWord(1000, 1600, "恋して", listOf(LyricPart(1000, 1200, 1), LyricPart(1200, 1400, 1), LyricPart(1400, 1600, 1)))
+        val lyrics = Lyrics(
+            LyricsSource.LRCLIB, true,
+            listOf(LyricLine(1000, "君に恋して", endMs = 1600, words = listOf(LyricWord(600, 1000, "君に"), sung),
+                background = listOf(LyricWord(1000, 1400, "ああ", listOf(LyricPart(1000, 1200, 1), LyricPart(1200, 1400, 1)))))),
+        )
+        val b = read(BridgeLists.encodeLyrics("jp", lyrics, 0))
+        b.str(); b.get(); b.str(); b.int
+        assertEquals(1, b.short.toInt())
+        b.int; b.int; b.str(); b.get()
+        repeat(b.short.toInt()) { b.int; b.int; b.str() }
+        repeat(b.short.toInt()) { b.int; b.int; b.str() }
+        assertEquals(2, b.short.toInt())
+        assertEquals(0, b.short.toInt()); assertEquals(1, b.short.toInt()); assertEquals(0, b.get().toInt()); assertEquals(3, b.short.toInt())
+        for (i in 0 until 3) { assertEquals(1000 + 200 * i, b.int); assertEquals(1200 + 200 * i, b.int); assertEquals(1, b.short.toInt()) }
+        assertEquals(0, b.short.toInt()); assertEquals(0, b.short.toInt()); assertEquals(1, b.get().toInt()); assertEquals(2, b.short.toInt())
+        repeat(2) { b.int; b.int; b.short }
         assertEquals(0, b.remaining())
     }
 
@@ -53,6 +78,7 @@ class BridgeLyricsTest {
         assertEquals(1, read(BridgeLists.encodeLyrics("a", Lyrics(LyricsSource.GENIUS, false, lines), 0)).let { it.str(); it.get().toInt() })
         val none = read(BridgeLists.encodeLyrics("a", null, 0))
         none.str(); assertEquals(0, none.get().toInt()); none.str(); none.int
+        assertEquals(0, none.short.toInt())
         assertEquals(0, none.short.toInt())
         assertEquals(0, none.remaining())
         val b = read(BridgeLists.encodeLyrics("a", Lyrics(LyricsSource.LRCLIB, true, lines), 0))

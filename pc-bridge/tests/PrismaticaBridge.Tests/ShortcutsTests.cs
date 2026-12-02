@@ -5,7 +5,7 @@ namespace PrismaticaBridge.Tests;
 public class ShortcutsTests
 {
     // WinForms Keys values (the test project doesn't reference WinForms): Space, Left, Up, Right, Down and modifiers.
-    private const int Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28, Enter = 0x0D, A = 0x41;
+    private const int Tab = 0x09, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28, Enter = 0x0D, A = 0x41;
     private const int Shift = 0x10000, Ctrl = 0x20000, Alt = 0x40000;
 
     [Theory]
@@ -16,7 +16,25 @@ public class ShortcutsTests
     [InlineData(Down, ShortcutAction.VolumeDown)]
     [InlineData(Ctrl | Left, ShortcutAction.Previous)]
     [InlineData(Ctrl | Right, ShortcutAction.Next)]
+    [InlineData(Ctrl | Tab, ShortcutAction.NextTab)]
+    [InlineData(Ctrl | Shift | Tab, ShortcutAction.PreviousTab)]
     public void Keys_MapToActions(int keyData, ShortcutAction action) => Assert.Equal(action, Shortcuts.Map(keyData));
+
+    [Theory]
+    [InlineData(Tab)]              // plain Tab moves the focus, as always
+    [InlineData(Shift | Tab)]
+    [InlineData(Alt | Tab)]        // the system's
+    [InlineData(Ctrl | Alt | Tab)]
+    public void TabWithoutCtrl_IsNotAShortcut(int keyData) => Assert.Equal(ShortcutAction.None, Shortcuts.Map(keyData));
+
+    [Fact]
+    public void OnlyTabSwitching_WorksWhileTyping()
+    {
+        Assert.True(Shortcuts.WorksWhileTyping(Shortcuts.Map(Ctrl | Tab)));
+        Assert.True(Shortcuts.WorksWhileTyping(Shortcuts.Map(Ctrl | Shift | Tab)));
+        foreach (var key in new[] { Space, Left, Right, Up, Down, Ctrl | Left, Ctrl | Right })
+            Assert.False(Shortcuts.WorksWhileTyping(Shortcuts.Map(key)));
+    }
 
     [Theory]
     [InlineData(Enter)]

@@ -36,6 +36,8 @@ public enum MessageType : byte
     LyricsRequest = 0x35,
     /// <summary>Phone → PC: a song's lyrics, plain or synced by line or word.</summary>
     Lyrics = 0x36,
+    /// <summary>PC → phone: open a page from a list (an album, artist, playlist or show found by search).</summary>
+    Open = 0x37,
     StreamAudio = 0x11,
     StreamPlay = 0x12,
     StreamPause = 0x13,
@@ -247,7 +249,12 @@ public enum ListKind : byte
     LocalFiles = 3,
     Playlist = 4,
     SearchResults = 5,
+    /// <summary>A page opened from search (OPEN): one at a time, replaced by the next.</summary>
+    OpenedPage = 6,
 }
+
+/// <summary>One of search's pills (LISTS): its id (sent back in SEARCH) and the label the phone shows.</summary>
+public readonly record struct SearchPill(string Id, string Label);
 
 /// <summary>One list of LISTS. <see cref="Count"/> is a hint (<see cref="UnknownCount"/>: not known yet); LIST_INFO has the truth.</summary>
 public readonly record struct ListEntry(string Id, ListKind Kind, string Title, uint Count)
@@ -255,18 +262,23 @@ public readonly record struct ListEntry(string Id, ListKind Kind, string Title, 
     public const uint UnknownCount = 0xFFFFFFFF;
 }
 
-/// <summary>LISTS: the lists the PC can show as tabs, in the app's order.</summary>
-public sealed record ListsMessage(uint Version, IReadOnlyList<ListEntry> Lists) : BridgeMessage
+/// <summary>
+/// LISTS: the lists the PC can show as tabs, in the app's order. <see cref="Pills"/>: search's pills in the
+/// listener's order (the first is the one search starts on); null from an older phone that doesn't send them.
+/// </summary>
+public sealed record ListsMessage(uint Version, IReadOnlyList<ListEntry> Lists, IReadOnlyList<SearchPill>? Pills = null) : BridgeMessage
 {
     public override MessageType Type => MessageType.Lists;
 
-    public bool Equals(ListsMessage? other) => other is not null && Version == other.Version && Lists.SequenceEqual(other.Lists);
+    public bool Equals(ListsMessage? other) =>
+        other is not null && Version == other.Version && Lists.SequenceEqual(other.Lists) &&
+        (Pills is null ? other.Pills is null : other.Pills is not null && Pills.SequenceEqual(other.Pills));
 
-    public override int GetHashCode() => HashCode.Combine(Version, Lists.Count);
+    public override int GetHashCode() => HashCode.Combine(Version, Lists.Count, Pills?.Count ?? -1);
 }
 
-/// <summary>LIST_INFO: a list's version (changes when its songs change) and length.</summary>
-public sealed record ListInfoMessage(string ListId, uint Version, uint Count) : BridgeMessage
+/// <summary>LIST_INFO: a list's version (changes when its songs change) and length, for <see cref="Filter"/> ("" the whole list).</summary>
+public sealed record ListInfoMessage(string ListId, uint Version, uint Count, string Filter = "") : BridgeMessage
 {
     public override MessageType Type => MessageType.ListInfo;
 }
@@ -277,36 +289,73 @@ public enum ListItemFlags : byte
     None = 0,
     Explicit = 1 << 0,
     Downloaded = 1 << 1,
+    /// <summary>Not a song but a page that opens (OPEN); what it is: <see cref="ListItem.PageKind"/> (bits 4–6).</summary>
+    Page = 1 << 2,
 }
 
-/// <summary>A song of a list: <see cref="Key"/> identifies it in that list (for COMMAND 12).</summary>
-public readonly record struct ListItem(string Key, string Title, string Artist, uint DurationMs, ListItemFlags Flags);
+/// <summary>What a page row (<see cref="ListItemFlags.Page"/>) opens.</summary>
+public enum PageKind : byte
+{
+    None = 0,
+    Album = 1,
+    Artist = 2,
+    Playlist = 3,
+    Podcast = 4,
+}
 
-/// <summary>LIST_ITEMS: songs at positions <see cref="First"/>.. of a list's version, at most <see cref="MaxItems"/>.</summary>
-public sealed record ListItemsMessage(string ListId, uint Version, uint First, IReadOnlyList<ListItem> Items) : BridgeMessage
+/// <summary>
+/// A row of a list: a song (<see cref="Key"/> identifies it in that list, for COMMAND 12) or, with
+/// <see cref="ListItemFlags.Page"/>, a page that opens (its key is the page's id, <see cref="Artist"/> what the phone
+/// shows under it, no duration).
+/// </summary>
+public readonly record struct ListItem(string Key, string Title, string Artist, uint DurationMs, ListItemFlags Flags)
+{
+    public bool IsPage => (Flags & ListItemFlags.Page) != 0;
+
+    public PageKind PageKind => IsPage ? (PageKind)(((byte)Flags >> 4) & 0x7) : PageKind.None;
+
+    /// <summary>The flags of a page of <paramref name="kind"/>.</summary>
+    public static ListItemFlags PageFlags(PageKind kind) => ListItemFlags.Page | (ListItemFlags)(((byte)kind & 0x7) << 4);
+}
+
+/// <summary>LIST_ITEMS: songs at positions <see cref="First"/>.. of a list's version (within <see cref="Filter"/>), at most <see cref="MaxItems"/>.</summary>
+public sealed record ListItemsMessage(string ListId, uint Version, uint First, IReadOnlyList<ListItem> Items, string Filter = "") : BridgeMessage
 {
     public const int MaxItems = 25;
 
     public override MessageType Type => MessageType.ListItems;
 
     public bool Equals(ListItemsMessage? other) =>
-        other is not null && ListId == other.ListId && Version == other.Version && First == other.First && Items.SequenceEqual(other.Items);
+        other is not null && ListId == other.ListId && Version == other.Version && First == other.First && Filter == other.Filter &&
+        Items.SequenceEqual(other.Items);
 
     public override int GetHashCode() => HashCode.Combine(ListId, Version, First, Items.Count);
 }
 
-/// <summary>LIST_REQUEST: positions of a list the PC wants (<see cref="Version"/> the one it has, 0 none), at most <see cref="MaxCount"/>.</summary>
-public sealed record ListRequestMessage(string ListId, uint Version, uint First, ushort Count) : BridgeMessage
+/// <summary>
+/// LIST_REQUEST: positions of a list the PC wants (<see cref="Version"/> the one it has, 0 none), at most
+/// <see cref="MaxCount"/>, of the songs matching <see cref="Filter"/> ("" the whole list).
+/// </summary>
+public sealed record ListRequestMessage(string ListId, uint Version, uint First, ushort Count, string Filter = "") : BridgeMessage
 {
     public const int MaxCount = 100;
 
     public override MessageType Type => MessageType.ListRequest;
 }
 
-/// <summary>SEARCH: <see cref="QueryId"/> grows with each search; an empty <see cref="Query"/> clears.</summary>
-public sealed record SearchMessage(uint QueryId, string Query) : BridgeMessage
+/// <summary>
+/// SEARCH: <see cref="QueryId"/> grows with each search; an empty <see cref="Query"/> clears. <see cref="Pill"/>: the
+/// pill to search with (null: not sent, as to an older phone, which searches songs).
+/// </summary>
+public sealed record SearchMessage(uint QueryId, string Query, string? Pill = null) : BridgeMessage
 {
     public override MessageType Type => MessageType.Search;
+}
+
+/// <summary>OPEN: the page at <see cref="Position"/> of a list (a row with <see cref="ListItemFlags.Page"/>) is opened.</summary>
+public sealed record OpenMessage(string ListId, uint Position, string Key) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Open;
 }
 
 /// <summary>LYRICS_REQUEST: lyrics for <see cref="SongId"/> ("" the song playing; <see cref="Stop"/>: lyrics hidden, send none).</summary>
@@ -335,8 +384,27 @@ public enum LyricLineFlags : byte
     OtherSide = 1 << 1,
 }
 
-/// <summary>A word with its times (ms, before the offset).</summary>
-public readonly record struct LyricWord(uint StartMs, uint EndMs, string Text);
+/// <summary>
+/// A part of a word with its own times: a syllable or character, as Prismatica fills Japanese or Chinese lyrics.
+/// <see cref="Length"/> is in UTF-16 units of the word's text; a word's parts cover its text exactly, in order.
+/// </summary>
+public readonly record struct LyricPart(uint StartMs, uint EndMs, ushort Length);
+
+/// <summary>A word with its times (ms, before the offset), and its parts when it is timed in parts (else null).</summary>
+public readonly record struct LyricWord(uint StartMs, uint EndMs, string Text)
+{
+    public IReadOnlyList<LyricPart>? Parts { get; init; }
+
+    public bool Equals(LyricWord other) =>
+        StartMs == other.StartMs && EndMs == other.EndMs && Text == other.Text &&
+        (Parts is null ? other.Parts is null : other.Parts is not null && Parts.SequenceEqual(other.Parts));
+
+    public override int GetHashCode() => HashCode.Combine(StartMs, EndMs, Text, Parts?.Count ?? -1);
+
+    /// <summary>Whether parts cover the text exactly (at least one, lengths adding up to its length).</summary>
+    public static bool PartsFit(string text, IReadOnlyList<LyricPart> parts) =>
+        parts.Count > 0 && parts.Sum(p => p.Length) == text.Length;
+}
 
 /// <summary>A line: its times, text, flags, its words (synced by word) and background words (the backing vocals).</summary>
 public sealed record LyricLine(uint StartMs, uint EndMs, string Text, LyricLineFlags Flags, IReadOnlyList<LyricWord> Words, IReadOnlyList<LyricWord> Background)

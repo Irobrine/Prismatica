@@ -139,6 +139,149 @@ public class ListsProtocolTests
         Assert.Throws<ProtocolException>(() => MessageCodec.Decode(type, payload));
 }
 
+public class LyricPartsTests
+{
+    // 君の名前を: "君の" in two parts (君, の), "名前を" in three (名, 前, を): Prismatica's per-character timing.
+    private static LyricWord Kimino => new(1000, 2000, "君の") { Parts = new[] { new LyricPart(1000, 1500, 1), new LyricPart(1500, 2000, 1) } };
+    private static LyricWord Namaewo => new(2000, 3500, "名前を")
+        { Parts = new[] { new LyricPart(2000, 2500, 1), new LyricPart(2500, 3000, 1), new LyricPart(3000, 3500, 1) } };
+
+    private static LyricsMessage Japanese(params LyricWord[] background) => new("jp", LyricsKind.SyncedByWord, "", 0, new[]
+    {
+        new LyricLine(1000, 3500, "君の名前を", LyricLineFlags.None, new[] { Kimino, Namaewo, new LyricWord(3500, 3600, "!") }, background),
+    });
+
+    [Fact]
+    public void Parts_RoundTrip_AJapaneseLine_AndBackgroundWords()
+    {
+        var bg = new LyricWord(1200, 2200, "ああ") { Parts = new[] { new LyricPart(1200, 1700, 1), new LyricPart(1700, 2200, 1) } };
+        var m = Japanese(bg);
+        var bytes = MessageCodec.Encode(m);
+        var back = Assert.IsType<LyricsMessage>(new MessageReader(new MemoryStream(bytes)).Read());
+        Assert.Equal(m, back);
+        Assert.Equal(3, back.Lines[0].Words[1].Parts!.Count);
+        Assert.Null(back.Lines[0].Words[2].Parts);
+        Assert.Equal(2, back.Lines[0].Background[0].Parts!.Count);
+    }
+
+    [Fact]
+    public void Parts_Block_Layout()
+    {
+        var m = new LyricsMessage("", LyricsKind.SyncedByWord, "", 0, new[]
+        {
+            new LyricLine(0, 10, "ab", LyricLineFlags.None,
+                new[] { new LyricWord(0, 10, "ab") { Parts = new[] { new LyricPart(0, 5, 1), new LyricPart(5, 10, 1) } } },
+                Array.Empty<LyricWord>()),
+        });
+        var bytes = MessageCodec.Encode(m);
+        // The block at the end: n=1; line 0, word 0, main, 2 parts: (0,5,1), (5,10,1).
+        var tail = bytes[^29..];
+        Assert.Equal(new byte[]
+        {
+            1, 0, 0, 0, 0, 0, 0, 2, 0,
+            0, 0, 0, 0, 5, 0, 0, 0, 1, 0,
+            5, 0, 0, 0, 10, 0, 0, 0, 1, 0,
+        }, tail);
+    }
+
+    [Fact]
+    public void WithoutTheBlock_AnOlderPhone_ItStillReads_AndWithoutParts_NothingIsAdded()
+    {
+        var plain = new LyricsMessage("s", LyricsKind.SyncedByWord, "", 0, new[]
+            { new LyricLine(0, 1000, "Hello", LyricLineFlags.None, new[] { new LyricWord(0, 1000, "Hello") }, Array.Empty<LyricWord>()) });
+        var bytes = MessageCodec.Encode(plain);
+        // No parts anywhere: no block at all, the old layout byte for byte (ends with the background word count).
+        Assert.Equal(new byte[] { 0, 0 }, bytes[^2..]);
+        Assert.Equal(plain, MessageCodec.Decode(0x36, bytes.AsMemory(5)));
+
+        var withParts = MessageCodec.Encode(Japanese());
+        int blockLength = 2 + (2 + 2 + 1 + 2 + 2 * 10) + (2 + 2 + 1 + 2 + 3 * 10);
+        var older = MessageCodec.Decode(0x36, withParts.AsMemory(5, withParts.Length - 5 - blockLength));
+        var line = Assert.IsType<LyricsMessage>(older).Lines[0];
+        Assert.All(line.Words, w => Assert.Null(w.Parts));
+    }
+
+    private static byte[] WithBlock(byte[] block)
+    {
+        var plain = MessageCodec.Encode(new LyricsMessage("", LyricsKind.SyncedByWord, "", 0, new[]
+            { new LyricLine(0, 10, "名前", LyricLineFlags.None, new[] { new LyricWord(0, 10, "名前") }, Array.Empty<LyricWord>()) }));
+        return plain.Skip(5).Concat(block).ToArray();
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 0, 0, 1, 0 })] // one part of 1 unit: the word is 2
+    [InlineData(new byte[] { 1, 0, 5, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 0, 0, 2, 0 })] // line 5: there is none
+    [InlineData(new byte[] { 1, 0, 0, 0, 3, 0, 0, 1, 0, 0, 0, 0, 0, 10, 0, 0, 0, 2, 0 })] // word 3: there is none
+    [InlineData(new byte[] { 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 10, 0, 0, 0, 2, 0 })] // a background word: none
+    public void Parts_ThatDontFit_AreIgnored_TheWordFillsWhole(byte[] block)
+    {
+        var m = Assert.IsType<LyricsMessage>(MessageCodec.Decode(0x36, WithBlock(block)));
+        Assert.Null(m.Lines[0].Words[0].Parts);
+    }
+
+    [Fact]
+    public void Parts_ThatFit_AreKept()
+    {
+        var m = Assert.IsType<LyricsMessage>(MessageCodec.Decode(0x36,
+            WithBlock(new byte[] { 1, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 5, 0, 0, 0, 1, 0, 5, 0, 0, 0, 10, 0, 0, 0, 1, 0 })));
+        Assert.Equal(new[] { new LyricPart(0, 5, 1), new LyricPart(5, 10, 1) }, m.Lines[0].Words[0].Parts);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 3, 0, 0, 0 })]                                 // 3 entries, no room
+    [InlineData(new byte[] { 1, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0 })]       // 9 parts claimed
+    [InlineData(new byte[] { 1 })]                                          // the count itself cut short
+    public void Parts_BlockCutShort_Throws(byte[] block) =>
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x36, WithBlock(block)));
+
+    // ---- Timing by parts ----
+
+    [Fact]
+    public void WordFraction_ByParts_IsTheShareOfCharactersSung()
+    {
+        Assert.Equal(0f, LyricsTiming.WordFraction(Namaewo, 2000));
+        Assert.Equal(1f / 6, LyricsTiming.WordFraction(Namaewo, 2250), 4);   // 名 half sung
+        Assert.Equal(1f / 3, LyricsTiming.WordFraction(Namaewo, 2500), 4);   // 名 done
+        Assert.Equal(0.5f, LyricsTiming.WordFraction(Namaewo, 2750), 4);     // 前 half
+        Assert.Equal(1f, LyricsTiming.WordFraction(Namaewo, 3500));
+        Assert.Equal(1f, LyricsTiming.WordFraction(Namaewo, 9000));
+    }
+
+    [Fact]
+    public void PartProgress_PerCharacter_MidPart_BetweenParts_BeforeAndAfter()
+    {
+        Assert.Equal(new[] { (0, 1, 0f), (1, 1, 0f), (2, 1, 0f) }, LyricsTiming.PartProgress(Namaewo, 1000));
+        Assert.Equal(new[] { (0, 1, 1f), (1, 1, 0.5f), (2, 1, 0f) }, LyricsTiming.PartProgress(Namaewo, 2750));
+        Assert.Equal(new[] { (0, 1, 1f), (1, 1, 1f), (2, 1, 0f) }, LyricsTiming.PartProgress(Namaewo, 3000));
+        Assert.Equal(new[] { (0, 1, 1f), (1, 1, 1f), (2, 1, 1f) }, LyricsTiming.PartProgress(Namaewo, 4000));
+    }
+
+    [Fact]
+    public void PartsWithAGap_TheCharactersWaitBetweenThem()
+    {
+        var w = new LyricWord(0, 3000, "あい") { Parts = new[] { new LyricPart(0, 1000, 1), new LyricPart(2000, 3000, 1) } };
+        Assert.Equal(0.5f, LyricsTiming.WordFraction(w, 1500), 4); // あ sung, い not yet, although the word's own time is half over
+        Assert.Equal(0.75f, LyricsTiming.WordFraction(w, 2500), 4);
+    }
+
+    [Fact]
+    public void WithoutParts_OrPartsThatDontFit_TheWordFillsWhole()
+    {
+        Assert.Empty(LyricsTiming.PartProgress(new LyricWord(0, 1000, "word"), 500));
+        var bad = new LyricWord(0, 1000, "名前") { Parts = new[] { new LyricPart(0, 900, 1) } };
+        Assert.Empty(LyricsTiming.PartProgress(bad, 500));
+        Assert.Equal(0.5f, LyricsTiming.WordFraction(bad, 500), 4);
+    }
+
+    [Fact]
+    public void TheLine_KnowsItsCurrentWord_ByParts_WithTheOffset()
+    {
+        var p = LyricsTiming.At(Japanese() with { OffsetMs = 500 }, 3250); // 2750 without the offset
+        Assert.Equal(0, p.Line);
+        Assert.Equal(new[] { 1f, 0.5f, 0f }, p.Words.Select(f => (float)Math.Round(f, 4)).ToArray());
+    }
+}
+
 public class ListMirrorTests
 {
     private static ListItemsMessage Items(string id, uint version, int first, int n) =>

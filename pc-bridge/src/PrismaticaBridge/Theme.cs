@@ -151,6 +151,12 @@ internal static class Theme
                 ApplyScrollBars(songs, p.Dark);
                 songs.Invalidate();
                 break;
+            case PillBar pills:
+                pills.Palette = p;
+                pills.BackColor = back;
+                pills.ForeColor = p.Text;
+                pills.Invalidate();
+                break;
             case TabStrip tabs:
                 tabs.Palette = p;
                 tabs.BackColor = back;

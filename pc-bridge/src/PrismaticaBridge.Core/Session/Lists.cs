@@ -9,6 +9,9 @@ namespace PrismaticaBridge.Core.Session;
 /// </summary>
 public sealed record ListSnapshot(string Id, bool Known, uint Version, int Count, ImmutableDictionary<int, ListItem> Items, long Revision)
 {
+    /// <summary>The filter shown ("" the whole list): positions are within the songs matching it.</summary>
+    public string Filter { get; init; } = "";
+
     public ListItem? ItemAt(int position) => Items.TryGetValue(position, out var item) ? item : null;
 }
 
@@ -38,30 +41,63 @@ public sealed class ListMirror
         get { lock (_lock) return _snapshot; }
     }
 
-    /// <summary>A LIST_INFO for this list. Returns true if anything changed.</summary>
+    /// <summary>The filter shown ("" the whole list).</summary>
+    public string Filter
+    {
+        get { lock (_lock) return _snapshot.Filter; }
+    }
+
+    /// <summary>
+    /// Shows the songs matching <paramref name="filter"/> ("" the whole list): another filter is another list, so what
+    /// was loaded and asked for goes, and answers for any other filter are dropped. Returns true if it changed.
+    /// </summary>
+    public bool SetFilter(string filter)
+    {
+        filter = filter.Trim();
+        lock (_lock)
+        {
+            if (filter == _snapshot.Filter) return false;
+            _pages.Clear();
+            _snapshot = new ListSnapshot(Id, false, 0, -1, ImmutableDictionary<int, ListItem>.Empty, ++_revision) { Filter = filter };
+            return true;
+        }
+    }
+
+    /// <summary>Forgets what's loaded (the list is replaced: a new page opened), keeping the filter.</summary>
+    public void Reset()
+    {
+        lock (_lock)
+        {
+            _pages.Clear();
+            _snapshot = new ListSnapshot(Id, false, 0, -1, ImmutableDictionary<int, ListItem>.Empty, ++_revision) { Filter = _snapshot.Filter };
+        }
+    }
+
+    /// <summary>A LIST_INFO for this list. Returns true if anything changed; false if for another filter (dropped).</summary>
     public bool Apply(ListInfoMessage m)
     {
         lock (_lock)
         {
             var s = _snapshot;
+            if (m.Filter.Trim() != s.Filter) return false; // an answer for a filter no longer shown
             int count = (int)Math.Min(m.Count, int.MaxValue);
             if (s.Known && s.Version == m.Version && s.Count == count) return false;
             var items = s.Known && s.Version == m.Version ? s.Items : ImmutableDictionary<int, ListItem>.Empty;
             // A new version: what was asked for is void. The first LIST_INFO answers a request whose songs follow.
             if (s.Known && s.Version != m.Version) _pages.Clear();
             if (count < s.Count) items = items.RemoveRange(items.Keys.Where(k => k >= count).ToArray());
-            _snapshot = new ListSnapshot(Id, true, m.Version, count, items, ++_revision);
+            _snapshot = new ListSnapshot(Id, true, m.Version, count, items, ++_revision) { Filter = s.Filter };
             return true;
         }
     }
 
-    /// <summary>A LIST_ITEMS for this list. Returns false if dropped (no LIST_INFO yet, or another version).</summary>
+    /// <summary>A LIST_ITEMS for this list. Returns false if dropped (no LIST_INFO yet, another version or another filter).</summary>
     public bool Apply(ListItemsMessage m)
     {
         lock (_lock)
         {
             var s = _snapshot;
-            if (!s.Known || s.Version != m.Version) return false;
+            if (!s.Known || s.Version != m.Version || m.Filter.Trim() != s.Filter) return false;
             var b = s.Items.ToBuilder();
             for (int i = 0; i < m.Items.Count; i++)
             {
@@ -109,11 +145,19 @@ public enum SearchStatus
     NoAnswer,
 }
 
-public sealed record SearchSnapshot(string Query, SearchStatus Status);
+/// <summary>The search: its query, where it is, and the pill it was made with (null: none sent).</summary>
+public sealed record SearchSnapshot(string Query, SearchStatus Status, string? Pill = null);
 
-/// <summary>The lists (LISTS) and what's loaded of each, and the search: one immutable picture for the window.</summary>
+/// <summary>
+/// The lists (LISTS) and what's loaded of each, the search and its pills (empty from an older phone): one immutable
+/// picture for the window. <see cref="OpenSerial"/> grows each time a page the PC opened (OPEN) is announced, so the
+/// window can switch to it.
+/// </summary>
 public sealed record CatalogSnapshot(uint Version, IReadOnlyList<ListEntry> Lists, ImmutableDictionary<string, ListSnapshot> Data, SearchSnapshot Search)
 {
+    public IReadOnlyList<SearchPill> Pills { get; init; } = Array.Empty<SearchPill>();
+    public int OpenSerial { get; init; }
+
     public ListSnapshot? DataOf(string id) => Data.TryGetValue(id, out var s) ? s : null;
 }
 
@@ -126,6 +170,7 @@ public sealed record CatalogSnapshot(uint Version, IReadOnlyList<ListEntry> List
 public sealed class ListCatalog
 {
     public const string SearchListId = "search";
+    public const string OpenListId = "open";
     public const long SearchTimeoutMs = 20_000;
     private const long TitleGraceMs = 1500;
 
@@ -134,8 +179,21 @@ public sealed class ListCatalog
     private ListsMessage _lists = new(0, Array.Empty<ListEntry>());
     private uint _queryId;
     private string _query = "";
+    private string? _pill;
     private long _searchSentMs;
     private long _searchInfoMs = -1;
+    private bool _openPending;
+    private int _openSerial;
+
+    /// <summary>
+    /// A page is being opened (OPEN sent): the old page's songs go, and the next LISTS that announces an opened page
+    /// (kind 6) counts as the answer (<see cref="CatalogSnapshot.OpenSerial"/> grows).
+    /// </summary>
+    public void NoteOpen()
+    {
+        Mirror(OpenListId).Reset();
+        lock (_lock) _openPending = true;
+    }
 
     /// <summary>The mirror of a list, made when first needed.</summary>
     public ListMirror Mirror(string id)
@@ -152,7 +210,14 @@ public sealed class ListCatalog
     {
         lock (_lock)
         {
-            if (m.Equals(_lists)) return false;
+            bool opened = false;
+            if (_openPending && m.Lists.Any(l => l.Kind == ListKind.OpenedPage))
+            {
+                _openPending = false;
+                _openSerial++;
+                opened = true;
+            }
+            if (m.Equals(_lists)) return opened;
             _lists = m;
             var ids = m.Lists.Select(l => l.Id).ToHashSet();
             foreach (var gone in _mirrors.Keys.Where(k => !ids.Contains(k) && k != SearchListId).ToArray()) _mirrors.Remove(gone);
@@ -180,12 +245,13 @@ public sealed class ListCatalog
 
     public bool Apply(ListItemsMessage m) => Mirror(m.ListId).Apply(m);
 
-    /// <summary>A new search (an empty query clears): its query id, the old results dropped.</summary>
-    public uint StartSearch(string query, long nowMs)
+    /// <summary>A new search (an empty query clears) with a pill (null: none): its query id, the old results dropped.</summary>
+    public uint StartSearch(string query, long nowMs, string? pill = null)
     {
         lock (_lock)
         {
             _query = query.Trim();
+            _pill = pill;
             _searchSentMs = nowMs;
             _searchInfoMs = -1;
             _mirrors[SearchListId] = new ListMirror(SearchListId);
@@ -198,7 +264,11 @@ public sealed class ListCatalog
         lock (_lock)
         {
             var data = _mirrors.ToImmutableDictionary(kv => kv.Key, kv => kv.Value.Snapshot);
-            return new CatalogSnapshot(_lists.Version, _lists.Lists, data, new SearchSnapshot(_query, SearchStatusAt(nowMs)));
+            return new CatalogSnapshot(_lists.Version, _lists.Lists, data, new SearchSnapshot(_query, SearchStatusAt(nowMs), _pill))
+            {
+                Pills = _lists.Pills ?? Array.Empty<SearchPill>(),
+                OpenSerial = _openSerial,
+            };
         }
     }
 
@@ -221,7 +291,9 @@ public sealed class ListCatalog
             _mirrors.Clear();
             _lists = new ListsMessage(0, Array.Empty<ListEntry>());
             _query = "";
+            _pill = null;
             _searchInfoMs = -1;
+            _openPending = false;
         }
     }
 }

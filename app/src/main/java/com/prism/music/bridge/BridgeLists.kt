@@ -6,7 +6,11 @@ import com.prism.music.data.ExplicitFilter
 import com.prism.music.data.PrismLibrary
 import com.prism.music.data.SongMetadata
 import com.prism.music.data.innertube.SearchFilter
+import com.prism.music.data.model.AlbumItem
+import com.prism.music.data.model.ArtistItem
+import com.prism.music.data.model.BrowseItem
 import com.prism.music.data.model.PlaylistItem
+import com.prism.music.data.model.PodcastItem
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.SongItem
 import com.prism.music.download.PlaylistDownloads
@@ -14,6 +18,9 @@ import com.prism.music.playback.AudioDiagnostics
 import com.prism.music.playback.QueueKind
 import com.prism.music.playback.QueueSource
 import com.prism.music.tr
+import com.prism.music.ui.screens.chipName
+import com.prism.music.ui.screens.chipOrder
+import com.prism.music.ui.screens.phoneMatches
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,17 +38,40 @@ import kotlinx.coroutines.withTimeoutOrNull
  * way (the same queue's name), paged to the PC as it asks, after audio. Main thread, except where it says IO.
  */
 internal class BridgeLists(private val c: AppContainer, private val link: BridgeLink, private val scope: CoroutineScope) {
-    /** One list on the PC: its kind (BridgeProtocol LIST_*), title, what it plays as, and its songs once loaded. */
-    private class Entry(val id: String, val kind: Int, val title: String, val countHint: Int, val source: () -> QueueSource, val load: suspend () -> List<Song>) {
-        var songs: List<Song>? = null
+    /**
+     * One list on the PC: its kind (BridgeProtocol LIST_*), title, what it plays as, and its rows once loaded: songs, and
+     * in search results also pages (albums, artists, playlists, shows) that open.
+     */
+    private class Entry(val id: String, val kind: Int, val title: String, val countHint: Int, val source: () -> QueueSource, val load: suspend () -> List<BrowseItem>) {
+        var songs: List<BrowseItem>? = null
         var version = 0L
         var loadedAt = 0L
         var loading: Job? = null
+        /** The last filtered view asked for: its filter, for the rows' version, and its rows. */
+        var filtered: Triple<String, Long, List<BrowseItem>>? = null
+
+        /** The rows the PC sees for [filter] (blank: all of them), as the phone's search of a list finds them. */
+        fun view(filter: String): List<BrowseItem> {
+            val all = songs.orEmpty()
+            if (filter.isBlank()) return all
+            filtered?.takeIf { it.first == filter && it.second == version }?.let { return it.third }
+            val songRows = all.filterIsInstance<SongItem>()
+            val byId = songRows.associateBy { it.song.id }
+            val words = filter.lowercase().split(' ').filter { it.isNotBlank() }
+            val rows = phoneMatches(filter, songRows.map { it.song }).mapNotNull { byId[it.id] } +
+                all.filter { it !is SongItem && words.all { w -> w in it.title.lowercase() || w in it.subtitle.lowercase() } }
+            filtered = Triple(filter, version, rows)
+            return rows
+        }
     }
+
+    private fun rows(songs: List<Song>): List<BrowseItem> = songs.map { SongItem(it) }
 
     private val entries = LinkedHashMap<String, Entry>()
     private var catalogVersion = 0L
     private var search: Entry? = null
+    private var opened: Entry? = null
+    private var openJob: Job? = null
     private var searchJob: Job? = null
     private var jobs = emptyList<Job>()
 
@@ -62,6 +92,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
     fun stop() {
         jobs.forEach { it.cancel() }
         searchJob?.cancel()
+        openJob?.cancel()
     }
 
     /** The lists as Prismatica's Library shows them, sent to the PC when they change. */
@@ -73,14 +104,14 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         }
         val liked = c.library.likedShown.value
         keep(Entry(SONGS, BridgeProtocol.LIST_SONGS, tr(R.string.liked_songs), liked.size,
-            { QueueSource(QueueKind.LIBRARY, tr(R.string.liked_songs)) }) { c.library.likedShown.value })
+            { QueueSource(QueueKind.LIBRARY, tr(R.string.liked_songs)) }) { rows(c.library.likedShown.value) })
         val downloads = runCatching { c.downloads.completedSongs() }.getOrDefault(emptyList())
         keep(Entry(DOWNLOADS, BridgeProtocol.LIST_DOWNLOADS, tr(R.string.downloads), downloads.size,
-            { QueueSource(QueueKind.PLAYLIST, tr(R.string.downloads), originId = "downloads") }) { c.downloads.completedSongs() })
+            { QueueSource(QueueKind.PLAYLIST, tr(R.string.downloads), originId = "downloads") }) { rows(c.downloads.completedSongs()) })
         if (c.localMusic.hasPermission()) keep(Entry(LOCAL, BridgeProtocol.LIST_LOCAL, tr(R.string.local_files), c.localMusic.tracks.value.size,
             { QueueSource(QueueKind.LIBRARY, tr(R.string.local_files)) }) {
             c.localMusic.ensureScanned()
-            c.localMusic.tracks.value.sortedBy { SongMetadata.shownOf(it.song).title.lowercase() }.map { it.song }
+            rows(c.localMusic.tracks.value.sortedBy { SongMetadata.shownOf(it.song).title.lowercase() }.map { it.song })
         })
         // The playlists, as Library → Playlists lists them: the app's own, then saved ones (signed out), then the account's.
         val loggedIn = c.library.playlists.value.isNotEmpty()
@@ -90,12 +121,13 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         for ((item, count) in items.distinctBy { it.first.id }) {
             keep(Entry("pl:" + item.id, BridgeProtocol.LIST_PLAYLIST, item.title, count,
                 { QueueSource(QueueKind.PLAYLIST, item.title, originId = item.id.removePrefix("VL"), page = PlaylistItem(item.id, item.title, item.subtitle, item.thumbnail)) },
-            ) { playlistSongs(item.id) })
+            ) { rows(playlistSongs(item.id)) })
         }
         search?.let { next[it.id] = it }
+        opened?.let { next[it.id] = it }
         val changed = next.keys.toList() != entries.keys.toList() || next.values.any { it.countHint != (entries[it.id]?.countHint ?: -2) || it.title != entries[it.id]?.title }
         // Lists whose songs changed under them (a song liked, a download done): their next request gets the new songs.
-        for (e in next.values) if (e.songs != null && e.id != SEARCH && e.countHint >= 0 && e.countHint != e.songs!!.size) e.loadedAt = 0
+        for (e in next.values) if (e.songs != null && e.id != SEARCH && e.id != OPENED && e.countHint >= 0 && e.countHint != e.songs!!.size) e.loadedAt = 0
         entries.clear()
         entries.putAll(next)
         if (changed) publishCatalog()
@@ -113,54 +145,79 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         catalogVersion = (catalogVersion + 1) and 0xFFFF_FFFFL
         val m = MessageWriter(64 + entries.size * 64).begin(BridgeProtocol.LISTS).u32(catalogVersion.toInt()).u16(entries.size)
         for (e in entries.values) m.str(e.id).u8(e.kind).str(e.title.take(200)).u32(if (e.countHint < 0) -1 else e.countHint)
+        // Search's pills, in the listener's order: the first is where search starts, as on the phone.
+        val pills = chipOrder(c.settings.current.searchChips)
+        m.u8(pills.size)
+        for (f in pills) m.str(chipName(f)).str(f?.label ?: tr(R.string.on_this_phone))
         link.setLists(m.finish().toArray())
     }
 
-    /** LIST_REQUEST: the list's length and version, then the songs asked for. */
-    fun request(p: ByteBuffer) {
+    /** LIST_REQUEST: the list's length and version, then the songs asked for (those matching its filter). */
+    suspend fun request(p: ByteBuffer) {
         val id = p.str() ?: return
         if (p.remaining() < 10) return
         p.int // the PC's version: whatever it has, the phone's current one answers
         val first = p.int
         val count = (p.short.toInt() and 0xFFFF).coerceAtMost(BridgeProtocol.QUEUE_REQUEST_MAX)
+        // Only the songs that match what's typed in the list's search box (absent: all of them).
+        val filter = (if (p.hasRemaining()) p.str() else null)?.trim()?.take(200).orEmpty()
         val e = entries[id] ?: return
-        val songs = e.songs
-        if (songs != null && (e.id == SEARCH || System.currentTimeMillis() - e.loadedAt < FRESH_MS)) { answer(e, songs, first, count); return }
+        if (e.songs != null && (e.id == SEARCH || e.id == OPENED || System.currentTimeMillis() - e.loadedAt < FRESH_MS)) {
+            val rows = if (filter.isEmpty()) e.view(filter) else withContext(Dispatchers.Default) { e.view(filter) }
+            answer(e, rows, first, count, filter)
+            return
+        }
         if (e.loading?.isActive == true) return
         e.loading = scope.launch {
             val loaded = runCatching { e.load() }.getOrElse { emptyList() }
             if (e.songs?.map { it.id } != loaded.map { it.id }) e.version = (e.version + 1) and 0xFFFF_FFFFL
             e.songs = loaded
             e.loadedAt = System.currentTimeMillis()
-            answer(e, loaded, first, count)
+            val rows = withContext(Dispatchers.Default) { e.view(filter) }
+            answer(e, rows, first, count, filter)
         }
     }
 
-    private fun answer(e: Entry, songs: List<Song>, first: Int, count: Int) {
+    private fun answer(e: Entry, rows: List<BrowseItem>, first: Int, count: Int, filter: String = "") {
         val out = ArrayList<ByteArray>()
-        out += MessageWriter(64).begin(BridgeProtocol.LIST_INFO).str(e.id).u32(e.version.toInt()).u32(songs.size).finish().toArray()
+        out += MessageWriter(64).begin(BridgeProtocol.LIST_INFO).str(e.id).u32(e.version.toInt()).u32(rows.size).str(filter).finish().toArray()
         var at = first.coerceAtLeast(0)
-        val end = minOf(songs.size, first + count)
+        val end = minOf(rows.size, first + count)
         val downloaded = runCatching { c.downloadState.value }.getOrDefault(emptyMap())
         while (at < end) {
             val n = minOf(BridgeProtocol.QUEUE_ITEMS_MAX, end - at)
             val m = MessageWriter(n * 140).begin(BridgeProtocol.LIST_ITEMS).str(e.id).u32(e.version.toInt()).u32(at).u16(n)
-            for (i in at until at + n) {
-                val s = songs[i]
-                val flags = (if (s.explicit) 1 else 0) or (if (downloaded[s.id]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED) 2 else 0)
-                m.str(s.id).str(s.title.take(200)).str(s.artistText.take(200)).u32((s.durationSec.coerceAtLeast(0) * 1000L).toInt()).u8(flags)
-            }
+            for (i in at until at + n) writeRow(m, rows[i], downloaded)
+            m.str(filter)
             out += m.finish().toArray()
             at += n
         }
         link.sendQueueItems(out)
     }
 
-    /** SEARCH: songs for the query into the list `search`, as the app's search finds them. */
+    private fun writeRow(m: MessageWriter, row: BrowseItem, downloaded: Map<String, com.prism.music.download.DownloadInfo>) {
+        if (row is SongItem) {
+            val s = row.song
+            val flags = (if (s.explicit) 1 else 0) or (if (downloaded[s.id]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED) 2 else 0)
+            m.str(s.id).str(s.title.take(200)).str(s.artistText.take(200)).u32((s.durationSec.coerceAtLeast(0) * 1000L).toInt()).u8(flags)
+            return
+        }
+        val (page, said) = when (row) {
+            is AlbumItem -> 1 to tr(R.string.album)
+            is ArtistItem -> 2 to tr(R.string.artist)
+            is PodcastItem -> 4 to tr(R.string.podcast)
+            else -> 3 to tr(R.string.playlist)
+        }
+        // A page that opens: what kind in bits 4-6, and under it what the phone's search shows.
+        m.str(row.id).str(row.title.take(200)).str(row.subtitle.ifBlank { said }.take(200)).u32(0).u8(4 or (page shl 4))
+    }
+
+    /** SEARCH: the results for the query, with the pill picked on the PC, into the list `search`, as the app's search finds them. */
     fun search(p: ByteBuffer) {
         if (p.remaining() < 4) return
         p.int
         val query = p.str()?.trim().orEmpty()
+        val pill = (if (p.hasRemaining()) p.str() else null) ?: SearchFilter.SONGS.name
         searchJob?.cancel()
         if (query.isEmpty()) {
             search = null
@@ -170,12 +227,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         }
         searchJob = scope.launch {
             val songs = withContext(Dispatchers.Default) {
-                withTimeoutOrNull(20_000) {
-                    runCatching {
-                        val items = c.ytm.search(query, SearchFilter.SONGS).items
-                        ExplicitFilter.items(c.settings.current.behavior.explicitContent, items).filterIsInstance<SongItem>().map { it.song }
-                    }.getOrNull()
-                }
+                withTimeoutOrNull(20_000) { runCatching { searchRows(query, pill) }.getOrNull() }
             }.orEmpty()
             val e = Entry(SEARCH, BridgeProtocol.LIST_SEARCH, query, songs.size, { QueueSource(QueueKind.OTHER, tr(R.string.search)) }) { songs }
             e.songs = songs
@@ -196,8 +248,11 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         val key = p.str() ?: return
         val how = if (p.hasRemaining()) p.get().toInt() and 0xFF else 0
         val e = entries[id] ?: return
-        val songs = e.songs ?: return
-        val at = pos.takeIf { songs.getOrNull(it)?.id == key } ?: songs.indexOfFirst { it.id == key }
+        val rows = e.songs ?: return
+        val row = rows.firstOrNull { it.id == key } ?: return
+        if (row !is SongItem) { open(e, row); return }
+        val songs = rows.filterIsInstance<SongItem>().map { it.song }
+        val at = songs.indexOfFirst { it.id == key }
         if (at < 0) return
         val pc = c.player
         AudioDiagnostics.log("bridge", "the PC plays ${songs[at].id} from ${e.id} ($how)")
@@ -205,6 +260,65 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             1 -> pc.playNext(songs[at])
             2 -> pc.addToQueue(songs[at])
             else -> pc.playQueue(songs.take(PLAY_LIMIT), at.coerceAtMost(PLAY_LIMIT - 1), e.source())
+        }
+    }
+
+    /** What the phone's Search finds for [query] under [pill] (a SearchFilter's name, or PHONE: the phone's own music). */
+    private suspend fun searchRows(query: String, pill: String): List<BrowseItem> {
+        val explicit = c.settings.current.behavior.explicitContent
+        val filter = SearchFilter.entries.firstOrNull { it.name == pill }
+        val rows: List<BrowseItem> = when (filter) {
+            null -> {
+                c.localMusic.ensureScanned()
+                rows((phoneMatches(query, c.localMusic.tracks.value.map { it.song }) + phoneMatches(query, c.downloads.completedSongs())).distinctBy { it.id })
+            }
+            SearchFilter.TOP -> {
+                val taste = runCatching { c.taste.searchTaste() }.getOrDefault(com.prism.music.data.innertube.SearchRank.Taste.NONE)
+                val top = ExplicitFilter.top(explicit, c.ytm.searchTop(query, taste))
+                listOfNotNull(top.top) + top.sections.flatMap { it.second }
+            }
+            else -> ExplicitFilter.items(explicit, c.ytm.search(query, filter).items)
+        }
+        return rows.filter { it is SongItem || it is AlbumItem || it is ArtistItem || it is PlaylistItem || it is PodcastItem }.distinctBy { it.id }
+    }
+
+    /** OPEN: a page in a list (an album, artist, playlist or show in search results) opens as the list `open`. */
+    fun open(p: ByteBuffer) {
+        val id = p.str() ?: return
+        if (p.remaining() < 4) return
+        p.int
+        val key = p.str() ?: return
+        val e = entries[id] ?: return
+        val row = e.songs?.firstOrNull { it.id == key } ?: return
+        if (row !is SongItem) open(e, row)
+    }
+
+    private fun open(from: Entry, row: BrowseItem) {
+        AudioDiagnostics.log("bridge", "the PC opens ${row.id} from ${from.id}")
+        val (source, load) = when (row) {
+            is AlbumItem -> QueueSource(QueueKind.ALBUM, row.title, originId = row.id, page = row) to suspend { c.ytm.album(row.id).songs }
+            is ArtistItem -> QueueSource(QueueKind.OTHER, row.title, originId = row.id) to suspend {
+                val shelves = c.ytm.artist(row.id).shelves
+                (shelves.firstOrNull { s -> s.items.isNotEmpty() && s.items.all { it is SongItem } } ?: shelves.firstOrNull { s -> s.items.any { it is SongItem } })
+                    ?.items?.filterIsInstance<SongItem>()?.map { it.song }.orEmpty()
+            }
+            is PodcastItem -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.playlistId, page = row) to suspend { c.ytm.podcast(row.id).episodes.map { it.song } }
+            is PlaylistItem -> QueueSource(QueueKind.PLAYLIST, row.title, originId = row.id.removePrefix("VL"), page = row) to suspend { playlistSongs(row.id) }
+            else -> return
+        }
+        val e = Entry(OPENED, BridgeProtocol.LIST_OPENED, row.title, -1, { source }) {
+            withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { runCatching { load() }.getOrNull() } }.orEmpty().let(::rows)
+        }
+        e.version = ((opened?.version ?: 0L) + 1) and 0xFFFF_FFFFL
+        opened = e
+        entries[OPENED] = e
+        publishCatalog()
+        openJob?.cancel()
+        openJob = scope.launch {
+            e.songs = e.load()
+            e.loadedAt = System.currentTimeMillis()
+            e.version = (e.version + 1) and 0xFFFF_FFFFL
+            answer(e, e.songs.orEmpty(), 0, BridgeProtocol.QUEUE_ITEMS_MAX * 2)
         }
     }
 
@@ -251,6 +365,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         const val DOWNLOADS = "downloads"
         const val LOCAL = "local"
         const val SEARCH = "search"
+        const val OPENED = "open"
         private const val CATALOG_DEBOUNCE_MS = 1_000L
         /** A list loaded this recently answers from memory (search results always do). */
         private const val FRESH_MS = 30_000L
@@ -276,6 +391,18 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
                 for (w in l.words) m.u32(w.startMs.coerceAtLeast(0).toInt()).u32(w.endMs.coerceAtLeast(0).toInt()).str(w.text.take(200))
                 m.u16(l.background.size.coerceAtMost(0xFFFF))
                 for (w in l.background) m.u32(w.startMs.coerceAtLeast(0).toInt()).u32(w.endMs.coerceAtLeast(0).toInt()).str(w.text.take(200))
+            }
+            // The words timed in parts (a syllable or character each, as Japanese and Chinese lyrics are filled): after
+            // the lines, so a reader that doesn't know them stops before.
+            val timed = ArrayList<Triple<Int, Int, Pair<Boolean, List<com.prism.music.data.lyrics.LyricPart>>>>()
+            if (kind == 3) lines.take(0xFFFF).forEachIndexed { li, l ->
+                l.words.forEachIndexed { wi, w -> if (w.text.length <= 200) w.timedParts.takeIf { it.isNotEmpty() }?.let { timed += Triple(li, wi, false to it) } }
+                l.background.forEachIndexed { wi, w -> if (w.text.length <= 200) w.timedParts.takeIf { it.isNotEmpty() }?.let { timed += Triple(li, wi, true to it) } }
+            }
+            m.u16(timed.size.coerceAtMost(0xFFFF))
+            for ((li, wi, bp) in timed.take(0xFFFF)) {
+                m.u16(li).u16(wi).u8(if (bp.first) 1 else 0).u16(bp.second.size)
+                for (part in bp.second) m.u32(part.startMs.coerceAtLeast(0).toInt()).u32(part.endMs.coerceAtLeast(0).toInt()).u16(part.length)
             }
             return m.finish().toArray()
         }
