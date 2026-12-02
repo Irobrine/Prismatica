@@ -37,6 +37,22 @@ For a release build, the APK lands in `app/build/outputs/apk/release/`:
 
 Without a `keystore.properties` (and its keystore) in the project root, release builds are signed with the debug key so they install directly. Official releases use Prism's own key, so to install a self-built APK you first need to uninstall the official one. Release builds are deliberately unminified, because NewPipe Extractor and Rhino rely on reflection.
 
+## Releasing
+
+Every release carries two downloads, which belong together:
+
+- `Prismatica.apk`, the app (attach it to the release yourself, as always).
+- `PrismaticaBridge.exe`, the Windows app for Play on a PC (`pc-bridge/`). **Don't attach it by hand:** publishing the
+  release runs the `Prismatica Bridge for the release` workflow (`.github/workflows/pc-bridge-release.yml`), which tests
+  and builds it from the release's tag and attaches it. Check the release's assets a few minutes after publishing; if it's
+  missing (the workflow failed, or the release was made by another workflow, which doesn't trigger it), run the workflow
+  by hand from the Actions tab with the release's tag.
+
+Keep the names exactly as they are: the README and the app link to `releases/latest/download/<name>`. When the bridge's
+protocol changes (`docs/pc-bridge.md`), the app and the bridge of the same release must speak the same version.
+
+To build the bridge yourself: `pc-bridge\build.ps1` (Windows, .NET 8 SDK) writes `pc-bridge\out\PrismaticaBridge.exe`.
+
 ## Where things are
 
 | Area | Where (`app/src/main/java/com/prism/music/`) |

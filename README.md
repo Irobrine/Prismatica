@@ -39,6 +39,8 @@ Lyrics that light up word by word, mixes made on your phone, and no ads or track
 
 Updates: when there's a new version, tap the banner on Home. Your downloads, history and settings are kept.
 
+**On a Windows PC** (to play your phone's music on the PC's speakers or earbuds): download **[PrismaticaBridge.exe](../../releases/latest/download/PrismaticaBridge.exe)** and run it (Windows 10 or 11 with Bluetooth; no install needed). Pair the phone and PC once in Bluetooth settings, then on the phone turn on Settings → Speakers, TVs & browser → Play on a PC. Windows may say "Windows protected your PC" the first time, since the app isn't signed: choose **More info → Run anyway**.
+
 **On a TV** (Android TV or Google TV): type code **8986606** into the Downloader app on the TV. Or, on your phone, turn on Settings → Speakers, TVs & browser → Share Prism with a TV, then type the address it shows into the TV.
 
 ### If Android says "App was denied access"

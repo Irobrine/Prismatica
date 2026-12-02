@@ -1,0 +1,44 @@
+# Prismatica Bridge (pc-bridge/, the Windows app for Play on a PC) goes with every release, next to Prismatica.apk:
+# when a release is published, this builds and tests it and attaches PrismaticaBridge.exe to that release, so
+# releases/latest/download/PrismaticaBridge.exe always points at the bridge that matches the latest app.
+# Also runnable by hand (Actions → this workflow → Run workflow) for a release that already exists.
+name: Prismatica Bridge for the release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release to attach PrismaticaBridge.exe to (e.g. v1.5.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  bridge:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test pc-bridge/PrismaticaBridge.sln -c Release
+
+      - name: Build the exe (single file, self-contained, win-x64)
+        shell: pwsh
+        run: ./pc-bridge/build.ps1 -SkipTests
+
+      - name: Attach it to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:TAG" pc-bridge/out/PrismaticaBridge.exe --clobber --repo "${{ github.repository }}"

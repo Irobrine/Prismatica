@@ -13,6 +13,13 @@ it on the default output device. The protocol and the design are in [`docs/pc-br
   without losing audio.
 - It runs in the tray. Closing the window keeps it running; **Exit** in the tray menu quits it.
 
+## Download
+
+Each Prismatica release carries the matching bridge: **[PrismaticaBridge.exe](../../../releases/latest/download/PrismaticaBridge.exe)**,
+one file, no install. It's built and attached to every release by `.github/workflows/pc-bridge-release.yml` (see
+"Releasing" in [CONTRIBUTING.md](../CONTRIBUTING.md)). It isn't code-signed, so Windows may show "Windows protected your
+PC" the first time: **More info → Run anyway**.
+
 ## Requirements
 
 - Windows 10 version 1903 or later, or Windows 11 (x64).
