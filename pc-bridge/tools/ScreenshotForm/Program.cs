@@ -671,6 +671,13 @@ sealed class FakeHost : IBridgeHost, IDisposable
         WiredChanged?.Invoke();
     }
     public void DownloadPlatformTools() => WiredStatus = new WiredStatus(WiredState.Downloading, Progress: 0.42);
+    // The lyrics engine's line as a scene sets it (nothing is set up here).
+    public PrismaticaBridge.Core.Enhance.EngineStatus EnhanceStatus { get; set; } = PrismaticaBridge.Core.Enhance.EngineStatus.NotSetUp;
+    public PrismaticaBridge.Core.Enhance.JobSnapshot? EnhanceJob { get; set; }
+#pragma warning disable CS0067 // never raised: nothing sets up here
+    public event Action? EnhanceChanged;
+#pragma warning restore CS0067
+    public void SetUpEnhance() => EnhanceStatus = new(PrismaticaBridge.Core.Protocol.EngineState.SettingUp, Detail: "downloading PyTorch for ROCm (about 3 GB)");
     public OutputDeviceInfo CurrentOutput => new("Speakers (Realtek(R) Audio)", 48000, 2, 32);
 #pragma warning disable CS0067 // never raised: there is no Volume Mixer here
     public event Action<int>? VolumeObserved;

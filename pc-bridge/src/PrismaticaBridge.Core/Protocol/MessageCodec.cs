@@ -39,6 +39,46 @@ public static class MessageCodec
             case PingMessage m:
                 w.U64(m.Token);
                 break;
+            case EngineMessage m:
+                w.U8((byte)m.State); w.U8((byte)m.Abilities); w.Str(m.SeparatorVersion); w.Str(m.AlignerVersion); w.Str(m.Detail);
+                break;
+            case JobMessage m:
+                w.U32(m.JobId); w.U8((byte)m.Kind); w.U32(m.SampleRate); w.U8(m.Channels); w.U64(m.Frames);
+                if (m.Kind == JobKind.Align)
+                {
+                    w.U16((ushort)m.Pieces.Count);
+                    foreach (var p in m.Pieces)
+                    {
+                        w.U32(p.FromMs); w.U32(p.ToMs); w.U16((ushort)p.Units.Count);
+                        foreach (string u in p.Units) w.Str(u);
+                    }
+                }
+                // The song, for the PC's window (added later; an older phone leaves it out).
+                if (m.Title.Length > 0) w.Str(m.Title);
+                break;
+            case JobAudioMessage m:
+                w.U32(m.JobId); w.U64(m.FirstFrame); w.Bytes(m.Pcm.Span);
+                break;
+            case JobCancelMessage m:
+                w.U32(m.JobId);
+                break;
+            case JobProgressMessage m:
+                w.U32(m.JobId); w.U8((byte)m.Stage); w.F32(m.Progress);
+                break;
+            case JobStemMessage m:
+                w.U32(m.JobId); w.U8((byte)m.Stem); w.U64(m.FirstFrame); w.Bytes(m.Pcm.Span);
+                break;
+            case JobAlignedMessage m:
+                w.U32(m.JobId); w.U16((ushort)m.Pieces.Count);
+                foreach (var p in m.Pieces)
+                {
+                    w.F32(p.Confidence); w.U16((ushort)p.Times.Count);
+                    foreach (var t in p.Times) { w.U32(t.StartMs); w.U32(t.EndMs); }
+                }
+                break;
+            case JobDoneMessage m:
+                w.U32(m.JobId); w.U8((byte)m.Result); w.Str(m.Message);
+                break;
             case PongMessage m:
                 w.U64(m.Token);
                 break;
@@ -555,6 +595,67 @@ public static class MessageCodec
                         list[i] = new StreamStatusEntry(r.U32(), r.U64(), r.U64(), (StreamState)r.U8(), r.U32());
                     return new StatusMessage(list);
                 }
+                case MessageType.Engine:
+                    return new EngineMessage((EngineState)r.U8(), (EngineAbilities)r.U8(), r.Str(), r.Str(), r.Str());
+                case MessageType.Job:
+                {
+                    uint id = r.U32();
+                    var kind = (JobKind)r.U8();
+                    uint rate = r.U32();
+                    byte channels = r.U8();
+                    ulong frames = r.U64();
+                    var pieces = new List<AlignPiece>();
+                    if (kind == JobKind.Align)
+                    {
+                        int n = r.U16();
+                        // A piece is at least 10 bytes (two u32 and a unit count).
+                        if ((long)n * 10 > r.Remaining) throw new ProtocolException("JOB piece count exceeds payload");
+                        for (int i = 0; i < n; i++)
+                        {
+                            uint from = r.U32(), to = r.U32();
+                            int units = r.U16();
+                            if ((long)units * 2 > r.Remaining) throw new ProtocolException("JOB unit count exceeds payload");
+                            var list = new string[units];
+                            for (int u = 0; u < units; u++) list[u] = r.Str();
+                            pieces.Add(new AlignPiece(from, to, list));
+                        }
+                    }
+                    string title = r.Remaining >= 2 ? r.Str() : "";
+                    return new JobMessage(id, kind, rate, channels, frames, pieces, title);
+                }
+                case MessageType.JobAudio:
+                {
+                    uint id = r.U32();
+                    ulong first = r.U64();
+                    return new JobAudioMessage(id, first, r.Rest());
+                }
+                case MessageType.JobCancel: return new JobCancelMessage(r.U32());
+                case MessageType.JobProgress: return new JobProgressMessage(r.U32(), (JobStage)r.U8(), r.F32());
+                case MessageType.JobStem:
+                {
+                    uint id = r.U32();
+                    var stem = (JobStemKind)r.U8();
+                    ulong first = r.U64();
+                    return new JobStemMessage(id, stem, first, r.Rest());
+                }
+                case MessageType.JobAligned:
+                {
+                    uint id = r.U32();
+                    int n = r.U16();
+                    if ((long)n * 6 > r.Remaining) throw new ProtocolException("JOB_ALIGNED piece count exceeds payload");
+                    var pieces = new AlignedPiece[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        float confidence = r.F32();
+                        int units = r.U16();
+                        if ((long)units * 8 > r.Remaining) throw new ProtocolException("JOB_ALIGNED unit count exceeds payload");
+                        var times = new UnitTime[units];
+                        for (int u = 0; u < units; u++) times[u] = new UnitTime(r.U32(), r.U32());
+                        pieces[i] = new AlignedPiece(confidence, times);
+                    }
+                    return new JobAlignedMessage(id, pieces);
+                }
+                case MessageType.JobDone: return new JobDoneMessage(r.U32(), (JobResult)r.U8(), r.Str());
                 default:
                     return new UnknownMessage(type, payload);
             }

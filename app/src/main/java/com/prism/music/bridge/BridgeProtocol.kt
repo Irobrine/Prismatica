@@ -107,6 +107,31 @@ object BridgeProtocol {
     const val STREAM_DRAIN = 0x15
     const val STREAM_CLOSE = 0x16
     const val STATUS = 0x20
+    /** The PC's lyrics engine and jobs for it (docs/pc-bridge.md, "Lyrics enhancement on the PC"). */
+    const val ENGINE = 0x40
+    const val JOB = 0x41
+    const val JOB_AUDIO = 0x42
+    const val JOB_CANCEL = 0x43
+    const val JOB_PROGRESS = 0x44
+    const val JOB_STEM = 0x45
+    const val JOB_ALIGNED = 0x46
+    const val JOB_DONE = 0x47
+    const val ENGINE_READY = 3
+    const val ABILITY_SEPARATE = 1
+    const val ABILITY_ALIGN = 2
+    const val JOB_SEPARATE = 1
+    const val JOB_ALIGN = 2
+    const val STAGE_WAITING = 1
+    const val STAGE_WORKING = 2
+    const val STAGE_SENDING = 3
+    const val STEM_VOCALS = 1
+    const val STEM_INSTRUMENTAL = 2
+    const val JOB_DONE_OK = 0
+    const val JOB_DONE_FAILED = 1
+    const val JOB_DONE_CANCELLED = 2
+    const val JOB_DONE_NO_ENGINE = 3
+    /** The most PCM bytes one JOB_AUDIO carries. */
+    const val MAX_JOB_PCM = 1 shl 20
 
     const val CODEC_FLAC = 1
     const val CODEC_OPUS = 2
@@ -156,6 +181,52 @@ object BridgeProtocol {
     }
 
     internal fun readBye(p: ByteBuffer) = Bye(p.get().toInt() and 0xFF, p.str())
+
+    /** ENGINE, or null when it's cut short. */
+    internal fun readEngine(p: ByteBuffer): BridgeLink.Engine? = runCatching {
+        BridgeLink.Engine(p.get().toInt() and 0xFF, p.get().toInt() and 0xFF, p.str(), p.str(), p.str())
+    }.getOrNull()
+
+    /** One piece of an alignment job: the part of the song (ms) and the units sung in it. */
+    class JobPiece(val fromMs: Long, val toMs: Long, val units: List<String>)
+
+    /** JOB; [title] names the song in the PC's window (sent last: an older PC reads past it). */
+    internal fun job(id: Int, kind: Int, sampleRate: Int, channels: Int, frames: Long, pieces: List<JobPiece> = emptyList(), title: String = ""): ByteArray {
+        val w = MessageWriter(64 + pieces.sumOf { 10 + it.units.sumOf { u -> 2 + u.length * 3 } })
+            .begin(JOB).u32(id).u8(kind).u32(sampleRate).u8(channels).u64(frames)
+        if (kind == JOB_ALIGN) {
+            w.u16(pieces.size)
+            for (p in pieces) {
+                w.u32(p.fromMs.toInt()).u32(p.toMs.toInt()).u16(p.units.size)
+                for (u in p.units) w.str(u)
+            }
+        }
+        if (title.isNotEmpty()) w.str(title)
+        return w.finish().toArray()
+    }
+
+    internal fun jobAudio(id: Int, firstFrame: Long, pcm: ByteArray, count: Int): ByteArray =
+        MessageWriter(count + 32).begin(JOB_AUDIO).u32(id).u64(firstFrame).bytes(pcm, 0, count).finish().toArray()
+
+    internal fun jobCancel(id: Int): ByteArray = MessageWriter(16).begin(JOB_CANCEL).u32(id).finish().toArray()
+
+    /** A piece's answer in JOB_ALIGNED: the model's confidence and a start and end (ms) per unit. */
+    class AlignedPiece(val confidence: Float, val starts: LongArray, val ends: LongArray)
+
+    internal fun readAligned(p: ByteBuffer): List<AlignedPiece> {
+        val n = p.u16()
+        return List(n) {
+            val confidence = p.float
+            val units = p.u16()
+            if (units * 8L > p.remaining()) throw IOException("JOB_ALIGNED cut short")
+            val starts = LongArray(units)
+            val ends = LongArray(units)
+            for (i in 0 until units) { starts[i] = p.u32(); ends[i] = p.u32() }
+            AlignedPiece(confidence, starts, ends)
+        }
+    }
+
+    internal fun readJobDoneMessage(p: ByteBuffer): Pair<Int, String> = (p.get().toInt() and 0xFF) to runCatching { p.str() }.getOrDefault("")
 
     private fun ByteBuffer.u16(): Int = short.toInt() and 0xFFFF
     private fun ByteBuffer.u32(): Long = int.toLong() and 0xFFFF_FFFFL

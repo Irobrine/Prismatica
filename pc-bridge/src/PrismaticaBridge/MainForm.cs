@@ -140,6 +140,7 @@ internal sealed partial class MainForm : Form
         column.Add(_bluetooth, gapLogical: 2);
         column.Add(_tcp);
         BuildWired(column);
+        BuildEnhance(column);
         column.SetItemVisible(_tcp, false);
         column.Add(_output, gapLogical: 8);
         column.Add(_link);
@@ -956,6 +957,7 @@ internal sealed partial class MainForm : Form
 
         _phone.Text = DescribeConnection(snap);
         ShowWired();
+        ShowEnhance();
         // Disconnect while connected; Reconnect otherwise, when a phone is known (it connected over Bluetooth before).
         bool canReconnect = !snap.Connected && _app.CanReconnect;
         string connectText = snap.Connected ? "Disconnect" : "Reconnect";

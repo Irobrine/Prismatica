@@ -51,6 +51,8 @@ internal object ChunkPlanner {
         maxChunkMs: Long = MAX_CHUNK_MS,
         /** Line for line with [lines]: the readings the words are sung as, when a Japanese dictionary is on the phone. */
         ruby: List<List<com.prism.music.data.lyrics.RubySpan>>? = null,
+        /** Most units in a piece (the PC's engine takes a whole song's). */
+        maxUnits: Int = MAX_UNITS,
     ): List<Plan> {
         val nonGap = lines.indices.filter { !lines[it].isGap && lines[it].text.isNotBlank() }
         if (nonGap.isEmpty()) return emptyList()
@@ -72,7 +74,7 @@ internal object ChunkPlanner {
                 val line = lines[i]
                 val start = line.timeMs.coerceAtLeast(0)
                 val end = if (line.endMs > line.timeMs) line.endMs else start + 8_000
-                if (group.isNotEmpty() && (end - from > maxChunkMs || unitsByLine[i].orEmpty().size + group.sumOf { unitsByLine[it].orEmpty().size } > MAX_UNITS)) flush()
+                if (group.isNotEmpty() && (end - from > maxChunkMs || unitsByLine[i].orEmpty().size + group.sumOf { unitsByLine[it].orEmpty().size } > maxUnits)) flush()
                 if (group.isEmpty()) { from = start; to = end }
                 group += i
                 to = max(to, end)
@@ -81,7 +83,7 @@ internal object ChunkPlanner {
         } else {
             val totalUnits = nonGap.sumOf { unitsByLine[it].orEmpty().size }.coerceAtLeast(1)
             val chunks = max(1, ceil(durationMs.toDouble() / maxChunkMs).toInt())
-            val target = ceil(totalUnits.toDouble() / chunks).toInt().coerceIn(12, MAX_UNITS)
+            val target = ceil(totalUnits.toDouble() / chunks).toInt().coerceIn(12, maxOf(12, maxUnits))
             var group = ArrayList<Int>()
             var count = 0
             fun flush(index: Int) {

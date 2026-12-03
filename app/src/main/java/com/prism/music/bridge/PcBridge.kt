@@ -41,6 +41,9 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     val link = BridgeLink(phoneName(), appVersion()) { AudioDiagnostics.log("bridge", it) }
 
+    /** The PC's lyrics engine, over the cable (docs/pc-bridge.md, "Lyrics enhancement on the PC"). */
+    val enhance = PcEnhance(link)
+
     /** The low bitrate mode's rate in kbit/s (Opus), 0 for lossless; read when an output is made. */
     @Volatile var opusKbps = 0
         private set

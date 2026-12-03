@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +116,12 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
     var previewLen by remember(song.id) { androidx.compose.runtime.mutableIntStateOf(0) }
     var previewDrag by remember(song.id) { mutableStateOf(false) }
     var downloaded by remember { mutableStateOf(0f) }
+    // The PC's engine over the cable (docs/pc-bridge.md, "Lyrics enhancement on the PC"): it does the work while it's there.
+    val pcEngine by c.pcBridge.link.engine.collectAsState()
+    val pcLink by c.pcBridge.link.state.collectAsState()
+    val pcName = (pcLink as? com.prism.music.bridge.BridgeLink.State.Connected)?.pcName.orEmpty()
+    val pcAligns = pcEngine?.can(com.prism.music.bridge.BridgeProtocol.ABILITY_ALIGN) == true
+    val pcSeparates = pcEngine?.can(com.prism.music.bridge.BridgeProtocol.ABILITY_SEPARATE) == true
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             try {
@@ -145,7 +152,8 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
             needsSeparator -> EnhanceModel.SEPARATOR
             else -> null
         }
-        if (missing != null || !c.enhance.runtimeReady()) {
+        // The PC's engine over the cable needs nothing on the phone.
+        if (missing != null || (!c.enhance.runtimeReady() && !c.enhance.pcCovers(wanted))) {
             pending = PendingEnhance(missing, !c.enhance.runtimeReady(), wanted)
             return
         }
@@ -310,7 +318,25 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(tr(R.string.enhance_lyrics_enhancement), style = MaterialTheme.typography.titleLarge)
-                    Text(tr(R.string.enhance_on_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (pcEngine == null) Text(tr(R.string.enhance_on_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            // The PC does the work while it's on the cable: said plainly, before anything is started.
+            pcEngine?.let { e ->
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("enhance:on-pc"),
+                ) {
+                    Icon(PrismIcons.Laptop, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        tr(R.string.enhance_on_pc, pcName.ifBlank { "PC" }, e.detail.ifBlank { "GPU" }),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -319,9 +345,10 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
                 label = if (alignment != null) tr(R.string.enhance_resync_lyrics) else tr(R.string.enhance_sync_lyrics),
                 title = if (alignment != null) tr(R.string.enhance_resync_lyrics) else tr(R.string.enhance_sync_lyrics),
                 detail = alignment?.let { "${tr(R.string.enhance_words_timed, it.lines.sumOf { l -> l.words.size })} · ${if (it.quality.reliable) tr(R.string.enhance_quality_reliable) else tr(R.string.enhance_quality_doubtful)}" }
-                    ?: tr(R.string.enhance_aligner_notice),
+                    ?: if (pcAligns) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.bridge.PcEnhance.ALIGNER_NAME else tr(R.string.enhance_aligner_notice),
                 done = alignment != null,
                 state = taskState(taskOf(EnhanceKind.LYRICS)),
+                onPc = pcAligns,
                 tag = "enhance:sync",
                 onCancel = { taskOf(EnhanceKind.LYRICS)?.let { cancelAsk = it } },
             ) { sync() }
@@ -349,9 +376,11 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
             ActionLine(
                 label = tr(R.string.enhance_separate_voices),
                 title = tr(R.string.enhance_separate_voices),
-                detail = if (separation != null) tr(R.string.enhance_vocals_ready) else tr(R.string.enhance_separation_original_kept),
+                detail = if (separation != null) tr(R.string.enhance_vocals_ready)
+                    else if (pcSeparates) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.bridge.PcEnhance.SEPARATOR_NAME else tr(R.string.enhance_separation_original_kept),
                 done = separation != null,
                 state = taskState(taskOf(EnhanceKind.VOCALS)),
+                onPc = pcSeparates,
                 tag = "enhance:vocals",
                 onCancel = { taskOf(EnhanceKind.VOCALS)?.let { cancelAsk = it } },
             ) { separateAgain(EnhanceKind.VOCALS, separation != null) }
@@ -382,9 +411,11 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
             ActionLine(
                 label = tr(R.string.enhance_make_instrumental),
                 title = tr(R.string.enhance_make_instrumental),
-                detail = if (hasGenerated) tr(R.string.enhance_instrumental_ready) else tr(R.string.enhance_separator_notice),
+                detail = if (hasGenerated) tr(R.string.enhance_instrumental_ready)
+                    else if (pcSeparates) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.bridge.PcEnhance.SEPARATOR_NAME else tr(R.string.enhance_separator_notice),
                 done = hasGenerated,
                 state = taskState(taskOf(EnhanceKind.INSTRUMENTAL)),
+                onPc = pcSeparates,
                 tag = "enhance:instrumental",
                 onCancel = { taskOf(EnhanceKind.INSTRUMENTAL)?.let { cancelAsk = it } },
             ) { separateAgain(EnhanceKind.INSTRUMENTAL, hasGenerated) }
@@ -438,6 +469,8 @@ private fun ActionLine(
     state: LineState?,
     tag: String,
     onCancel: () -> Unit,
+    /** The PC's engine does this one: said beside its progress. */
+    onPc: Boolean = false,
     onClick: suspend () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -456,7 +489,7 @@ private fun ActionLine(
                     is LineState.Failed -> Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     is LineState.Other -> Text(state.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     is LineState.Running -> Text(
-                        tr(R.string.enhance_running, ((state.progress ?: 0f) * 100).toInt()),
+                        tr(R.string.enhance_running, ((state.progress ?: 0f) * 100).toInt()) + if (onPc) " · " + tr(R.string.enhance_on_pc_short) else "",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
                     )
                     null -> Unit

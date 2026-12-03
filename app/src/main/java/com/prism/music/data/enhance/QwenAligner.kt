@@ -218,7 +218,8 @@ internal fun fixTimestamps(data: IntArray) {
  * all fail in different ways; no one figure catches them, so all four are kept and shown.
  */
 object AlignmentQualityCheck {
-    fun evaluate(aligned: List<AlignedUnit>, audio16k: FloatArray, averageConfidence: Float): AlignmentQuality {
+    /** [minConfidence]: the bar for the model's own confidence, which depends on the model (the PC's is lower). */
+    fun evaluate(aligned: List<AlignedUnit>, audio16k: FloatArray, averageConfidence: Float, minConfidence: Float = 0.55f): AlignmentQuality {
         if (aligned.isEmpty()) return AlignmentQuality(reliable = false, reasons = listOf("no_words"))
         val reasons = ArrayList<String>()
         // Monotonicity and zero-length words.
@@ -275,7 +276,7 @@ object AlignmentQualityCheck {
         // are deliberately conservative: a doubtful karaoke line is worse than a line that only highlights by line.
         // 0.55 separates the clear cases (speech ~0.92, sustained singing ~0.77, rap ~0.90) from two voices at once
         // (~0.51), where a word's timestamp is genuinely ambiguous; a doubtful line stays on its line timing.
-        val reliable = averageConfidence >= 0.55f && phonetic >= 0.6f && monotonic >= 0.8f && activity >= 0.45f && emptyShare <= 0.15f
+        val reliable = averageConfidence >= minConfidence && phonetic >= 0.6f && monotonic >= 0.8f && activity >= 0.45f && emptyShare <= 0.15f
         if (!reliable && reasons.isEmpty()) reasons += "low_confidence"
         return AlignmentQuality(
             confidence = averageConfidence,

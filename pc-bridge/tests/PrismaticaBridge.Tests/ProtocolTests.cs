@@ -33,6 +33,34 @@ public class ProtocolTests
         yield return new object[] { new QueueItemsMessage(7, 0, Array.Empty<QueueItem>()) };
         yield return new object[] { new QueueItemsMessage(2, 25, Enumerable.Range(0, 25).Select(i => new QueueItem($"u{i}", (uint)i, $"T{i}", "A", 1000)).ToArray()) };
         yield return new object[] { new QueueRequestMessage(7, 200, 100) };
+        yield return new object[] { new EngineMessage(EngineState.Ready, EngineAbilities.Separate | EngineAbilities.Align, "bs-polarformer-f16/1", "qwen3-forcedaligner-0.6b-bf16/1", "AMD Radeon RX 9070 XT") };
+        yield return new object[] { new EngineMessage(EngineState.NotSetUp, EngineAbilities.None, "", "", "") };
+        yield return new object[] { new JobMessage(7, JobKind.Separate, 44100, 2, 9_062_550, Array.Empty<AlignPiece>()) };
+        yield return new object[] { new JobMessage(8, JobKind.Align, 16000, 1, 3_288_000, new[] { new AlignPiece(0, 205_500, new[] { "だ", "れ", "How" }), new AlignPiece(1, 2, Array.Empty<string>()) }) };
+        yield return new object[] { new JobMessage(9, JobKind.Separate, 44100, 2, 100, Array.Empty<AlignPiece>(), "ハウメニ - How Many? — RIM") };
+        yield return new object[] { new JobMessage(10, JobKind.Align, 16000, 1, 100, new[] { new AlignPiece(0, 1000, new[] { "a" }) }, "Song — Artist") };
+        yield return new object[] { new JobAudioMessage(7, 1_000_000_000_000, new byte[] { 1, 2, 3, 4 }) };
+        yield return new object[] { new JobCancelMessage(uint.MaxValue) };
+        yield return new object[] { new JobProgressMessage(7, JobStage.Sending, 0.5f) };
+        yield return new object[] { new JobStemMessage(7, JobStemKind.Instrumental, 262_144, new byte[] { 9, 8, 7, 6 }) };
+        yield return new object[] { new JobAlignedMessage(8, new[] { new AlignedPiece(0.25f, new[] { new UnitTime(9280, 9280), new UnitTime(9520, 9680) }), new AlignedPiece(0, Array.Empty<UnitTime>()) }) };
+        yield return new object[] { new JobDoneMessage(8, JobResult.Failed, "the engine stopped: ÄÖ") };
+    }
+
+    [Fact]
+    public void Job_Layouts()
+    {
+        // JOB (align): id, kind, rate, channels, frames, then one piece with one unit.
+        Assert.Equal(new byte[]
+        {
+            0x41, 33, 0, 0, 0,
+            5, 0, 0, 0, 2, 0x80, 0x3E, 0, 0, 1, 0x10, 0, 0, 0, 0, 0, 0, 0,
+            1, 0, 100, 0, 0, 0, 200, 0, 0, 0, 1, 0, 1, 0, (byte)'a',
+        }, MessageCodec.Encode(new JobMessage(5, JobKind.Align, 16000, 1, 16, new[] { new AlignPiece(100, 200, new[] { "a" }) })));
+        // A separation carries no pieces.
+        Assert.Equal(5 + 18, MessageCodec.Encode(new JobMessage(5, JobKind.Separate, 16000, 1, 16, Array.Empty<AlignPiece>())).Length);
+        // A unit count the payload can't hold is a broken message.
+        Assert.Throws<ProtocolException>(() => MessageCodec.Decode(0x41, new byte[] { 5, 0, 0, 0, 2, 0x80, 0x3E, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0xFF, 0xFF }));
     }
 
     [Fact]

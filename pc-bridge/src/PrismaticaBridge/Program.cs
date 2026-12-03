@@ -30,6 +30,18 @@ internal interface IBridgeHost
 
     /// <summary>Downloads Google's platform-tools (the user asked), progress in <see cref="WiredStatus"/>.</summary>
     void DownloadPlatformTools();
+
+    /// <summary>The lyrics engine (docs/pc-bridge.md, "Lyrics enhancement on the PC").</summary>
+    Core.Enhance.EngineStatus EnhanceStatus { get; }
+
+    /// <summary>The phone's job the engine is on (or the next one), null with none.</summary>
+    Core.Enhance.JobSnapshot? EnhanceJob { get; }
+
+    /// <summary>The lyrics engine's state or its job changed (any thread).</summary>
+    event Action? EnhanceChanged;
+
+    /// <summary>Sets the lyrics engine up (the user asked): downloads and checks it, progress in <see cref="EnhanceStatus"/>.</summary>
+    void SetUpEnhance();
     OutputDeviceInfo CurrentOutput { get; }
 
     /// <summary>The session volume was changed outside the app (Volume Mixer): the slider position for it. Any thread.</summary>
@@ -132,6 +144,15 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
             log.Info("wired: the --tcp listener takes loopback connections; no separate USB listener");
         Adb = new AdbBridge(new ProcessAdbRunner(), Core.Adb.FindOnThisPc, log);
         Adb.Changed += () => WiredChanged?.Invoke();
+        // The lyrics engine: its helper starts on the phone's first job (over USB) and stops when idle.
+        var enhancePaths = Core.Enhance.EnhancePaths.ForThisUser();
+        Core.Enhance.EnhanceJobs.CleanWorkDirectory(enhancePaths.Work, log);
+        Enhance = new Core.Enhance.HelperEngine(enhancePaths, log);
+        Enhance.StatusChanged += () => EnhanceChanged?.Invoke();
+        Jobs = new Core.Enhance.EnhanceJobs(Enhance, enhancePaths.Work, log);
+        Jobs.Changed += () => EnhanceChanged?.Invoke();
+        Server.AttachEnhance(Jobs);
+        log.Info($"enhance: {Enhance.Status.Describe()}");
         if (settings.AcceptConnections) StartListening();
         if (settings.UseUsbWhenPluggedIn) Adb.Start();
         else Adb.ShowDownload(new WiredStatus(WiredState.Off));
@@ -202,6 +223,50 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
             finally
             {
                 Interlocked.Exchange(ref _downloading, 0);
+            }
+        });
+    }
+
+    public Core.Enhance.HelperEngine Enhance { get; }
+    public Core.Enhance.EnhanceJobs Jobs { get; }
+    public Core.Enhance.EngineStatus EnhanceStatus => Enhance.Status;
+    public Core.Enhance.JobSnapshot? EnhanceJob => Jobs.Snapshot();
+    public event Action? EnhanceChanged;
+    private int _settingUp;
+    private static readonly HttpClient SetupHttp = new() { Timeout = TimeSpan.FromMinutes(30) };
+
+    public void SetUpEnhance()
+    {
+        if (Interlocked.Exchange(ref _settingUp, 1) == 1) return;
+        Log.Info($"enhance: setting up in {Enhance.Paths.Root}");
+        Enhance.BeginSetup();
+        Task.Run(async () =>
+        {
+            string? failure = null;
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var setup = new Core.Enhance.EnhanceSetup(Enhance.Paths, SetupHttp, Log);
+                string lastStep = "";
+                await setup.RunAsync((step, progress) =>
+                {
+                    // A step once in the log, not each of its progress updates ("downloading … (1.2 of 3.4 GB)").
+                    string name = step.Split(" (")[0];
+                    if (name != lastStep) Log.Info($"enhance: setup: {name}");
+                    lastStep = name;
+                    Enhance.ShowSetup(step, progress);
+                }, CancellationToken.None).ConfigureAwait(false);
+                Log.Info($"enhance: set up in {started.Elapsed.TotalMinutes:0.0} min");
+            }
+            catch (Exception e)
+            {
+                failure = e is HttpRequestException or TaskCanceledException ? "couldn't download it" : e.Message;
+                Log.Warn($"enhance: setup failed: {e.Message} (see {Enhance.Paths.SetupLog})");
+            }
+            finally
+            {
+                Enhance.EndSetup(failure);
+                Interlocked.Exchange(ref _settingUp, 0);
             }
         });
     }
@@ -364,6 +429,8 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
         try { WiredHost?.Stop(); } catch (Exception e) { Log.Error("stopping the USB listener failed", e); }
         // The reverses stay set on the phones (they point at a port nobody listens on): adb's other users are left alone.
         try { Adb.Dispose(); } catch (Exception e) { Log.Error("stopping adb watch failed", e); }
+        try { Jobs.Dispose(); } catch (Exception e) { Log.Error("stopping enhancement jobs failed", e); }
+        try { Enhance.Dispose(); } catch (Exception e) { Log.Error("stopping the lyrics engine failed", e); }
         try { Server.Shutdown(TimeSpan.FromSeconds(1)); } catch (Exception e) { Log.Error("server shutdown failed", e); }
         try { Engine.Dispose(); } catch (Exception e) { Log.Error("audio shutdown failed", e); }
         Settings.Save(Log);

@@ -130,8 +130,28 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
 
     fun runtimeReady(): Boolean = ModelStore.Model.singRuntime()?.let { c.models.ready(it) } == true
 
-    fun alignerReady(): Boolean = runtimeReady() && models.ready(EnhanceModel.ALIGNER)
-    fun separatorReady(): Boolean = runtimeReady() && models.ready(EnhanceModel.SEPARATOR)
+    /**
+     * The PC's engine over the cable (docs/pc-bridge.md, "Lyrics enhancement on the PC"): while the bridge is on the
+     * USB link and the PC offers it, it does the work instead of the phone's engines, which needn't be downloaded.
+     */
+    private fun pc(): com.prism.music.bridge.PcEnhance? = runCatching { c.pcBridge.enhance }.getOrNull()
+    fun pcAligns(): Boolean = pc()?.canAlign() == true
+    fun pcSeparates(): Boolean = pc()?.canSeparate() == true
+
+    /** Whether the PC will do all of [kinds] (then nothing has to be downloaded on the phone for them). */
+    fun pcCovers(kinds: Set<EnhanceKind>): Boolean = kinds.isNotEmpty() && kinds.all {
+        when (it) {
+            EnhanceKind.LYRICS -> pcAligns()
+            EnhanceKind.VOCALS, EnhanceKind.INSTRUMENTAL -> pcSeparates()
+            EnhanceKind.EXTERNAL -> true
+        }
+    }
+
+    fun alignerReady(): Boolean = pcAligns() || (runtimeReady() && models.ready(EnhanceModel.ALIGNER))
+    fun separatorReady(): Boolean = pcSeparates() || (runtimeReady() && models.ready(EnhanceModel.SEPARATOR))
+
+    /** A result made with [version] is current: the phone's model as installed, or the PC's (kept whatever the phone has). */
+    private fun current(version: String, model: EnhanceModel) = version == model.version || version.startsWith(PC_VERSION)
 
     private fun runtimeDir(): File {
         val runtime = ModelStore.Model.singRuntime()
@@ -184,7 +204,8 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val known = store.currentFingerprint(song.id)
         if (known != null && record.audioFingerprint.isNotEmpty() && known != record.audioFingerprint) return lyrics
         val installed = models.versionOnPhone(EnhanceModel.ALIGNER)
-        if (installed != null && installed != record.modelVersion) return lyrics
+        // The PC's words stay, whatever model the phone has: they weren't made by it.
+        if (installed != null && installed != record.modelVersion && !record.modelVersion.startsWith(PC_VERSION)) return lyrics
         return store.apply(lyrics, record)
     }
 
@@ -204,11 +225,12 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val settingsKey = EnhanceKeys.settingsKey(options.useVocals, language.name)
         if (!options.force) store.alignment(song.id)?.takeIf {
             val known = store.currentFingerprint(song.id)
-            it.lyricsHash == lyricsHash && it.audioKey == audioKey && it.modelVersion == EnhanceModel.ALIGNER.version &&
+            it.lyricsHash == lyricsHash && it.audioKey == audioKey && current(it.modelVersion, EnhanceModel.ALIGNER) &&
                 it.settingsKey == settingsKey && (known == null || it.audioFingerprint.isEmpty() || it.audioFingerprint == known)
         }?.let { return@withContext it }
-        // Missing models are told before the song is fetched or decoded.
-        runtimeDir(); alignerDir()
+        // The PC's engine when it's there; otherwise missing models are told before the song is fetched or decoded.
+        val onPc = pcAligns()
+        if (!onPc) { runtimeDir(); alignerDir() }
         val cancel = cancellation(song.id, EnhanceKind.LYRICS)
         val scratch = File(c.app.cacheDir, "enhance_align_${safe(song.id)}.part")
         val alignScratch = File(c.app.cacheDir, "enhance_align_${safe(song.id)}.pcm")
@@ -230,7 +252,8 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
                 runCatching { c.romanizer.furigana(lyrics.lines) }.getOrNull()
             } else null
             val record = withContext(heavy) {
-                alignLyrics(lyrics, lyricsHash, audio, language, audioKey, fingerprint, useVocals, settingsKey, song, cancel, report, ruby)
+                if (onPc) alignOnPc(lyrics, lyricsHash, audio, language, audioKey, fingerprint, useVocals, settingsKey, song, cancel, report, ruby)
+                else alignLyrics(lyrics, lyricsHash, audio, language, audioKey, fingerprint, useVocals, settingsKey, song, cancel, report, ruby)
             }
             store.putAlignment(record)
             c.lyrics.overlayChanged()
@@ -249,7 +272,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
     suspend fun separateVocals(song: Song, options: EnhanceOptions = EnhanceOptions(), report: (Float) -> Unit = {}): SeparationRecord = withContext(heavy) {
         if (!options.force) store.separation(song.id)?.takeIf {
             val known = store.currentFingerprint(song.id)
-            store.hasVocals(song.id) && it.audioKey == EnhanceKeys.audioKey(song) && it.modelVersion == EnhanceModel.SEPARATOR.version &&
+            store.hasVocals(song.id) && it.audioKey == EnhanceKeys.audioKey(song) && current(it.modelVersion, EnhanceModel.SEPARATOR) &&
                 (known == null || it.audioFingerprint.isEmpty() || it.audioFingerprint == known)
         }?.let { return@withContext it }
         separateInternal(song, wantInstrumental = false, report)
@@ -260,7 +283,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
     suspend fun makeInstrumental(song: Song, options: EnhanceOptions = EnhanceOptions(), report: (Float) -> Unit = {}): SeparationRecord = withContext(heavy) {
         if (!options.force) store.generatedInstrumental(song.id)?.takeIf {
             val known = store.currentFingerprint(song.id)
-            store.hasGeneratedInstrumental(song.id) && it.audioKey == EnhanceKeys.audioKey(song) && it.modelVersion == EnhanceModel.SEPARATOR.version &&
+            store.hasGeneratedInstrumental(song.id) && it.audioKey == EnhanceKeys.audioKey(song) && current(it.modelVersion, EnhanceModel.SEPARATOR) &&
                 (known == null || it.audioFingerprint.isEmpty() || it.audioFingerprint == known)
         }?.let { return@withContext it }
         separateInternal(song, wantInstrumental = true, report)
@@ -271,8 +294,10 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val src44 = File(c.app.cacheDir, "enhance_sep_${safe(song.id)}.src.pcm")
         val vTmp = File(c.app.cacheDir, "enhance_sep_${safe(song.id)}.voc.pcm")
         val iTmp = File(c.app.cacheDir, "enhance_sep_${safe(song.id)}.inst.pcm")
-        // Both models are told missing before anything is decoded (the engine is started by the slots themselves).
-        separatorDir(); runtimeDir()
+        // The PC's engine when it's there; otherwise both models are told missing before anything is decoded (the
+        // engine is started by the slots themselves).
+        val onPc = pcSeparates()
+        if (!onPc) { separatorDir(); runtimeDir() }
         // Stopping the job must stop the decode too, so the gate is kept here where the finally can reach it.
         val gate = DecodeGate()
         return try {
@@ -289,6 +314,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             // bar leaves zero while it happens.
             report(0.02f)
             val expected = if (song.durationSec > 0) song.durationSec.toLong() * HtDemucs.RATE else 0L
+            if (onPc) return separateOnPc(song, uri, fingerprint, songRate, src44, vTmp, iTmp, cancel, report)
             // The song is decoded on its own thread while the separator works: the first piece waits for its own bytes
             // rather than for the whole song. A prefetched decode is already whole, so it needs no gate.
             if (adoptPrefetched(song.id, stereo44 = true, source = uri.toString(), target = src44)) {
@@ -368,6 +394,124 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             src44.delete(); vTmp.delete(); iTmp.delete()
             File(c.app.cacheDir, "enhance_src_${safe(song.id)}.part").delete()
         }
+    }
+
+    /**
+     * The separation done by the PC's engine (BS-PolarFormer on its GPU): the song goes up whole at 44.1 kHz, its two
+     * stems come back and are kept exactly as the phone's own would be (at the song's rate, for Sing and the aligner).
+     * The caller's finally removes the scratch files.
+     */
+    private suspend fun separateOnPc(
+        song: Song,
+        uri: Uri,
+        fingerprint: String,
+        songRate: Int,
+        src44: File,
+        vTmp: File,
+        iTmp: File,
+        cancel: AtomicBoolean,
+        report: (Float) -> Unit,
+    ): SeparationRecord {
+        val engine = pc()?.engine ?: throw IOException(tr(R.string.enhance_failed))
+        val started = android.os.SystemClock.elapsedRealtime()
+        val frames44 = if (adoptPrefetched(song.id, stereo44 = true, source = uri.toString(), target = src44)) src44.length() / 4
+        else AudioScratch.decode(uri, HtDemucs.RATE, 2, src44, c) { cancel.get() }
+        if (cancel.get()) throw CancellationException("cancelled")
+        if (frames44 <= 0) throw EnhanceNoAudio()
+        report(0.05f)
+        val vResample = Resampler(2, HtDemucs.RATE, songRate)
+        val iResample = Resampler(2, HtDemucs.RATE, songRate)
+        java.io.BufferedOutputStream(java.io.FileOutputStream(vTmp), 1 shl 16).use { vOut ->
+            java.io.BufferedOutputStream(java.io.FileOutputStream(iTmp), 1 shl 16).use { iOut ->
+                pc()!!.separate(src44, HtDemucs.RATE, 2, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * 0.9f) }) { stem, _, pcm ->
+                    // The link's reader thread: each piece in order, vocals whole first.
+                    val floats = FloatArray(pcm.remaining() / 2) { pcm.short / 32768f }
+                    if (stem == com.prism.music.bridge.BridgeProtocol.STEM_VOCALS) writeSamples(vResample.push(floats), 2, vOut)
+                    else writeSamples(iResample.push(floats), 2, iOut)
+                }
+                writeSamples(vResample.finish(), 2, vOut)
+                writeSamples(iResample.finish(), 2, iOut)
+            }
+        }
+        val songFrames = if (songRate == HtDemucs.RATE) frames44 else (frames44.toDouble() * songRate / HtDemucs.RATE).roundToLong()
+        AudioScratch.fit(vTmp, songFrames, 2)
+        AudioScratch.fit(iTmp, songFrames, 2)
+        store.vocals.delete(song.id); store.generated.delete(song.id)
+        if (!vTmp.renameTo(store.vocals.pcm(song.id))) { vTmp.copyTo(store.vocals.pcm(song.id), overwrite = true); vTmp.delete() }
+        if (!iTmp.renameTo(store.generated.pcm(song.id))) { iTmp.copyTo(store.generated.pcm(song.id), overwrite = true); iTmp.delete() }
+        store.vocals.writeMeta(song.id, com.prism.music.playback.sing.StemStore.Meta(songRate, songFrames, complete = true, method = PC_METHOD))
+        store.generated.writeMeta(song.id, com.prism.music.playback.sing.StemStore.Meta(songRate, songFrames, complete = true, method = PC_METHOD))
+        val record = SeparationRecord(
+            songId = song.id, audioKey = EnhanceKeys.audioKey(song), audioFingerprint = fingerprint,
+            modelVersion = PC_VERSION + engine.separator, createdAt = System.currentTimeMillis(),
+            rate = songRate, frames = songFrames, vocalsFrames = songFrames, instrumentalFrames = songFrames, method = PC_METHOD,
+        )
+        store.putSeparation(record)
+        store.putGeneratedInstrumental(record)
+        val room = c.settings.current.enhanceAudioMb.toLong() * 1_048_576L
+        store.trim(room, keepForTrim(song.id))
+        report(1f)
+        val ms = android.os.SystemClock.elapsedRealtime() - started
+        Log.i("PrismEnhance", "separated ${song.id} on the PC (${engine.separator}, ${engine.detail}): ${"%.1f".format(frames44 / HtDemucs.RATE.toDouble())} s of audio in $ms ms, decode and transfer included")
+        return record
+    }
+
+    /**
+     * The words timed by the PC's engine (Qwen3-ForcedAligner at full precision on its GPU). The whole song is one
+     * piece when it fits the model's five minutes: that placed lines better than pieces did. Its two repairs follow
+     * ([AlignRepair]): characters left with another line are brought back, and with line-timed lyrics each line starts
+     * at its own time. The rest is the phone's own: the quality check, the overlay, the record.
+     */
+    private suspend fun alignOnPc(
+        lyrics: Lyrics,
+        lyricsHash: String,
+        audio: FloatArray,
+        language: AlignLanguage,
+        audioKey: String,
+        fingerprint: String,
+        usedVocals: Boolean,
+        settingsKey: String,
+        song: Song,
+        cancel: AtomicBoolean,
+        report: (Float) -> Unit,
+        ruby: List<List<com.prism.music.data.lyrics.RubySpan>>?,
+    ): AlignmentRecord {
+        val pc = pc() ?: throw IOException(tr(R.string.enhance_failed))
+        val engine = pc.engine ?: throw IOException(tr(R.string.enhance_failed))
+        val durationMs = if (song.durationSec > 0) song.durationSec * 1000L else audio.size.toLong() * 1000 / 16_000
+        val source = CreditLines.strip(lyrics.lines)
+        val whole = durationMs <= PC_WHOLE_SONG_MS
+        val plans = ChunkPlanner.plans(source, durationMs, language, if (whole) PC_WHOLE_SONG_MS else ChunkPlanner.MAX_CHUNK_MS, ruby, maxUnits = PC_MAX_UNITS)
+        if (plans.isEmpty()) throw EnhanceNoLyrics()
+        // A unit with nothing to say (nothing left once cleaned) can't be timed: the phone's own aligner skips them too.
+        val sent = plans.map { p -> p to p.units.filter { it.spoken.isNotBlank() } }.filter { it.second.isNotEmpty() }
+        val pieces = sent.map { (p, units) -> com.prism.music.bridge.BridgeProtocol.JobPiece(p.fromMs, p.toMs, units.map { it.spoken }) }
+        val started = android.os.SystemClock.elapsedRealtime()
+        val answer = pc.align(audio, pieces, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * 0.9f) })
+        val units = ArrayList<AlignedUnit>()
+        var confidence = 0.0
+        for ((k, pair) in sent.withIndex()) {
+            val piece = answer[k]
+            for ((i, u) in pair.second.withIndex()) {
+                units += AlignedUnit(u.clean, u.start, u.end, u.group, piece.starts[i], max(piece.starts[i], piece.ends[i]), u.line)
+            }
+            confidence += piece.confidence.toDouble() * pair.second.size
+        }
+        val averageConfidence = if (units.isEmpty()) 0f else (confidence / units.size).toFloat()
+        val repaired = AlignRepair.anchor(AlignRepair.regroup(units, AlignRepair.voiced(audio)), source)
+        val quality = AlignmentQualityCheck.evaluate(repaired, audio, averageConfidence, minConfidence = PC_MIN_CONFIDENCE)
+        Log.i(
+            "PrismEnhance",
+            "aligned ${song.id} on the PC (${engine.aligner}, ${engine.detail}): ${units.size} units in ${pieces.size} piece(s), " +
+                "${android.os.SystemClock.elapsedRealtime() - started} ms with the transfer, score ${"%.2f".format(quality.score)}, " +
+                "confidence ${"%.2f".format(averageConfidence)}, reliable ${quality.reliable}${if (quality.reasons.isEmpty()) "" else " ${quality.reasons}"}",
+        )
+        report(1f)
+        return AlignmentRecord(
+            songId = song.id, lyricsHash = lyricsHash, audioKey = audioKey, audioFingerprint = fingerprint,
+            modelVersion = PC_VERSION + engine.aligner, settingsKey = settingsKey, createdAt = System.currentTimeMillis(),
+            language = language.name, usedVocals = usedVocals, quality = quality, lines = overlayLines(lyrics.lines, repaired, quality),
+        )
     }
 
     /**
@@ -901,9 +1045,25 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         return counts.maxByOrNull { it.value }?.key
     }
 
+    /** The song as the PC's window names it. */
+    private fun jobTitle(song: Song) = if (song.artists.isEmpty()) song.title else "${song.title} — ${song.artistText}"
+
     private fun safe(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
 
     private companion object {
+        /** A record made by the PC's engine: its model version starts with this (then the PC's own version name). */
+        const val PC_VERSION = "pc:"
+        const val PC_METHOD = "PC"
+        /** Up to this long the song is aligned in one piece on the PC (the model's limit is five minutes). */
+        const val PC_WHOLE_SONG_MS = 290_000L
+        /** A piece on the PC holds the whole song's units (the PC takes up to 8000 a job). */
+        const val PC_MAX_UNITS = 4000
+        /**
+         * The PC's model at full precision spreads its timestamp probabilities wider than the phone's 4-bit one: a song
+         * it timed well (median 65 ms off Apple Music's line times) averaged 0.28 as one piece, and 0.40–0.44 in the
+         * phone's piece sizes, against the phone's 0.55 bar. Measured on one song so far.
+         */
+        const val PC_MIN_CONFIDENCE = 0.2f
         const val MIN_FREE_BYTES = 900L * 1_048_576L
         /** Room the aligner's session needs on top of what's in use (its Q4 model is ~1.05 GB). */
         const val ALIGNER_HEADROOM = 1_700L * 1_048_576L

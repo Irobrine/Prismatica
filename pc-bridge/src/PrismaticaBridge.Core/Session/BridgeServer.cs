@@ -1,3 +1,4 @@
+using PrismaticaBridge.Core.Enhance;
 using PrismaticaBridge.Core.Flac;
 using PrismaticaBridge.Core.Protocol;
 using PrismaticaBridge.Core.Streams;
@@ -207,6 +208,7 @@ public sealed class BridgeServer : IDisposable
             conn.Phase = ConnectionPhase.Retired;
         }
         DiscardStreams(conn);
+        _jobs?.Drop(conn);
         if (released is not null) ReleaseState(released);
         if (!linger) ReleaseState(conn);
         // A connection closed before HELLO is nothing to note (the phone checking the wired link is there).
@@ -302,6 +304,16 @@ public sealed class BridgeServer : IDisposable
                 lock (_lock) conn.LyricsSources = sources;
                 RaiseChanged();
                 break;
+            case JobMessage job:
+                if (_jobs is { } jobs) jobs.OnJob(conn, job, IsWired(conn));
+                else conn.Send(new JobDoneMessage(job.JobId, JobResult.NoEngine, "this PC has no lyrics engine"));
+                break;
+            case JobAudioMessage jobAudio:
+                _jobs?.OnAudio(conn, jobAudio);
+                break;
+            case JobCancelMessage jobCancel:
+                _jobs?.OnCancel(conn, jobCancel.JobId);
+                break;
             case NoticeMessage notice:
                 _log.Info($"connection #{conn.Id}: notice \"{notice.Text}\"");
                 lock (_lock) _notice = new NoticeSnapshot(notice.Text, (_notice?.Serial ?? 0) + 1);
@@ -370,10 +382,30 @@ public sealed class BridgeServer : IDisposable
                   (adopted is not null ? $", continuing #{adopted.Id}'s session" : ""));
         conn.Send(new WelcomeMessage(ProtocolConstants.Version, 0, _options.MaxBufferMs, _options.PcName, _options.AppVersion));
         conn.Send(MakeOutputMessage());
+        // The lyrics engine is offered only on the cable (its jobs are tens of megabytes each way).
+        if (_jobs is { } jobs && IsWired(conn)) conn.Send(jobs.Engine.Status.ToMessage());
         try { PhoneConnected?.Invoke(hello.PhoneName, conn.Transport.RemoteDescription); }
         catch (Exception e) { _log.Error("PhoneConnected handler failed", e); }
         RaiseChanged();
     }
+
+    // ---- Lyrics enhancement (docs/pc-bridge.md, "Lyrics enhancement on the PC")
+
+    private EnhanceJobs? _jobs;
+
+    /// <summary>Takes the phone's enhancement jobs from now on, and tells a wired phone the engine's state as it changes.</summary>
+    public void AttachEnhance(EnhanceJobs jobs)
+    {
+        _jobs = jobs;
+        jobs.Engine.StatusChanged += () =>
+        {
+            BridgeConnection? conn;
+            lock (_lock) conn = _current;
+            if (conn is not null && IsWired(conn)) conn.Send(jobs.Engine.Status.ToMessage());
+        };
+    }
+
+    private static bool IsWired(BridgeConnection conn) => LinkKinds.Of(conn.Transport.RemoteDescription) == LinkKind.Usb;
 
     private OutputMessage MakeOutputMessage()
     {

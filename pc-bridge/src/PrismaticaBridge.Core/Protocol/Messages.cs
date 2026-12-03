@@ -59,6 +59,22 @@ public enum MessageType : byte
     StreamDrain = 0x15,
     StreamClose = 0x16,
     Status = 0x20,
+    /// <summary>PC → phone: the PC's lyrics engine and what it can do ("Lyrics enhancement on the PC").</summary>
+    Engine = 0x40,
+    /// <summary>Phone → PC: a separation or alignment job; its audio follows in JOB_AUDIO.</summary>
+    Job = 0x41,
+    /// <summary>Phone → PC: a job's audio, 16-bit PCM.</summary>
+    JobAudio = 0x42,
+    /// <summary>Phone → PC: stop a job.</summary>
+    JobCancel = 0x43,
+    /// <summary>PC → phone: how far a job is.</summary>
+    JobProgress = 0x44,
+    /// <summary>PC → phone: part of a separated stem, 16-bit PCM.</summary>
+    JobStem = 0x45,
+    /// <summary>PC → phone: an alignment's times.</summary>
+    JobAligned = 0x46,
+    /// <summary>PC → phone: a job ended (done, failed, cancelled).</summary>
+    JobDone = 0x47,
 }
 
 /// <summary>BYE reasons.</summary>
@@ -195,6 +211,8 @@ public static class ProtocolConstants
     public const int MaxPayload = 4 * 1024 * 1024;
     /// <summary>A length above this means the byte stream is broken; the receiver closes the connection.</summary>
     public const int BrokenPayload = 8 * 1024 * 1024;
+    /// <summary>The most PCM bytes one JOB_AUDIO or JOB_STEM carries.</summary>
+    public const int MaxJobPcm = 1024 * 1024;
     public const int TcpPort = 47820;
     public static readonly Guid ServiceUuid = new("b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a7");
     public const string ServiceName = "Prismatica Audio Bridge";
@@ -765,4 +783,136 @@ public sealed record CoverMessage(string SongId, ReadOnlyMemory<byte> Jpeg) : Br
     public bool Equals(CoverMessage? other) => other is not null && SongId == other.SongId && Jpeg.Span.SequenceEqual(other.Jpeg.Span);
 
     public override int GetHashCode() => HashCode.Combine(SongId, Jpeg.Length);
+}
+
+/// <summary>ENGINE's state: the PC's lyrics engine ("Lyrics enhancement on the PC").</summary>
+public enum EngineState : byte
+{
+    NotSetUp = 0,
+    SettingUp = 1,
+    Starting = 2,
+    Ready = 3,
+    Failed = 4,
+}
+
+/// <summary>What the engine does (ENGINE), only while ready.</summary>
+[Flags]
+public enum EngineAbilities : byte
+{
+    None = 0,
+    Separate = 1,
+    Align = 2,
+}
+
+/// <summary>ENGINE: the PC's lyrics engine, its models' versions and a line for the listener.</summary>
+public sealed record EngineMessage(EngineState State, EngineAbilities Abilities, string SeparatorVersion, string AlignerVersion, string Detail) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Engine;
+}
+
+public enum JobKind : byte
+{
+    Separate = 1,
+    Align = 2,
+}
+
+/// <summary>One piece of an alignment: the part of the song (ms) and the units sung in it.</summary>
+public sealed record AlignPiece(uint FromMs, uint ToMs, IReadOnlyList<string> Units)
+{
+    public bool Equals(AlignPiece? other) => other is not null && FromMs == other.FromMs && ToMs == other.ToMs && Units.SequenceEqual(other.Units);
+
+    public override int GetHashCode() => HashCode.Combine(FromMs, ToMs, Units.Count);
+}
+
+/// <summary>JOB: a separation or alignment; its audio (16-bit PCM) follows in JOB_AUDIO.</summary>
+public sealed record JobMessage(uint JobId, JobKind Kind, uint SampleRate, byte Channels, ulong Frames, IReadOnlyList<AlignPiece> Pieces, string Title = "") : BridgeMessage
+{
+    public override MessageType Type => MessageType.Job;
+
+    public bool Equals(JobMessage? other) =>
+        other is not null && JobId == other.JobId && Kind == other.Kind && SampleRate == other.SampleRate &&
+        Channels == other.Channels && Frames == other.Frames && Pieces.SequenceEqual(other.Pieces) && Title == other.Title;
+
+    public override int GetHashCode() => HashCode.Combine(JobId, Kind, Frames);
+}
+
+/// <summary>JOB_AUDIO: a job's audio from a frame on, 16-bit little-endian interleaved PCM.</summary>
+public sealed record JobAudioMessage(uint JobId, ulong FirstFrame, ReadOnlyMemory<byte> Pcm) : BridgeMessage
+{
+    public override MessageType Type => MessageType.JobAudio;
+
+    public bool Equals(JobAudioMessage? other) => other is not null && JobId == other.JobId && FirstFrame == other.FirstFrame && Pcm.Span.SequenceEqual(other.Pcm.Span);
+
+    public override int GetHashCode() => HashCode.Combine(JobId, FirstFrame, Pcm.Length);
+}
+
+/// <summary>JOB_CANCEL: stop a job.</summary>
+public sealed record JobCancelMessage(uint JobId) : BridgeMessage
+{
+    public override MessageType Type => MessageType.JobCancel;
+}
+
+public enum JobStage : byte
+{
+    WaitingForEngine = 1,
+    Working = 2,
+    Sending = 3,
+}
+
+/// <summary>JOB_PROGRESS: how far a job is within its stage (0–1).</summary>
+public sealed record JobProgressMessage(uint JobId, JobStage Stage, float Progress) : BridgeMessage
+{
+    public override MessageType Type => MessageType.JobProgress;
+}
+
+public enum JobStemKind : byte
+{
+    Vocals = 1,
+    Instrumental = 2,
+}
+
+/// <summary>JOB_STEM: part of a separated stem from a frame on, 16-bit PCM at the job's rate and channels.</summary>
+public sealed record JobStemMessage(uint JobId, JobStemKind Stem, ulong FirstFrame, ReadOnlyMemory<byte> Pcm) : BridgeMessage
+{
+    public override MessageType Type => MessageType.JobStem;
+
+    public bool Equals(JobStemMessage? other) =>
+        other is not null && JobId == other.JobId && Stem == other.Stem && FirstFrame == other.FirstFrame && Pcm.Span.SequenceEqual(other.Pcm.Span);
+
+    public override int GetHashCode() => HashCode.Combine(JobId, Stem, FirstFrame, Pcm.Length);
+}
+
+/// <summary>A unit's time in song ms.</summary>
+public readonly record struct UnitTime(uint StartMs, uint EndMs);
+
+/// <summary>One piece's alignment: the model's confidence and a time per unit.</summary>
+public sealed record AlignedPiece(float Confidence, IReadOnlyList<UnitTime> Times)
+{
+    public bool Equals(AlignedPiece? other) => other is not null && Confidence.Equals(other.Confidence) && Times.SequenceEqual(other.Times);
+
+    public override int GetHashCode() => HashCode.Combine(Confidence, Times.Count);
+}
+
+/// <summary>JOB_ALIGNED: an alignment's times, piece by piece as the JOB had them.</summary>
+public sealed record JobAlignedMessage(uint JobId, IReadOnlyList<AlignedPiece> Pieces) : BridgeMessage
+{
+    public override MessageType Type => MessageType.JobAligned;
+
+    public bool Equals(JobAlignedMessage? other) => other is not null && JobId == other.JobId && Pieces.SequenceEqual(other.Pieces);
+
+    public override int GetHashCode() => HashCode.Combine(JobId, Pieces.Count);
+}
+
+public enum JobResult : byte
+{
+    Done = 0,
+    Failed = 1,
+    Cancelled = 2,
+    NoEngine = 3,
+}
+
+/// <summary>JOB_DONE: the last message of a job.</summary>
+public sealed record JobDoneMessage(uint JobId, JobResult Result, string Message) : BridgeMessage
+{
+    public override MessageType Type => MessageType.JobDone;
 }

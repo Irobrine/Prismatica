@@ -33,7 +33,7 @@ internal sealed class ActiveStream
 /// One connection: a reader thread (owned by <see cref="BridgeServer"/>'s handler) and a writer thread fed by a bounded
 /// queue, so nothing that sends (the tick, the UI, the audio side) ever blocks on the network.
 /// </summary>
-internal sealed class BridgeConnection
+internal sealed class BridgeConnection : Enhance.IJobLink
 {
     /// <summary>A peer that doesn't read this much queued output is stalled; the connection is dropped.</summary>
     private const long MaxQueuedBytes = 4 * 1024 * 1024;
@@ -118,6 +118,9 @@ internal sealed class BridgeConnection
     public StreamStatusEntry[]? LastStatus;
 
     public bool IsClosed { get { lock (_writeLock) return _closed; } }
+
+    /// <summary>Bytes queued and not written yet (an enhancement job's stems are paced by it).</summary>
+    public long QueuedBytes { get { lock (_writeLock) return _queuedBytes; } }
 
     public void StartWriter()
     {

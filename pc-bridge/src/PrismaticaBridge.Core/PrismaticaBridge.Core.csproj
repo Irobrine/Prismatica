@@ -18,4 +18,10 @@
     <PackageReference Include="Concentus" Version="2.2.3" />
   </ItemGroup>
 
+  <!-- The lyrics engine's helper and the versions it was tested with: written out by EnhanceSetup. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\enhance\prism_enhance.py" LogicalName="enhance/prism_enhance.py" />
+    <EmbeddedResource Include="..\..\enhance\constraints.txt" LogicalName="enhance/constraints.txt" />
+  </ItemGroup>
+
 </Project>

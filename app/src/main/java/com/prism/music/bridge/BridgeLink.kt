@@ -131,6 +131,51 @@ class BridgeLink(
     /** A stream started (or went on) playing on the PC: what's playing is sent again with the place. Reader thread. */
     @Volatile var onStreamPlaying: (() -> Unit)? = null
 
+    // ---- The PC's lyrics engine (docs/pc-bridge.md, "Lyrics enhancement on the PC")
+
+    /** What the PC said of its lyrics engine (ENGINE): only on the cable, so null on Bluetooth and between sessions. */
+    data class Engine(val state: Int, val abilities: Int, val separator: String, val aligner: String, val detail: String) {
+        val ready: Boolean get() = state == BridgeProtocol.ENGINE_READY
+        fun can(ability: Int): Boolean = ready && abilities and ability == ability
+    }
+
+    private val _engine = MutableStateFlow<Engine?>(null)
+    val engine: StateFlow<Engine?> = _engine.asStateFlow()
+
+    /** A job's answer from the PC (JOB_PROGRESS, JOB_STEM, JOB_ALIGNED, JOB_DONE); [payload] is a copy. Reader thread. */
+    @Volatile var onJobMessage: ((type: Int, payload: ByteBuffer) -> Unit)? = null
+
+    /** The session the PC's jobs belong to ended (they're gone with it). The supervisor's thread. */
+    @Volatile var onSessionEnded: (() -> Unit)? = null
+
+    /** Grows with each greeted session: a job remembers the one it was sent on. */
+    @Volatile var sessionSerial = 0L
+        private set
+
+    /** Something big to send in pieces after audio (a job's audio): [next] gives the next message, null when done. */
+    interface Upload {
+        fun next(): ByteArray?
+    }
+
+    /** Sends a small message now, on the session [serial] (when it's still the one): false when it isn't. Any thread. */
+    fun sendNow(m: ByteArray, serial: Long): Boolean = lock.withLock {
+        val s = session?.takeIf { it.greeted && it.alive && sessionSerial == serial } ?: return@withLock false
+        s.queue(m)
+        true
+    }
+
+    /** Sends [upload] after audio, a piece at a time, on the session [serial]: false when it isn't the one now. */
+    fun addUpload(upload: Upload, serial: Long): Boolean = lock.withLock {
+        val s = session?.takeIf { it.greeted && it.alive && sessionSerial == serial } ?: return@withLock false
+        s.upload(upload)
+        true
+    }
+
+    /** Stops sending [upload] (its job was cancelled). Any thread. */
+    fun dropUpload(upload: Upload) {
+        lock.withLock { session?.dropUpload(upload) }
+    }
+
     /** A line for the PC's log (bridge.log), when connected: the phone's side of what happened. Any thread. */
     fun remoteLog(text: String) {
         val m = MessageWriter(text.length + 16).begin(BridgeProtocol.LOG).str(text).finish().toArray()
@@ -275,6 +320,9 @@ class BridgeLink(
                 _stats.value = null
                 true
             }
+            // Its jobs went with it, whatever comes next.
+            _engine.value = null
+            runCatching { onSessionEnded?.invoke() }
             if (!current) return
             if (final) {
                 log("the PC ended the connection (${end.reason}: ${end.message}); not calling again")
@@ -441,6 +489,19 @@ class BridgeLink(
             wake.signalAll()
         }
 
+        /** Jobs' audio for the PC, a piece at a time after audio (and the queue's text). Under [lock]. */
+        private val uploads = ArrayDeque<Upload>()
+        private var lastUploadAt = 0L
+
+        fun upload(u: Upload) {
+            uploads.add(u)
+            wake.signalAll()
+        }
+
+        fun dropUpload(u: Upload) {
+            uploads.remove(u)
+        }
+
         fun open(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, opusKbps: Int): LinkStream {
             val id = nextId++
             val ahead = minOf(DEFAULT_AHEAD_MS, pcMaxAheadMs)
@@ -475,6 +536,7 @@ class BridgeLink(
                                 pcName = w.pcName
                                 pcMaxAheadMs = w.maxBufferMs.coerceIn(MIN_AHEAD_MS, DEFAULT_AHEAD_MS)
                                 greeted = true
+                                if (gen == generation) sessionSerial++
                             }
                             log("connected to ${w.pcName} (Prismatica Bridge ${w.appVersion})")
                             lock.withLock {
@@ -546,6 +608,16 @@ class BridgeLink(
                             val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
                             runCatching { onListMessage?.invoke(type, copy) }
                         }
+                        BridgeProtocol.ENGINE -> if (greeted && gen == generation) {
+                            BridgeProtocol.readEngine(p)?.let { e ->
+                                if (_engine.value != e) log("the PC's lyrics engine: state ${e.state}, ${e.detail}")
+                                _engine.value = e
+                            }
+                        }
+                        BridgeProtocol.JOB_PROGRESS, BridgeProtocol.JOB_STEM, BridgeProtocol.JOB_ALIGNED, BridgeProtocol.JOB_DONE -> if (greeted) {
+                            val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
+                            runCatching { onJobMessage?.invoke(type, copy) }
+                        }
                         BridgeProtocol.QUEUE_REQUEST -> if (greeted && p.remaining() >= 10) {
                             val version = p.int.toLong() and 0xFFFF_FFFFL
                             val first = p.int
@@ -585,6 +657,7 @@ class BridgeLink(
                     var jobFrames = 0
                     var jobLast = false
                     var bye: ByteArray? = null
+                    var upload: Upload? = null
                     lock.withLock {
                         while (true) {
                             bye = byeToSend
@@ -604,6 +677,13 @@ class BridgeLink(
                                 if (bulk.isNotEmpty() && (ready == null || now0 - lastBulkAt >= BULK_EVERY_NS)) {
                                     control = bulk.pollFirst()
                                     lastBulkAt = now0
+                                    break
+                                }
+                                // A job's audio goes last of all (it's tens of megabytes, and only on the cable), but a
+                                // piece at least every [UPLOAD_EVERY_NS] even while music is being sent.
+                                if (uploads.isNotEmpty() && (ready == null || now0 - lastUploadAt >= UPLOAD_EVERY_NS)) {
+                                    upload = uploads.peekFirst()
+                                    lastUploadAt = now0
                                     break
                                 }
                                 job = ready
@@ -641,6 +721,15 @@ class BridgeLink(
                         out.write(it)
                         lock.withLock { sentBytes += it.size }
                     }
+                    upload?.let { u ->
+                        // Read outside the lock (a file); a finished or failing upload leaves the lane.
+                        val piece = runCatching { u.next() }.getOrNull()
+                        if (piece == null) lock.withLock { uploads.remove(u) }
+                        else {
+                            out.write(piece)
+                            lock.withLock { sentBytes += piece.size }
+                        }
+                    }
                     job?.let { s ->
                         val t0 = System.nanoTime()
                         val any = s.encoder.encode(s.id, samples, jobFrames, jobLast, msg)
@@ -672,6 +761,8 @@ class BridgeLink(
         private const val PING_STREAMING_NS = 1_000_000_000L
         private const val STATS_LINE_NS = 10_000_000_000L
         private const val BULK_EVERY_NS = 500_000_000L
+        /** A job's audio goes at least this often, even while music is being sent (1 MiB a piece: ~20 MB/s at most). */
+        private const val UPLOAD_EVERY_NS = 50_000_000L
         private const val MAX_RTT_NS = 2_000_000_000L
         /** Audio short of a whole FLAC block goes once nothing new has come for this long. */
         internal const val PARTIAL_NS = 100_000_000L

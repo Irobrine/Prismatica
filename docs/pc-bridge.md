@@ -169,6 +169,14 @@ A receiver skips message types it doesn't know (it has the length), so later ver
 | `0x15` | STREAM_DRAIN | phone → PC | `u32` stream id. No more audio follows: play what is buffered, then report ENDED |
 | `0x16` | STREAM_CLOSE | phone → PC | `u32` stream id. Stop at once and discard it |
 | `0x20` | STATUS | PC → phone | `u32` count, then per stream: `u32` id, `u64` played frames, `u64` received frames, `u8` state, `u32` underruns |
+| `0x40` | ENGINE | PC → phone | The PC's lyrics engine ("Lyrics enhancement on the PC"): `u8` state (0 not set up, 1 setting up, 2 starting, 3 ready, 4 failed), `u8` what it does (bit 0 separate vocals, bit 1 time lyrics; 0 unless ready), `str` the separator's version, `str` the aligner's version, `str` a line for the listener (the GPU, or what failed). Sent after WELCOME and whenever it changes, only on the wired link: jobs are taken only there |
+| `0x41` | JOB | phone → PC | `u32` job id (the phone's, unique within the connection), `u8` kind (1 separate, 2 align), `u32` sample rate, `u8` channels (1 or 2), `u64` frames of audio to come. Align adds `u16` pieces, per piece `u32` from ms, `u32` to ms (the part of the song it's in, at most 5 minutes), `u16` units, per unit `str` what is sung (the phone's own units, as its aligner gets them). Then (both kinds, added later; a reader takes it as absent when nothing follows) `str` the song ("Title — Artist"), for the PC's window |
+| `0x42` | JOB_AUDIO | phone → PC | `u32` job id, `u64` first frame, then 16-bit little-endian interleaved PCM, whole frames, at most 1 MiB. In order, after audio streams. The job starts once the last frame is in |
+| `0x43` | JOB_CANCEL | phone → PC | `u32` job id. The PC stops it (between pieces of work) and answers JOB_DONE 2 |
+| `0x44` | JOB_PROGRESS | PC → phone | `u32` job id, `u8` stage (1 waiting for the engine, 2 working, 3 sending the result), `f32` 0–1 within the stage |
+| `0x45` | JOB_STEM | PC → phone | `u32` job id, `u8` stem (1 vocals, 2 the rest: the instrumental), `u64` first frame, then 16-bit PCM at the job's rate and channels, at most 1 MiB. Each stem whole, in order, exactly the job's length |
+| `0x46` | JOB_ALIGNED | PC → phone | `u32` job id, `u16` pieces (as JOB's), per piece `f32` confidence (0–1: how sure the model was, the mean of its chosen timestamps' probabilities), `u16` units, per unit `u32` start ms, `u32` end ms in song time (a unit it couldn't place: both the piece's start) |
+| `0x47` | JOB_DONE | PC → phone | `u32` job id, `u8` result (0 done, 1 failed, 2 cancelled, 3 no engine), `str` why (empty when done). The last message of a job: after its stems or JOB_ALIGNED |
 
 Stream states in STATUS: 0 BUFFERING (not started yet), 1 PLAYING, 2 PAUSED, 3 ENDED (drained and fully played),
 4 STARVED (ran dry while playing; waiting for the start threshold again).
@@ -276,3 +284,40 @@ phone resamples a 44.1 kHz song first), 1 or 2 channels, 20 ms packets (960 fram
 - When the default device changes, every stream moves to the new device and keeps its buffer and counters.
 - All streams belong to the app's one audio session, so the app is one entry in the Volume Mixer; the app's own volume
   slider is that session's volume. The phone has no say over it.
+
+## Lyrics enhancement on the PC
+
+Prismatica times lyrics word by word and separates a song's voice (for Sing and for cleaner timing) on the phone, with
+small engines (HTDemucs and a 4-bit Qwen3-ForcedAligner, ONNX). A PC with a GPU does both with bigger models, faster:
+on an RX 9070 XT a 3½-minute song separates in about 18 s and is timed in under a second.
+
+- **Engines.** Separation: BS-PolarFormer (ZFTurbo's Music-Source-Separation-Training, MIT; float16 weights). Timing:
+  Qwen3-ForcedAligner-0.6B (Qwen, Apache-2.0) at full precision (bfloat16), the same model the phone runs in 4-bit.
+  Both run on PyTorch with ROCm (AMD's Windows build), through `pymss` (MIT) and `qwen-asr` (Apache-2.0).
+- **Where.** `pc-bridge/enhance/prism_enhance.py`, started by Prismatica Bridge and kept running so the models stay
+  loaded; it answers JSON lines on stdin/stdout and reads and writes raw 16-bit PCM files (its docstring has the
+  requests). Its Python, packages and models live in `%LOCALAPPDATA%\PrismaticaBridge\enhance`, set up from the bridge's
+  window: uv, then AMD's wheels and the models, which the bridge downloads itself with a progress bar (carrying on
+  where a dropped download stopped; the models checked by their SHA-256), then a short check on the GPU.
+- **Shown on both sides.** The bridge's window shows the job it's on (the song, separating or timing, receiving,
+  working or sending, with a bar, and how many wait). The phone's enhancement sheet says the PC does the work (its name
+  and GPU) while the PC's engine is on the cable, and marks a job running there.
+- **Only over the cable.** A song is tens of megabytes each way (16-bit PCM up, two stems down), which a Bluetooth link
+  playing music can't spare. The PC sends ENGINE, and takes JOB, only on the wired link.
+- **The phone stays in charge.** It decides what to enhance (its queue, its settings), plans the aligner's pieces and
+  units as for its own engine (readings for Japanese included), and stores the results as its own: the stems for
+  Sing, the word timings as the lyrics overlay. What the PC returns replaces the phone's engine, nothing else; with the
+  cable out, the phone's own engines work as before.
+- **Fixes found on the real song** (measured against Apple Music's line times, 45 lines):
+  - ROCm's fast attention needs q, k and v of one width; PolarFormer's PoPE has v half as wide, and PyTorch quietly
+    fell back to the plain path (12 GB, 5× slower). v is padded with zeros: the same attention, exactly.
+  - MIOpen prepares convolution kernels for every new input length (20–37 s before each song's timing): it is turned
+    off; PyTorch's own convolution takes 0.5 s for any length.
+  - The aligner sometimes leaves a line's first or last characters with the neighbouring line, across an instrumental
+    break (a 20 s error). A line with a silent gap of more than 1.5 s inside it has its smaller side moved up against
+    the rest (`AlignRepair` on the phone).
+  - When the lyrics have line times, those are better line starts than the aligner's (median 59 ms off Apple's against
+    119 ms). A line whose aligned start is more than 0.3 s from its own time is moved onto it whole, keeping its words'
+    spacing: the aligner's job is the words inside a line. Median 65 ms, 90 % within 212 ms.
+  - The whole song is aligned as one piece (up to 5 minutes; longer songs in the phone's usual pieces): aligning line
+    by line in windows was worse (median 140–747 ms).

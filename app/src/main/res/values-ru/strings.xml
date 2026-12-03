@@ -5843,6 +5843,8 @@
     <string name="enhance_pick_songs">Pick songs</string>
     <string name="enhance_models">Models</string>
     <string name="enhance_on_device">Everything runs on this phone. Audio and lyrics are never uploaded.</string>
+    <string name="enhance_on_pc">Работает на вашем ПК %1$s (%2$s) по USB-кабелю. Звук и тексты больше никуда не передаются.</string>
+    <string name="enhance_on_pc_short">На ПК</string>
     <string name="enhance_qwen_team">Qwen team, Alibaba</string>
     <string name="enhance_stemsplit_team">Meta AI / StemSplit</string>
     <string name="enhance_keep_all_audio">Keep all generated audio</string>
