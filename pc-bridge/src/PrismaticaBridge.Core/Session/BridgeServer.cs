@@ -29,6 +29,11 @@ public sealed class BridgeServerOptions
     public int MaxBufferSeconds { get; init; } = 60;
     /// <summary>Period of the internal tick thread; 0 = no thread, the owner calls <see cref="BridgeServer.Tick"/>.</summary>
     public int TickIntervalMs { get; init; } = 20;
+    /// <summary>
+    /// When the phone's connection ends without the PC ending it, how long its state is kept for the same phone to come
+    /// back on another link (USB ↔ Bluetooth, docs/pc-bridge.md "Wired"): the window keeps showing it meanwhile. 0: none.
+    /// </summary>
+    public long SwitchGraceMs { get; init; } = 5000;
 }
 
 /// <summary>What the UI shows.</summary>
@@ -49,7 +54,17 @@ public sealed record BridgeSnapshot(
     /// <summary>The latest LYRICS_SOURCES for the song playing (or for an unnamed song), or null.</summary>
     LyricsSourcesMessage? LyricsSources = null,
     /// <summary>The latest NOTICE (its serial grows with each), or null.</summary>
-    NoticeSnapshot? Notice = null);
+    NoticeSnapshot? Notice = null)
+{
+    /// <summary>
+    /// The phone's connection ended moments ago (no PC Disconnect): shown as connected while it may come back on another
+    /// link (<see cref="BridgeServerOptions.SwitchGraceMs"/>); nothing can be sent meanwhile.
+    /// </summary>
+    public bool Switching { get; init; }
+
+    /// <summary>The link the phone is on (from <see cref="Remote"/>).</summary>
+    public LinkKind Link => LinkKinds.Of(Remote);
+}
 
 /// <summary>
 /// The PC side of the protocol (docs/pc-bridge.md, "Session" and "Streams"), independent of transport and audio API.
@@ -65,6 +80,9 @@ public sealed class BridgeServer : IDisposable
     private readonly IBridgeLog _log;
     private readonly object _lock = new();
     private NoticeSnapshot? _notice;
+    /// <summary>The phone's last connection, ended without the PC ending it: its state kept until this time (ms).</summary>
+    private BridgeConnection? _lingering;
+    private long _lingerUntilMs;
     private readonly List<BridgeConnection> _connections = new();
     private BridgeConnection? _current;
     private int _nextId;
@@ -118,7 +136,7 @@ public sealed class BridgeServer : IDisposable
             conn = new BridgeConnection(++_nextId, transport, _clock.NowMs, _log);
             _connections.Add(conn);
         }
-        _log.Info($"connection #{conn.Id} from {transport.RemoteDescription}");
+        _log.Debug($"connection #{conn.Id} from {transport.RemoteDescription}");
         conn.StartWriter();
         var reader = new Thread(() => ReaderLoop(conn)) { IsBackground = true, Name = $"Bridge reader #{conn.Id}" };
         reader.Start();
@@ -167,26 +185,55 @@ public sealed class BridgeServer : IDisposable
     private void OnClosed(BridgeConnection conn, string reason)
     {
         conn.Abort();
-        bool wasCurrent;
+        bool wasCurrent, beforeHello, linger = false;
+        BridgeConnection? released = null;
         lock (_lock)
         {
             _connections.Remove(conn);
+            beforeHello = conn.Phase == ConnectionPhase.Pending;
             wasCurrent = _current == conn;
-            if (wasCurrent) _current = null;
+            if (wasCurrent)
+            {
+                _current = null;
+                // Ended by the phone or the link (not the PC): kept a moment, for the phone to come back on another link.
+                if (!_shutDown && !conn.ClosedByPc && _options.SwitchGraceMs > 0)
+                {
+                    linger = true;
+                    released = _lingering;
+                    _lingering = conn;
+                    _lingerUntilMs = _clock.NowMs + _options.SwitchGraceMs;
+                }
+            }
             conn.Phase = ConnectionPhase.Retired;
         }
         DiscardStreams(conn);
+        if (released is not null) ReleaseState(released);
+        if (!linger) ReleaseState(conn);
+        // A connection closed before HELLO is nothing to note (the phone checking the wired link is there).
+        if (beforeHello) _log.Debug($"connection #{conn.Id} closed before HELLO: {reason}");
+        else if (linger) _log.Info($"connection #{conn.Id} ended: {reason}; its state kept {_options.SwitchGraceMs / 1000.0:0.#} s for the phone to come back");
+        else _log.Info($"connection #{conn.Id} ended: {reason}");
+        if (wasCurrent) RaiseChanged();
+    }
+
+    /// <summary>Forgets what a connection knew of the phone (it ended, and no other took its state over).</summary>
+    private void ReleaseState(BridgeConnection conn)
+    {
         conn.NowPlaying.Set(null, _clock.NowMs, false);
         conn.Queue.Clear();
         conn.Lists.Clear();
+        conn.Covers.Clear();
         lock (_lock)
         {
             conn.Lyrics.Clear();
             conn.LyricsWanted = null;
+            conn.LyricsSources = null;
         }
-        _log.Info($"connection #{conn.Id} ended: {reason}");
-        if (wasCurrent) RaiseChanged();
     }
+
+    /// <summary>The same phone (by its name in HELLO): it may continue the other's session.</summary>
+    private static bool SamePhone(BridgeConnection a, string phoneName) =>
+        phoneName.Length > 0 && string.Equals(a.PhoneName, phoneName, StringComparison.Ordinal);
 
     /// <summary>Handles one message on the connection's reader thread. Returns false to stop reading.</summary>
     private bool Handle(BridgeConnection conn, BridgeMessage message)
@@ -295,24 +342,32 @@ public sealed class BridgeServer : IDisposable
             return;
         }
 
-        BridgeConnection? old;
+        BridgeConnection? old, lingering, adopted = null;
         lock (_lock)
         {
             if (_shutDown || conn.IsClosed) return;
             old = _current;
+            lingering = _lingering;
+            _lingering = null;
             if (old is not null) old.Phase = ConnectionPhase.Retired;
             conn.Phase = ConnectionPhase.Active;
             conn.PhoneName = hello.PhoneName;
             conn.PhoneAppVersion = hello.AppVersion;
+            // The same phone on another link: it continues its session (nothing in the window empties meanwhile).
+            if (old is not null && SamePhone(old, hello.PhoneName)) adopted = old;
+            else if (lingering is not null && SamePhone(lingering, hello.PhoneName)) adopted = lingering;
+            if (adopted is not null) conn.AdoptState(adopted);
             _current = conn;
         }
+        if (lingering is not null && lingering != adopted) ReleaseState(lingering);
         if (old is not null)
         {
             _log.Info($"connection #{old.Id} replaced by #{conn.Id}");
             DiscardStreams(old);
             old.SendAndClose(new ByeMessage(ByeReason.Replaced, "replaced by a newer connection"), _clock.NowMs);
         }
-        _log.Info($"connection #{conn.Id}: HELLO from \"{hello.PhoneName}\" (Prismatica {hello.AppVersion})");
+        _log.Info($"connection #{conn.Id}: HELLO from \"{hello.PhoneName}\" (Prismatica {hello.AppVersion}) over {conn.Transport.RemoteDescription}" +
+                  (adopted is not null ? $", continuing #{adopted.Id}'s session" : ""));
         conn.Send(new WelcomeMessage(ProtocolConstants.Version, 0, _options.MaxBufferMs, _options.PcName, _options.AppVersion));
         conn.Send(MakeOutputMessage());
         try { PhoneConnected?.Invoke(hello.PhoneName, conn.Transport.RemoteDescription); }
@@ -487,11 +542,22 @@ public sealed class BridgeServer : IDisposable
     {
         long now = _clock.NowMs;
         BridgeConnection[] conns;
-        BridgeConnection? current;
+        BridgeConnection? current, expired = null;
         lock (_lock)
         {
             conns = _connections.ToArray();
             current = _current;
+            if (_lingering is not null && now >= _lingerUntilMs)
+            {
+                expired = _lingering;
+                _lingering = null;
+            }
+        }
+        if (expired is not null)
+        {
+            _log.Info($"connection #{expired.Id}: the phone didn't come back; it's disconnected");
+            ReleaseState(expired);
+            RaiseChanged();
         }
         foreach (var c in conns)
         {
@@ -801,12 +867,23 @@ public sealed class BridgeServer : IDisposable
     /// <summary>Ends the current connection with a BYE (e.g. 1 "disconnected on the PC"). Keeps accepting new ones.</summary>
     public void Disconnect(ByeReason reason, string message)
     {
-        BridgeConnection? current;
+        BridgeConnection? current, lingering;
         lock (_lock)
         {
             current = _current;
             _current = null;
-            if (current is not null) current.Phase = ConnectionPhase.Retired;
+            lingering = _lingering;
+            _lingering = null;
+            if (current is not null)
+            {
+                current.Phase = ConnectionPhase.Retired;
+                current.ClosedByPc = true;
+            }
+        }
+        if (lingering is not null)
+        {
+            ReleaseState(lingering);
+            if (current is null) RaiseChanged();
         }
         if (current is null) return;
         _log.Info($"connection #{current.Id}: disconnecting (BYE {(int)reason})");
@@ -849,7 +926,16 @@ public sealed class BridgeServer : IDisposable
     public BridgeSnapshot GetSnapshot()
     {
         BridgeConnection? current;
-        lock (_lock) current = _current;
+        bool switching = false;
+        lock (_lock)
+        {
+            current = _current;
+            if (current is null && _lingering is not null && _clock.NowMs < _lingerUntilMs)
+            {
+                current = _lingering;
+                switching = true;
+            }
+        }
         long total = Interlocked.Read(ref _totalBytes);
         if (current is null) return new BridgeSnapshot(false, null, null, null, total, Array.Empty<StreamSnapshot>());
         current.NowPlaying.Sample(_clock.NowMs, current.AnyStreamPlaying());
@@ -873,7 +959,7 @@ public sealed class BridgeServer : IDisposable
         StreamSnapshot[] streams;
         lock (current.StreamsLock) streams = current.Streams.Values.Select(s => s.Buffer.GetSnapshot()).ToArray();
         return new BridgeSnapshot(true, current.PhoneName, current.PhoneAppVersion, current.Transport.RemoteDescription, total, streams, nowPlaying, queue, lists, lyrics, lyricsExtra,
-            cover, sources, notice);
+            cover, sources, notice) { Switching = switching };
     }
 
     private void RaiseChanged()

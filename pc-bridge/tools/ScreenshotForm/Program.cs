@@ -111,6 +111,13 @@ var scenes = new (string Name, NowPlayingMessage? Song, double? Drag, Size? Size
     ("tall-dropdown-kanagawa-wave", playing, null, new Size(560, 1240)),
     // The player's extras: the card's cover, Like (liked) and Not for me; the queue's ✕ (hovered) and Clear; a song's
     // menu with Add to playlist open; the lyrics' tools (romaji, translation, offset, sources open, Sing on).
+    // The connection area: over USB (wired ready), over Bluetooth (USB debugging to allow), no phone and no adb
+    // (Download), downloading, USB off.
+    ("land-conn-usb", playing, null, new Size(1200, 760)),
+    ("land-conn-bt-unauthorized", playing, null, new Size(1200, 760)),
+    ("land-conn-needs-tools", null, null, new Size(1200, 760)),
+    ("land-conn-downloading", null, null, new Size(1200, 760)),
+    ("land-conn-bt-off", playing, null, new Size(1200, 760)),
     ("card-cover", playing, null, null),
     ("card-cover-kanagawa-wave", playing, null, null),
     ("land-queue-actions", playing, null, new Size(1200, 700)),
@@ -403,7 +410,22 @@ string Capture(string scene, NowPlayingMessage? song, double? drag, Size? size, 
 {
     using var server = new BridgeServer(new BridgeServerOptions { PcName = "TESTPC", TickIntervalMs = 0 }, new FakeAudio());
     using var host = new FakeHost(server);
-    using var phone = song is null ? null : FakePhoneConnection.Connect(server, song, withQueue: !scene.Contains("noqueue"));
+    // Over USB (loopback, the wired link) unless the scene says Bluetooth.
+    string remote = scene.Contains("-bt") ? "Bluetooth A4:C3:F0:12:34:56" : "TCP 127.0.0.1:51234";
+    using var phone = song is null ? null : FakePhoneConnection.Connect(server, song, withQueue: !scene.Contains("noqueue"), remote: remote);
+    // The wired line's states (nothing runs adb here).
+    if (scene.Contains("conn-"))
+    {
+        host.WiredStatus = scene switch
+        {
+            _ when scene.Contains("unauthorized") => new WiredStatus(WiredState.Unauthorized, "Pixel 9 Pro"),
+            _ when scene.Contains("needs-tools") => new WiredStatus(WiredState.NeedsTools),
+            _ when scene.Contains("downloading") => new WiredStatus(WiredState.Downloading, Progress: 0.42),
+            _ when scene.Contains("nophone") => new WiredStatus(WiredState.NoPhone),
+            _ => new WiredStatus(WiredState.Ready, "Pixel 9 Pro"),
+        };
+        if (scene.Contains("off")) host.Settings.UseUsbWhenPluggedIn = false;
+    }
 
     // Colour schemes: Kanagawa (Lotus in the light pass; Wave or Dragon in the dark one).
     if (scene.Contains("kanagawa"))
@@ -639,6 +661,16 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public AppSettings Settings { get; } = new();
     public ListenerHost BluetoothHost { get; }
     public ListenerHost? TcpHost => null;
+    public ListenerHost? WiredHost => null;
+    // The wired line as a scene sets it (nothing runs adb here).
+    public WiredStatus WiredStatus { get; set; } = new(WiredState.NoPhone);
+    public event Action? WiredChanged;
+    public void SetUseUsb(bool use)
+    {
+        Settings.UseUsbWhenPluggedIn = use;
+        WiredChanged?.Invoke();
+    }
+    public void DownloadPlatformTools() => WiredStatus = new WiredStatus(WiredState.Downloading, Progress: 0.42);
     public OutputDeviceInfo CurrentOutput => new("Speakers (Realtek(R) Audio)", 48000, 2, 32);
 #pragma warning disable CS0067 // never raised: there is no Volume Mixer here
     public event Action<int>? VolumeObserved;
@@ -700,7 +732,7 @@ sealed class FakePhoneConnection : IDisposable
     /// With <paramref name="withQueue"/>: a queue of 300 songs, the current one at 150, loaded 120..200 except
     /// 156..161 (rows not loaded yet show their placeholder). Nothing answers QUEUE_REQUEST here.
     /// </summary>
-    public static FakePhoneConnection Connect(BridgeServer server, NowPlayingMessage song, bool withQueue = true)
+    public static FakePhoneConnection Connect(BridgeServer server, NowPlayingMessage song, bool withQueue = true, string remote = "TCP 127.0.0.1")
     {
         using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -708,7 +740,7 @@ sealed class FakePhoneConnection : IDisposable
         var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         client.Connect(listener.LocalEndPoint!);
         var accepted = listener.Accept();
-        server.Accept(new SocketTransport(accepted, "TCP 127.0.0.1"));
+        server.Accept(new SocketTransport(accepted, remote));
 
         var phone = new FakePhoneConnection(client);
         var net = new NetworkStream(client, ownsSocket: false);

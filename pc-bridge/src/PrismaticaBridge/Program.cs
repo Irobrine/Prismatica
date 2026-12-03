@@ -15,6 +15,21 @@ internal interface IBridgeHost
     AppSettings Settings { get; }
     ListenerHost BluetoothHost { get; }
     ListenerHost? TcpHost { get; }
+
+    /// <summary>The wired link's loopback listener (null when a --tcp listener covers loopback).</summary>
+    ListenerHost? WiredHost { get; }
+
+    /// <summary>The wired link's adb side: its state for the "Wired:" line.</summary>
+    WiredStatus WiredStatus { get; }
+
+    /// <summary>The wired state changed (any thread).</summary>
+    event Action? WiredChanged;
+
+    /// <summary>"Use USB when plugged in": on, the loopback listener and adb reverse; off, neither.</summary>
+    void SetUseUsb(bool use);
+
+    /// <summary>Downloads Google's platform-tools (the user asked), progress in <see cref="WiredStatus"/>.</summary>
+    void DownloadPlatformTools();
     OutputDeviceInfo CurrentOutput { get; }
 
     /// <summary>The session volume was changed outside the app (Volume Mixer): the slider position for it. Any thread.</summary>
@@ -108,7 +123,87 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
         BluetoothHost = new ListenerHost("Bluetooth", () => new RfcommListener(log), Server, log);
         if (tcpAddress is not null)
             TcpHost = new ListenerHost("TCP", () => new TcpBridgeListener(tcpAddress), Server, log, retryMs: 3000);
+        // The wired link (USB through adb reverse): TCP on loopback only. A --tcp listener on loopback or every address
+        // already takes those connections (always, whatever the USB setting: it's for testing).
+        bool tcpCoversLoopback = tcpAddress is not null && (IPAddress.IsLoopback(tcpAddress) || tcpAddress.Equals(IPAddress.Any));
+        if (!tcpCoversLoopback)
+            WiredHost = new ListenerHost("USB", () => new TcpBridgeListener(IPAddress.Loopback), Server, log, retryMs: 3000);
+        else
+            log.Info("wired: the --tcp listener takes loopback connections; no separate USB listener");
+        Adb = new AdbBridge(new ProcessAdbRunner(), Core.Adb.FindOnThisPc, log);
+        Adb.Changed += () => WiredChanged?.Invoke();
         if (settings.AcceptConnections) StartListening();
+        if (settings.UseUsbWhenPluggedIn) Adb.Start();
+        else Adb.ShowDownload(new WiredStatus(WiredState.Off));
+    }
+
+    /// <summary>The wired link's loopback listener (null when a --tcp listener covers loopback).</summary>
+    public ListenerHost? WiredHost { get; }
+
+    public AdbBridge Adb { get; }
+
+    public WiredStatus WiredStatus => Adb.Status;
+
+    public event Action? WiredChanged;
+
+    public void SetUseUsb(bool use)
+    {
+        if (Settings.UseUsbWhenPluggedIn == use) return;
+        Settings.UseUsbWhenPluggedIn = use;
+        Settings.Save(Log);
+        Log.Info($"wired: use USB when plugged in: {(use ? "on" : "off")}");
+        if (use)
+        {
+            if (Settings.AcceptConnections) WiredHost?.Start("USB turned on");
+            Adb.Start();
+        }
+        else
+        {
+            // The listener refuses from now on; the reverses this PC set are taken back.
+            Task.Run(async () =>
+            {
+                WiredHost?.Stop();
+                await Adb.StopAsync().ConfigureAwait(false);
+            });
+        }
+    }
+
+    private int _downloading;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
+
+    public void DownloadPlatformTools()
+    {
+        if (Interlocked.Exchange(ref _downloading, 1) == 1) return;
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        Log.Info($"wired: downloading Google's platform-tools from {PlatformTools.Url}");
+        Adb.ShowDownload(new WiredStatus(WiredState.Downloading, Progress: 0));
+        Task.Run(async () =>
+        {
+            try
+            {
+                long lastPercent = -1;
+                var progress = new Progress<double>(f =>
+                {
+                    long percent = (long)(f * 100);
+                    if (percent == Interlocked.Exchange(ref lastPercent, percent)) return;
+                    Adb.ShowDownload(new WiredStatus(WiredState.Downloading, Progress: f));
+                });
+                await PlatformTools.InstallAsync(Http, localAppData, progress, CancellationToken.None).ConfigureAwait(false);
+                Log.Info($"wired: platform-tools installed in {Core.Adb.PlatformToolsDirectory(localAppData)}");
+                Adb.ShowDownload(new WiredStatus(WiredState.Starting));
+                if (Settings.UseUsbWhenPluggedIn) await Adb.PollAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                string why = e is HttpRequestException or TaskCanceledException ? "couldn't reach Google" : e.Message;
+                Log.Warn($"wired: downloading platform-tools failed: {e.Message}");
+                Adb.ShowDownload(new WiredStatus(WiredState.NeedsTools, Error: why));
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _downloading, 0);
+            }
+        });
     }
 
     public IBridgeLog Log { get; }
@@ -230,6 +325,7 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     {
         BluetoothHost.Start(reason);
         TcpHost?.Start(reason);
+        if (Settings.UseUsbWhenPluggedIn) WiredHost?.Start(reason);
     }
 
     public void SetAcceptConnections(bool accept)
@@ -245,6 +341,7 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
             {
                 BluetoothHost.Stop();
                 TcpHost?.Stop();
+                WiredHost?.Stop();
             });
         }
     }
@@ -264,6 +361,9 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     {
         try { BluetoothHost.Stop(); } catch (Exception e) { Log.Error("stopping Bluetooth failed", e); }
         try { TcpHost?.Stop(); } catch (Exception e) { Log.Error("stopping TCP failed", e); }
+        try { WiredHost?.Stop(); } catch (Exception e) { Log.Error("stopping the USB listener failed", e); }
+        // The reverses stay set on the phones (they point at a port nobody listens on): adb's other users are left alone.
+        try { Adb.Dispose(); } catch (Exception e) { Log.Error("stopping adb watch failed", e); }
         try { Server.Shutdown(TimeSpan.FromSeconds(1)); } catch (Exception e) { Log.Error("server shutdown failed", e); }
         try { Engine.Dispose(); } catch (Exception e) { Log.Error("audio shutdown failed", e); }
         Settings.Save(Log);

@@ -65,23 +65,41 @@ internal sealed class BridgeConnection
     public long ClosingSinceMs = -1;
     public long BytesReceived;
     /// <summary>The phone's latest NOW_PLAYING and its position moved on by played time.</summary>
-    public NowPlayingClock NowPlaying { get; } = new();
+    public NowPlayingClock NowPlaying { get; private set; } = new();
 
     /// <summary>The phone's queue as far as it has been sent.</summary>
-    public QueueMirror Queue { get; } = new();
+    public QueueMirror Queue { get; private set; } = new();
 
     /// <summary>The phone's lists (LISTS), what's loaded of each, and the search.</summary>
-    public ListCatalog Lists { get; } = new();
+    public ListCatalog Lists { get; private set; } = new();
 
     /// <summary>The latest LYRICS and its extras (guarded by the server's lock); whether the PC wants lyrics now.</summary>
-    public LyricsState Lyrics { get; } = new();
+    public LyricsState Lyrics { get; private set; } = new();
     public bool? LyricsWanted;
 
     /// <summary>The covers the phone sent (COVER), by song.</summary>
-    public CoverCache Covers { get; } = new();
+    public CoverCache Covers { get; private set; } = new();
 
     /// <summary>The latest LYRICS_SOURCES (guarded by the server's lock).</summary>
     public LyricsSourcesMessage? LyricsSources;
+
+    /// <summary>The PC ended it (Disconnect): no grace for the phone to come back on another link.</summary>
+    public volatile bool ClosedByPc;
+
+    /// <summary>
+    /// Takes over what <paramref name="old"/> knew of the phone (now playing, queue, lists, lyrics, covers): the same
+    /// phone on another link (USB ↔ Bluetooth) continues where it was, and the new session's messages update it as
+    /// usual. <paramref name="old"/> is left with empty state. Call with the server's lock held.
+    /// </summary>
+    public void AdoptState(BridgeConnection old)
+    {
+        (NowPlaying, old.NowPlaying) = (old.NowPlaying, new NowPlayingClock());
+        (Queue, old.Queue) = (old.Queue, new QueueMirror());
+        (Lists, old.Lists) = (old.Lists, new ListCatalog());
+        (Lyrics, old.Lyrics) = (old.Lyrics, new LyricsState());
+        (Covers, old.Covers) = (old.Covers, new CoverCache());
+        (LyricsSources, old.LyricsSources) = (old.LyricsSources, null);
+    }
 
     /// <summary>Whether any stream is actually playing (reported PLAYING: not buffering, starved, paused or stalled).</summary>
     public bool AnyStreamPlaying()

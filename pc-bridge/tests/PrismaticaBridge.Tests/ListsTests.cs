@@ -481,6 +481,7 @@ public class ListsSessionTests : IDisposable
 
         phone.Dispose();
         SpinWait.SpinUntil(() => !_server.IsConnected, 5000);
+        _server.EndSwitchGrace(_clock); // the phone could come back on another link for a few seconds
         Assert.Null(_server.GetSnapshot().Lists);
     }
 

@@ -62,6 +62,9 @@ public interface IBridgeLog
     void Info(string message);
     void Warn(string message);
     void Error(string message, Exception? exception = null);
+
+    /// <summary>Detail not worth the log by default (e.g. the phone's reachability probes); dropped unless a log keeps it.</summary>
+    void Debug(string message) { }
 }
 
 public sealed class NullBridgeLog : IBridgeLog

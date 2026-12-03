@@ -224,6 +224,21 @@ The PC shows the queue as text (no covers). To keep it from costing the audio an
   queue can't hold the music up; after a change, the 25 around the song playing go first.
 - A song picked on the PC is marked there at once; the phone's QUEUE confirms it a moment later.
 
+### Wired (USB, through adb)
+
+Over a USB cable the same protocol runs on TCP, carried by adb's reverse forwarding, so nothing but the cable and
+USB debugging is needed (no driver, no network):
+
+- The PC listens on TCP `127.0.0.1:47820` (loopback only: nothing on a network can reach it) beside Bluetooth.
+- The PC runs `adb reverse tcp:47820 tcp:47820` for each authorised device adb reports (again when one comes back),
+  with the `adb` it finds (on PATH, the Android SDK's, or the platform-tools it downloaded from Google at the listener's
+  request).
+- The phone, while the bridge is on, USB debugging is on and it's plugged in, tries `127.0.0.1:47820` every few
+  seconds. When it answers, the phone moves the whole session there (a BYE 0 to the Bluetooth one, then HELLO on the
+  wire), and back to Bluetooth when the wire goes. A probe may open a connection and close it before HELLO: the PC
+  treats that as nothing.
+- On the wire the phone always sends lossless (the Opus setting is for a weak link).
+
 ### Reconnecting from the PC
 
 The phone always makes the connection. While the bridge is on it also listens, on RFCOMM service

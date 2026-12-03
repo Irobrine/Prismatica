@@ -145,10 +145,14 @@ class BridgeLink(
     private var retryAsked = false
 
     /** Starts keeping a connection to [to] (replacing any other PC). Any thread. */
-    fun start(to: BridgeConnector) {
+    /**
+     * Connects to [to] (and keeps it connected), ending a connection to another first with [byeReason]: BYE 1 when
+     * the listener moved to another PC, BYE 0 when it's the same PC by another way (the cable plugged in or out).
+     */
+    fun start(to: BridgeConnector, byeReason: Int = BridgeProtocol.BYE_USER) {
         lock.withLock {
             if (connector?.key == to.key && supervisor != null) return
-            stopLocked(BridgeProtocol.BYE_USER)
+            stopLocked(byeReason)
             connector = to
             val gen = ++generation
             _state.value = State.Connecting(to.label, 1, null)
@@ -226,7 +230,14 @@ class BridgeLink(
      * bitrate mode's rate (Opus), 0 for lossless (FLAC); more than 2 channels are always FLAC.
      */
     fun openStream(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, opusKbps: Int = 0): LinkStream? =
-        lock.withLock { session?.takeIf { it.greeted && it.alive }?.open(sampleRate, channels, bits, waveMask, startThresholdMs, gain, opusKbps) }
+        lock.withLock {
+            // On the cable there's no bandwidth to save: lossless, whatever the setting says.
+            val kbps = if (connector?.wired == true) 0 else opusKbps
+            session?.takeIf { it.greeted && it.alive }?.open(sampleRate, channels, bits, waveMask, startThresholdMs, gain, kbps)
+        }
+
+    /** The connection asked for is the USB cable. */
+    val onWire: Boolean get() = lock.withLock { connector?.wired == true }
 
     private fun supervise(gen: Int, to: BridgeConnector) {
         var attempt = 1

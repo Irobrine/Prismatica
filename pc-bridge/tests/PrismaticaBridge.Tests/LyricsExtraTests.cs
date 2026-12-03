@@ -198,6 +198,7 @@ public class LyricsExtraSessionTests : IDisposable
             Assert.Null(_server.GetSnapshot().LyricsExtra);
         }
         SpinWait.SpinUntil(() => !_server.IsConnected, 5000);
+        _server.EndSwitchGrace(_clock); // the phone could come back on another link for a few seconds
         Assert.Null(_server.GetSnapshot().LyricsExtra);
     }
 }

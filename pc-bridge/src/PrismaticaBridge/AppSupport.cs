@@ -73,6 +73,9 @@ internal sealed class AppSettings
 
     public bool AcceptConnections { get; set; } = true;
 
+    /// <summary>"Use USB when plugged in": the loopback listener and adb reverse (default on; missing in older files: on).</summary>
+    public bool UseUsbWhenPluggedIn { get; set; } = WiredDefaults.UseUsb;
+
     /// <summary>The window's size when last resized (its normal size, in 96-DPI pixels), or null before that.</summary>
     public int? WindowWidth { get; set; }
     public int? WindowHeight { get; set; }

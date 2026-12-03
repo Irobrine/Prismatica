@@ -139,6 +139,7 @@ internal sealed partial class MainForm : Form
         column.Add(_phone, gapLogical: 14);
         column.Add(_bluetooth, gapLogical: 2);
         column.Add(_tcp);
+        BuildWired(column);
         column.SetItemVisible(_tcp, false);
         column.Add(_output, gapLogical: 8);
         column.Add(_link);
@@ -159,6 +160,7 @@ internal sealed partial class MainForm : Form
         var checks = new FlowLayoutPanel { WrapContents = true, Margin = new Padding(0) };
         checks.Controls.Add(_accept);
         checks.Controls.Add(_autostart);
+        checks.Controls.Add(_useUsb);
         column.Add(checks, gapLogical: 8);
         column.Add(BuildSchemeSettings(), gapLogical: 6);
         column.Add(BuildTraySettings(), gapLogical: 2);
@@ -952,7 +954,8 @@ internal sealed partial class MainForm : Form
             _tcp.Text = "TCP (testing): " + DescribeListener(tcp, unavailable: "can't listen");
         }
 
-        _phone.Text = snap.Connected ? $"Connected to {Fallback(snap.PhoneName, "phone")}" : "Waiting for phone";
+        _phone.Text = DescribeConnection(snap);
+        ShowWired();
         // Disconnect while connected; Reconnect otherwise, when a phone is known (it connected over Bluetooth before).
         bool canReconnect = !snap.Connected && _app.CanReconnect;
         string connectText = snap.Connected ? "Disconnect" : "Reconnect";

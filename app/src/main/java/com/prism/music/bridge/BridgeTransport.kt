@@ -27,6 +27,9 @@ interface BridgeConnector {
     /** Which PC this is (its address): the same key is the same PC, whatever it's called. */
     val key: String get() = label
 
+    /** A cable (USB through adb): no bandwidth to save, so the audio goes lossless whatever the Opus setting. */
+    val wired: Boolean get() = false
+
     /** Connects, blocking. Throws [IOException] when it can't (the PC off, out of range, its app not running). */
     @Throws(IOException::class)
     fun connect(): BridgeTransport
@@ -66,9 +69,17 @@ class RfcommConnector(private val device: BluetoothDevice, override val label: S
     }
 }
 
-/** TCP to [host]:[port]: for testing against Prismatica Bridge's `--tcp`, and for Wi-Fi later. */
-class TcpConnector(private val host: String, private val port: Int = BridgeProtocol.TCP_PORT) : BridgeConnector {
-    override val label: String get() = "$host:$port"
+/**
+ * TCP to [host]:[port]: the USB cable ([wired]: the PC's port reached through `adb reverse`, docs/pc-bridge.md "Wired"),
+ * testing against Prismatica Bridge's `--tcp`, and Wi-Fi later.
+ */
+class TcpConnector(
+    private val host: String,
+    private val port: Int = BridgeProtocol.TCP_PORT,
+    override val wired: Boolean = false,
+    private val name: String? = null,
+) : BridgeConnector {
+    override val label: String get() = name ?: "$host:$port"
     @Volatile private var socket: Socket? = null
 
     override fun connect(): BridgeTransport {

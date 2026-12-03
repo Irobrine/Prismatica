@@ -126,7 +126,9 @@ public class SessionTests : IDisposable
         _clock.NowMs = 45001;
         _server.Tick();
         phone.ExpectEnd();
-        Eventually(() => !_server.GetSnapshot().Connected, "disconnect");
+        Eventually(() => !_server.IsConnected, "disconnect");
+        _server.EndSwitchGrace(_clock); // kept a few seconds for the phone to come back on another link
+        Assert.False(_server.GetSnapshot().Connected);
     }
 
     [Fact]
@@ -478,7 +480,9 @@ public class SessionTests : IDisposable
         a.ExpectNothingQueued();
         Assert.NotNull(_server.GetSnapshot().NowPlaying);
         a.Dispose();
-        Eventually(() => !_server.GetSnapshot().Connected, "disconnect");
+        Eventually(() => !_server.IsConnected, "disconnect");
+        _server.EndSwitchGrace(_clock); // kept a few seconds for the phone to come back on another link
+        Assert.False(_server.GetSnapshot().Connected);
         Assert.Null(_server.GetSnapshot().NowPlaying);
 
         using var b = new TestPhone(_server, "B");
@@ -535,7 +539,9 @@ public class SessionTests : IDisposable
         phone.ExpectNothingQueued();
         phone.Send(new ByeMessage(ByeReason.Normal, "bye"));
         phone.ExpectEnd();
-        Eventually(() => _audio.Outputs[0].Disposed && !_server.GetSnapshot().Connected, "session end");
+        Eventually(() => _audio.Outputs[0].Disposed && !_server.IsConnected, "session end");
+        _server.EndSwitchGrace(_clock); // kept a few seconds for the phone to come back on another link
+        Assert.False(_server.GetSnapshot().Connected);
     }
 
     [Fact]
@@ -546,7 +552,9 @@ public class SessionTests : IDisposable
         phone.Send(new StreamOpenMessage(1, StreamCodec.Flac, 44100, 2, 16, 0, 1000, 1f));
         phone.ExpectNothingQueued();
         phone.Dispose();
-        Eventually(() => _audio.Outputs[0].Disposed && !_server.GetSnapshot().Connected, "streams discarded");
+        Eventually(() => _audio.Outputs[0].Disposed && !_server.IsConnected, "streams discarded");
+        _server.EndSwitchGrace(_clock); // kept a few seconds for the phone to come back on another link
+        Assert.False(_server.GetSnapshot().Connected);
     }
 
     [Fact]

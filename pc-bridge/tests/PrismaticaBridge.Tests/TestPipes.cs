@@ -168,3 +168,13 @@ internal sealed class TestPhone : IDisposable
 
     public void Dispose() => _end.Dispose();
 }
+
+internal static class SwitchGraceTestExtensions
+{
+    /// <summary>Lets the time a lost phone's state is kept (for another link) run out.</summary>
+    public static void EndSwitchGrace(this BridgeServer server, ManualClock clock)
+    {
+        clock.NowMs += server.Options.SwitchGraceMs + 1;
+        server.Tick();
+    }
+}

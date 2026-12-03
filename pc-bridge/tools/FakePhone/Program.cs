@@ -3,6 +3,11 @@
 //   dotnet run --project tools/FakePhone -- [--host 127.0.0.1] [--port 47820] [--seconds 4] [--rate 44100]
 //                                           [--bits 16] [--channels 2] [--level -30] [--wav file.wav]
 //                                           [--capture DIR] [--opus [kbps]] [--romaji none|under|over|instead]
+//                                           [--switch [gap ms]]
+//
+// --switch: after the session is set up (NOW_PLAYING, queue, lists, cover), it moves to a second connection as the
+// phone does between Bluetooth and USB: connects again, BYE 0 on the first, waits the gap (default 500 ms), HELLO on
+// the second, sends the session again, then streams there. The PC must show no disconnect and keep the lists.
 //
 // --romaji: how the Japanese lyric line's romanization is shown (LYRICS_EXTRA, sent after LYRICS with furigana over
 // 君, 名前 and 呼): under the line (the default), over it, instead of it (no furigana), or none (furigana only).
@@ -29,6 +34,7 @@ double levelDb = -30;
 string? wavPath = null, captureDir = null;
 int opusKbps = 0; // 0 = FLAC
 string romaji = "under"; // the Japanese line's romanization (LYRICS_EXTRA): none, under, over or instead
+int switchGapMs = -1; // --switch: move the session to a second connection (as the phone does between USB and Bluetooth)
 for (int i = 0; i < args.Length; i++)
 {
     string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
@@ -49,6 +55,11 @@ for (int i = 0; i < args.Length; i++)
         case "--level": levelDb = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
         case "--wav": wavPath = Next(); break;
         case "--capture": captureDir = Next(); break;
+        case "--switch":
+            // Optional: the gap between BYE 0 on the first connection and HELLO on the second (default 500 ms).
+            switchGapMs = 500;
+            if (i + 1 < args.Length && int.TryParse(args[i + 1], out int gap)) { switchGapMs = gap; i++; }
+            break;
         case "--romaji":
             romaji = Next();
             if (romaji is not ("none" or "under" or "over" or "instead")) { Console.Error.WriteLine("--romaji: none, under, over or instead"); return 2; }
@@ -148,11 +159,16 @@ try
     long totalFrames = frames.Sum(f => (long)f.count);
 
     // ---- Connect ----
-    using var client = new TcpClient();
-    client.NoDelay = true;
-    client.Connect(host, port);
+    TcpClient Open()
+    {
+        var c = new TcpClient { NoDelay = true };
+        c.Connect(host, port);
+        Log($"connected to {host}:{port} (local port {((System.Net.IPEndPoint)c.Client.LocalEndPoint!).Port})");
+        return c;
+    }
+    var client = Open();
     var net = client.GetStream();
-    Log($"connected to {host}:{port}");
+    int generation = 0;
 
     var capture = captureDir is null ? null : new MemoryStream();
     object sendLock = new();
@@ -167,17 +183,26 @@ try
     }
 
     var inbox = new BlockingCollection<BridgeMessage>();
-    var reader = new Thread(() =>
+    Thread StartReader(NetworkStream stream, int gen)
     {
-        try
+        var t = new Thread(() =>
         {
-            var r = new MessageReader(net);
-            while (r.Read() is { } m) inbox.Add(m);
-        }
-        catch (Exception e) { Log($"read ended: {e.Message}"); }
-        inbox.CompleteAdding();
-    }) { IsBackground = true };
-    reader.Start();
+            try
+            {
+                var r = new MessageReader(stream);
+                while (r.Read() is { } m)
+                {
+                    if (gen != Volatile.Read(ref generation)) continue; // the old link, draining
+                    inbox.Add(m);
+                }
+            }
+            catch (Exception e) { if (gen == Volatile.Read(ref generation)) Log($"read ended: {e.Message}"); }
+            if (gen == Volatile.Read(ref generation)) inbox.CompleteAdding();
+        }) { IsBackground = true };
+        t.Start();
+        return t;
+    }
+    var reader = StartReader(net, 0);
 
     // What the PC shows as playing (sent after WELCOME); a COMMAND from its buttons changes it as the phone would, and
     // is answered with a new NOW_PLAYING (the position isn't tracked: always 0 here).
@@ -873,6 +898,33 @@ try
     SendQueueItems(queueCurrent - 20, 71); // the window: 20 before, the current one, 50 after
     SendLists("after WELCOME");
 
+    if (switchGapMs >= 0)
+    {
+        // As the phone moving between Bluetooth and USB: the new link first, BYE 0 on the old, then HELLO on the new.
+        Thread.Sleep(1500); // the PC shows the session for a moment
+        Log($"switching links: a second connection, BYE 0 on the first, {switchGapMs} ms, HELLO on the second");
+        var nextClient = Open();
+        Send(new ByeMessage(ByeReason.Normal, "moving to another link"));
+        Log("-> BYE 0 (first connection)");
+        Interlocked.Increment(ref generation);
+        var old = client;
+        try { old.Client.Shutdown(SocketShutdown.Send); } catch (Exception) { }
+        Thread.Sleep(switchGapMs);
+        old.Dispose();
+        client = nextClient;
+        lock (sendLock) net = client.GetStream();
+        reader = StartReader(net, generation);
+        Send(new HelloMessage(1, 0, "FakePhone", "test"));
+        Log("-> HELLO (second connection)");
+        Expect(m => m is WelcomeMessage, "WELCOME on the second connection");
+        Expect(m => m is OutputMessage, "OUTPUT on the second connection");
+        SendNowPlaying("on the new link");
+        SendCover(nowPlaying.SongId);
+        SendQueue("on the new link");
+        SendQueueItems(queueCurrent - 20, 71);
+        SendLists("on the new link");
+    }
+
     const uint id = 1;
     if (opusKbps > 0)
     {
@@ -969,6 +1021,7 @@ try
     Log("-> BYE 0");
     client.Client.Shutdown(SocketShutdown.Send);
     reader.Join(3000);
+    client.Dispose();
 
     Log($"state sequence: {string.Join(" -> ", seenStates)}");
     bool ok = played == (ulong)totalFrames && received == (ulong)totalFrames && seenStates.Contains(StreamState.Playing) && seenStates[^1] == StreamState.Ended;

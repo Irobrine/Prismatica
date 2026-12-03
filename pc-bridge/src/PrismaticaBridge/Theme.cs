@@ -171,6 +171,13 @@ internal static class Theme
                 box.ForeColor = p.Text;
                 box.BorderStyle = BorderStyle.FixedSingle;
                 break;
+            case LinkLabel link:
+                // Links in the accent (Windows' blue doesn't read on a dark card).
+                link.BackColor = back;
+                link.ForeColor = p.Muted;
+                link.LinkColor = link.VisitedLinkColor = p.Accent;
+                link.ActiveLinkColor = Blend(p.Text, p.Accent, 0.3);
+                break;
             case Label l:
                 l.BackColor = back;
                 l.ForeColor = role == ThemeRole.Muted ? p.Muted : p.Text;
