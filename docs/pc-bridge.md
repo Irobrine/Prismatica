@@ -293,11 +293,14 @@ on an RX 9070 XT a 3½-minute song separates in about 18 s and is timed in under
 
 - **Engines.** Separation: BS-PolarFormer (ZFTurbo's Music-Source-Separation-Training, MIT; float16 weights). Timing:
   Qwen3-ForcedAligner-0.6B (Qwen, Apache-2.0) at full precision (bfloat16), the same model the phone runs in 4-bit.
-  Both run on PyTorch with ROCm (AMD's Windows build), through `pymss` (MIT) and `qwen-asr` (Apache-2.0).
+  Both run on PyTorch for the PC's GPU, through `pymss` (MIT) and `qwen-asr` (Apache-2.0): AMD's ROCm 7.2.1 build
+  for a Radeon, or PyTorch's own CUDA 12.8 build for an NVIDIA card (RTX 20 to 50 series), chosen by the setup from the
+  PC's display adapters (NVIDIA first when there are both). The measurements below are the AMD card's; the CUDA build
+  is set up the same way and hasn't been tried on an NVIDIA card yet.
 - **Where.** `pc-bridge/enhance/prism_enhance.py`, started by Prismatica Bridge and kept running so the models stay
   loaded; it answers JSON lines on stdin/stdout and reads and writes raw 16-bit PCM files (its docstring has the
   requests). Its Python, packages and models live in `%LOCALAPPDATA%\PrismaticaBridge\enhance`, set up from the bridge's
-  window: uv, then AMD's wheels and the models, which the bridge downloads itself with a progress bar (carrying on
+  window: uv, then the GPU's PyTorch wheels and the models, which the bridge downloads itself with a progress bar (carrying on
   where a dropped download stopped; the models checked by their SHA-256), then a short check on the GPU.
 - **Shown on both sides.** The bridge's window shows the job it's on (the song, separating or timing, receiving,
   working or sending, with a bar, and how many wait). The phone's enhancement sheet says the PC does the work (its name

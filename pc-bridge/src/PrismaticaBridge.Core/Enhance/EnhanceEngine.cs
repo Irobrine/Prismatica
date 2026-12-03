@@ -16,7 +16,7 @@ public sealed record EngineStatus(EngineState State, string SeparatorVersion = "
     {
         EngineState.NotSetUp => Detail.Length > 0
             ? $"Lyrics engine: setting up failed ({Detail})"
-            : "Lyrics engine: not set up. It times lyrics word by word and separates vocals for the phone, on this PC's GPU (AMD, ROCm; about 8 GB to download)",
+            : "Lyrics engine: not set up. It times lyrics word by word and separates vocals for the phone, on this PC's GPU (AMD with ROCm, or NVIDIA with CUDA; about 8 GB to download)",
         EngineState.SettingUp => $"Lyrics engine: setting up, {Detail}…",
         EngineState.Starting => "Lyrics engine: starting…",
         EngineState.Ready => Detail.Length > 0 ? $"Lyrics engine: ready on {Detail} (for the phone over USB)" : "Lyrics engine: ready (for the phone over USB)",

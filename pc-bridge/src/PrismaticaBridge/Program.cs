@@ -235,6 +235,25 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     private int _settingUp;
     private static readonly HttpClient SetupHttp = new() { Timeout = TimeSpan.FromMinutes(30) };
 
+    /// <summary>The display adapters' names, from their driver entries (the class Windows files graphics cards under).</summary>
+    private static List<string> DisplayAdapters()
+    {
+        var names = new List<string>();
+        try
+        {
+            using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            if (cls is null) return names;
+            foreach (string sub in cls.GetSubKeyNames())
+            {
+                if (!sub.All(char.IsDigit)) continue;
+                using var key = cls.OpenSubKey(sub);
+                if (key?.GetValue("DriverDesc") is string desc && desc.Length > 0) names.Add(desc);
+            }
+        }
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
+        return names;
+    }
+
     public void SetUpEnhance()
     {
         if (Interlocked.Exchange(ref _settingUp, 1) == 1) return;
@@ -246,7 +265,12 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
             var started = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                var setup = new Core.Enhance.EnhanceSetup(Enhance.Paths, SetupHttp, Log);
+                var adapters = DisplayAdapters();
+                Log.Info($"enhance: display adapters: {string.Join(", ", adapters)}");
+                var backend = Core.Enhance.GpuBackends.Pick(adapters)
+                              ?? throw new InvalidOperationException("it needs an NVIDIA or AMD graphics card");
+                Log.Info($"enhance: setting up for {Core.Enhance.GpuBackends.Describe(backend)}");
+                var setup = new Core.Enhance.EnhanceSetup(Enhance.Paths, backend, SetupHttp, Log);
                 string lastStep = "";
                 await setup.RunAsync((step, progress) =>
                 {

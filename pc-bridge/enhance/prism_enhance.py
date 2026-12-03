@@ -1,6 +1,8 @@
 """
 Prismatica Bridge's lyrics engine on the PC's GPU (docs/pc-bridge.md, "Lyrics enhancement on the PC").
 
+Runs on PyTorch for the PC's GPU: AMD's ROCm build or the CUDA build for NVIDIA (whichever the setup installed).
+
 Two jobs, one at a time, for the phone:
   separate  BS-PolarFormer (ZFTurbo, MIT) splits a song into its voice and the rest.
   align     Qwen3-ForcedAligner-0.6B (Qwen, Apache-2.0), full precision, gives each of the phone's units a start and
@@ -36,7 +38,7 @@ import threading
 import time
 import traceback
 
-# Set before torch loads. hipBLASLt isn't dependable on Windows with these cards: rocBLAS is used instead.
+# Set before torch loads (ROCm only reads them). hipBLASLt isn't dependable on Windows with AMD's cards: rocBLAS is used.
 os.environ.setdefault("TORCH_BLAS_PREFER_HIPBLASLT", "0")
 os.environ.setdefault("ROCBLAS_USE_HIPBLASLT", "0")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
@@ -145,17 +147,22 @@ class Engine:
         import torch
         import torch.nn.functional as F
         self.torch = torch
+        self.rocm = bool(getattr(torch.version, "hip", None))
+        self.backend = "rocm" if self.rocm else "cuda"
         if not torch.cuda.is_available():
-            raise RuntimeError("no GPU that PyTorch can use (ROCm)")
+            raise RuntimeError(f"no GPU that PyTorch can use ({'ROCm' if self.rocm else 'CUDA'})")
         self.device_name = torch.cuda.get_device_name(0)
-        # MIOpen (ROCm's convolutions) prepares kernels for every new input shape, and every song has its own length:
-        # 20-37 s before each alignment, every time a length is new. Only the aligner's small audio encoder convolves;
-        # PyTorch's own convolution does it in 0.5 s for any length (RX 9070 XT). The separator has no convolutions.
-        torch.backends.cudnn.enabled = False
+        if self.rocm:
+            # MIOpen (ROCm's convolutions) prepares kernels for every new input shape, and every song has its own
+            # length: 20-37 s before each alignment, every time a length is new. Only the aligner's small audio encoder
+            # convolves; PyTorch's own convolution does it in 0.5 s for any length (RX 9070 XT). The separator has no
+            # convolutions. cuDNN on NVIDIA has no such cost, so it stays on there.
+            torch.backends.cudnn.enabled = False
 
         # PolarFormer's attention has q and k 128 wide and v 64 wide (PoPE). ROCm's fast attention kernels need one
         # width, so PyTorch quietly fell back to the plain path (12 GB, 5x slower). Padding v with zeros to q's width
-        # and keeping v's columns of the output is the same attention exactly.
+        # and keeping v's columns of the output is the same attention exactly (CUDA's flash attention wants one width
+        # too, so it's done on both).
         orig = F.scaled_dot_product_attention
 
         def sdpa(q, k, v, *a, **kw):
@@ -174,7 +181,7 @@ class Engine:
             model_type="bs_roformer",
             model_path=os.path.join(sep_dir, "model_bs_polarformer_float16.ckpt"),
             config_path=os.path.join(sep_dir, "model_bs_polarformer_float16.yaml"),
-            device="rocm", output_format="wav",
+            device=self.backend, output_format="wav",
             inference_params={"batch_size": 1, "chunk_size": SEP_CHUNK, "overlap_size": SEP_OVERLAP},
         )
         self.sep_rate = int(self.separator.config.audio.get("sample_rate", 44100))
@@ -312,7 +319,7 @@ def serve(models):
         return 1
     import torch
     answer({
-        "ready": True, "device": engine.device_name, "torch": torch.__version__,
+        "ready": True, "device": engine.device_name, "backend": engine.backend, "torch": torch.__version__,
         "separator": SEPARATOR["version"], "aligner": ALIGNER["version"], "load_seconds": round(time.time() - t, 1),
     })
     jobs = queue.Queue()
@@ -395,7 +402,7 @@ def check(models):
         r = engine.align({"id": 0, "input": os.path.join(d, "v.pcm"), "rate": 44100, "channels": 2,
                           "pieces": [{"from": 0, "to": 5000, "units": ["hello", "world"]}]})
         ali = time.time() - t
-        answer({"ok": True, "device": engine.device_name, "separate_seconds": round(sep, 2),
+        answer({"ok": True, "device": engine.device_name, "backend": engine.backend, "separate_seconds": round(sep, 2),
                 "align_seconds": round(ali, 2), "units": len(r["pieces"][0]["times"])})
     finally:
         for f in os.listdir(d):

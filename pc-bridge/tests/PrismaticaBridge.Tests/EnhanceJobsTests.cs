@@ -214,6 +214,27 @@ public sealed class EnhanceJobsTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_work));
     }
 
+    [Theory]
+    [InlineData(GpuBackend.Cuda, "NVIDIA GeForce RTX 4070", "Intel(R) UHD Graphics 770")]
+    [InlineData(GpuBackend.Cuda, "AMD Radeon(TM) Graphics", "NVIDIA GeForce RTX 3060 Laptop GPU")] // the NVIDIA card over the APU's
+    [InlineData(GpuBackend.Rocm, "AMD Radeon RX 9070 XT", "Microsoft Basic Display Adapter")]
+    [InlineData(null, "Intel(R) Arc(TM) A770 Graphics", "")]
+    public void Setup_PicksCudaForNvidia_AndRocmForAmd(GpuBackend? want, string a, string b)
+    {
+        Assert.Equal(want, GpuBackends.Pick(new[] { a, b }));
+    }
+
+    [Fact]
+    public void Setup_FetchesTheBackendsOwnPyTorch()
+    {
+        Assert.All(EnhanceSetup.WheelsFor(GpuBackend.Cuda), u => Assert.Contains("/whl/cu128/", u));
+        Assert.Contains(EnhanceSetup.WheelsFor(GpuBackend.Cuda), u => u.Contains("torch-2.9.1%2Bcu128-cp312"));
+        Assert.All(EnhanceSetup.WheelsFor(GpuBackend.Rocm), u => Assert.StartsWith("https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/", u));
+        // Saved under their real names (uv reads a wheel's version from it).
+        var setup = new EnhanceSetup(new EnhancePaths(_work), GpuBackend.Cuda, new HttpClient(), _log);
+        Assert.Contains(setup.WheelFiles(), f => Path.GetFileName(f.Path) == "torch-2.9.1+cu128-cp312-cp312-win_amd64.whl");
+    }
+
     [Fact]
     public void HelperRequests_AreOneLineOfJson_WithTheLyricsAsTheyAre()
     {

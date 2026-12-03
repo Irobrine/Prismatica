@@ -7,11 +7,35 @@ using PrismaticaBridge.Core.Session;
 
 namespace PrismaticaBridge.Core.Enhance;
 
+/// <summary>Which PyTorch the engine runs on: AMD's ROCm build or NVIDIA's CUDA build.</summary>
+public enum GpuBackend
+{
+    Rocm,
+    Cuda,
+}
+
+/// <summary>Picks the backend from the PC's display adapters' names: NVIDIA (CUDA) first, then AMD (ROCm).</summary>
+public static class GpuBackends
+{
+    public static GpuBackend? Pick(IEnumerable<string> adapters)
+    {
+        var names = adapters.Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        if (names.Any(n => n.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) || n.Contains("GeForce", StringComparison.OrdinalIgnoreCase)))
+            return GpuBackend.Cuda;
+        if (names.Any(n => n.Contains("Radeon", StringComparison.OrdinalIgnoreCase) || n.StartsWith("AMD", StringComparison.OrdinalIgnoreCase)))
+            return GpuBackend.Rocm;
+        return null;
+    }
+
+    public static string Describe(GpuBackend b) => b == GpuBackend.Cuda ? "NVIDIA, CUDA" : "AMD, ROCm";
+}
+
 /// <summary>
 /// Sets the lyrics engine up in <see cref="EnhancePaths.Root"/>, all of it inside that folder: uv (a pinned release,
-/// checked by its SHA-256), a Python 3.12 of uv's own, AMD's PyTorch for ROCm (their Windows wheels), pymss and
-/// qwen-asr at the tested versions, the helper script, and the two models (checked by SHA-256). Then a short check job
-/// on the GPU; only when it passes is ready.json written. Several gigabytes; each step logs to setup.log.
+/// checked by its SHA-256), a Python 3.12 of uv's own, PyTorch for the PC's GPU (AMD's ROCm wheels, or PyTorch's own
+/// CUDA 12.8 wheels for NVIDIA), pymss and qwen-asr at the tested versions, the helper script, and the two models
+/// (checked by SHA-256). Then a short check job on the GPU; only when it passes is ready.json written. Several
+/// gigabytes; each step logs to setup.log.
 /// </summary>
 public sealed class EnhanceSetup
 {
@@ -32,16 +56,29 @@ public sealed class EnhanceSetup
     };
 
     /** hf_xet: Hugging Face's own transfer for the aligner's 1.8 GB (plain HTTP dropped part-way when tried). */
+    private const string Cu128 = "https://download.pytorch.org/whl/cu128/";
+
+    /// <summary>PyTorch 2.9.1 built for CUDA 12.8 (its CUDA libraries inside; RTX 20 to 50 series), Python 3.12.</summary>
+    public static readonly string[] CudaWheels =
+    {
+        Cu128 + "torch-2.9.1%2Bcu128-cp312-cp312-win_amd64.whl",
+        Cu128 + "torchaudio-2.9.1%2Bcu128-cp312-cp312-win_amd64.whl",
+    };
+
+    public static string[] WheelsFor(GpuBackend backend) => backend == GpuBackend.Cuda ? CudaWheels : AmdWheels;
+
     public static readonly string[] Packages = { "pymss==2.4.2", "qwen-asr==0.0.6", "soundfile", "hf_xet" };
 
     private readonly EnhancePaths _paths;
+    private readonly GpuBackend _backend;
     private readonly HttpClient _http;
     private readonly IBridgeLog _log;
     private StreamWriter? _setupLog;
 
-    public EnhanceSetup(EnhancePaths paths, HttpClient http, IBridgeLog log)
+    public EnhanceSetup(EnhancePaths paths, GpuBackend backend, HttpClient http, IBridgeLog log)
     {
         _paths = paths;
+        _backend = backend;
         _http = http;
         _log = log;
     }
@@ -70,9 +107,9 @@ public sealed class EnhanceSetup
         return files;
     }
 
-    /// <summary>AMD's wheels, fetched here first (so the download has a bar), then installed from these files.</summary>
+    /// <summary>The GPU's PyTorch wheels, fetched here first (so the download has a bar), then installed from these files.</summary>
     public IReadOnlyList<Download> WheelFiles() =>
-        AmdWheels.Select(u => new Download(u, Path.Combine(_paths.Root, "downloads", Uri.UnescapeDataString(u[(u.LastIndexOf('/') + 1)..])))).ToList();
+        WheelsFor(_backend).Select(u => new Download(u, Path.Combine(_paths.Root, "downloads", Uri.UnescapeDataString(u[(u.LastIndexOf('/') + 1)..])))).ToList();
 
     /// <summary>
     /// Runs every step; <paramref name="report"/> gets a short line for the window and, while something downloads,
@@ -84,7 +121,7 @@ public sealed class EnhanceSetup
         _setupLog = new StreamWriter(_paths.SetupLog, append: true, new UTF8Encoding(false)) { AutoFlush = true };
         try
         {
-            Note($"---- setup started {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            Note($"---- setup started {DateTime.Now:yyyy-MM-dd HH:mm:ss} for {GpuBackends.Describe(_backend)}");
             try { File.Delete(_paths.Ready); } catch (IOException) { }
 
             report("getting uv", null);
@@ -94,7 +131,7 @@ public sealed class EnhanceSetup
             await RunAsync(Uv, new[] { "venv", "--python", "3.12", "--managed-python", "--allow-existing", "--no-config", _paths.Venv }, token).ConfigureAwait(false);
 
             var wheels = WheelFiles();
-            await DownloadAllAsync(wheels, "downloading PyTorch for ROCm", report, token).ConfigureAwait(false);
+            await DownloadAllAsync(wheels, _backend == GpuBackend.Cuda ? "downloading PyTorch for CUDA" : "downloading PyTorch for ROCm", report, token).ConfigureAwait(false);
 
             report("installing PyTorch and the rest", null);
             string constraints = WriteResource("enhance/constraints.txt", Path.Combine(_paths.Root, "constraints.txt"));
@@ -123,6 +160,7 @@ public sealed class EnhanceSetup
                 ["separator"] = v["separator"]!.GetValue<string>(),
                 ["aligner"] = v["aligner"]!.GetValue<string>(),
                 ["device"] = device,
+                ["backend"] = _backend == GpuBackend.Cuda ? "cuda" : "rocm",
                 ["setUp"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             };
             File.WriteAllText(_paths.Ready, ready.ToJsonString());
