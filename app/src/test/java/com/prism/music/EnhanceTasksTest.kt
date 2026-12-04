@@ -41,6 +41,16 @@ class EnhanceTasksTest {
         assertNotEquals(done.id, out.last().id)
     }
 
+    /** A job an app update cut short blocked the same job queued again: the button did nothing. It's replaced now. */
+    @Test fun anInterruptedJobIsReplacedByTheSameJobAskedForAgain() {
+        val interrupted = task("a", EnhanceKind.LYRICS, state = "interrupted")
+        val other = task("b", EnhanceKind.LYRICS, state = "interrupted")
+        val out = EnhanceTasks.add(listOf(interrupted, other), listOf(song("a")), setOf(EnhanceKind.LYRICS), force = true)
+        assertEquals(listOf("interrupted", "queued"), out.map { it.state })
+        assertEquals(listOf("b", "a"), out.map { it.song.id }) // another song's interrupted job is left for its own choice
+        assertNotEquals(interrupted.id, out.last().id)
+    }
+
     @Test fun progressBelongsToTheJobThatReportedIt() {
         val first = task("a", EnhanceKind.LYRICS, id = 1L)
         val second = task("a", EnhanceKind.LYRICS, id = 2L)

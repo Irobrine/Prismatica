@@ -33,21 +33,26 @@ data class EnhanceTaskView(val task: EnhanceTask, val state: EnhanceState, val p
 internal object EnhanceTasks {
     val LIVE get() = setOf("queued", "running", "interrupted")
 
-    /** The jobs a batch adds: one per song and operation, never doubling one that's already waiting or running. */
+    /**
+     * The jobs a batch adds: one per song and operation, never doubling one that's already waiting or running. A job a
+     * restart cut short doesn't count as either: asked for again, the new job takes its place (it used to block it, and
+     * the button did nothing while the line said "interrupted").
+     */
     fun add(
         current: List<EnhanceTask>,
         songs: Collection<Song>,
         kinds: Set<EnhanceKind>,
         force: Boolean,
     ): List<EnhanceTask> {
-        val busy = current.filter { it.state in LIVE }.mapTo(HashSet()) { it.song.id to it.kind }
-        val out = ArrayList(current)
+        val busy = current.filter { it.state == "queued" || it.state == "running" }.mapTo(HashSet()) { it.song.id to it.kind }
+        val added = ArrayList<EnhanceTask>()
         for (song in songs) for (kind in kinds) {
             if (kind == EnhanceKind.EXTERNAL) continue
             if (!busy.add(song.id to kind)) continue
-            out += EnhanceTask(song = song, kind = kind, force = force)
+            added += EnhanceTask(song = song, kind = kind, force = force)
         }
-        return out
+        val replaced = added.mapTo(HashSet()) { it.song.id to it.kind }
+        return current.filterNot { it.state == "interrupted" && (it.song.id to it.kind) in replaced } + added
     }
 
     fun withState(list: List<EnhanceTask>, id: Long, state: String, progress: Float, message: String?): List<EnhanceTask> =
