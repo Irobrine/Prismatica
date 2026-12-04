@@ -328,6 +328,10 @@ on an RX 9070 XT a 3½-minute song separates in about 18 s and is timed in under
     place came out at 0.00–0.10) is spread along the voice between the sure words around it, by syllables. Words the
     model piled onto one instant share out the time with the word that took it (日に日に: に over both に's, the
     second 日に piled on 近).
+  - With readings (kanji given the dictionary's reading), the kanji as written are aligned too, and line by line the
+    version the model was surer of is kept: a dictionary reading that isn't what's sung (春風 read しゅんぷう, sung
+    はるかぜ) left the model guessing at 0.09, and as written it was 0.48 and where the song has it. On that song 2 of
+    37 lines took the written version; overall the readings are the better choice (certainty 0.22 against 0.17).
   - Every word gets a real length: one with none, followed by a pause, moves to where the voice clearly comes back
     (頁 had been put a second early); each word's end runs on to the next while the voice carries on; a line's last
     word is held while the voice goes on.

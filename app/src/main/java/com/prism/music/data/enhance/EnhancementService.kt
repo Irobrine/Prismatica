@@ -490,26 +490,45 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             .filter { it.second.isNotEmpty() }
         val pieces = sent.map { (p, units) -> com.prism.music.bridge.BridgeProtocol.JobPiece(p.fromMs, p.toMs, units.map { it.spoken }) }
         val started = android.os.SystemClock.elapsedRealtime()
-        val answer = pc.align(audio, pieces, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * 0.9f) })
-        val units = ArrayList<AlignedUnit>()
-        // How sure the model was of each unit (a PC that doesn't say: every unit counts as sure).
-        val certainty = ArrayList<Float>()
-        var confidence = 0.0
-        for ((k, pair) in sent.withIndex()) {
-            val piece = answer[k]
-            for ((i, u) in pair.second.withIndex()) {
-                units += AlignedUnit(u.clean, u.start, u.end, u.group, piece.starts[i], max(piece.starts[i], piece.ends[i]), u.line)
-                certainty += piece.certainty?.getOrNull(i) ?: 1f
+        // With readings (kanji given what the dictionary says they're read as), the kanji as written go too: a reading
+        // that isn't what's sung leaves the model guessing, and line by line the version it was surer of is kept.
+        val readings = sent.any { (_, units) -> units.any { it.spoken != it.clean } }
+        val answer = pc.align(audio, pieces, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * (if (readings) 0.6f else 0.9f)) })
+        val written = if (!readings || answer.none { it.certainty != null }) null else runCatching {
+            pc.align(audio, sent.map { (p, units) -> com.prism.music.bridge.BridgeProtocol.JobPiece(p.fromMs, p.toMs, units.map { it.clean }) },
+                jobTitle(song), { cancel.get() }, { f -> report(0.65f + f * 0.3f) })
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+
+        /** The units with one answer's times, and its certainty per unit (a PC that doesn't say: every unit is sure). */
+        fun timed(answer: List<com.prism.music.bridge.BridgeProtocol.AlignedPiece>): Pair<List<AlignedUnit>, FloatArray> {
+            val units = ArrayList<AlignedUnit>()
+            val certainty = ArrayList<Float>()
+            for ((k, pair) in sent.withIndex()) {
+                val piece = answer[k]
+                for ((i, u) in pair.second.withIndex()) {
+                    units += AlignedUnit(u.clean, u.start, u.end, u.group, piece.starts[i], max(piece.starts[i], piece.ends[i]), u.line)
+                    certainty += piece.certainty?.getOrNull(i) ?: 1f
+                }
             }
-            confidence += piece.confidence.toDouble() * pair.second.size
+            return units to certainty.toFloatArray()
         }
-        val averageConfidence = if (units.isEmpty()) 0f else (confidence / units.size).toFloat()
+        val (byReading, readingCertainty) = timed(answer)
+        val (units, certainty) = written?.let { w ->
+            val (asWritten, writtenCertainty) = timed(w)
+            AlignRepair.pickByLine(byReading, readingCertainty, asWritten, writtenCertainty)
+        } ?: (byReading to readingCertainty)
+        val averageConfidence = when {
+            units.isEmpty() -> 0f
+            answer.any { it.certainty != null } -> certainty.average().toFloat()
+            // A PC that doesn't say per unit: its pieces' own figures.
+            else -> (answer.indices.sumOf { answer[it].confidence.toDouble() * sent[it].second.size } / units.size).toFloat()
+        }
         val voiced = AlignRepair.voiced(audio)
         val loud = AlignRepair.voiced(audio, AlignRepair.ONSET_DB)
         // Lines brought back together, onto their own times, untangled where the model piled words up or guessed, then
         // every word given its length (AlignRepair, each found on a real song).
         val anchored = AlignRepair.anchor(AlignRepair.regroup(units, voiced), source)
-        val repaired = AlignRepair.fill(AlignRepair.untangle(anchored, certainty.toFloatArray(), voiced), voiced, loud)
+        val repaired = AlignRepair.fill(AlignRepair.untangle(anchored, certainty, voiced), voiced, loud)
         val quality = AlignmentQualityCheck.evaluate(repaired, audio, averageConfidence, minConfidence = PC_MIN_CONFIDENCE)
         Log.i(
             "PrismEnhance",

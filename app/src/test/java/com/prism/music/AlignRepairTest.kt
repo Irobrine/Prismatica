@@ -202,6 +202,24 @@ class AlignRepairTest {
     }
 
     @Test
+    fun pickByLine_takesTheWrittenKanji_WhereTheReadingLeftTheModelGuessing() {
+        // 春風で with the dictionary's しゅんぷう (the model lost, 2 s early), and 揺れる花 that the reading served well.
+        val byReading = listOf(u("春", 15_820, 15_820, 0), u("風", 15_820, 15_900, 0), u("で", 17_500, 18_540, 0), u("揺", 18_700, 19_180, 1), u("れ", 19_260, 19_420, 1))
+        val asWritten = listOf(u("春", 17_500, 17_820, 0), u("風", 17_820, 18_200, 0), u("で", 18_200, 18_600, 0), u("揺", 18_300, 18_400, 1), u("れ", 18_400, 18_500, 1))
+        val (units, cert) = AlignRepair.pickByLine(
+            byReading, floatArrayOf(0.07f, 0.09f, 0.09f, 0.13f, 0.29f),
+            asWritten, floatArrayOf(0.40f, 0.48f, 0.30f, 0.10f, 0.20f),
+        )
+        assertEquals(asWritten.take(3), units.take(3))
+        assertEquals(byReading.drop(3), units.drop(3)) // surer by reading: kept
+        assertEquals(0.48f, cert[1])
+        assertEquals(0.29f, cert[4])
+        // Barely surer as written is not enough to switch.
+        val (close, _) = AlignRepair.pickByLine(byReading.take(1), floatArrayOf(0.30f), asWritten.take(1), floatArrayOf(0.33f))
+        assertEquals(byReading.take(1), close)
+    }
+
+    @Test
     fun voiced_findsTheVoice_ButNotAClick() {
         val audio = FloatArray(16_000) // one second
         for (i in 4_800 until 9_600) audio[i] = if (i % 2 == 0) 0.3f else -0.3f // 300-600 ms: a voice

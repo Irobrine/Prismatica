@@ -184,7 +184,7 @@ public sealed class EnhanceJobs : IDisposable
         }
         RaiseChanged(force: true);
         double seconds = m.Frames / (double)m.SampleRate;
-        _log.Info($"enhance: job {m.JobId}: {m.Kind}, {seconds:0.0} s of audio at {m.SampleRate} Hz, {m.Channels} ch" +
+        _log.Info($"enhance: job {m.JobId}{(m.Title.Length > 0 ? $" ({m.Title})" : "")}: {m.Kind}, {seconds:0.0} s of audio at {m.SampleRate} Hz, {m.Channels} ch" +
                   (m.Kind == JobKind.Align ? $", {m.Pieces.Count} piece(s), {m.Pieces.Sum(p => p.Units.Count)} units" : ""));
     }
 

@@ -224,6 +224,34 @@ internal object AlignRepair {
         return out
     }
 
+    /** How much surer the model must be of the written kanji than of the readings for a line to take that version. */
+    const val WRITTEN_MARGIN = 0.05f
+
+    /**
+     * Line by line, the better of two alignments of the same units: [byReading] (kanji given the dictionary's reading)
+     * and [asWritten] (kanji as they are), by the model's certainty over the line. A dictionary reading that isn't
+     * what's sung (春風 read しゅんぷう, sung はるかぜ) leaves the model guessing at 0.09; as written it was 0.48 and
+     * where the song has it. Returns the units and their certainties.
+     */
+    fun pickByLine(
+        byReading: List<AlignedUnit>, readingCertainty: FloatArray,
+        asWritten: List<AlignedUnit>, writtenCertainty: FloatArray,
+    ): Pair<List<AlignedUnit>, FloatArray> {
+        if (asWritten.size != byReading.size) return byReading to readingCertainty
+        val out = byReading.toMutableList()
+        val cert = readingCertainty.copyOf()
+        var i = 0
+        while (i < out.size) {
+            var j = i
+            while (j < out.size && byReading[j].line == byReading[i].line) j++
+            val reading = (i until j).map { readingCertainty[it] }.average()
+            val written = (i until j).map { writtenCertainty[it] }.average()
+            if (written > reading + WRITTEN_MARGIN) for (k in i until j) { out[k] = asWritten[k]; cert[k] = writtenCertainty[k] }
+            i = j
+        }
+        return out to cert
+    }
+
     /** Where the voice clearly comes back (louder than this): a breath or bleed in a pause doesn't count. */
     const val ONSET_DB = -20f
     /** A word's end runs on to the next word over a gap at most this long when the voice carries on through it. */
