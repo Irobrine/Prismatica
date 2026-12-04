@@ -210,12 +210,15 @@ object BridgeProtocol {
 
     internal fun jobCancel(id: Int): ByteArray = MessageWriter(16).begin(JOB_CANCEL).u32(id).finish().toArray()
 
-    /** A piece's answer in JOB_ALIGNED: the model's confidence and a start and end (ms) per unit. */
-    class AlignedPiece(val confidence: Float, val starts: LongArray, val ends: LongArray)
+    /**
+     * A piece's answer in JOB_ALIGNED: the model's confidence and a start and end (ms) per unit, and (from newer PCs) how
+     * sure it was of each unit, 0–1; null when the PC didn't say.
+     */
+    class AlignedPiece(val confidence: Float, val starts: LongArray, val ends: LongArray, val certainty: FloatArray? = null)
 
     internal fun readAligned(p: ByteBuffer): List<AlignedPiece> {
         val n = p.u16()
-        return List(n) {
+        val pieces = MutableList(n) {
             val confidence = p.float
             val units = p.u16()
             if (units * 8L > p.remaining()) throw IOException("JOB_ALIGNED cut short")
@@ -224,6 +227,14 @@ object BridgeProtocol {
             for (i in 0 until units) { starts[i] = p.u32(); ends[i] = p.u32() }
             AlignedPiece(confidence, starts, ends)
         }
+        // Each unit's certainty, piece by piece (added later).
+        if (p.remaining() >= 2) for (i in 0 until n) {
+            val count = p.u16()
+            if (count > p.remaining()) throw IOException("JOB_ALIGNED certainty cut short")
+            val c = FloatArray(count) { (p.get().toInt() and 0xFF) / 255f }
+            if (count == pieces[i].starts.size) pieces[i] = AlignedPiece(pieces[i].confidence, pieces[i].starts, pieces[i].ends, c)
+        }
+        return pieces
     }
 
     internal fun readJobDoneMessage(p: ByteBuffer): Pair<Int, String> = (p.get().toInt() and 0xFF) to runCatching { p.str() }.getOrDefault("")

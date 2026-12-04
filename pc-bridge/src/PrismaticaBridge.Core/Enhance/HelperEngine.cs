@@ -131,6 +131,9 @@ public sealed class HelperEngine : IEnhanceEngine, IDisposable
             if (_process is { HasExited: false } && _ready is { Task.IsCompletedSuccessfully: true }) return;
             if (EnhanceInstall.Read(_paths) is not { } install) throw new InvalidOperationException("the lyrics engine isn't set up on this PC");
             StopProcess(null);
+            // The helper is the app's own: a newer bridge brings a newer one, written over what the setup put there.
+            try { UpdateHelper(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log.Warn($"enhance: couldn't update the helper: {e.Message}"); }
             // Still "ready" for the phone while it starts (a job is already waiting on it, and the next ones should
             // come here too, not to the phone's own engine): starting is this side's business.
             _log.Info("enhance: starting the engine");
@@ -188,6 +191,19 @@ public sealed class HelperEngine : IEnhanceEngine, IDisposable
         {
             _starting.Release();
         }
+    }
+
+    /** Writes the app's helper over the installed one when they differ. */
+    private void UpdateHelper()
+    {
+        using var stream = typeof(HelperEngine).Assembly.GetManifestResourceStream("enhance/prism_enhance.py");
+        if (stream is null) return;
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        byte[] ours = buffer.ToArray();
+        if (File.Exists(_paths.Script) && File.ReadAllBytes(_paths.Script).AsSpan().SequenceEqual(ours)) return;
+        EnhanceSetup.WriteResource("enhance/prism_enhance.py", _paths.Script);
+        _log.Info("enhance: helper updated to this bridge's");
     }
 
     private void StartReaders(Process p, TaskCompletionSource<JsonNode> ready)
@@ -405,7 +421,10 @@ public sealed class HelperEngine : IEnhanceEngine, IDisposable
                 long s = t?[0]?.GetValue<long>() ?? 0, e = t?[1]?.GetValue<long>() ?? s;
                 times.Add(new UnitTime((uint)Math.Clamp(s, 0, uint.MaxValue), (uint)Math.Clamp(Math.Max(s, e), 0, uint.MaxValue)));
             }
-            result.Add(new AlignedPiece(confidence, times));
+            var certainty = new List<byte>();
+            foreach (var c in piece?["certainty"]?.AsArray() ?? new JsonArray())
+                certainty.Add((byte)Math.Clamp(Math.Round((c?.GetValue<double>() ?? 0) * 255), 0, 255));
+            result.Add(new AlignedPiece(confidence, times, certainty.Count == times.Count ? certainty : null));
         }
         return result;
     }

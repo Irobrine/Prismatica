@@ -175,7 +175,7 @@ A receiver skips message types it doesn't know (it has the length), so later ver
 | `0x43` | JOB_CANCEL | phone → PC | `u32` job id. The PC stops it (between pieces of work) and answers JOB_DONE 2 |
 | `0x44` | JOB_PROGRESS | PC → phone | `u32` job id, `u8` stage (1 waiting for the engine, 2 working, 3 sending the result), `f32` 0–1 within the stage |
 | `0x45` | JOB_STEM | PC → phone | `u32` job id, `u8` stem (1 vocals, 2 the rest: the instrumental), `u64` first frame, then 16-bit PCM at the job's rate and channels, at most 1 MiB. Each stem whole, in order, exactly the job's length |
-| `0x46` | JOB_ALIGNED | PC → phone | `u32` job id, `u16` pieces (as JOB's), per piece `f32` confidence (0–1: how sure the model was, the mean of its chosen timestamps' probabilities), `u16` units, per unit `u32` start ms, `u32` end ms in song time (a unit it couldn't place: both the piece's start) |
+| `0x46` | JOB_ALIGNED | PC → phone | `u32` job id, `u16` pieces (as JOB's), per piece `f32` confidence (0–1: how sure the model was, the mean of its chosen timestamps' probabilities), `u16` units, per unit `u32` start ms, `u32` end ms in song time (a unit it couldn't place: both the piece's start). Then (added later; absent from older PCs) per piece `u16` units and per unit `u8` how sure the model was of it, 0–255 for 0–1 (its start's and end's chosen probabilities, averaged) |
 | `0x47` | JOB_DONE | PC → phone | `u32` job id, `u8` result (0 done, 1 failed, 2 cancelled, 3 no engine), `str` why (empty when done). The last message of a job: after its stems or JOB_ALIGNED |
 
 Stream states in STATUS: 0 BUFFERING (not started yet), 1 PLAYING, 2 PAUSED, 3 ENDED (drained and fully played),
@@ -322,5 +322,18 @@ on an RX 9070 XT a 3½-minute song separates in about 18 s and is timed in under
   - When the lyrics have line times, those are better line starts than the aligner's (median 59 ms off Apple's against
     119 ms). A line whose aligned start is more than 0.3 s from its own time is moved onto it whole, keeping its words'
     spacing: the aligner's job is the words inside a line. Median 65 ms, 90 % within 212 ms.
+  - Japanese and Chinese go to the PC a character at a time (a kanji's reading shared among its characters): a long
+    kana run sent as one unit was timed as one span and its characters spread evenly over it, which rushed.
+  - The PC sends how sure the model was of each unit. A stretch it was guessing about (under 0.12; lines it couldn't
+    place came out at 0.00–0.10) is spread along the voice between the sure words around it, by syllables. Words the
+    model piled onto one instant share out the time with the word that took it (日に日に: に over both に's, the
+    second 日に piled on 近).
+  - Every word gets a real length: one with none, followed by a pause, moves to where the voice clearly comes back
+    (頁 had been put a second early); each word's end runs on to the next while the voice carries on; a line's last
+    word is held while the voice goes on.
+  - A line opens at its first word when that's sung before the source's own time (Apple's ran half a second late:
+    its first words were squeezed after it and tapping the line skipped them), and closes at its last.
+  - Tried and not kept, as they changed nothing measurable on the song: timing finer than the model's 80 ms steps
+    (a probability-weighted time), and aligning on the lead vocal only (a karaoke model after PolarFormer).
   - The whole song is aligned as one piece (up to 5 minutes; longer songs in the phone's usual pieces): aligning line
     by line in windows was worse (median 140–747 ms).

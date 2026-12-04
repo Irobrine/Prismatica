@@ -11,6 +11,9 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.MessageDigest
 
+/** A record made by the PC's lyrics engine (docs/pc-bridge.md): its model version starts with this. */
+internal const val PC_MODEL_PREFIX = "pc:"
+
 /** One word the aligner placed, exactly as it sits in the line (punctuation and spaces included). */
 @Serializable
 data class AlignedWord(
@@ -241,9 +244,23 @@ class EnhanceStore(private val filesDir: File) {
         val out = lyrics.lines.mapIndexed { i, line ->
             val gen = byIndex[i] ?: return@mapIndexed line
             if (line.isGap != gen.isGap || line.text != gen.text) { mismatched++; return@mapIndexed line }
-            // Line-synced lyrics keep their own line stamps; a plain line takes the generated span.
-            val time = if (line.timeMs >= 0) line.timeMs else gen.timeMs.coerceAtLeast(0)
-            var end = if (line.endMs > line.timeMs) line.endMs else gen.endMs.coerceAtLeast(time)
+            // Line-synced lyrics keep their own line stamps; a plain line takes the generated span. The PC's words are
+            // trusted to widen a line: sung before the source's stamp (Apple's line times ran half a second late on a
+            // real song, so its first words were squeezed after it and tapping the line skipped them), the line opens at
+            // its first word; held past the source's end, it closes at its last.
+            val fromPc = record.modelVersion.startsWith(PC_MODEL_PREFIX)
+            val firstWord = gen.words.firstOrNull()?.startMs
+            val lastWord = gen.words.lastOrNull()?.endMs
+            val time = when {
+                line.timeMs < 0 -> gen.timeMs.coerceAtLeast(0)
+                fromPc && firstWord != null && firstWord in 0 until line.timeMs -> firstWord
+                else -> line.timeMs
+            }
+            var end = when {
+                line.endMs <= line.timeMs -> gen.endMs.coerceAtLeast(time)
+                fromPc && lastWord != null && lastWord > line.endMs -> lastWord
+                else -> line.endMs
+            }
             // An unreliable alignment can leave a line with no span at all (every word at one instant, and a source
             // with start times only taking that instant as its own). The room up to the next line is used instead —
             // decided *before* the words are fitted, or every word clamps to that one instant and none of them moves.

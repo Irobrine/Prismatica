@@ -73,6 +73,30 @@ object LyricsUnits {
         return out
     }
 
+    /**
+     * One unit per character for Japanese and Chinese (the words they belong to, [AlignUnit.group], stay as they are):
+     * the PC's full-precision aligner times each character where it's sung, so a long kana run lights character by
+     * character with the voice instead of being spread evenly over the run's one span (だれかのたいせつ was one unit on
+     * a real song, and rushed). A unit's reading is shared out among its characters in proportion, as readings are.
+     * Latin words, numbers and other languages' units are kept whole.
+     */
+    fun perCharacter(units: List<AlignUnit>, language: AlignLanguage): List<AlignUnit> {
+        if (language != AlignLanguage.JAPANESE && language != AlignLanguage.CHINESE) return units
+        val out = ArrayList<AlignUnit>(units.size * 2)
+        for (u in units) {
+            val n = u.end - u.start
+            val cjk = u.clean.isNotEmpty() && u.clean.codePointAt(0).let { isKana(it) || isIdeograph(it) }
+            // Only a unit that is exactly its characters (no surrogate pairs, nothing filtered out) is split.
+            if (!cjk || n <= 1 || u.clean.length != n || u.clean.codePointCount(0, u.clean.length) != n) { out += u; continue }
+            val spoken = u.spoken
+            for (k in 0 until n) {
+                val piece = spoken.substring(spoken.length * k / n, spoken.length * (k + 1) / n)
+                out += AlignUnit(u.clean.substring(k, k + 1), u.start + k, u.start + k + 1, u.group, u.line, piece)
+            }
+        }
+        return out
+    }
+
     private fun unitsOf(text: String, language: AlignLanguage): List<AlignUnit> {
         val out = ArrayList<AlignUnit>()
         when (language) {

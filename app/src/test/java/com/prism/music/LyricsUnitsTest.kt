@@ -21,6 +21,34 @@ class LyricsUnitsTest {
         assertEquals(listOf("Hello, ", "world! ", "It's ", "2026."), words.map { it.text })
     }
 
+    /**
+     * For the PC's aligner, a character at a time: the real song's first line had だれかのたいせつ and しふれてみたい as
+     * one unit each, spread evenly over one span, and both rushed. The words shown stay the same.
+     */
+    @Test fun thePcTimesJapaneseACharacterAtATime_InTheSameWords() {
+        val text = "だれかのたいせつな頁に少しふれてみたい"
+        val ruby = listOf(RubySpan(9, 10, "ページ"), RubySpan(11, 12, "すこ"))
+        val units = LyricsUnits.units(text, AlignLanguage.JAPANESE, ruby)
+        assertTrue(units.any { it.clean == "だれかのたいせつ" })
+        val chars = LyricsUnits.perCharacter(units, AlignLanguage.JAPANESE)
+        assertEquals(text.length, chars.size)
+        assertEquals(text.map { it.toString() }, chars.map { it.clean })
+        assertEquals(units.first().group, chars[0].group) // だ and つ: the same word as before
+        assertEquals(units.first().group, chars[7].group)
+        assertEquals("ページ", chars[9].spoken) // 頁 read as it's sung
+        assertEquals("すこ", chars[11].spoken)
+        // Timed a character apiece, the word lights character by character.
+        val timed = chars.mapIndexed { i, u -> AlignedUnit(u.clean, u.start, u.end, u.group, 9_400L + i * 190, 9_400L + i * 190 + 180, u.line) }
+        val words = LyricsUnits.buildWords(timed, text)
+        assertEquals(text, words.joinToString("") { it.text })
+        val first = words.first()
+        assertEquals(8, first.parts.size)
+        assertEquals(9_400L + 7 * 190, first.parts.last().startMs)
+        // English stays a word at a time.
+        val en = LyricsUnits.units("Hello world", AlignLanguage.ENGLISH)
+        assertEquals(en, LyricsUnits.perCharacter(en, AlignLanguage.ENGLISH))
+    }
+
     @Test fun japaneseIsSplitByScriptRun() {
         val text = "今日はいい天気ですね"
         val units = LyricsUnits.units(text, AlignLanguage.JAPANESE)

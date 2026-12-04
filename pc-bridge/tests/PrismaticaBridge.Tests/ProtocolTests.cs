@@ -45,6 +45,7 @@ public class ProtocolTests
         yield return new object[] { new JobStemMessage(7, JobStemKind.Instrumental, 262_144, new byte[] { 9, 8, 7, 6 }) };
         yield return new object[] { new JobAlignedMessage(8, new[] { new AlignedPiece(0.25f, new[] { new UnitTime(9280, 9280), new UnitTime(9520, 9680) }), new AlignedPiece(0, Array.Empty<UnitTime>()) }) };
         yield return new object[] { new JobDoneMessage(8, JobResult.Failed, "the engine stopped: ÄÖ") };
+        yield return new object[] { new JobAlignedMessage(9, new[] { new AlignedPiece(0.3f, new[] { new UnitTime(1, 2), new UnitTime(3, 4) }, new byte[] { 255, 3 }), new AlignedPiece(0, Array.Empty<UnitTime>(), Array.Empty<byte>()) }) };
     }
 
     [Fact]

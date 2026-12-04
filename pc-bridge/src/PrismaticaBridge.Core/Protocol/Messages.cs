@@ -885,10 +885,15 @@ public sealed record JobStemMessage(uint JobId, JobStemKind Stem, ulong FirstFra
 /// <summary>A unit's time in song ms.</summary>
 public readonly record struct UnitTime(uint StartMs, uint EndMs);
 
-/// <summary>One piece's alignment: the model's confidence and a time per unit.</summary>
-public sealed record AlignedPiece(float Confidence, IReadOnlyList<UnitTime> Times)
+/// <summary>
+/// One piece's alignment: the model's confidence and a time per unit, and (added later) how sure it was of each unit,
+/// 0–255 for 0–1; null when not sent.
+/// </summary>
+public sealed record AlignedPiece(float Confidence, IReadOnlyList<UnitTime> Times, IReadOnlyList<byte>? Certainty = null)
 {
-    public bool Equals(AlignedPiece? other) => other is not null && Confidence.Equals(other.Confidence) && Times.SequenceEqual(other.Times);
+    public bool Equals(AlignedPiece? other) =>
+        other is not null && Confidence.Equals(other.Confidence) && Times.SequenceEqual(other.Times) &&
+        (Certainty ?? Array.Empty<byte>()).SequenceEqual(other.Certainty ?? Array.Empty<byte>());
 
     public override int GetHashCode() => HashCode.Combine(Confidence, Times.Count);
 }

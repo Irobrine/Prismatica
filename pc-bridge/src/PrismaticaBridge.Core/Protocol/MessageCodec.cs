@@ -75,6 +75,16 @@ public static class MessageCodec
                     w.F32(p.Confidence); w.U16((ushort)p.Times.Count);
                     foreach (var t in p.Times) { w.U32(t.StartMs); w.U32(t.EndMs); }
                 }
+                // Each unit's certainty (added later; an older phone reads past it), piece by piece.
+                if (m.Pieces.Any(p => p.Certainty is not null))
+                {
+                    foreach (var p in m.Pieces)
+                    {
+                        var c = p.Certainty ?? Array.Empty<byte>();
+                        w.U16((ushort)c.Count);
+                        foreach (byte b in c) w.U8(b);
+                    }
+                }
                 break;
             case JobDoneMessage m:
                 w.U32(m.JobId); w.U8((byte)m.Result); w.Str(m.Message);
@@ -652,6 +662,17 @@ public static class MessageCodec
                         var times = new UnitTime[units];
                         for (int u = 0; u < units; u++) times[u] = new UnitTime(r.U32(), r.U32());
                         pieces[i] = new AlignedPiece(confidence, times);
+                    }
+                    if (r.Remaining >= 2)
+                    {
+                        for (int i = 0; i < n; i++)
+                        {
+                            int count = r.U16();
+                            if (count > r.Remaining) throw new ProtocolException("JOB_ALIGNED certainty count exceeds payload");
+                            var c = new byte[count];
+                            for (int u = 0; u < count; u++) c[u] = r.U8();
+                            pieces[i] = pieces[i] with { Certainty = c };
+                        }
                     }
                     return new JobAlignedMessage(id, pieces);
                 }

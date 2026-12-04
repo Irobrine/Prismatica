@@ -288,7 +288,8 @@ public sealed class EnhanceSetup
         _setupLog?.WriteLine(line);
     }
 
-    private string WriteResource(string name, string path)
+    /// <summary>Writes one of the app's own files (the helper, the constraints) to <paramref name="path"/>.</summary>
+    internal static string WriteResource(string name, string path)
     {
         using var s = typeof(EnhanceSetup).Assembly.GetManifestResourceStream(name)
                       ?? throw new InvalidOperationException($"the app is missing {name}");

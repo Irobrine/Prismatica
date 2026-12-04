@@ -227,6 +227,33 @@ class EnhanceStoreTest {
         assertTrue(out.lines[0].isWordSynced)
     }
 
+    /**
+     * The PC's words widen their line: sung before the source's stamp (Apple's ran half a second late on a real song),
+     * the line opens at the first word instead of squeezing it after the stamp, so tapping the line plays it whole.
+     */
+    @Test fun thePcsWordsOpenTheirLineWhenSungBeforeItsStamp() {
+        val store = EnhanceStore(temp())
+        val l = timed()
+        val pc = record(l).copy(modelVersion = "pc:qwen3-forcedaligner-0.6b-bf16/1").let { rec ->
+            rec.copy(lines = rec.lines.map { line ->
+                if (line.index != 1) line else line.copy(words = listOf(
+                    AlignedWord(2_000, 2_600, "It's "),
+                    AlignedWord(2_600, 3_000, "a "),
+                    AlignedWord(3_000, 4_300, "test."),
+                ))
+            })
+        }
+        val out = store.apply(l, pc)
+        assertEquals(2_000L, out.lines[1].timeMs)
+        assertEquals(2_000L, out.lines[1].words.first().startMs)
+        assertEquals(2_600L, out.lines[1].words.first().endMs)
+        assertEquals(4_300L, out.lines[1].endMs) // held past the source's end
+        // The phone's own engine's words still keep to the source's stamps.
+        val phone = store.apply(l, pc.copy(modelVersion = "q4-2026-03-31"))
+        assertEquals(2_500L, phone.lines[1].timeMs)
+        assertEquals(2_500L, phone.lines[1].words.first().startMs)
+    }
+
     @Test fun generatedWordsApplyToAWordTimedSourceToo() {
         val store = EnhanceStore(temp())
         val worded = timed().copy(lines = timed().lines.map { it.copy(words = listOf(LyricWord(1_000, 1_900, it.text))) })

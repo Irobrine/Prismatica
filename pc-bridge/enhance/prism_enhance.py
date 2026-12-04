@@ -23,7 +23,7 @@ Requests and answers (one job at a time; "id" is the bridge's):
      -> {"id":1,"progress":0.4} ... {"id":1,"ok":true,"frames":N,"seconds":3.1}
   {"op":"align","id":2,"input":"in.pcm","rate":16000,"channels":1,
    "pieces":[{"from":0,"to":205000,"units":["だ","れ",...]}, ...]}
-     -> {"id":2,"ok":true,"pieces":[{"confidence":0.81,"times":[[startMs,endMs],...]}],"seconds":0.6}
+     -> {"id":2,"ok":true,"pieces":[{"confidence":0.81,"times":[[startMs,endMs],...],"certainty":[0.62,...]}],"seconds":0.6}
   {"op":"cancel","id":1}   stops job 1 between pieces of work (its answer is {"id":1,"ok":false,"cancelled":true})
   {"op":"quit"}
 A failed job answers {"id":..,"ok":false,"error":"..."}; the engine keeps serving.
@@ -287,6 +287,7 @@ class Engine:
             # Units the tokenizer can't spell (nothing left of them) can't be placed: they get no time.
             keep = [i for i, u in enumerate(units) if u.strip()]
             times = [[start, start] for _ in units]
+            certainty = [0.0 for _ in units]
             confidence = 0.0
             if keep and len(seg) >= 1600:
                 text = "<|audio_start|><|audio_pad|><|audio_end|>" + "".join(
@@ -301,10 +302,14 @@ class Engine:
                 confidence = float(probs.mean().item()) if probs.numel() else 0.0
                 stamps = (chosen.argmax(dim=-1).cpu().numpy() * seg_ms)
                 stamps = fix(stamps)
+                picked = probs.cpu().numpy()
                 for k, i in enumerate(keep):
                     s, e = int(stamps[2 * k]), int(stamps[2 * k + 1])
                     times[i] = [start + s, start + max(s, e)]
-            results.append({"confidence": round(confidence, 4), "times": times})
+                    # How sure the model was of this unit: its start's and end's chosen probability, averaged. On a
+                    # real song a line it couldn't place came out at 0.00-0.03, one it placed well at 0.3-0.8.
+                    certainty[i] = round(float(picked[2 * k] + picked[2 * k + 1]) / 2, 3)
+            results.append({"confidence": round(confidence, 4), "times": times, "certainty": certainty})
             answer({"id": job, "progress": round((n + 1) / max(1, len(pieces)), 3)})
         return {"pieces": results}
 

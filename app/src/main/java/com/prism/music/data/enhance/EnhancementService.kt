@@ -483,22 +483,33 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val whole = durationMs <= PC_WHOLE_SONG_MS
         val plans = ChunkPlanner.plans(source, durationMs, language, if (whole) PC_WHOLE_SONG_MS else ChunkPlanner.MAX_CHUNK_MS, ruby, maxUnits = PC_MAX_UNITS)
         if (plans.isEmpty()) throw EnhanceNoLyrics()
-        // A unit with nothing to say (nothing left once cleaned) can't be timed: the phone's own aligner skips them too.
-        val sent = plans.map { p -> p to p.units.filter { it.spoken.isNotBlank() } }.filter { it.second.isNotEmpty() }
+        // A character at a time in Japanese and Chinese (what was measured, and what lets a long kana run follow the
+        // voice). A unit with nothing to say (nothing left once cleaned) can't be timed: the phone's own aligner skips
+        // them too.
+        val sent = plans.map { p -> p to LyricsUnits.perCharacter(p.units, language).filter { it.spoken.isNotBlank() } }
+            .filter { it.second.isNotEmpty() }
         val pieces = sent.map { (p, units) -> com.prism.music.bridge.BridgeProtocol.JobPiece(p.fromMs, p.toMs, units.map { it.spoken }) }
         val started = android.os.SystemClock.elapsedRealtime()
         val answer = pc.align(audio, pieces, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * 0.9f) })
         val units = ArrayList<AlignedUnit>()
+        // How sure the model was of each unit (a PC that doesn't say: every unit counts as sure).
+        val certainty = ArrayList<Float>()
         var confidence = 0.0
         for ((k, pair) in sent.withIndex()) {
             val piece = answer[k]
             for ((i, u) in pair.second.withIndex()) {
                 units += AlignedUnit(u.clean, u.start, u.end, u.group, piece.starts[i], max(piece.starts[i], piece.ends[i]), u.line)
+                certainty += piece.certainty?.getOrNull(i) ?: 1f
             }
             confidence += piece.confidence.toDouble() * pair.second.size
         }
         val averageConfidence = if (units.isEmpty()) 0f else (confidence / units.size).toFloat()
-        val repaired = AlignRepair.anchor(AlignRepair.regroup(units, AlignRepair.voiced(audio)), source)
+        val voiced = AlignRepair.voiced(audio)
+        val loud = AlignRepair.voiced(audio, AlignRepair.ONSET_DB)
+        // Lines brought back together, onto their own times, untangled where the model piled words up or guessed, then
+        // every word given its length (AlignRepair, each found on a real song).
+        val anchored = AlignRepair.anchor(AlignRepair.regroup(units, voiced), source)
+        val repaired = AlignRepair.fill(AlignRepair.untangle(anchored, certainty.toFloatArray(), voiced), voiced, loud)
         val quality = AlignmentQualityCheck.evaluate(repaired, audio, averageConfidence, minConfidence = PC_MIN_CONFIDENCE)
         Log.i(
             "PrismEnhance",
@@ -1052,7 +1063,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
 
     private companion object {
         /** A record made by the PC's engine: its model version starts with this (then the PC's own version name). */
-        const val PC_VERSION = "pc:"
+        const val PC_VERSION = PC_MODEL_PREFIX
         const val PC_METHOD = "PC"
         /** Up to this long the song is aligned in one piece on the PC (the model's limit is five minutes). */
         const val PC_WHOLE_SONG_MS = 290_000L
