@@ -604,7 +604,7 @@ class BridgeLink(
                             runCatching { onCommand?.invoke(cmd, arg, uid) }
                         }
                         BridgeProtocol.LIST_REQUEST, BridgeProtocol.SEARCH, BridgeProtocol.LYRICS_REQUEST, BridgeProtocol.OPEN,
-                        BridgeProtocol.SONG_ACTION, BridgeProtocol.LYRICS_SOURCES_REQUEST, BridgeProtocol.LYRICS_SOURCE -> if (greeted) {
+                        BridgeProtocol.SONG_ACTION, BridgeProtocol.SONG_ACTIONS, BridgeProtocol.ENHANCE_CONTROL, BridgeProtocol.LYRICS_SOURCES_REQUEST, BridgeProtocol.LYRICS_SOURCE -> if (greeted) {
                             val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
                             runCatching { onListMessage?.invoke(type, copy) }
                         }

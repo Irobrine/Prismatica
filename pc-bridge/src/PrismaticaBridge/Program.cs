@@ -37,6 +37,12 @@ internal interface IBridgeHost
     /// <summary>The phone's job the engine is on (or the next one), null with none.</summary>
     Core.Enhance.JobSnapshot? EnhanceJob { get; }
 
+    /// <summary>What the phone's enhancement queue says it's doing (the whole of a job, the phone's steps too), or null.</summary>
+    EnhanceStatusMessage? PhoneEnhance { get; }
+
+    /// <summary>Pause, resume or cancel the phone's enhancement queue.</summary>
+    void ControlEnhance(EnhanceControl control);
+
     /// <summary>The lyrics engine's state or its job changed (any thread).</summary>
     event Action? EnhanceChanged;
 
@@ -102,6 +108,9 @@ internal interface IBridgeHost
 
     /// <summary>Removes a song still to come from the queue (COMMAND 15).</summary>
     void RemoveQueued(uint queueIndex, string uid);
+
+    /// <summary>One action for several songs of a list or the queue, picked together (SONG_ACTIONS).</summary>
+    void SongActions(string listId, SongAction action, string argument, IReadOnlyList<SongRef> songs);
 
     /// <summary>What each lyrics source has for the song (LYRICS_SOURCES_REQUEST).</summary>
     void RequestLyricsSources(string songId);
@@ -231,6 +240,12 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     public Core.Enhance.EnhanceJobs Jobs { get; }
     public Core.Enhance.EngineStatus EnhanceStatus => Enhance.Status;
     public Core.Enhance.JobSnapshot? EnhanceJob => Jobs.Snapshot();
+    public EnhanceStatusMessage? PhoneEnhance => Server.PhoneEnhanceStatus;
+
+    public void ControlEnhance(EnhanceControl control)
+    {
+        if (!Server.ControlEnhance(control)) Log.Info($"enhance {control}: no phone connected");
+    }
     public event Action? EnhanceChanged;
     private int _settingUp;
     private static readonly HttpClient SetupHttp = new() { Timeout = TimeSpan.FromMinutes(30) };
@@ -404,6 +419,11 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     }
 
     public void RequestLyricsSources(string songId) => Server.RequestLyricsSources(songId);
+
+    public void SongActions(string listId, SongAction action, string argument, IReadOnlyList<SongRef> songs)
+    {
+        if (!Server.SongActions(listId, action, argument, songs)) Log.Info($"song actions {action}: no phone connected");
+    }
 
     public void SetLyricsSource(string songId, string sourceId)
     {

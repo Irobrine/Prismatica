@@ -60,11 +60,14 @@ internal sealed partial class MainForm
         foreach (var menu in SongMenus())
         {
             menu.ActionChosen += (t, action, argument) => _app.SongAction(t.ListId, t.Position, t.Key, action, argument);
+            // Several songs picked together, and Sync lyrics (one song or many): one SONG_ACTIONS.
+            menu.BatchChosen += (list, action, argument, songs) => _app.SongActions(list, action, argument, songs);
             menu.TargetsWanted += () => _app.RequestListRange(SongMenu.AddTargetsListId, 0, 99);
             menu.Targets = () => _playerSnap is { Connected: true } s ? SongMenu.TargetsOf(s.Lists) : null;
         }
 
         _queue.RemoveQueued += (index, uid) => _app.RemoveQueued(index, uid);
+        _queue.RemoveManyQueued += songs => _app.SongActions(SongActionMessage.QueueListId, SongAction.RemoveFromQueue, "", songs);
         _queue.ClearRequested += () => _app.SendCommand(BridgeCommand.ClearQueue);
 
         var header = _library.LyricsTop;

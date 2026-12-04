@@ -59,6 +59,8 @@ public enum MessageType : byte
     StreamDrain = 0x15,
     StreamClose = 0x16,
     Status = 0x20,
+    /// <summary>PC → phone: one action for several songs of a list or the queue.</summary>
+    SongActions = 0x3F,
     /// <summary>PC → phone: the PC's lyrics engine and what it can do ("Lyrics enhancement on the PC").</summary>
     Engine = 0x40,
     /// <summary>Phone → PC: a separation or alignment job; its audio follows in JOB_AUDIO.</summary>
@@ -75,6 +77,10 @@ public enum MessageType : byte
     JobAligned = 0x46,
     /// <summary>PC → phone: a job ended (done, failed, cancelled).</summary>
     JobDone = 0x47,
+    /// <summary>Phone → PC: what the phone's enhancement queue is doing.</summary>
+    EnhanceStatus = 0x48,
+    /// <summary>PC → phone: pause, resume or cancel the phone's enhancement queue.</summary>
+    EnhanceControl = 0x49,
 }
 
 /// <summary>BYE reasons.</summary>
@@ -716,6 +722,33 @@ public enum SongAction : byte
     AddToPlaylist = 7,
     /// <summary>Argument: the new playlist's name.</summary>
     AddToNewPlaylist = 8,
+    /// <summary>SONG_ACTIONS only: the songs play next.</summary>
+    PlayNext = 9,
+    /// <summary>SONG_ACTIONS only: the songs go to the end of the queue.</summary>
+    AddToQueue = 10,
+    /// <summary>SONG_ACTIONS only: time the songs' lyrics word by word. Argument: <see cref="SongActionsMessage.SyncAll"/> or <see cref="SongActionsMessage.SyncUnsynced"/>.</summary>
+    SyncLyrics = 11,
+    /// <summary>SONG_ACTIONS only, in the queue: the songs leave it (never the one playing).</summary>
+    RemoveFromQueue = 12,
+}
+
+/// <summary>One song of a SONG_ACTIONS: its position and key in the list (in the queue: its queue index and uid).</summary>
+public readonly record struct SongRef(uint Position, string Key);
+
+/// <summary>SONG_ACTIONS: one action for several songs of one list (or the queue), picked together on the PC.</summary>
+public sealed record SongActionsMessage(string ListId, SongAction Action, string Argument, IReadOnlyList<SongRef> Songs) : BridgeMessage
+{
+    /// <summary>Sync lyrics: every song with lyrics.</summary>
+    public const string SyncAll = "all";
+    /// <summary>Sync lyrics: only songs whose lyrics aren't already timed word by word.</summary>
+    public const string SyncUnsynced = "unsynced";
+
+    public override MessageType Type => MessageType.SongActions;
+
+    public bool Equals(SongActionsMessage? other) =>
+        other is not null && ListId == other.ListId && Action == other.Action && Argument == other.Argument && Songs.SequenceEqual(other.Songs);
+
+    public override int GetHashCode() => HashCode.Combine(ListId, Action, Songs.Count);
 }
 
 /// <summary>
@@ -914,6 +947,52 @@ public enum JobResult : byte
     Failed = 1,
     Cancelled = 2,
     NoEngine = 3,
+}
+
+/// <summary>
+/// ENHANCE_STATUS: what the phone's enhancement queue is doing: the song and the job's kind (0 none, 1 lyrics, 2 vocals,
+/// 3 instrumental), the step in words, how far (negative: unknown), the run's jobs done and in all, and what's being got
+/// ready before jobs are queued (a batch's lyrics being looked at).
+/// </summary>
+public sealed record EnhanceStatusMessage(string Song, byte Kind, string Step, float Progress, ushort Done, ushort Total, string Note, bool Paused = false) : BridgeMessage
+{
+    public override MessageType Type => MessageType.EnhanceStatus;
+
+    /// <summary>Nothing under way (nor waiting, paused).</summary>
+    public bool Idle => Kind == 0 && Note.Length == 0 && !Paused;
+
+    /// <summary>Jobs still to do (the one running among them).</summary>
+    public int Left => Math.Max(0, Total - Done);
+
+    /// <summary>The window's line: "Phone: separating vocals (3 of 20): Song — Artist, sending the song to the PC".</summary>
+    public string Describe()
+    {
+        if (Kind == 0)
+        {
+            if (Note.Length > 0) return $"Phone: {Note}";
+            return Paused ? $"Phone: paused, {Left} {(Left == 1 ? "job" : "jobs")} waiting" : "";
+        }
+        if (Paused) return $"Phone: pausing after this job ({Song})";
+        string what = Kind switch { 1 => "syncing lyrics", 2 => "separating vocals", 3 => "making an instrumental", _ => "enhancing" };
+        string count = Total > 1 ? $" ({Math.Min(Done + 1, (int)Total)} of {Total})" : "";
+        string step = Step.Length > 0 ? $", {Step}" : "";
+        string pct = Progress >= 0 ? $" {Progress:0%}" : "";
+        return $"Phone: {what}{count}: {Song}{step}{pct}";
+    }
+}
+
+public enum EnhanceControl : byte
+{
+    Pause = 1,
+    Resume = 2,
+    /// <summary>Everything queued, and the job running (stopped where it is).</summary>
+    Cancel = 3,
+}
+
+/// <summary>ENHANCE_CONTROL: the PC's Pause, Resume or Cancel for the phone's enhancement queue.</summary>
+public sealed record EnhanceControlMessage(EnhanceControl Control) : BridgeMessage
+{
+    public override MessageType Type => MessageType.EnhanceControl;
 }
 
 /// <summary>JOB_DONE: the last message of a job.</summary>

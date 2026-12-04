@@ -17,9 +17,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  * comes back as its own.
  */
 class PcEnhance(private val link: BridgeLink) {
-    class PcEnhanceFailed(message: String) : IOException(message)
+    open class PcEnhanceFailed(message: String) : IOException(message)
+
+    /** The PC went away (the cable out, the bridge closed): the job wasn't done, and can be again once it's back. */
+    class PcGone(message: String) : PcEnhanceFailed(message)
 
     companion object {
+        /** A job's end when its connection ended (not a JOB_DONE result). */
+        private const val SESSION_ENDED = -1
+
         /** The PC's models by name (names, not text to translate), for the enhancement sheet. */
         const val ALIGNER_NAME = "Qwen3-ForcedAligner-0.6B (bf16)"
         const val SEPARATOR_NAME = "BS-PolarFormer"
@@ -31,7 +37,7 @@ class PcEnhance(private val link: BridgeLink) {
     init {
         link.onJobMessage = ::onMessage
         link.onSessionEnded = {
-            for (p in jobs.values) p.done.complete(BridgeProtocol.JOB_DONE_FAILED to "the connection to the PC ended")
+            for (p in jobs.values) p.done.complete(SESSION_ENDED to "the connection to the PC ended")
         }
     }
 
@@ -116,6 +122,8 @@ class PcEnhance(private val link: BridgeLink) {
         title: String,
         cancelled: () -> Boolean,
         report: (Float) -> Unit,
+        /** What it's doing, in words ("sending the song to the PC", "separating on the PC"…). */
+        stage: (String) -> Unit = {},
         onStem: (stem: Int, firstFrame: Long, pcm: ByteBuffer) -> Unit,
     ) {
         val id = nextId.getAndIncrement()
@@ -126,6 +134,12 @@ class PcEnhance(private val link: BridgeLink) {
             run(job, BridgeProtocol.job(id, BridgeProtocol.JOB_SEPARATE, sampleRate, channels, frames, title = title), upload, cancelled) {
                 // Up 15 %, the work 65 %, the stems back 20 %.
                 val up = upload.sent.toFloat() / upload.total.coerceAtLeast(1)
+                stage(when (job.stage) {
+                    BridgeProtocol.STAGE_WAITING -> "waiting for the PC's engine"
+                    BridgeProtocol.STAGE_WORKING -> "separating on the PC"
+                    BridgeProtocol.STAGE_SENDING -> "receiving the stems"
+                    else -> if (up < 1f) "sending the song to the PC" else "waiting for the PC"
+                })
                 report(when (job.stage) {
                     BridgeProtocol.STAGE_WORKING -> 0.15f + 0.65f * job.stageProgress
                     BridgeProtocol.STAGE_SENDING -> 0.8f + 0.2f * job.stageProgress
@@ -148,6 +162,8 @@ class PcEnhance(private val link: BridgeLink) {
         title: String,
         cancelled: () -> Boolean,
         report: (Float) -> Unit,
+        /** What it's doing, in words. */
+        stage: (String) -> Unit = {},
     ): List<BridgeProtocol.AlignedPiece> {
         val id = nextId.getAndIncrement()
         val pcm = ByteArray(audio16k.size * 2)
@@ -160,6 +176,11 @@ class PcEnhance(private val link: BridgeLink) {
         run(job, BridgeProtocol.job(id, BridgeProtocol.JOB_ALIGN, 16_000, 1, audio16k.size.toLong(), pieces, title), upload, cancelled) {
             val up = upload.sent.toFloat() / upload.total.coerceAtLeast(1)
             report(if (job.stage == BridgeProtocol.STAGE_WORKING) 0.3f + 0.7f * job.stageProgress else 0.3f * up)
+            stage(when (job.stage) {
+                BridgeProtocol.STAGE_WAITING -> "waiting for the PC's engine"
+                BridgeProtocol.STAGE_WORKING -> "timing the lyrics on the PC"
+                else -> if (up < 1f) "sending the audio to the PC" else "waiting for the PC"
+            })
         }
         val aligned = job.aligned ?: throw PcEnhanceFailed("the PC sent no times")
         if (aligned.size != pieces.size || aligned.indices.any { aligned[it].starts.size != pieces[it].units.size }) {
@@ -172,7 +193,7 @@ class PcEnhance(private val link: BridgeLink) {
         val serial = link.sessionSerial
         jobs[job.id] = job
         try {
-            if (!link.sendNow(start, serial) || !link.addUpload(upload, serial)) throw PcEnhanceFailed("the PC isn't connected")
+            if (!link.sendNow(start, serial) || !link.addUpload(upload, serial)) throw PcGone("the PC isn't connected")
             while (true) {
                 val result = withTimeoutOrNull(200) { job.done.await() }
                 if (result != null) {
@@ -180,6 +201,7 @@ class PcEnhance(private val link: BridgeLink) {
                     when (code) {
                         BridgeProtocol.JOB_DONE_OK -> return
                         BridgeProtocol.JOB_DONE_CANCELLED -> throw CancellationException("cancelled")
+                        SESSION_ENDED -> throw PcGone(message)
                         else -> throw PcEnhanceFailed(message.ifBlank { "the PC couldn't do it" })
                     }
                 }

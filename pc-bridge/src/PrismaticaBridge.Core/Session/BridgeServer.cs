@@ -311,6 +311,10 @@ public sealed class BridgeServer : IDisposable
             case JobAudioMessage jobAudio:
                 _jobs?.OnAudio(conn, jobAudio);
                 break;
+            case EnhanceStatusMessage status:
+                lock (_lock) _enhanceStatus = status.Idle ? null : status;
+                RaiseChanged();
+                break;
             case JobCancelMessage jobCancel:
                 _jobs?.OnCancel(conn, jobCancel.JobId);
                 break;
@@ -392,6 +396,13 @@ public sealed class BridgeServer : IDisposable
     // ---- Lyrics enhancement (docs/pc-bridge.md, "Lyrics enhancement on the PC")
 
     private EnhanceJobs? _jobs;
+    private EnhanceStatusMessage? _enhanceStatus;
+
+    /// <summary>What the phone's enhancement queue said it's doing last (null: nothing, or no phone).</summary>
+    public EnhanceStatusMessage? PhoneEnhanceStatus
+    {
+        get { lock (_lock) return _current is null ? null : _enhanceStatus; }
+    }
 
     /// <summary>Takes the phone's enhancement jobs from now on, and tells a wired phone the engine's state as it changes.</summary>
     public void AttachEnhance(EnhanceJobs jobs)
@@ -827,6 +838,27 @@ public sealed class BridgeServer : IDisposable
         if (current is null) return false;
         _log.Info($"connection #{current.Id}: SONG_ACTION {action} on \"{listId}\" {position} \"{key}\"{(argument.Length > 0 ? $" \"{argument}\"" : "")}");
         return current.Send(new SongActionMessage(listId, (uint)Math.Max(0, position), key ?? "", action, argument ?? ""));
+    }
+
+    /// <summary>
+    /// One action for several songs of a list or the queue (SONG_ACTIONS), picked together. The phone answers with
+    /// NOTICE. False when not connected or nothing's picked.
+    /// </summary>
+    public bool SongActions(string listId, SongAction action, string argument, IReadOnlyList<SongRef> songs)
+    {
+        var current = ActiveConnection();
+        if (current is null || songs.Count == 0) return false;
+        _log.Info($"connection #{current.Id}: SONG_ACTIONS {action} on {songs.Count} song(s) of \"{listId}\"{(argument.Length > 0 ? $" \"{argument}\"" : "")}");
+        return current.Send(new SongActionsMessage(listId, action, argument, songs));
+    }
+
+    /// <summary>Pause, resume or cancel the phone's enhancement queue (ENHANCE_CONTROL). False when not connected.</summary>
+    public bool ControlEnhance(EnhanceControl control)
+    {
+        var current = ActiveConnection();
+        if (current is null) return false;
+        _log.Info($"connection #{current.Id}: ENHANCE_CONTROL {control}");
+        return current.Send(new EnhanceControlMessage(control));
     }
 
     /// <summary>Asks for what each lyrics source has for the song (LYRICS_SOURCES_REQUEST; "" the song playing).</summary>

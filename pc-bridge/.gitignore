@@ -4,3 +4,4 @@ out/
 *.user
 TestResults/
 out-screens/
+__pycache__/

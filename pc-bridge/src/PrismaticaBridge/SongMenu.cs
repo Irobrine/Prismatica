@@ -108,20 +108,30 @@ internal sealed class SongMenu
 {
     private readonly ContextMenuStrip _menu;
     private readonly List<ToolStripItem> _items = new();
+    /// <summary>The items for one song only (a radio, an artist's page…): hidden when several are picked.</summary>
+    private readonly List<ToolStripItem> _single = new();
     private readonly ToolStripMenuItem _addTo;
+    private readonly ToolStripMenuItem _sync;
     private SongTarget? _opened;
+    private IReadOnlyList<SongTarget> _openedMany = Array.Empty<SongTarget>();
     private string _shownTargets = "";
 
     /// <param name="menu">The context menu to add to (its items stay first).</param>
     /// <param name="target">The song the menu is for when it opens, or null (not a song: the items hide).</param>
     /// <param name="separatorFirst">A separator before the song items (after the menu's own).</param>
-    public SongMenu(ContextMenuStrip menu, Func<SongTarget?> target, bool separatorFirst = true)
+    /// <param name="many">The songs picked together when there are several (null: one at a time).</param>
+    public SongMenu(ContextMenuStrip menu, Func<SongTarget?> target, bool separatorFirst = true, Func<IReadOnlyList<SongTarget>>? many = null)
     {
         _menu = menu;
         Target = target;
+        Many = many;
         if (separatorFirst) _items.Add(new ToolStripSeparator());
-        void Item(string text, SongAction action) =>
-            _items.Add(new ToolStripMenuItem(text, null, (_, _) => Choose(action, "")));
+        void Item(string text, SongAction action)
+        {
+            var item = new ToolStripMenuItem(text, null, (_, _) => Choose(action, ""));
+            _items.Add(item);
+            _single.Add(item);
+        }
         Item("Start radio", SongAction.StartRadio);
         Item("Go to artist", SongAction.GoToArtist);
         Item("Go to album", SongAction.GoToAlbum);
@@ -132,19 +142,54 @@ internal sealed class SongMenu
         _addTo.DropDownItems.Add(new ToolStripMenuItem("Loading…") { Enabled = false });
         _addTo.DropDownOpening += (_, _) => FillTargets(force: true);
         _items.Add(_addTo);
+        // Word timings for the song(s), done by the phone's lyrics engine (the PC's, over USB).
+        _sync = new ToolStripMenuItem("Sync lyrics");
+        _sync.DropDownItems.Add(new ToolStripMenuItem("All songs", null, (_, _) => Batch(SongAction.SyncLyrics, SongActionsMessage.SyncAll)));
+        _sync.DropDownItems.Add(new ToolStripMenuItem("Only songs without word-by-word lyrics", null, (_, _) => Batch(SongAction.SyncLyrics, SongActionsMessage.SyncUnsynced)));
+        _sync.DropDownOpening += (_, _) =>
+        {
+            foreach (ToolStripItem item in _sync.DropDownItems) item.ForeColor = _menu.ForeColor;
+            _sync.DropDown.Renderer = _menu.Renderer;
+            _sync.DropDown.BackColor = _menu.BackColor;
+        };
+        _items.Add(_sync);
         menu.Items.AddRange(_items.ToArray());
         menu.Opening += (_, e) =>
         {
             _opened = Target();
-            bool song = _opened is not null;
+            _openedMany = Many?.Invoke() is { Count: > 1 } many ? many : _opened is { } one ? new[] { one } : Array.Empty<SongTarget>();
+            bool song = _openedMany.Count > 0;
             foreach (var item in _items) item.Visible = song;
             if (!song) return;
+            // Several songs: what applies to them together (the window's own items say how many).
+            foreach (var item in _single) item.Visible = _openedMany.Count == 1;
+            _sync.Text = _openedMany.Count > 1 ? $"Sync lyrics ({_openedMany.Count} songs)" : "Sync lyrics";
             TargetsWanted?.Invoke();
             FillTargets(force: true);
         };
     }
 
     public Func<SongTarget?> Target { get; }
+
+    /// <summary>The songs picked together (more than one), or null when the menu is for one song at a time.</summary>
+    public Func<IReadOnlyList<SongTarget>>? Many { get; }
+
+    /// <summary>How many songs the open menu is for.</summary>
+    public int Count => _openedMany.Count;
+
+    /// <summary>
+    /// An action for the songs the menu opened for, together (SONG_ACTIONS): the list they're in, the action, its
+    /// argument, and each song's position and key.
+    /// </summary>
+    public event Action<string, SongAction, string, IReadOnlyList<SongRef>>? BatchChosen;
+
+    /// <summary>The action for every song the menu opened for, as one SONG_ACTIONS (also one song's Sync lyrics).</summary>
+    public void Batch(SongAction action, string argument)
+    {
+        if (_openedMany.Count == 0) return;
+        BatchChosen?.Invoke(_openedMany[0].ListId, action, argument,
+            _openedMany.Select(t => new SongRef((uint)Math.Max(0, t.Position), t.Key)).ToList());
+    }
 
     /// <summary>An action picked: the song, the action, its argument (a playlist id, a new playlist's name).</summary>
     public event Action<SongTarget, SongAction, string>? ActionChosen;
@@ -163,7 +208,8 @@ internal sealed class SongMenu
 
     private void Choose(SongAction action, string argument)
     {
-        if (_opened is { } t) ActionChosen?.Invoke(t, action, argument);
+        if (_openedMany.Count > 1) Batch(action, argument);
+        else if (_opened is { } t) ActionChosen?.Invoke(t, action, argument);
     }
 
     /// <summary>The playlists may have come while the menu is open: its submenu follows.</summary>
@@ -206,10 +252,12 @@ internal sealed class SongMenu
 
     private void NewPlaylist()
     {
-        if (_opened is not { } t) return;
+        if (_openedMany.Count == 0) return;
         var owner = _menu.SourceControl?.FindForm();
         string? name = TextPrompt.Ask(owner, "New playlist", "Name", "Create");
-        if (!string.IsNullOrWhiteSpace(name)) ActionChosen?.Invoke(t, SongAction.AddToNewPlaylist, name.Trim());
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (_openedMany.Count > 1) Batch(SongAction.AddToNewPlaylist, name.Trim());
+        else if (_opened is { } t) ActionChosen?.Invoke(t, SongAction.AddToNewPlaylist, name.Trim());
     }
 
     /// <summary>Add to playlist's choices from the lists: what's loaded of add:targets and whether more is coming.</summary>

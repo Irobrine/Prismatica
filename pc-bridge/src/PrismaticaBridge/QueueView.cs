@@ -84,6 +84,49 @@ internal sealed class QueueList : ListBox
     public QueueSnapshot? Queue { get; private set; }
     public Palette Palette { get; set; } = Theme.Light;
 
+    // ---- Several rows picked together (Ctrl-click, Shift-click, Ctrl+A); a plain click picks one again ----
+
+    private readonly SortedSet<int> _picked = new();
+    private int _anchor = -1;
+
+    /// <summary>The rows picked together, in order: empty while there's only the one selected.</summary>
+    public IReadOnlyList<int> Picked => _picked.Count > 1 ? _picked.ToList() : Array.Empty<int>();
+
+    /// <summary>The rows an action is for: those picked together, else the selected one.</summary>
+    public IReadOnlyList<int> Targets => _picked.Count > 1 ? _picked.ToList() : SelectedIndex >= 0 ? new[] { SelectedIndex } : Array.Empty<int>();
+
+    /// <summary>Picks every row of the queue.</summary>
+    public void PickAll()
+    {
+        _picked.Clear();
+        for (int i = 0; i < Items.Count; i++) _picked.Add(i);
+        Invalidate();
+    }
+
+    public void ClearPicked()
+    {
+        if (_picked.Count == 0) return;
+        _picked.Clear();
+        Invalidate();
+    }
+
+    private void Pick(int row, bool ctrl, bool shift)
+    {
+        if (row < 0 || row >= Items.Count) return;
+        if (_picked.Count == 0 && SelectedIndex >= 0) _picked.Add(SelectedIndex);
+        if (shift && _anchor >= 0)
+        {
+            if (!ctrl) _picked.Clear();
+            for (int i = Math.Min(_anchor, row); i <= Math.Max(_anchor, row); i++) _picked.Add(i);
+        }
+        else
+        {
+            if (!_picked.Remove(row)) _picked.Add(row);
+            _anchor = row;
+        }
+        Invalidate();
+    }
+
     /// <summary>A row to play (double-click, Enter): its position.</summary>
     public event Action<int>? PlayRequested;
 
@@ -118,6 +161,8 @@ internal sealed class QueueList : ListBox
         var old = Queue;
         Queue = queue;
         int count = queue?.Count ?? 0;
+        // Positions are another queue's after a change to the list itself: what was picked goes.
+        if (old?.Version != queue?.Version) ClearPicked();
         if (Items.Count != count)
         {
             int top = TopIndex;
@@ -231,16 +276,24 @@ internal sealed class QueueList : ListBox
             e.Handled = e.SuppressKeyPress = true;
             return;
         }
+        if (e.KeyCode == Keys.A && e.Control)
+        {
+            PickAll();
+            e.Handled = e.SuppressKeyPress = true;
+            return;
+        }
+        if (e.KeyCode is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End && !e.Shift) ClearPicked();
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Enter && SelectedIndex >= 0)
         {
             PlayRequested?.Invoke(SelectedIndex);
             e.Handled = true;
         }
-        else if (e.KeyCode == Keys.Delete && SelectedIndex >= 0)
+        else if (e.KeyCode == Keys.Delete && Targets.Count > 0)
         {
-            // Delete: the selected song out of the queue (one still to come).
-            if (IsRemovable(SelectedIndex)) RemoveRequested?.Invoke(SelectedIndex);
+            // Delete: the selected songs out of the queue (those still to come).
+            if (Targets.Count > 1) RemoveManyRequested?.Invoke(Targets.Where(IsRemovable).ToList());
+            else if (IsRemovable(SelectedIndex)) RemoveRequested?.Invoke(SelectedIndex);
             e.Handled = true;
         }
         else if (e.KeyCode is Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End)
@@ -286,6 +339,9 @@ internal sealed class QueueList : ListBox
     /// <summary>Remove the song at this position from the queue (✕, Delete).</summary>
     public event Action<int>? RemoveRequested;
 
+    /// <summary>Remove the songs picked together from the queue (Delete): their positions.</summary>
+    public event Action<IReadOnlyList<int>>? RemoveManyRequested;
+
     /// <summary>A song that can be removed: one still to come, loaded (never the one playing).</summary>
     public bool IsRemovable(int position) =>
         Queue is { } q && position > q.Highlighted && position < q.Count && q.Items.ContainsKey(position);
@@ -323,9 +379,26 @@ internal sealed class QueueList : ListBox
     protected override void OnMouseDown(MouseEventArgs e)
     {
         int i = IndexFromPoint(e.Location);
-        if (e.Button == MouseButtons.Right && i >= 0 && i < Items.Count) SelectedIndex = i; // the menu acts on this row
+        bool row = i >= 0 && i < Items.Count;
         bool onChip = e.Button == MouseButtons.Left && RowChips.HitTest(ChipsOf(i), e.Location) >= 0;
         _chipDown = onChip ? i : -1;
+        // The menu (a right-click, a ⋯) acts on this row, or on all those picked when it's one of them.
+        if ((e.Button == MouseButtons.Right || onChip) && row)
+        {
+            if (!_picked.Contains(i)) { ClearPicked(); SelectedIndex = i; }
+            if (e.Button == MouseButtons.Right) return;
+        }
+        // Ctrl and Shift pick rows together (and don't start a drag); a plain click picks one again.
+        if (e.Button == MouseButtons.Left && !onChip && row && (ModifierKeys & (Keys.Control | Keys.Shift)) != 0)
+        {
+            Pick(i, (ModifierKeys & Keys.Control) != 0, (ModifierKeys & Keys.Shift) != 0);
+            return;
+        }
+        if (e.Button == MouseButtons.Left && !onChip)
+        {
+            ClearPicked();
+            if (row) _anchor = i;
+        }
         base.OnMouseDown(e);
         _pressed = e.Button == MouseButtons.Left && !onChip && IsMovable(i) ? i : -1; // a chip isn't a drag handle
         _pressedAt = e.Location;
@@ -402,7 +475,7 @@ internal sealed class QueueList : ListBox
         int chip = RowChips.HitTest(chips, e.Location);
         if (e.Button == MouseButtons.Left && _chipDown >= 0 && i == _chipDown && chip >= 0)
         {
-            SelectedIndex = i;
+            if (!_picked.Contains(i)) SelectedIndex = i;
             if (chip == 0) MoreRequested?.Invoke(i, new Point(chips[0].Left, chips[0].Bottom));
             else RemoveRequested?.Invoke(i);
         }
@@ -464,7 +537,7 @@ internal sealed class QueueList : ListBox
         bool current = q is not null && e.Index == q.Highlighted;
         bool played = q is not null && q.Highlighted >= 0 && e.Index < q.Highlighted;
         // While dragging, the list's own selection follows the mouse: not shown, the lifted row is.
-        bool selected = !dragging && (e.State & DrawItemState.Selected) != 0;
+        bool selected = !dragging && ((e.State & DrawItemState.Selected) != 0 || _picked.Contains(e.Index));
 
         Color back = current ? p.AccentTint : selected ? (p.Dark ? p.ButtonHover : Theme.Blend(Color.Black, p.Surface, 0.06)) : p.Surface;
         if (lifted)
@@ -560,13 +633,23 @@ internal sealed class QueueSection : Panel, IColumnFill
         _menuPlay = new ToolStripMenuItem("Play", null, (_, _) => Play(List.SelectedIndex));
         _menuNext = new ToolStripMenuItem("Move to next", null, (_, _) => MoveSelected(toNext: true));
         _menuEnd = new ToolStripMenuItem("Move to end", null, (_, _) => MoveSelected(toNext: false));
-        _menuRemove = new ToolStripMenuItem("Remove from queue", null, (_, _) => Remove(List.SelectedIndex)) { ShortcutKeyDisplayString = "Del" };
+        _menuRemove = new ToolStripMenuItem("Remove from queue", null, (_, _) =>
+        {
+            if (List.Targets.Count > 1) RemoveRows(List.Targets);
+            else Remove(List.SelectedIndex);
+        }) { ShortcutKeyDisplayString = "Del" };
         Menu.Items.AddRange(new ToolStripItem[] { _menuPlay, new ToolStripSeparator(), _menuNext, _menuEnd, _menuRemove });
         Menu.Opening += (_, e) =>
         {
             int row = List.SelectedIndex;
             var q = List.Queue;
             if (q is null || row < 0 || row >= q.Count) { e.Cancel = true; return; }
+            // Several songs: removing them together, and the song menu's group actions; moving and playing are one's.
+            int many = List.Targets.Count;
+            _menuPlay.Visible = _menuNext.Visible = _menuEnd.Visible = many <= 1;
+            int removable = List.Targets.Count(List.IsRemovable);
+            _menuRemove.Text = many > 1 ? $"Remove from queue ({removable} songs)" : "Remove from queue";
+            if (many > 1) { _menuRemove.Enabled = removable > 0; return; }
             _menuPlay.Enabled = q.ItemAt(row) is not null;
             _menuNext.Enabled = NextTarget(row) >= 0;
             _menuEnd.Enabled = EndTarget(row) >= 0;
@@ -576,10 +659,22 @@ internal sealed class QueueSection : Panel, IColumnFill
         SongMenu = new SongMenu(Menu, () =>
             List.Queue?.ItemAt(List.SelectedIndex) is { } item
                 ? new SongTarget(SongActionMessage.QueueListId, (int)item.QueueIndex, item.Uid)
-                : null);
+                : null,
+            many: () => List.Targets.Select(r => List.Queue?.ItemAt(r)).Where(i => i is not null)
+                .Select(i => new SongTarget(SongActionMessage.QueueListId, (int)i!.Value.QueueIndex, i.Value.Uid)).ToList());
         List.ContextMenuStrip = Menu;
         List.MoreRequested += (_, at) => Menu.Show(List, at);
         List.RemoveRequested += Remove;
+        List.RemoveManyRequested += RemoveRows;
+
+        // Select all: every song of the queue, loading those not loaded yet.
+        _selectAll.Click += (_, _) =>
+        {
+            if (List.Queue is { Count: > 0 } q) RequestRange?.Invoke(0, q.Count - 1);
+            List.PickAll();
+            List.Focus();
+        };
+        Controls.Add(_selectAll);
 
         // Clear: the songs after the one playing (as Up next's Clear).
         _clear.Click += (_, _) => ClearRequested?.Invoke();
@@ -597,6 +692,20 @@ internal sealed class QueueSection : Panel, IColumnFill
 
     /// <summary>Clear the queue after the song playing.</summary>
     public event Action? ClearRequested;
+
+    /// <summary>Several songs out of the queue at once (those still to come and loaded).</summary>
+    private void RemoveRows(IReadOnlyList<int> rows)
+    {
+        var refs = rows.Where(List.IsRemovable).Select(r => List.Queue?.ItemAt(r)).Where(i => i is not null)
+            .Select(i => new SongRef(i!.Value.QueueIndex, i.Value.Uid)).ToList();
+        if (refs.Count > 0) RemoveManyQueued?.Invoke(refs);
+        List.ClearPicked();
+    }
+
+    /// <summary>Remove several queued songs at once: their queue indexes and uids.</summary>
+    public event Action<IReadOnlyList<SongRef>>? RemoveManyQueued;
+
+    private readonly Button _selectAll = new RoundButton { Text = "Select all", AutoSize = true, TabStop = false, Enabled = false };
 
     private void Remove(int row)
     {
@@ -674,6 +783,7 @@ internal sealed class QueueSection : Panel, IColumnFill
         _empty.Visible = count == 0;
         // Clear needs songs after the one playing.
         _clear.Enabled = queue is not null && queue.Highlighted + 1 < count;
+        _selectAll.Enabled = count > 0;
         if (count != _shownCount)
         {
             _shownCount = count;
@@ -734,6 +844,9 @@ internal sealed class QueueSection : Panel, IColumnFill
         var cb = _clear.GetPreferredSize(Size.Empty);
         int clearH = Math.Min(cb.Height, lineH + Px(8));
         _clear.SetBounds(x + w - cb.Width, y + (lineH - clearH) / 2, cb.Width, clearH);
+        // Select all before it.
+        var sb = _selectAll.GetPreferredSize(Size.Empty);
+        _selectAll.SetBounds(x + w - cb.Width - Px(6) - sb.Width, y + (lineH - clearH) / 2, sb.Width, clearH);
         y += HeaderHeight;
         // The rows go edge to edge of the card (their own padding inside), the scrollbar at its right edge.
         List.SetBounds(0, y, Width, Math.Max(0, Height - y - PadBottom));

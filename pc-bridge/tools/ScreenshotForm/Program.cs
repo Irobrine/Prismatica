@@ -674,6 +674,8 @@ sealed class FakeHost : IBridgeHost, IDisposable
     // The lyrics engine's line as a scene sets it (nothing is set up here).
     public PrismaticaBridge.Core.Enhance.EngineStatus EnhanceStatus { get; set; } = PrismaticaBridge.Core.Enhance.EngineStatus.NotSetUp;
     public PrismaticaBridge.Core.Enhance.JobSnapshot? EnhanceJob { get; set; }
+    public PrismaticaBridge.Core.Protocol.EnhanceStatusMessage? PhoneEnhance { get; set; }
+    public void ControlEnhance(PrismaticaBridge.Core.Protocol.EnhanceControl control) => _server.ControlEnhance(control);
 #pragma warning disable CS0067 // never raised: nothing sets up here
     public event Action? EnhanceChanged;
 #pragma warning restore CS0067
@@ -693,6 +695,7 @@ sealed class FakeHost : IBridgeHost, IDisposable
     public void PlayQueued(uint queueIndex, string uid, int position) => _server.PlayQueued(queueIndex, uid, position);
     public void SongAction(string listId, int position, string key, SongAction action, string argument = "") => _server.SongAction(listId, position, key, action, argument);
     public void RemoveQueued(uint queueIndex, string uid) => _server.RemoveQueued(queueIndex, uid);
+    public void SongActions(string listId, SongAction action, string argument, IReadOnlyList<SongRef> songs) => _server.SongActions(listId, action, argument, songs);
     public void RequestLyricsSources(string songId) => _server.RequestLyricsSources(songId);
     public void SetLyricsSource(string songId, string sourceId) => _server.SetLyricsSource(songId, sourceId);
     public bool MoveQueued(int from, int to) => _server.MoveQueued(from, to);

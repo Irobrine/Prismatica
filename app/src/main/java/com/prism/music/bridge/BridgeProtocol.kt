@@ -54,6 +54,14 @@ object BridgeProtocol {
     const val LYRICS_SOURCES = 0x3C
     const val LYRICS_SOURCE = 0x3D
     const val COVER = 0x3E
+    /** PC → phone: one action for several songs of a list or the queue (docs/pc-bridge.md). */
+    const val SONG_ACTIONS = 0x3F
+    const val ACTION_ADD_TO_PLAYLIST = 7
+    const val ACTION_NEW_PLAYLIST = 8
+    const val ACTION_PLAY_NEXT = 9
+    const val ACTION_ADD_TO_QUEUE = 10
+    const val ACTION_SYNC_LYRICS = 11
+    const val ACTION_REMOVE_FROM_QUEUE = 12
     const val LIST_SONGS = 1
     const val LIST_DOWNLOADS = 2
     const val LIST_LOCAL = 3
@@ -116,6 +124,13 @@ object BridgeProtocol {
     const val JOB_STEM = 0x45
     const val JOB_ALIGNED = 0x46
     const val JOB_DONE = 0x47
+    /** Phone → PC: what the phone's enhancement queue is doing (the song, the step, a batch's count). */
+    const val ENHANCE_STATUS = 0x48
+    /** PC → phone: pause, resume or cancel the phone's enhancement queue. */
+    const val ENHANCE_CONTROL = 0x49
+    const val CONTROL_PAUSE = 1
+    const val CONTROL_RESUME = 2
+    const val CONTROL_CANCEL = 3
     const val ENGINE_READY = 3
     const val ABILITY_SEPARATE = 1
     const val ABILITY_ALIGN = 2

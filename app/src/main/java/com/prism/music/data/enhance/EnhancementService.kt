@@ -20,6 +20,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +83,15 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
 
     private val _tasks = MutableStateFlow<List<EnhanceTask>>(emptyList())
     val tasks: StateFlow<List<EnhanceTask>> = _tasks
+
+    /** What the job running is doing now ("decoding the song", "separating on the PC"…), for the PC's window; "" between. */
+    private val _stage = MutableStateFlow("")
+    val stage: StateFlow<String> = _stage
+
+    private fun setStage(text: String) { _stage.value = text }
+
+    /** What's being got ready before any job is queued (a batch's lyrics being looked at), or null. */
+    val note = MutableStateFlow<String?>(null)
 
     /**
      * The two engines, kept between songs instead of rebuilt for each one: loading the aligner costs ~9 s and the
@@ -230,7 +240,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         }?.let { return@withContext it }
         // The PC's engine when it's there; otherwise missing models are told before the song is fetched or decoded.
         val onPc = pcAligns()
-        if (!onPc) { runtimeDir(); alignerDir() }
+        if (onPc) pcRun = true else { runtimeDir(); alignerDir() }
         val cancel = cancellation(song.id, EnhanceKind.LYRICS)
         val scratch = File(c.app.cacheDir, "enhance_align_${safe(song.id)}.part")
         val alignScratch = File(c.app.cacheDir, "enhance_align_${safe(song.id)}.pcm")
@@ -239,6 +249,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             val fingerprint = fingerprintOf(uri)
             if (fingerprint.isNotEmpty()) store.putCurrentFingerprint(song.id, fingerprint)
             val useVocals = options.useVocals && store.hasVocals(song.id)
+            setStage(if (useVocals) "preparing the vocals" else "decoding the song")
             if (useVocals) AudioScratch.fromStem(store.vocals, song.id, 16_000, 1, alignScratch) { cancel.get() }
             else if (!adoptPrefetched(song.id, stereo44 = false, source = uri.toString(), target = alignScratch)) {
                 AudioScratch.decode(uri, 16_000, 1, alignScratch, c) { cancel.get() }
@@ -297,7 +308,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         // The PC's engine when it's there; otherwise both models are told missing before anything is decoded (the
         // engine is started by the slots themselves).
         val onPc = pcSeparates()
-        if (!onPc) { separatorDir(); runtimeDir() }
+        if (onPc) pcRun = true else { separatorDir(); runtimeDir() }
         // Stopping the job must stop the decode too, so the gate is kept here where the finally can reach it.
         val gate = DecodeGate()
         return try {
@@ -332,6 +343,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             checkMemory()
             report(0.05f)
             val inferStart = android.os.SystemClock.elapsedRealtime()
+            setStage("separating on the phone")
             val demucs = acquireSeparator()
             val vResample = Resampler(2, HtDemucs.RATE, songRate)
             val iResample = Resampler(2, HtDemucs.RATE, songRate)
@@ -415,7 +427,10 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val engine = pc()?.engine ?: throw IOException(tr(R.string.enhance_failed))
         val started = android.os.SystemClock.elapsedRealtime()
         val frames44 = if (adoptPrefetched(song.id, stereo44 = true, source = uri.toString(), target = src44)) src44.length() / 4
-        else AudioScratch.decode(uri, HtDemucs.RATE, 2, src44, c) { cancel.get() }
+        else {
+            setStage("decoding the song")
+            AudioScratch.decode(uri, HtDemucs.RATE, 2, src44, c) { cancel.get() }
+        }
         if (cancel.get()) throw CancellationException("cancelled")
         if (frames44 <= 0) throw EnhanceNoAudio()
         report(0.05f)
@@ -423,7 +438,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val iResample = Resampler(2, HtDemucs.RATE, songRate)
         java.io.BufferedOutputStream(java.io.FileOutputStream(vTmp), 1 shl 16).use { vOut ->
             java.io.BufferedOutputStream(java.io.FileOutputStream(iTmp), 1 shl 16).use { iOut ->
-                pc()!!.separate(src44, HtDemucs.RATE, 2, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * 0.9f) }) { stem, _, pcm ->
+                pc()!!.separate(src44, HtDemucs.RATE, 2, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * 0.9f) }, ::setStage) { stem, _, pcm ->
                     // The link's reader thread: each piece in order, vocals whole first.
                     val floats = FloatArray(pcm.remaining() / 2) { pcm.short / 32768f }
                     if (stem == com.prism.music.bridge.BridgeProtocol.STEM_VOCALS) writeSamples(vResample.push(floats), 2, vOut)
@@ -433,6 +448,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
                 writeSamples(iResample.finish(), 2, iOut)
             }
         }
+        setStage("saving the stems")
         val songFrames = if (songRate == HtDemucs.RATE) frames44 else (frames44.toDouble() * songRate / HtDemucs.RATE).roundToLong()
         AudioScratch.fit(vTmp, songFrames, 2)
         AudioScratch.fit(iTmp, songFrames, 2)
@@ -493,10 +509,10 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         // With readings (kanji given what the dictionary says they're read as), the kanji as written go too: a reading
         // that isn't what's sung leaves the model guessing, and line by line the version it was surer of is kept.
         val readings = sent.any { (_, units) -> units.any { it.spoken != it.clean } }
-        val answer = pc.align(audio, pieces, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * (if (readings) 0.6f else 0.9f)) })
+        val answer = pc.align(audio, pieces, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * (if (readings) 0.6f else 0.9f)) }, ::setStage)
         val written = if (!readings || answer.none { it.certainty != null }) null else runCatching {
             pc.align(audio, sent.map { (p, units) -> com.prism.music.bridge.BridgeProtocol.JobPiece(p.fromMs, p.toMs, units.map { it.clean }) },
-                jobTitle(song), { cancel.get() }, { f -> report(0.65f + f * 0.3f) })
+                jobTitle(song), { cancel.get() }, { f -> report(0.65f + f * 0.3f) }) { setStage("$it, with the kanji as written") }
         }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
         /** The units with one answer's times, and its certainty per unit (a PC that doesn't say: every unit is sure). */
@@ -604,6 +620,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         // Told missing before the session is built (its own factory checks too).
         runtimeDir(); alignerDir()
         checkMemory()
+        setStage("timing on the phone")
         val aligner = acquireAligner()
         // Fine pieces first: on a doubtful song they placed words better than the default plan at every step (see
         // ChunkPlanner.fineSize), and a pass costs the same whatever the size, so starting here is not the expensive
@@ -750,6 +767,11 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         cancelled.values.forEach { it.set(true) }
         _tasks.update(EnhanceTasks::cancelAll)
         saveJobs()
+        // Nothing's left to hold, or to wait for.
+        _paused.value = false
+        pcWait?.cancel()
+        _waitingForPc.value = false
+        pcRun = false
     }
 
     /** The jobs a restart cut short: shown, never run on their own. */
@@ -779,10 +801,52 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
 
     private suspend fun drainQueue() {
         while (true) {
+            // Paused: the job running finishes, nothing new starts (resume wakes the worker again).
+            if (_paused.value || _waitingForPc.value) break
             val next = _tasks.value.firstOrNull { it.state == "queued" } ?: break
+            // A run that has been on the PC waits for it when it's gone between two jobs, rather than carrying on
+            // with the phone's own engines (minutes a song) or failing every job that has none.
+            if (pcRun && !pcCovers(setOf(next.kind))) { waitForPc(); break }
             runTask(next)
         }
+        if (_tasks.value.none { it.state == "queued" || it.state == "running" }) pcRun = false
         unloadEnginesWhenIdle()
+    }
+
+    private val _paused = MutableStateFlow(false)
+
+    /** A job lost the PC mid-way: the queue waits for it to come back (its engine offered again over the cable). */
+    private val _waitingForPc = MutableStateFlow(false)
+    val waitingForPc: StateFlow<Boolean> = _waitingForPc
+    private var pcWait: kotlinx.coroutines.Job? = null
+
+    /** This run of the queue has had jobs done on the PC (until the queue empties or is cancelled). */
+    @Volatile private var pcRun = false
+
+    private fun waitForPc() {
+        if (_waitingForPc.value) return
+        _waitingForPc.value = true
+        pcWait?.cancel()
+        pcWait = io.launch {
+            c.pcBridge.link.engine.first { it?.ready == true }
+            Log.i("PrismEnhance", "the PC's engine is back: the queue carries on")
+            _waitingForPc.value = false
+            if (!_paused.value && _tasks.value.any { it.state == "queued" }) startWorker()
+        }
+    }
+
+    /** The queue is paused: what's queued waits (the job running when it was paused finished). */
+    val paused: StateFlow<Boolean> = _paused
+
+    /** Holds the queue after the job running now: nothing new starts until [resume]. */
+    fun pause() {
+        _paused.value = true
+    }
+
+    fun resume() {
+        if (!_paused.value) return
+        _paused.value = false
+        if (_tasks.value.any { it.state == "queued" }) startWorker()
     }
 
     private suspend fun runTask(task: EnhanceTask) {
@@ -790,6 +854,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         // Every job runs at normal priority: its inference threads inherit it, and the budget still caps the cores.
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
         setState(task, "running", 0f, null)
+        setStage("")
         // The next song's audio is decoded while this one is thinking, on its own thread: decoding is MediaCodec and
         // I/O, and waiting for it after the inference would be a second of the phone doing one thing at a time.
         prefetchNext(task)
@@ -816,6 +881,13 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             // The separator's own way of stopping mid-song: the listener's Cancel, not a failure.
             cancelledRun = true
             setState(task, "cancelled", 0f, null)
+        } catch (e: com.prism.music.bridge.PcEnhance.PcGone) {
+            // The PC went away mid-job (the cable out, the bridge closed): not a failure. The job goes back to the
+            // front of the queue and the queue waits for the PC (rather than trying the rest on the phone), carrying
+            // on by itself once the PC's engine is back.
+            Log.i("PrismEnhance", "${task.kind} for ${task.song.id}: the PC went away ($e); waiting for it")
+            setState(task, "queued", 0f, null)
+            waitForPc()
         } catch (e: Throwable) {
             cancelledRun = true
             Log.w("PrismEnhance", "${task.kind} for ${task.song.id} failed: $e")
@@ -823,6 +895,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             setState(task, "failed", 0f, why)
         } finally {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            setStage("")
             // A run that stopped early or ran out of memory leaves a session that may not be sound: the next job builds
             // a fresh one rather than carrying on with it (the model itself isn't loaded again for a plain failure).
             if (cancelledRun) dropEngine(task.kind)
@@ -887,7 +960,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
      * and reading the file, which can go on while the current piece is inferring; the job that needs it then starts at
      * its model instead of after a decode. Only audio already on the phone is fetched, so nothing downloads on a guess.
      */
-    private class Prefetched(val songId: String, val stereo44: Boolean, val source: String, val file: File) {
+    private class Prefetched(val songId: String, val stereo44: Boolean, @Volatile var source: String, val file: File) {
         @Volatile var ready = false
         @Volatile var frames = 0L
         fun drop() { runCatching { file.delete() } }
@@ -920,22 +993,45 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         }
     }
 
+    /**
+     * Whether a job will decode its song: a separation always does; word timings don't when they'll be timed against
+     * vocals that are there by then (separated already, or by a job before it in the queue).
+     */
+    private fun decodes(task: EnhanceTask, queue: List<EnhanceTask>): Boolean {
+        if (task.kind != EnhanceKind.LYRICS) return true
+        if (!c.settings.current.enhanceAlignWithVocals) return true
+        if (store.hasVocals(task.song.id)) return false
+        val before = queue.takeWhile { it.id != task.id }
+        return before.none { it.song.id == task.song.id && it.kind == EnhanceKind.VOCALS && (it.state == "queued" || it.state == "running") }
+    }
+
     private fun prefetchNext(current: EnhanceTask) {
-        val next = _tasks.value.firstOrNull { it.state == "queued" } ?: return
-        if (next.song.id == current.song.id) return
+        // The next job that will decode its song (in a batch for the PC: the next song's separation, not this song's
+        // word timings, which use the vocals coming back).
+        val queue = _tasks.value
+        val next = queue.firstOrNull { it.state == "queued" && it.song.id != current.song.id && decodes(it, queue) } ?: return
         val stereo = next.kind != EnhanceKind.LYRICS
         val existing = prefetched
         if (existing != null && existing.songId == next.song.id && existing.stereo44 == stereo) return
         existing?.drop()
-        val source = runCatching { c.audioOnPhone(next.song.id, next.song.id, File(c.app.cacheDir, "enhance_src_${safe(next.song.id)}.part")) }.getOrNull() ?: return
+        val scratch = File(c.app.cacheDir, "enhance_src_${safe(next.song.id)}.part")
+        val onPhone = runCatching { c.audioOnPhone(next.song.id, next.song.id, scratch) }.getOrNull()
+        // Not on the phone yet: fetched first, as the job itself would (it's queued, so it's wanted; not a guess).
+        if (onPhone == null && (next.song.isLocal || !c.network.online.value)) return
         val item = Prefetched(
-            next.song.id, stereo, source.toString(),
+            next.song.id, stereo, onPhone?.toString().orEmpty(),
             File(c.app.cacheDir, "enhance_pre_${safe(next.song.id)}_${if (stereo) "st" else "mono"}.pcm"),
         )
         prefetched = item
         if (!prefetching.compareAndSet(false, true)) return
         prefetchThread.execute {
             try {
+                val source = onPhone ?: run {
+                    c.warmUp(next.song.id, whole = true, cellular = c.settings.current.singOnCellular)
+                    c.audioOnPhone(next.song.id, next.song.id, scratch)
+                } ?: run { item.drop(); prefetched = null; return@execute }
+                if (prefetched !== item) { item.drop(); return@execute }
+                item.source = source.toString()
                 val frames = if (stereo) {
                     AudioScratch.decode(source, HtDemucs.RATE, 2, item.file, c) { prefetched !== item }
                 } else {
@@ -1028,6 +1124,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val scratch = File(c.app.cacheDir, "enhance_src_${safe(song.id)}.part")
         var uri = c.audioOnPhone(song.id, song.id, scratch)
         if (uri == null && !song.isLocal) {
+            setStage("downloading the song")
             c.warmUp(song.id, whole = true, cellular = c.settings.current.singOnCellular)
             uri = c.audioOnPhone(song.id, song.id, scratch)
         }

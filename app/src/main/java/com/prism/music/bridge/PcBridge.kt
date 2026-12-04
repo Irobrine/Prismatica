@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 
 /**
@@ -101,6 +102,13 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                     BridgeProtocol.SEARCH -> lists.search(payload)
                     BridgeProtocol.OPEN -> lists.open(payload)
                     BridgeProtocol.SONG_ACTION -> lists.songAction(payload)
+                    BridgeProtocol.SONG_ACTIONS -> lists.songActions(payload)
+                    // The PC's Pause, Resume and Cancel for the enhancement queue (Cancel stops the job running too).
+                    BridgeProtocol.ENHANCE_CONTROL -> if (payload.hasRemaining()) when (payload.get().toInt()) {
+                        BridgeProtocol.CONTROL_PAUSE -> c.enhance.pause()
+                        BridgeProtocol.CONTROL_RESUME -> c.enhance.resume()
+                        BridgeProtocol.CONTROL_CANCEL -> { lists.cancelSync(); c.enhance.cancelAll() }
+                    }
                     BridgeProtocol.LYRICS_SOURCES_REQUEST -> lists.lyricsSourcesRequest(payload)
                     BridgeProtocol.LYRICS_SOURCE -> lists.lyricsSource(payload)
                     BridgeProtocol.LYRICS_REQUEST -> lists.lyricsRequest(payload)
@@ -135,6 +143,19 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             },
             // A new connection: the cover of the song playing again.
             scope.launch { link.ready.collect { if (it) lists.connected() } },
+            // What the phone's enhancement queue is doing, for the PC's window (ENHANCE_STATUS): the song, the step, how
+            // far, and where a batch is. Again to a new connection.
+            scope.launch {
+                @OptIn(kotlinx.coroutines.FlowPreview::class)
+                kotlinx.coroutines.flow.combine(
+                    c.enhance.tasks, c.enhance.stage, c.enhance.note,
+                    kotlinx.coroutines.flow.combine(c.enhance.paused, c.enhance.waitingForPc) { p, w -> p || w }, link.ready,
+                ) { tasks, stage, note, paused, ready ->
+                    if (ready) enhanceStatus(tasks, stage, note, paused) else null
+                }.sample(ENHANCE_STATUS_EVERY_MS).distinctUntilChanged { a, b -> a?.contentEquals(b) ?: (b == null) }.collect { m ->
+                    if (m != null) link.sendQueueItems(listOf(m))
+                }
+            },
             scope.launch { pc.lyricShift.collect { lists.shiftChanged() } },
             // And every 10 s while playing on the PC, so its clock never drifts from what's heard.
             scope.launch {
@@ -245,6 +266,41 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     }
 
     /** Tells the PC what's playing now (docs/pc-bridge.md, NOW_PLAYING). Main thread. */
+    /** When the enhancement queue last went from idle to busy: a batch's count starts there. */
+    private var enhanceRunSince = 0L
+
+    /**
+     * ENHANCE_STATUS: the song being worked on and the step, how far (or -1 unknown), the run's songs done and in all,
+     * and what's being got ready before jobs are queued. Idle: no song, no step.
+     */
+    private fun enhanceStatus(
+        tasks: List<com.prism.music.data.enhance.EnhanceTask>,
+        stage: String,
+        note: String?,
+        paused: Boolean,
+    ): ByteArray {
+        val live = tasks.filter { it.state == "queued" || it.state == "running" }
+        if (live.isEmpty()) enhanceRunSince = 0L
+        else if (enhanceRunSince == 0L) enhanceRunSince = live.minOf { it.createdAt }
+        val running = tasks.firstOrNull { it.state == "running" }
+        val done = if (enhanceRunSince == 0L) 0 else tasks.count { it.createdAt >= enhanceRunSince && it.state !in setOf("queued", "running", "interrupted") }
+        val kind = when (running?.kind) {
+            com.prism.music.data.enhance.EnhanceKind.LYRICS -> 1
+            com.prism.music.data.enhance.EnhanceKind.VOCALS -> 2
+            com.prism.music.data.enhance.EnhanceKind.INSTRUMENTAL -> 3
+            else -> 0
+        }
+        val song = running?.song?.let { s -> if (s.artists.isEmpty()) s.title else "${s.title} — ${s.artistText}" }.orEmpty()
+        return MessageWriter(256).begin(BridgeProtocol.ENHANCE_STATUS)
+            .str(song).u8(kind).str(if (running != null) stage else "")
+            .f32(running?.progress ?: -1f)
+            .u16(done.coerceAtMost(0xFFFF)).u16((done + live.size).coerceAtMost(0xFFFF))
+            .str(note.orEmpty())
+            // Paused (added later): what's queued waits.
+            .u8(if (paused && live.isNotEmpty()) 1 else 0)
+            .finish().toArray()
+    }
+
     private fun publishNowPlaying() {
         val p = player ?: return
         val pc = c.player
@@ -666,6 +722,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         const val WIRE_PROBE_MS = 400
         const val DOORBELL_RETRY_MS = 10_000L
         const val NOW_PLAYING_EVERY_MS = 10_000L
+        /** The enhancement status goes to the PC at most this often. */
+        const val ENHANCE_STATUS_EVERY_MS = 250L
         const val RECONCILE_EVERY_MS = 5_000L
         /** Changes of the queue that come together (a jump moves the place and the order) go as one, this soon. */
         const val QUEUE_DEBOUNCE_MS = 100L

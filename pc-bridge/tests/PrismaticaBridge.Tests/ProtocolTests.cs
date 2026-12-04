@@ -41,6 +41,12 @@ public class ProtocolTests
         yield return new object[] { new JobMessage(10, JobKind.Align, 16000, 1, 100, new[] { new AlignPiece(0, 1000, new[] { "a" }) }, "Song — Artist") };
         yield return new object[] { new JobAudioMessage(7, 1_000_000_000_000, new byte[] { 1, 2, 3, 4 }) };
         yield return new object[] { new JobCancelMessage(uint.MaxValue) };
+        yield return new object[] { new EnhanceStatusMessage("POOL — Rusui, Natrium", 2, "sending the song to the PC", 0.25f, 2, 40, "") };
+        yield return new object[] { new EnhanceStatusMessage("", 0, "", -1f, 0, 0, "Looking at lyrics: 3 of 50") };
+        yield return new object[] { new EnhanceStatusMessage("", 0, "", -1f, 3, 10, "", Paused: true) };
+        yield return new object[] { new EnhanceControlMessage(EnhanceControl.Cancel) };
+        yield return new object[] { new SongActionsMessage("lib:songs", SongAction.SyncLyrics, SongActionsMessage.SyncUnsynced, new[] { new SongRef(0, "abc"), new SongRef(4_000_000_000, "ü-key") }) };
+        yield return new object[] { new SongActionsMessage("queue", SongAction.RemoveFromQueue, "", Array.Empty<SongRef>()) };
         yield return new object[] { new JobProgressMessage(7, JobStage.Sending, 0.5f) };
         yield return new object[] { new JobStemMessage(7, JobStemKind.Instrumental, 262_144, new byte[] { 9, 8, 7, 6 }) };
         yield return new object[] { new JobAlignedMessage(8, new[] { new AlignedPiece(0.25f, new[] { new UnitTime(9280, 9280), new UnitTime(9520, 9680) }), new AlignedPiece(0, Array.Empty<UnitTime>()) }) };

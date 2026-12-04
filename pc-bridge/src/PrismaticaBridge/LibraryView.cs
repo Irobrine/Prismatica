@@ -418,9 +418,30 @@ internal sealed class SongList : ListBox
         DrawMode = DrawMode.OwnerDrawFixed;
         IntegralHeight = false;
         BorderStyle = BorderStyle.None;
-        SelectionMode = SelectionMode.One;
+        // Several rows at once (Ctrl and Shift, Ctrl+A): the menu acts on all of them.
+        SelectionMode = SelectionMode.MultiExtended;
         DoubleBuffered = true;
         ItemHeight = Math.Min(255, RowHeight);
+    }
+
+    /// <summary>Every row picked (each list's rows, loaded or not).</summary>
+    public void SelectAll()
+    {
+        BeginUpdate();
+        try { for (int i = 0; i < Items.Count; i++) SetSelected(i, true); }
+        finally { EndUpdate(); }
+    }
+
+    /// <summary>The picked rows that are loaded songs (a page row, or one not loaded yet, can't be acted on).</summary>
+    public List<int> SelectedSongRows() =>
+        SelectedIndices.Cast<int>().Where(i => List?.ItemAt(i) is { IsPage: false }).OrderBy(i => i).ToList();
+
+    /// <summary>The row the menu acts on: picked alone unless it's one of the rows already picked.</summary>
+    private void PickForMenu(int row)
+    {
+        if (row < 0 || row >= Items.Count || GetSelected(row)) return;
+        ClearSelected();
+        SetSelected(row, true);
     }
 
     public ListSnapshot? List { get; private set; }
@@ -481,7 +502,12 @@ internal sealed class SongList : ListBox
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.KeyCode == Keys.Enter && SelectedIndex >= 0)
+        if (e.KeyCode == Keys.A && e.Control)
+        {
+            SelectAll();
+            e.Handled = e.SuppressKeyPress = true;
+        }
+        else if (e.KeyCode == Keys.Enter && SelectedIndex >= 0)
         {
             PlayRequested?.Invoke(SelectedIndex);
             e.Handled = true;
@@ -532,8 +558,13 @@ internal sealed class SongList : ListBox
     protected override void OnMouseDown(MouseEventArgs e)
     {
         int i = IndexFromPoint(e.Location);
-        if (e.Button == MouseButtons.Right && i >= 0 && i < Items.Count) SelectedIndex = i; // the menu acts on this row
         _chipDown = e.Button == MouseButtons.Left && RowChips.HitTest(ChipsOf(i), e.Location) >= 0 ? i : -1;
+        // The menu acts on this row, or on all the rows picked when it's one of them (the ⋯ too: no click selects).
+        if (e.Button == MouseButtons.Right || _chipDown >= 0)
+        {
+            PickForMenu(i);
+            return;
+        }
         base.OnMouseDown(e);
     }
 
@@ -544,7 +575,7 @@ internal sealed class SongList : ListBox
         var chips = ChipsOf(i);
         if (e.Button == MouseButtons.Left && _chipDown >= 0 && i == _chipDown && RowChips.HitTest(chips, e.Location) == 0)
         {
-            SelectedIndex = i;
+            PickForMenu(i);
             MoreRequested?.Invoke(i, new Point(chips[0].Left, chips[0].Bottom));
         }
         _chipDown = -1;
@@ -630,12 +661,24 @@ internal sealed class ListPage : Panel
         Controls.Add(_title);
         Controls.Add(_count);
         Controls.Add(ShuffleButton);
+        Controls.Add(LoadAllButton);
+        Controls.Add(SelectAllButton);
         Controls.Add(FilterBox);
         // Shuffle the whole list, as its Shuffle button in Prismatica does (a list's page, not search results).
         ShuffleButton.Visible = header && filterable;
         ShuffleButton.Click += (_, _) =>
         {
             if (List.List is { } l) ShuffleRequested?.Invoke(l.Id);
+        };
+        // Load all: every row of the list from the phone (it sends them after audio, 25 at a time). Select all picks
+        // every row, loading what isn't yet.
+        LoadAllButton.Visible = SelectAllButton.Visible = header;
+        LoadAllButton.Click += (_, _) => LoadAll();
+        SelectAllButton.Click += (_, _) =>
+        {
+            LoadAll();
+            List.SelectAll();
+            List.Focus();
         };
         Controls.Add(List);
         Controls.Add(_empty);
@@ -683,24 +726,41 @@ internal sealed class ListPage : Panel
         var open = new ToolStripMenuItem("Open", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayList));
         var play = new ToolStripMenuItem("Play from here", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayList));
         var separator = new ToolStripSeparator();
-        var next = new ToolStripMenuItem("Play next", null, (_, _) => Play(List.SelectedIndex, PlayHow.PlayNext));
-        var add = new ToolStripMenuItem("Add to queue", null, (_, _) => Play(List.SelectedIndex, PlayHow.AddToQueue));
+        // One song: COMMAND 12 as before; several: one SONG_ACTIONS for them all.
+        var next = new ToolStripMenuItem("Play next", null, (_, _) =>
+        {
+            if (SongMenu!.Count > 1) SongMenu.Batch(SongAction.PlayNext, "");
+            else Play(List.SelectedIndex, PlayHow.PlayNext);
+        });
+        var add = new ToolStripMenuItem("Add to queue", null, (_, _) =>
+        {
+            if (SongMenu!.Count > 1) SongMenu.Batch(SongAction.AddToQueue, "");
+            else Play(List.SelectedIndex, PlayHow.AddToQueue);
+        });
         Menu.Items.AddRange(new ToolStripItem[] { open, play, separator, next, add });
         Menu.Opening += (_, e) =>
         {
             if (List.SelectedIndex < 0) { e.Cancel = true; return; }
+            int songs = List.SelectedSongRows().Count;
             var item = List.List?.ItemAt(List.SelectedIndex);
-            bool page = item is { IsPage: true };
+            bool page = item is { IsPage: true } && songs <= 1;
             // A page only opens: playing it next or queueing it isn't a thing.
             open.Visible = page;
             play.Visible = separator.Visible = next.Visible = add.Visible = !page;
-            play.Enabled = next.Enabled = add.Enabled = item is not null;
+            // Several songs: play from here is one song's; the rest say how many.
+            play.Visible &= songs <= 1;
+            next.Text = songs > 1 ? $"Play next ({songs} songs)" : "Play next";
+            add.Text = songs > 1 ? $"Add to queue ({songs} songs)" : "Add to queue";
+            play.Enabled = next.Enabled = add.Enabled = item is not null || songs > 0;
         };
         // Prismatica's song menu after those, for a loaded song (a page keeps its own menu).
         SongMenu = new SongMenu(Menu, () =>
             List.List is { } l && List.SelectedIndex >= 0 && l.ItemAt(List.SelectedIndex) is { IsPage: false } song
                 ? new SongTarget(l.Id, List.SelectedIndex, song.Key)
-                : null);
+                : null,
+            many: () => List.List is { } l
+                ? List.SelectedSongRows().Select(i => new SongTarget(l.Id, i, l.ItemAt(i)!.Value.Key)).ToList()
+                : Array.Empty<SongTarget>());
         List.ContextMenuStrip = Menu;
         // The ⋯ on a hovered row: the same menu, under it.
         List.MoreRequested += (_, at) => Menu.Show(List, at);
@@ -717,6 +777,18 @@ internal sealed class ListPage : Panel
 
     /// <summary>Shuffle the whole list (in the header row, beside the title and count).</summary>
     public Button ShuffleButton { get; } = new RoundButton { Text = "Shuffle", AutoSize = true, Enabled = false, TabStop = false };
+
+    /// <summary>Asks the phone for every row of the list not loaded yet.</summary>
+    private void LoadAll()
+    {
+        if (List.List is { Known: true, Count: > 0 } l) RequestRange?.Invoke(l.Id, 0, l.Count - 1);
+    }
+
+    /// <summary>Load every row of the list (in the header row).</summary>
+    public Button LoadAllButton { get; } = new RoundButton { Text = "Load all", AutoSize = true, Enabled = false, TabStop = false };
+
+    /// <summary>Pick every row of the list (in the header row).</summary>
+    public Button SelectAllButton { get; } = new RoundButton { Text = "Select all", AutoSize = true, Enabled = false, TabStop = false };
 
     /// <summary>Shuffle a whole list: its id.</summary>
     public event Action<string>? ShuffleRequested;
@@ -794,6 +866,8 @@ internal sealed class ListPage : Panel
             ? filtered ? (list.Count == 1 ? "1 match" : $"{list.Count:N0} matches") : CountText(list)
             : "";
         bool empty = list is not { Known: true } || list.Count == 0;
+        LoadAllButton.Enabled = list is { Known: true } && list.Items.Count < list.Count;
+        SelectAllButton.Enabled = list is { Known: true, Count: > 0 };
         // Shuffle needs a phone and a list that isn't known to be empty (filtered to nothing still shuffles the whole list).
         ShuffleButton.Enabled = Connected && list is not null && !(list is { Known: true, Count: 0, Filter.Length: 0 });
         // A list of pages (Library's albums, artists, playlists; Made for you's mixes) has no songs of its own to shuffle.
@@ -862,13 +936,20 @@ internal sealed class ListPage : Panel
             var c = _count.PreferredSize;
             // The Shuffle button at the row's right end; the title and count share what's left.
             var b = ShuffleButton.Visible ? ShuffleButton.GetPreferredSize(Size.Empty) : Size.Empty;
-            int textW = Math.Max(0, w - (b.Width > 0 ? b.Width + Px(10) : 0));
-            int lineH = Math.Max(Math.Max(t.Height, c.Height), b.Height);
+            var la = LoadAllButton.Visible ? LoadAllButton.GetPreferredSize(Size.Empty) : Size.Empty;
+            var sa = SelectAllButton.Visible ? SelectAllButton.GetPreferredSize(Size.Empty) : Size.Empty;
+            int buttons = (b.Width > 0 ? b.Width + Px(10) : 0) + (la.Width > 0 ? la.Width + Px(6) : 0) + (sa.Width > 0 ? sa.Width + Px(6) : 0);
+            int textW = Math.Max(0, w - buttons);
+            int lineH = Math.Max(Math.Max(Math.Max(t.Height, c.Height), b.Height), Math.Max(la.Height, sa.Height));
             int titleW = Math.Min(t.Width, Math.Max(0, textW - c.Width - Px(6)));
             int baseline = y + (lineH + Math.Max(t.Height, c.Height)) / 2;
             _title.SetBounds(x, baseline - t.Height, titleW, t.Height);
             _count.SetBounds(x + titleW + Px(6), baseline - c.Height, Math.Min(c.Width, Math.Max(0, textW - titleW - Px(6))), c.Height);
-            if (b.Width > 0) ShuffleButton.SetBounds(x + w - b.Width, y, b.Width, b.Height);
+            // At the row's right end: Shuffle, then Select all and Load all before it.
+            int right = x + w;
+            if (b.Width > 0) { ShuffleButton.SetBounds(right - b.Width, y, b.Width, b.Height); right -= b.Width + Px(6); }
+            if (sa.Width > 0) { SelectAllButton.SetBounds(right - sa.Width, y, sa.Width, sa.Height); right -= sa.Width + Px(6); }
+            if (la.Width > 0) LoadAllButton.SetBounds(right - la.Width, y, la.Width, la.Height);
             y += lineH + Px(6);
         }
         if (_filterable)

@@ -40,6 +40,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import coil3.toBitmap
@@ -774,6 +777,116 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         }
     }
 
+    /**
+     * SONG_ACTIONS: one action for several songs of a list (by position and key) or of the queue (by queue index and
+     * uid), picked together on the PC: play next, add to the queue, add to a playlist or a new one, remove from the
+     * queue, or sync their lyrics.
+     */
+    fun songActions(p: ByteBuffer) {
+        val listId = p.str() ?: return
+        if (!p.hasRemaining()) return
+        val action = p.get().toInt() and 0xFF
+        val arg = p.str().orEmpty()
+        if (p.remaining() < 4) return
+        val n = p.int
+        if (n < 0 || n > 100_000) return
+        val picked = ArrayList<Pair<Int, String>>(n)
+        repeat(n) {
+            if (p.remaining() < 6) return
+            val pos = p.int
+            picked += pos to (p.str() ?: return)
+        }
+        AudioDiagnostics.log("bridge", "the PC's song menu: $action on ${picked.size} songs of $listId")
+        if (action == BridgeProtocol.ACTION_REMOVE_FROM_QUEUE) {
+            if (listId != QUEUE) return
+            val q = c.player.queue.value
+            val playing = c.player.currentIndex.value
+            // From the last up, so each removal leaves the others' indexes as they were; never the song playing.
+            val indexes = picked.mapNotNull { (index, uid) -> (q.firstOrNull { it.index == index && it.uid == uid } ?: q.firstOrNull { it.uid == uid })?.index }
+                .filter { it != playing }.distinct().sortedDescending()
+            for (i in indexes) c.player.removeAt(i)
+            notice(if (indexes.size == 1) "Removed 1 song from the queue" else "Removed ${indexes.size} songs from the queue")
+            return
+        }
+        val songs = when (listId) {
+            NOW -> listOfNotNull(c.player.currentSong.value)
+            QUEUE -> picked.mapNotNull { (index, uid) -> queueSong(index, uid) }
+            else -> {
+                val rows = entries[listId]?.songs ?: return
+                val byId = rows.filterIsInstance<SongItem>().associateBy { it.id }
+                picked.mapNotNull { (pos, key) -> ((rows.getOrNull(pos)?.takeIf { it.id == key } as? SongItem) ?: byId[key])?.song }
+            }
+        }.distinctBy { it.id }
+        if (songs.isEmpty()) return
+        val count = if (songs.size == 1) "1 song" else "${songs.size} songs"
+        when (action) {
+            BridgeProtocol.ACTION_PLAY_NEXT -> { c.player.playNext(songs, null); notice("$count play${if (songs.size == 1) "s" else ""} next") }
+            BridgeProtocol.ACTION_ADD_TO_QUEUE -> { c.player.addToQueue(songs, null); notice("Added $count to the queue") }
+            BridgeProtocol.ACTION_ADD_TO_PLAYLIST -> scope.launch { addTo(arg, songs) }
+            BridgeProtocol.ACTION_NEW_PLAYLIST -> scope.launch { createWith(arg.trim(), songs) }
+            BridgeProtocol.ACTION_SYNC_LYRICS -> { syncJob?.cancel(); syncJob = scope.launch { syncLyrics(songs, onlyUnsynced = arg == SYNC_UNSYNCED) } }
+        }
+    }
+
+    private var syncJob: Job? = null
+
+    /** The PC's Cancel: a batch still looking at its songs' lyrics stops before queuing anything. */
+    fun cancelSync() {
+        syncJob?.cancel()
+        syncJob = null
+        c.enhance.note.value = null
+    }
+
+    /**
+     * Word timings for [songs], as the phone's own batch does, after a look at each song's lyrics: a song without any
+     * is left out, and with [onlyUnsynced] so is one whose lyrics are already timed word by word. Vocals are separated
+     * first where timing against them is the setting and nothing's separated yet. What was queued and left out is
+     * told on the PC.
+     */
+    private suspend fun syncLyrics(songs: List<Song>, onlyUnsynced: Boolean) {
+        val enhance = c.enhance
+        if (!enhance.alignerReady()) { notice("Syncing lyrics needs the PC's lyrics engine (over USB) or the phone's models"); return }
+        notice(if (songs.size == 1) "Looking at the song's lyrics…" else "Looking at the lyrics of ${songs.size} songs…")
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val looked = java.util.concurrent.atomic.AtomicInteger()
+        // The PC's window shows where it is (ENHANCE_STATUS's note).
+        fun note() { enhance.note.value = "Looking at lyrics: ${looked.get()} of ${songs.size}" }
+        note()
+        val found = try {
+            coroutineScope {
+                songs.map { song ->
+                    async {
+                        gate.withPermit {
+                            (song to withContext(Dispatchers.IO) { withTimeoutOrNull(SOURCE_WAIT_MS) { runCatching { c.lyrics.sourceLyrics(song) }.getOrNull() } })
+                                .also { looked.incrementAndGet(); note() }
+                        }
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            enhance.note.value = null
+        }
+        val none = found.count { (_, l) -> l == null || l.lines.none { !it.isGap && it.text.isNotBlank() } }
+        val worded = found.count { (_, l) -> l != null && l.lines.any { !it.isGap && it.text.isNotBlank() } && l.wordSynced }
+        val picked = found.filter { (_, l) -> l != null && l.lines.any { !it.isGap && it.text.isNotBlank() } && !(onlyUnsynced && l.wordSynced) }.map { it.first }
+        if (picked.isNotEmpty()) {
+            val withVocals = c.settings.current.enhanceAlignWithVocals && enhance.separatorReady()
+            val (separate, ready) = picked.partition { withVocals && !enhance.store.hasVocals(it.id) }
+            if (separate.isNotEmpty()) enhance.enqueue(separate, linkedSetOf(com.prism.music.data.enhance.EnhanceKind.VOCALS, com.prism.music.data.enhance.EnhanceKind.LYRICS))
+            if (ready.isNotEmpty()) enhance.enqueue(ready, setOf(com.prism.music.data.enhance.EnhanceKind.LYRICS))
+        }
+        val left = buildList {
+            if (none > 0) add("$none without lyrics")
+            if (onlyUnsynced && worded > 0) add("$worded already word by word")
+        }
+        val head = when (picked.size) {
+            0 -> "Nothing to sync"
+            1 -> "Syncing 1 song's lyrics"
+            else -> "Syncing ${picked.size} songs' lyrics"
+        }
+        notice(if (left.isEmpty()) head else "$head (${left.joinToString(", ")} left out)")
+    }
+
     /** Add to playlist's choices, as its sheet lists them: your Prism playlists, then YouTube Music's when signed in. */
     private fun addTargets(): List<BrowseItem> {
         val mine: List<BrowseItem> = c.prismLibrary.lists.value.filter { it.smart == null }.map { it.item() }
@@ -1034,6 +1147,8 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         /** SONG_ACTION's list ids for the song playing and a queued song. */
         const val NOW = "now"
         const val QUEUE = "queue"
+        /** SONG_ACTIONS' sync lyrics: only songs whose lyrics aren't timed word by word (else every song with lyrics). */
+        const val SYNC_UNSYNCED = "unsynced"
         /** The cover's side, its JPEG quality, and how long it waits for the PC to start playing the song. */
         private const val COVER_PX = 256
         private const val COVER_QUALITY = 82

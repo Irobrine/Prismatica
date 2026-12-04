@@ -89,6 +89,13 @@ public static class MessageCodec
             case JobDoneMessage m:
                 w.U32(m.JobId); w.U8((byte)m.Result); w.Str(m.Message);
                 break;
+            case EnhanceStatusMessage m:
+                w.Str(m.Song); w.U8(m.Kind); w.Str(m.Step); w.F32(m.Progress); w.U16(m.Done); w.U16(m.Total); w.Str(m.Note);
+                w.U8(m.Paused ? (byte)1 : (byte)0);
+                break;
+            case EnhanceControlMessage m:
+                w.U8((byte)m.Control);
+                break;
             case PongMessage m:
                 w.U64(m.Token);
                 break;
@@ -218,6 +225,10 @@ public static class MessageCodec
                 break;
             case SongActionMessage m:
                 w.Str(m.ListId); w.U32(m.Position); w.Str(m.Key); w.U8((byte)m.Action); w.Str(m.Argument);
+                break;
+            case SongActionsMessage m:
+                w.Str(m.ListId); w.U8((byte)m.Action); w.Str(m.Argument); w.U32((uint)m.Songs.Count);
+                foreach (var s in m.Songs) { w.U32(s.Position); w.Str(s.Key); }
                 break;
             case NoticeMessage m:
                 w.Str(m.Text);
@@ -605,6 +616,18 @@ public static class MessageCodec
                         list[i] = new StreamStatusEntry(r.U32(), r.U64(), r.U64(), (StreamState)r.U8(), r.U32());
                     return new StatusMessage(list);
                 }
+                case MessageType.SongActions:
+                {
+                    string list = r.Str();
+                    var action = (SongAction)r.U8();
+                    string arg = r.Str();
+                    uint n = r.U32();
+                    // A song is at least 6 bytes (a position and an empty key).
+                    if ((ulong)n * 6 > (ulong)r.Remaining) throw new ProtocolException("SONG_ACTIONS count exceeds payload");
+                    var songs = new SongRef[n];
+                    for (int i = 0; i < n; i++) songs[i] = new SongRef(r.U32(), r.Str());
+                    return new SongActionsMessage(list, action, arg, songs);
+                }
                 case MessageType.Engine:
                     return new EngineMessage((EngineState)r.U8(), (EngineAbilities)r.U8(), r.Str(), r.Str(), r.Str());
                 case MessageType.Job:
@@ -677,6 +700,13 @@ public static class MessageCodec
                     return new JobAlignedMessage(id, pieces);
                 }
                 case MessageType.JobDone: return new JobDoneMessage(r.U32(), (JobResult)r.U8(), r.Str());
+                case MessageType.EnhanceStatus:
+                {
+                    var status = new EnhanceStatusMessage(r.Str(), r.U8(), r.Str(), r.F32(), r.U16(), r.U16(), r.Str());
+                    // Paused (added later; an older phone leaves it out).
+                    return r.Remaining >= 1 ? status with { Paused = r.U8() == 1 } : status;
+                }
+                case MessageType.EnhanceControl: return new EnhanceControlMessage((EnhanceControl)r.U8());
                 default:
                     return new UnknownMessage(type, payload);
             }

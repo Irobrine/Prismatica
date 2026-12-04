@@ -1037,9 +1037,12 @@ class LyricsRepository(
      * the line stamps a word-timed source brought are kept.
      */
     suspend fun enhancementSource(song: Song): Lyrics? {
-        val l = saved(song, overlay = false) ?: auto(song, applyOverlay = false) ?: return null
+        val l = sourceLyrics(song) ?: return null
         return if (l.wordSynced) l.copy(lines = l.lines.map { it.copy(words = emptyList(), background = emptyList()) }) else l
     }
+
+    /** The source's own lyrics, without the overlay (its own word timings, when it has them, kept). */
+    suspend fun sourceLyrics(song: Song): Lyrics? = saved(song, overlay = false) ?: auto(song, applyOverlay = false)
 
     /**
      * Where each song's word timings were found early or late against its line-timed lyrics (#301): "<song id>|<source>"
