@@ -74,3 +74,9 @@ finally { Pop-Location }
 
 $size = (Get-ChildItem $out -Filter *.dll | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ("== tools\ffmpeg-slim: {0:N1} MB (build.ps1 uses it from now on)" -f $size) -ForegroundColor Green
+
+# configure compiles tiny test programs in %TEMP%/ffconf.* (test.exe) and normally deletes them; an
+# interrupted run, or an antivirus holding them, can leave them. The work tree is no use once the DLLs are out.
+Get-ChildItem (Join-Path $env:TEMP "ffconf.*") -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $work) { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
+Write-Host "== temp build files removed"
