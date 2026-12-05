@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">Ituloy ang sync</string>
     <string name="pc_library_cancel">Kanselahin ang sync</string>
     <string name="pc_library_cancel_info">Mananatili sa PC ang mga kantang nakopya na</string>
+    <string name="comments">Mga komento</string>
+    <string name="no_comments_yet">Wala pang komento</string>
 </resources>

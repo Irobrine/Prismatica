@@ -5874,4 +5874,6 @@
     <string name="pc_library_resume">Lanjutkan sinkronisasi</string>
     <string name="pc_library_cancel">Batalkan sinkronisasi</string>
     <string name="pc_library_cancel_info">Lagu yang sudah disalin tetap ada di PC</string>
+    <string name="comments">Komentar</string>
+    <string name="no_comments_yet">Belum ada komentar</string>
 </resources>

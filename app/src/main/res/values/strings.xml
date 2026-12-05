@@ -6044,4 +6044,6 @@
     <string name="pc_library_resume">Resume sync</string>
     <string name="pc_library_cancel">Cancel sync</string>
     <string name="pc_library_cancel_info">Songs already copied stay on the PC</string>
+    <string name="comments">Comments</string>
+    <string name="no_comments_yet">No comments yet</string>
 </resources>

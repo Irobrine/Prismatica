@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">ادامه‌ی همگام‌سازی</string>
     <string name="pc_library_cancel">لغو همگام‌سازی</string>
     <string name="pc_library_cancel_info">آهنگ‌هایی که کپی شده‌اند روی رایانه می‌مانند</string>
+    <string name="comments">نظرات</string>
+    <string name="no_comments_yet">هنوز نظری نیست</string>
 </resources>

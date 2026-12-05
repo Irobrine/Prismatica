@@ -5874,4 +5874,6 @@
     <string name="pc_library_resume">동기화 재개</string>
     <string name="pc_library_cancel">동기화 취소</string>
     <string name="pc_library_cancel_info">이미 복사된 곡은 PC에 남습니다</string>
+    <string name="comments">댓글</string>
+    <string name="no_comments_yet">아직 댓글이 없습니다</string>
 </resources>

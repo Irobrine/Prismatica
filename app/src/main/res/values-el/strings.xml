@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">Συνέχιση συγχρονισμού</string>
     <string name="pc_library_cancel">Ακύρωση συγχρονισμού</string>
     <string name="pc_library_cancel_info">Τα τραγούδια που έχουν ήδη αντιγραφεί μένουν στον υπολογιστή</string>
+    <string name="comments">Σχόλια</string>
+    <string name="no_comments_yet">Δεν υπάρχουν σχόλια ακόμα</string>
 </resources>

@@ -6099,4 +6099,6 @@
     <string name="pc_library_resume">Продовжити синхронізацію</string>
     <string name="pc_library_cancel">Скасувати синхронізацію</string>
     <string name="pc_library_cancel_info">Уже скопійовані пісні залишаться на ПК</string>
+    <string name="comments">Коментарі</string>
+    <string name="no_comments_yet">Коментарів ще немає</string>
 </resources>

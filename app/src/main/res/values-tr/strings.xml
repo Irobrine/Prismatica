@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">Eşitlemeyi sürdür</string>
     <string name="pc_library_cancel">Eşitlemeyi iptal et</string>
     <string name="pc_library_cancel_info">Zaten kopyalanan şarkılar bilgisayarda kalır</string>
+    <string name="comments">Yorumlar</string>
+    <string name="no_comments_yet">Henüz yorum yok</string>
 </resources>

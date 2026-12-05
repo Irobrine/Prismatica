@@ -5874,4 +5874,6 @@
     <string name="pc_library_resume">ซิงค์ต่อ</string>
     <string name="pc_library_cancel">ยกเลิกการซิงค์</string>
     <string name="pc_library_cancel_info">เพลงที่คัดลอกแล้วจะยังอยู่บนพีซี</string>
+    <string name="comments">ความคิดเห็น</string>
+    <string name="no_comments_yet">ยังไม่มีความคิดเห็น</string>
 </resources>

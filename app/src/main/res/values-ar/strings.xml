@@ -6249,4 +6249,6 @@
     <string name="pc_library_resume">استئناف المزامنة</string>
     <string name="pc_library_cancel">إلغاء المزامنة</string>
     <string name="pc_library_cancel_info">تبقى الأغاني المنسوخة بالفعل على الكمبيوتر</string>
+    <string name="comments">التعليقات</string>
+    <string name="no_comments_yet">لا توجد تعليقات بعد</string>
 </resources>

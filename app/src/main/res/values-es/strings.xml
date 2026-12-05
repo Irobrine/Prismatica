@@ -6024,4 +6024,6 @@
     <string name="pc_library_resume">Reanudar la sincronización</string>
     <string name="pc_library_cancel">Cancelar la sincronización</string>
     <string name="pc_library_cancel_info">Las canciones ya copiadas se quedan en el PC</string>
+    <string name="comments">Comentarios</string>
+    <string name="no_comments_yet">Aún no hay comentarios</string>
 </resources>

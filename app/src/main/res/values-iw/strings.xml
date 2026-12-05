@@ -6024,4 +6024,6 @@
     <string name="pc_library_resume">המשך הסנכרון</string>
     <string name="pc_library_cancel">ביטול הסנכרון</string>
     <string name="pc_library_cancel_info">שירים שכבר הועתקו נשארים במחשב</string>
+    <string name="comments">תגובות</string>
+    <string name="no_comments_yet">אין תגובות עדיין</string>
 </resources>

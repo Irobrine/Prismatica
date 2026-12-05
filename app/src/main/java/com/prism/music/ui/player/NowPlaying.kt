@@ -366,6 +366,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     var showOutputs by remember { mutableStateOf(false) }
     var showPlaylists by remember { mutableStateOf(false) }
     var showShare by remember { mutableStateOf(false) }
+    var showComments by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
     // 1.8.5: the snoozed tracks' list, opened by holding the Snooze button; [snoozeFocus] is that button's song (the
     // list opens at it when it's snoozed), or null when opened from Settings.
@@ -377,7 +378,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     // A sheet over the player (⋯, lyrics source, sleep timer): what moves underneath it every frame (the animated
     // cover, the word sweep, the title marquee) holds still, since both windows draw on the same thread and dragging
     // the sheet stuttered. The timing sheet isn't counted: the lyrics are what's being lined up there.
-    val covered = showActions || showProviders || showSleep || showSing || showOutputs || showPlaylists || showShare || showSpeed || showSnoozes
+    val covered = showActions || showProviders || showSleep || showSing || showOutputs || showPlaylists || showShare || showComments || showSpeed || showSnoozes
     // Where the lyrics are on show (the lyrics view, immersive mode, the source sheet): with "Lyrics on mobile data"
     // off, that's when they're looked up on mobile data (#95).
     // Settings → Player → Layout (1.7.4); a wide player (tablet, landscape) keeps its own.
@@ -761,6 +762,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
             com.prism.music.data.prefs.PlayerButton.OUTPUT -> showOutputs = true
             com.prism.music.data.prefs.PlayerButton.ADD_TO_PLAYLIST -> showPlaylists = true
             com.prism.music.data.prefs.PlayerButton.SHARE -> showShare = true
+            com.prism.music.data.prefs.PlayerButton.COMMENTS -> showComments = true
             com.prism.music.data.prefs.PlayerButton.SPEED -> showSpeed = true
             // Sing on (with the lyrics opening) or off; the download sheet the first time.
             com.prism.music.data.prefs.PlayerButton.SING -> {
@@ -816,6 +818,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         }
         if (showPlaylists) com.prism.music.ui.components.PlaylistPicker(song) { showPlaylists = false }
         if (showShare) com.prism.music.ui.components.ShareSheet(song.shareTarget()) { showShare = false }
+        if (showComments) CommentsSheet(song) { showComments = false }
         if (showSpeed) SpeedPitchSheet(song) { showSpeed = false }
         if (showSnoozes) SnoozeSheet(snoozeFocus) { showSnoozes = false }
     }

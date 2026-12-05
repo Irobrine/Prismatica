@@ -6099,4 +6099,6 @@
     <string name="pc_library_resume">Wznów synchronizację</string>
     <string name="pc_library_cancel">Anuluj synchronizację</string>
     <string name="pc_library_cancel_info">Skopiowane już utwory zostają na komputerze</string>
+    <string name="comments">Komentarze</string>
+    <string name="no_comments_yet">Brak komentarzy</string>
 </resources>

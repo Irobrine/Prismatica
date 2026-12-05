@@ -454,6 +454,19 @@ class YouTubeMusic(
     suspend fun heatmap(videoId: String): com.prism.music.data.Heatmap? =
         com.prism.music.data.BestPart.parse(api.webPost("next", buildJsonObject { put("videoId", videoId) }))
 
+    /**
+     * A video's YouTube comments, from the watch page's own next answers. The first answer says only where they start;
+     * [commentsPage] then reads the pages (and a comment's replies) from their continuations.
+     */
+    suspend fun comments(videoId: String): CommentsPage {
+        val next = api.webPost("next", buildJsonObject { put("videoId", videoId) })
+        val token = YouTubeComments.initialToken(next) ?: return CommentsPage()
+        return commentsPage(token)
+    }
+
+    suspend fun commentsPage(continuation: String): CommentsPage =
+        YouTubeComments.page(api.webPost("next", buildJsonObject { put("continuation", continuation) }))
+
     // ---------------------------------------------------------------- Collections
 
     private fun songsFrom(res: JsonObject): List<Song> =

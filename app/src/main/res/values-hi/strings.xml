@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">सिंक फिर शुरू करें</string>
     <string name="pc_library_cancel">सिंक रद्द करें</string>
     <string name="pc_library_cancel_info">पहले से कॉपी हुए गाने पीसी पर रहेंगे</string>
+    <string name="comments">टिप्पणियाँ</string>
+    <string name="no_comments_yet">अभी कोई टिप्पणी नहीं</string>
 </resources>

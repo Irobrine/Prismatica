@@ -5874,4 +5874,6 @@
     <string name="pc_library_resume">繼續同步</string>
     <string name="pc_library_cancel">取消同步</string>
     <string name="pc_library_cancel_info">已複製的歌曲會保留在電腦上</string>
+    <string name="comments">留言</string>
+    <string name="no_comments_yet">還沒有留言</string>
 </resources>

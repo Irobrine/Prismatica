@@ -6099,4 +6099,6 @@
     <string name="pc_library_resume">Pokračovat v synchronizaci</string>
     <string name="pc_library_cancel">Zrušit synchronizaci</string>
     <string name="pc_library_cancel_info">Už zkopírované skladby v počítači zůstanou</string>
+    <string name="comments">Komentáře</string>
+    <string name="no_comments_yet">Zatím žádné komentáře</string>
 </resources>

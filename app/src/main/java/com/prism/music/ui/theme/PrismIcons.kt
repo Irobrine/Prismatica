@@ -291,6 +291,7 @@ object PrismIcons {
     val Sync = drawn("Sync")
     val SyncOff = drawn("SyncOff")
     val Share = drawn("Share").or { Cupertino.Share }
+    val Comment = drawn("Comment")
     val Link = drawn("Link")
     val Copy = drawn("Copy")
     val Lock = drawn("Lock")

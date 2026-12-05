@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">Abgleich fortsetzen</string>
     <string name="pc_library_cancel">Abgleich abbrechen</string>
     <string name="pc_library_cancel_info">Bereits kopierte Songs bleiben auf dem PC</string>
+    <string name="comments">Kommentare</string>
+    <string name="no_comments_yet">Noch keine Kommentare</string>
 </resources>

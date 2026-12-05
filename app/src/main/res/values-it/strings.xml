@@ -6024,4 +6024,6 @@
     <string name="pc_library_resume">Riprendi la sincronizzazione</string>
     <string name="pc_library_cancel">Annulla la sincronizzazione</string>
     <string name="pc_library_cancel_info">I brani già copiati restano sul PC</string>
+    <string name="comments">Commenti</string>
+    <string name="no_comments_yet">Ancora nessun commento</string>
 </resources>

@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">সিঙ্ক আবার চালু করুন</string>
     <string name="pc_library_cancel">সিঙ্ক বাতিল করুন</string>
     <string name="pc_library_cancel_info">আগে কপি হওয়া গান পিসিতে থেকে যাবে</string>
+    <string name="comments">মন্তব্য</string>
+    <string name="no_comments_yet">এখনও কোনো মন্তব্য নেই</string>
 </resources>

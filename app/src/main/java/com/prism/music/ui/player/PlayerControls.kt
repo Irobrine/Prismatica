@@ -1201,6 +1201,9 @@ private fun PlayerButtonGlyph(
         PlayerButton.OUTPUT -> BottomGlyph(PrismIcons.Cast, tr(R.string.play_on), false, { onButton(b) }, width)
         PlayerButton.ADD_TO_PLAYLIST -> BottomGlyph(PrismIcons.PlaylistAdd, tr(R.string.add_to_playlist), false, { onButton(b) }, width)
         PlayerButton.SHARE -> BottomGlyph(PrismIcons.Share, tr(R.string.share), false, { onButton(b) }, width, enabled = !s.isLocal)
+        PlayerButton.COMMENTS -> BottomGlyph(
+            PrismIcons.Comment, tr(R.string.comments), false, { onButton(b) }, width, enabled = !s.isLocal && !s.isRss,
+        )
         PlayerButton.EQUALIZER -> BottomGlyph(PrismIcons.Equalizer, tr(R.string.equalizer), false, { onButton(b) }, width)
         // Play on a PC: a tap disconnects from the PC or connects again (turns the bridge on when it's off; the settings
         // first when no PC is picked yet); held, its settings. The bridge stays on: only the connection comes and goes.

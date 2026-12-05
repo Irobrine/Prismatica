@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">Synchronisatie hervatten</string>
     <string name="pc_library_cancel">Synchronisatie annuleren</string>
     <string name="pc_library_cancel_info">Al gekopieerde nummers blijven op de pc</string>
+    <string name="comments">Reacties</string>
+    <string name="no_comments_yet">Nog geen reacties</string>
 </resources>

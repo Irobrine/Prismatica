@@ -6024,4 +6024,6 @@
     <string name="pc_library_resume">Reia sincronizarea</string>
     <string name="pc_library_cancel">Anulează sincronizarea</string>
     <string name="pc_library_cancel_info">Melodiile deja copiate rămân pe PC</string>
+    <string name="comments">Comentarii</string>
+    <string name="no_comments_yet">Încă nu există comentarii</string>
 </resources>

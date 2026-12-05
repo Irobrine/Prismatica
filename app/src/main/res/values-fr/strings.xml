@@ -6024,4 +6024,6 @@
     <string name="pc_library_resume">Reprendre la synchro</string>
     <string name="pc_library_cancel">Annuler la synchro</string>
     <string name="pc_library_cancel_info">Les titres déjà copiés restent sur le PC</string>
+    <string name="comments">Commentaires</string>
+    <string name="no_comments_yet">Aucun commentaire pour le moment</string>
 </resources>

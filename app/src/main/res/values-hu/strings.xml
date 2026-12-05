@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">Szinkronizálás folytatása</string>
     <string name="pc_library_cancel">Szinkronizálás megszakítása</string>
     <string name="pc_library_cancel_info">A már átmásolt dalok a számítógépen maradnak</string>
+    <string name="comments">Hozzászólások</string>
+    <string name="no_comments_yet">Még nincsenek hozzászólások</string>
 </resources>

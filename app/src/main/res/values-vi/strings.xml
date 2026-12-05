@@ -5874,4 +5874,6 @@
     <string name="pc_library_resume">Tiếp tục đồng bộ</string>
     <string name="pc_library_cancel">Hủy đồng bộ</string>
     <string name="pc_library_cancel_info">Các bài đã sao chép vẫn ở trên PC</string>
+    <string name="comments">Bình luận</string>
+    <string name="no_comments_yet">Chưa có bình luận nào</string>
 </resources>

@@ -5874,4 +5874,6 @@
     <string name="pc_library_resume">同期を再開</string>
     <string name="pc_library_cancel">同期をキャンセル</string>
     <string name="pc_library_cancel_info">コピー済みの曲は PC に残ります</string>
+    <string name="comments">コメント</string>
+    <string name="no_comments_yet">まだコメントはありません</string>
 </resources>

@@ -5949,4 +5949,6 @@
     <string name="pc_library_resume">سنک دوبارہ شروع کریں</string>
     <string name="pc_library_cancel">سنک منسوخ کریں</string>
     <string name="pc_library_cancel_info">پہلے سے کاپی شدہ گانے پی سی پر رہیں گے</string>
+    <string name="comments">تبصرے</string>
+    <string name="no_comments_yet">ابھی کوئی تبصرہ نہیں</string>
 </resources>
