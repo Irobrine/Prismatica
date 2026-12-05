@@ -183,7 +183,11 @@ public interface ILibraryStore : IDisposable
     StoredLyrics? Lyrics(string songId);
 
     /// <summary>Songs whose lyrics want timing and have no result for their current keys (the offline aligner's queue).</summary>
-    IReadOnlyList<string> SongsToAlign(int limit);
+    /// <summary>
+    /// Songs whose lyrics still want timing here: whole copyable audio, no result for their keys. With
+    /// <paramref name="onlyWithoutWordTiming"/> those already timed word by word are left out.
+    /// </summary>
+    IReadOnlyList<string> SongsToAlign(int limit, bool onlyWithoutWordTiming = false);
 
     /// <summary>Stores the phone's sound settings (LIB_SOUND's JSON).</summary>
     void SetSound(string json);

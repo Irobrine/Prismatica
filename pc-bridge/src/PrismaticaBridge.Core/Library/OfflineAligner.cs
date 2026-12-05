@@ -243,11 +243,15 @@ public sealed class OfflineAligner : IDisposable
         return true;
     }
 
-    /// <summary>Queues every song that currently needs timing here (the one in flight included, once).</summary>
-    public void EnqueueAll()
+    /// <summary>
+    /// Queues every song that currently needs timing here (the one in flight included, once). With
+    /// <paramref name="onlyWithoutWordTiming"/> those whose lyrics are already word by word are left out — the same
+    /// choice the phone's "Sync lyrics" offers.
+    /// </summary>
+    public void EnqueueAll(bool onlyWithoutWordTiming = false)
     {
         if (_disposed) return;
-        List<string> qualified = Qualified();
+        List<string> qualified = Qualified(onlyWithoutWordTiming);
         int added = 0;
         lock (_lock)
         {
@@ -260,7 +264,7 @@ public sealed class OfflineAligner : IDisposable
             _canTime = qualified.Count;
         }
         if (added > 0) SaveQueue();
-        _log.Info($"offline aligner: queued every song that needs timing ({added} new, {qualified.Count} can be timed)");
+        _log.Info($"offline aligner: queued every song that needs timing{(onlyWithoutWordTiming ? " but isn't word by word yet" : "")} ({added} new, {qualified.Count} can be timed)");
         Show(s => s with { Waiting = QueuedCount, CanTime = qualified.Count }, force: true);
         _queueDirty = true;
         Kick();
@@ -296,9 +300,9 @@ public sealed class OfflineAligner : IDisposable
     }
 
     /// <summary>How many songs could be timed here now (the "Time lyrics…" count), read from the store.</summary>
-    public int CanTimeNow()
+    public int CanTimeNow(bool onlyWithoutWordTiming = false)
     {
-        try { return Qualified().Count; }
+        try { return Qualified(onlyWithoutWordTiming).Count; }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             _log.Warn("offline aligner: counting the songs that can be timed failed: " + e.Message);
@@ -453,10 +457,10 @@ public sealed class OfflineAligner : IDisposable
     }
 
     /// <summary>The songs that still need timing here: lyrics that want it, a whole copyable file, no result for its keys.</summary>
-    private List<string> Qualified()
+    private List<string> Qualified(bool onlyWithoutWordTiming = false)
     {
         var qualified = new List<string>();
-        foreach (string id in _store.SongsToAlign(MaxScan))
+        foreach (string id in _store.SongsToAlign(MaxScan, onlyWithoutWordTiming))
         {
             StoredSong? song = _store.Song(id);
             if (song is not null && _store.IsCopyable(song.FormId)) qualified.Add(id);

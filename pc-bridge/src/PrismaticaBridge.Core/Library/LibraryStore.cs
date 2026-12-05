@@ -184,6 +184,7 @@ public sealed class LibraryStore : ILibraryStore, ILibraryStoreExtras
         }.ToString();
 
         Migrate();
+        BackfillWordTiming();
 
         string? id = null;
         string? cap = null;
@@ -699,11 +700,14 @@ public sealed class LibraryStore : ILibraryStore, ILibraryStoreExtras
     {
         // The plan is kept as a LIB_LYRICS of its own without the bodies: the codec reads it back exactly.
         byte[] plan = MessageCodec.Encode(lyrics with { LyricsBody = ReadOnlyMemory<byte>.Empty, ExtraBody = ReadOnlyMemory<byte>.Empty });
+        // Word by word already ("only songs without word-by-word lyrics" leaves these out).
+        bool byWord = Enhance.AlignFinish.DisplayOf(lyrics.LyricsBody)?.Kind == LyricsKind.SyncedByWord;
         tx.Exec("""
-            INSERT OR REPLACE INTO lyrics(song_id, lyrics_hash, audio_key, language, display_blob, extra_blob, plan_blob, plan_hash, wants_align)
-            VALUES($s, $h, $k, $l, $d, $e, $p, $ph, $w)
+            INSERT OR REPLACE INTO lyrics(song_id, lyrics_hash, audio_key, language, display_blob, extra_blob, plan_blob, plan_hash, wants_align, word_timed)
+            VALUES($s, $h, $k, $l, $d, $e, $p, $ph, $w, $wt)
             """, ("$s", lyrics.SongId), ("$h", lyrics.LyricsHash), ("$k", lyrics.AudioKey), ("$l", lyrics.Language),
-            ("$d", lyrics.LyricsBody.ToArray()), ("$e", lyrics.ExtraBody.ToArray()), ("$p", plan), ("$ph", lyrics.PlanHash), ("$w", (long)lyrics.Wants));
+            ("$d", lyrics.LyricsBody.ToArray()), ("$e", lyrics.ExtraBody.ToArray()), ("$p", plan), ("$ph", lyrics.PlanHash),
+            ("$w", (long)lyrics.Wants), ("$wt", byWord ? 1L : 0L));
         tx.Bump = true;
         return 0;
     });
@@ -720,16 +724,65 @@ public sealed class LibraryStore : ILibraryStore, ILibraryStoreExtras
             (uint)r.GetInt64(6), plan.Pieces, (LibAlignWants)r.GetInt64(7));
     });
 
-    public IReadOnlyList<string> SongsToAlign(int limit) => limit <= 0 ? Array.Empty<string>() : Read(tx => tx.Strings("""
-        SELECT l.song_id FROM lyrics l
-        JOIN songs s ON s.song_id = l.song_id
-        JOIN forms f ON f.form_id = s.form_id
-        WHERE l.wants_align > 0 AND s.removed_at IS NULL AND f.state = 1
-          AND NOT EXISTS (SELECT 1 FROM align_results r WHERE r.song_id = l.song_id AND r.lyrics_hash = l.lyrics_hash
-                          AND r.audio_key = l.audio_key AND r.plan_hash = l.plan_hash)
-        ORDER BY s.id
-        LIMIT $n
-        """, ("$n", limit)));
+    /// <summary>
+    /// Sets <c>lyrics.word_timed</c> for rows stored before the column existed, by reading each display body (kind 3 is
+    /// word by word). Once per library: the meta key says it's done, so a later open does no work. Cheap: a few
+    /// thousand small decodes.
+    /// </summary>
+    private void BackfillWordTiming()
+    {
+        const string done = "lyrics_word_timed_v1";
+        try
+        {
+            if (Read(tx => tx.Meta(done)) is not null) return;
+            var rows = Read(tx =>
+            {
+                var list = new List<(string SongId, byte[] Body)>();
+                using var cmd = tx.Command("SELECT song_id, display_blob FROM lyrics WHERE word_timed = 0 AND length(display_blob) > 0");
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) list.Add((r.GetString(0), r.GetFieldValue<byte[]>(1)));
+                return list;
+            });
+            var byWord = new List<string>();
+            foreach (var (songId, body) in rows)
+            {
+                try
+                {
+                    if (Enhance.AlignFinish.DisplayOf(body)?.Kind == LyricsKind.SyncedByWord) byWord.Add(songId);
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    // A body that won't read stays "not timed": timing it again does no harm.
+                }
+            }
+            Write(tx =>
+            {
+                tx.Changed = false;
+                foreach (string songId in byWord)
+                    tx.Exec("UPDATE lyrics SET word_timed = 1 WHERE song_id = $s", ("$s", songId));
+                tx.SetMeta(done, "1");
+                return 0;
+            });
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Never stop the library opening for this: the counts are only a convenience.
+        }
+    }
+
+    public IReadOnlyList<string> SongsToAlign(int limit, bool onlyWithoutWordTiming = false) => limit <= 0
+        ? Array.Empty<string>()
+        : Read(tx => tx.Strings("""
+            SELECT l.song_id FROM lyrics l
+            JOIN songs s ON s.song_id = l.song_id
+            JOIN forms f ON f.form_id = s.form_id
+            WHERE l.wants_align > 0 AND s.removed_at IS NULL AND f.state = 1
+              AND ($only = 0 OR l.word_timed = 0)
+              AND NOT EXISTS (SELECT 1 FROM align_results r WHERE r.song_id = l.song_id AND r.lyrics_hash = l.lyrics_hash
+                              AND r.audio_key = l.audio_key AND r.plan_hash = l.plan_hash)
+            ORDER BY s.id
+            LIMIT $n
+            """, ("$n", limit), ("$only", onlyWithoutWordTiming ? 1L : 0L)));
 
     // ---- Sound
 

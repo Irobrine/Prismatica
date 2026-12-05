@@ -138,5 +138,10 @@ public static class LibrarySchema
         """
         ALTER TABLE stems ADD COLUMN sent_at INTEGER NOT NULL DEFAULT 0;
         """,
+        // 3 → 4: the lyrics came word by word (kind 3), so timing them here is only wanted when they didn't. Rows
+        // stored before this are read as not timed (the next LIB_LYRICS for a song sets it right).
+        """
+        ALTER TABLE lyrics ADD COLUMN word_timed INTEGER NOT NULL DEFAULT 0;
+        """,
     };
 }

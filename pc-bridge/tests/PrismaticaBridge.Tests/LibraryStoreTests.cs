@@ -48,8 +48,9 @@ public sealed class LibraryStoreTests : IDisposable
         return _store.CompleteForm(formId, "fp", 48000, 2, 48000, 312, FormState.Complete);
     }
 
-    private static LibLyricsMessage LyricsMsg(string songId, string hash = "h1", LibAlignWants wants = LibAlignWants.Align, uint planHash = 7) =>
-        new(songId, new byte[] { 1, 2, 3 }, new byte[] { 4 }, hash, "key", "ja", wants, planHash,
+    private static LibLyricsMessage LyricsMsg(string songId, string hash = "h1", LibAlignWants wants = LibAlignWants.Align, uint planHash = 7,
+        byte[]? body = null) =>
+        new(songId, body ?? new byte[] { 1, 2, 3 }, new byte[] { 4 }, hash, "key", "ja", wants, planHash,
             new[] { new LibPlanPiece(0, 5000, new[] { new LibPlanUnit("か", "", 0, 0, 1, 0), new LibPlanUnit("さ", "傘", 0, 1, 2, 1) }) });
 
     private static LibResultMessage ResultMsg(string songId, string hash = "h1", uint planHash = 7, ulong created = 1000) =>
@@ -547,6 +548,29 @@ public sealed class LibraryStoreTests : IDisposable
         _store.UpsertLyrics(LyricsMsg("s1", hash: "h2"));
         Assert.Equal(new[] { "s1" }, _store.SongsToAlign(10));
     }
+
+    [Fact]
+    public void SongsToAlignCanLeaveOutTheOnesAlreadyWordByWord()
+    {
+        _store.UpsertSong(SongMsg("s1"));
+        _store.UpsertSong(SongMsg("s2"));
+        StoreFile("s1", "form-s1", new byte[100]);
+        StoreFile("s2", "form-s2", new byte[100]);
+        // s1's lyrics came word by word; s2's only by line.
+        _store.UpsertLyrics(LyricsMsg("s1", body: LyricsBody("s1", LyricsKind.SyncedByWord)));
+        _store.UpsertLyrics(LyricsMsg("s2", body: LyricsBody("s2", LyricsKind.SyncedByLine)));
+        Assert.Equal(new[] { "s1", "s2" }, _store.SongsToAlign(10));
+        Assert.Equal(new[] { "s2" }, _store.SongsToAlign(10, onlyWithoutWordTiming: true));
+
+        // The phone sending s1's lyrics again as lined ones makes it wanted there too.
+        _store.UpsertLyrics(LyricsMsg("s1", hash: "h2", body: LyricsBody("s1", LyricsKind.SyncedByLine)));
+        Assert.Equal(new[] { "s1", "s2" }, _store.SongsToAlign(10, onlyWithoutWordTiming: true));
+    }
+
+    /// <summary>A LYRICS body (the message's payload) of the kind given, with one line.</summary>
+    private static byte[] LyricsBody(string songId, LyricsKind kind) => MessageCodec.Encode(
+        new LyricsMessage(songId, kind, "test", 0,
+            new[] { new LyricLine(0, 1000, "line", 0, Array.Empty<LyricWord>(), Array.Empty<LyricWord>()) }));
 
     [Fact]
     public void ArtAndSoundAreKept()

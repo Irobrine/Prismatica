@@ -39,11 +39,12 @@ internal interface ILibraryHost
     bool AlignerPaused { get; }
     void PauseAligner(bool pause);
 
-    /// <summary>How many songs need timing here now (the "Time lyrics…" button's count).</summary>
-    int AlignerCanTime { get; }
+    /// <summary>How many songs need timing here now (the "Time lyrics…" button's count). With
+    /// <paramref name="onlyWithoutWordTiming"/> those already word by word are left out.</summary>
+    int AlignerCanTime(bool onlyWithoutWordTiming);
 
-    /// <summary>Queues every song that needs timing here (no phone needed).</summary>
-    void TimeAllLyrics();
+    /// <summary>Queues every song that needs timing here (no phone needed), or only those not word by word yet.</summary>
+    void TimeAllLyrics(bool onlyWithoutWordTiming);
 
     /// <summary>Queues the songs a song menu opened for on the PC's own player (their ids come from the local library).</summary>
     void TimeLyricsOnPc(string listId, IReadOnlyList<SongRef> songs);
@@ -83,9 +84,9 @@ internal sealed partial class MainForm
     private readonly WrapLabel _playerSource = new WrapLabel().WithRole(ThemeRole.Muted);
     private readonly SingleLineLabel _libraryLine = new();
     private readonly FlowLayoutPanel _libraryTools = new() { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-    private readonly Button _libraryFolder = LibraryButton("Folder…");
-    private readonly Button _libraryCap = LibraryButton("Size limit…");
-    private readonly Button _libraryTime = LibraryButton("Time lyrics…");
+    private readonly Button _libraryFolder = LibraryButton("Folder");
+    private readonly Button _libraryCap = LibraryButton("Size limit");
+    private readonly Button _libraryTime = LibraryButton("Sync lyrics");
     private readonly Button _librarySend = LibraryButton("Send to the phone");
     private readonly Button _libraryDeliveryPause = LibraryButton("Pause");
     private readonly SingleLineLabel _deliveryLine = new() { Margin = new Padding(0, 1, 0, 0) };
@@ -199,7 +200,7 @@ internal sealed partial class MainForm
         };
         _tips.SetToolTip(_libraryFolder, "Where the library is kept (a change takes effect the next time Prismatica Bridge starts)");
         _tips.SetToolTip(_libraryCap, "The most space the library may take on this PC");
-        _tips.SetToolTip(_libraryTime, "Times the lyrics of the library's songs on this PC, word by word; no phone needed");
+        _tips.SetToolTip(_libraryTime, "Syncs the lyrics of the library's songs on this PC, word by word; no phone needed");
         _tips.SetToolTip(_librarySend, "Asks the connected phone to fetch the timed lyrics and the vocals waiting for it now");
         _tips.SetToolTip(_libraryDeliveryPause, "Stops sending timed lyrics and vocals to the phone; the piece being sent finishes, and Continue goes on from there");
         _alignPause.Click += (_, _) => { lib.PauseAligner(!lib.AlignerPaused); ShowLibrary(); };
@@ -220,20 +221,34 @@ internal sealed partial class MainForm
     }
 
     /// <summary>
-    /// "Time lyrics…": asks, with how many songs need it, then queues every one of them (no phone connection needed).
+    /// "Sync lyrics": asks which songs — all that need it, or only those without word-by-word lyrics yet (the same
+    /// choice the phone's "Sync lyrics" has) — then queues them (no phone connection needed).
     /// </summary>
     private void TimeAllLyrics(ILibraryHost lib)
     {
-        int n = lib.AlignerCanTime;
-        if (n == 0)
+        int all = lib.AlignerCanTime(false), unsynced = lib.AlignerCanTime(true);
+        if (all == 0)
         {
             MessageBox.Show(this, "No songs need timing on this PC: the library has none whose lyrics can be timed here yet.",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (MessageBox.Show(this, $"Time the lyrics of all {n:N0} song{(n == 1 ? "" : "s")} that need{(n == 1 ? "s" : "")} it on this PC?",
-                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        lib.TimeAllLyrics();
+        var any = new TaskDialogButton($"All songs that need it ({all:N0})");
+        var notByWord = new TaskDialogButton($"Only songs without word-by-word lyrics ({unsynced:N0})");
+        notByWord.Enabled = unsynced > 0;
+        var page = new TaskDialogPage
+        {
+            Caption = Text,
+            Heading = "Sync lyrics on this PC",
+            Text = "Word by word, here, with no phone needed. Timing already done stays.",
+            Icon = TaskDialogIcon.Information,
+            Buttons = { any, notByWord, TaskDialogButton.Cancel },
+            AllowCancel = true,
+        };
+        var chosen = TaskDialog.ShowDialog(this, page);
+        bool onlyUnsynced = chosen == notByWord;
+        if (chosen != any && !onlyUnsynced) return;
+        lib.TimeAllLyrics(onlyUnsynced);
         ShowLibrary();
     }
 

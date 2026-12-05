@@ -679,13 +679,13 @@ internal sealed class BridgeApp : IBridgeHost, ILibraryHost, IDisposable
         else Aligner?.Resume();
     }
 
-    public int AlignerCanTime => Aligner?.CanTimeNow() ?? 0;
+    public int AlignerCanTime(bool onlyWithoutWordTiming) => Aligner?.CanTimeNow(onlyWithoutWordTiming) ?? 0;
 
-    public void TimeAllLyrics()
+    public void TimeAllLyrics(bool onlyWithoutWordTiming)
     {
         if (Aligner is not { } aligner) return;
-        aligner.EnqueueAll();
-        Log.Info($"offline aligner: timing every song that needs it ({aligner.QueuedCount} queued)");
+        aligner.EnqueueAll(onlyWithoutWordTiming);
+        Log.Info($"offline aligner: timing every song that needs it{(onlyWithoutWordTiming ? " but isn't word by word yet" : "")} ({aligner.QueuedCount} queued)");
     }
 
     public void TimeLyricsOnPc(string listId, IReadOnlyList<SongRef> songs)
