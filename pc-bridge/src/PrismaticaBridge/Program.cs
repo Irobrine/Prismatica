@@ -599,60 +599,98 @@ internal sealed class BridgeApp : IBridgeHost, ILibraryHost, IDisposable
 
     public string LibraryFolder => Library?.Root ?? LibraryPaths.ResolveRoot(Settings.LibraryFolder);
 
-    /// <summary>A folder picked for the next start (different from the one in use), or null.</summary>
-    public string? PendingLibraryFolder
+    /// <summary>Set by a move: once the window closes, <see cref="Program"/> starts the bridge again.</summary>
+    public bool RestartRequested { get; private set; }
+
+    /// <summary>What moving the library to <paramref name="folder"/> would take (or why it can't), without touching either folder.</summary>
+    public LibraryMovePlan PlanLibraryMove(string folder) =>
+        LibraryMover.Plan(Library?.Root ?? LibraryPaths.ResolveRoot(Settings.LibraryFolder), folder, Library?.LibraryId);
+
+    /// <summary>
+    /// Moves the whole library to the plan's target: the sync is paused and everything holding the library is stopped
+    /// and closed first, then <see cref="LibraryMover"/> moves the files. On success the new folder is saved and the
+    /// bridge asks to be restarted (a failed or cancelled move also restarts, so the library opens again where it is).
+    /// </summary>
+    public LibraryMoveResult MoveLibrary(LibraryMovePlan plan,
+        IProgress<(long Done, long Total, string Step)> progress, CancellationToken cancel)
     {
-        get
+        if (plan.Error is not null) return new LibraryMoveResult(LibraryMoveOutcome.Failed, plan.Source, plan.Target, plan.Error);
+        if (!HasLibrary) return new LibraryMoveResult(LibraryMoveOutcome.Failed, plan.Source, plan.Target, "There's no library on this PC.");
+        try { cancel.ThrowIfCancellationRequested(); }
+        catch (OperationCanceledException) { return new LibraryMoveResult(LibraryMoveOutcome.Cancelled, plan.Source, plan.Target); }
+
+        Log.Info($"library: moving {plan.Source} to {plan.Target} ({plan.Files:N0} files, {plan.Bytes / 1e9:0.0} GB)");
+        try { SuspendLibraryForMove(); }
+        catch (Exception e)
         {
-            string next = LibraryPaths.ResolveRoot(Settings.LibraryFolder);
-            return Library is not null && !string.Equals(next, Library.Root, StringComparison.OrdinalIgnoreCase) ? next : null;
+            Log.Error("library: stopping it for the move failed", e);
+            RestartRequested = true;
+            return new LibraryMoveResult(LibraryMoveOutcome.Failed, plan.Source, plan.Target, $"Couldn't stop the library: {e.Message}");
         }
+
+        LibraryMoveResult result;
+        try { result = LibraryMover.Move(plan, progress, cancel); }
+        catch (Exception e) { result = new LibraryMoveResult(LibraryMoveOutcome.Failed, plan.Source, plan.Target, e.Message); }
+
+        if (result.Succeeded)
+        {
+            Settings.LibraryFolder = string.Equals(plan.Target, LibraryPaths.DefaultRoot(), StringComparison.OrdinalIgnoreCase) ? null : plan.Target;
+            // A limit set for the old drive (often 80% of its free space) would leave the library "full" on a roomier
+            // one at once: the room the new drive has becomes the limit, keeping what is already there.
+            if (Settings.LibraryCapBytes is { } cap)
+            {
+                ulong? free = LibraryMover.FreeSpaceOf(plan.Target);
+                ulong used = (ulong)Math.Max(0, plan.Bytes);
+                if (free is { } f && used + f / 5 > cap)
+                {
+                    ulong raised = used + f - f / 5; // what fits, leaving a fifth of the drive free
+                    Settings.LibraryCapBytes = raised;
+                    Log.Info($"library: size limit raised to {raised / 1e9:0.0} GB for {plan.Target} (it was {cap / 1e9:0.0} GB)");
+                }
+            }
+            Settings.Save(Log);
+            Log.Info($"library: moved to {plan.Target}; the bridge will restart");
+        }
+        else
+        {
+            Log.Warn($"library: moving to {plan.Target} {result.Outcome}: {result.Error ?? "cancelled"}; restarting with the library where it is");
+        }
+        // Either way the library was stopped: a restart opens it again (at the new folder on success, else the old one).
+        RestartRequested = true;
+        return result;
+    }
+
+    /// <summary>
+    /// Stops everything that holds the library before its files move: the sync (paused first, so the phone's transfer
+    /// ends), the PC's player, the aligner, render streams and result delivery, then the store, whose connections are
+    /// closed so no file handle is left and its WAL is checkpointed. The bridge restarts after the move.
+    /// </summary>
+    private void SuspendLibraryForMove()
+    {
+        try { Sync?.Pause(); } catch (Exception e) { Log.Warn($"library: pausing the sync failed: {e.Message}"); }
+        try { LocalBackend?.Dispose(); } catch (Exception e) { Log.Warn($"library: stopping the PC's player failed: {e.Message}"); }
+        try { LocalPlayer?.Dispose(); } catch (Exception e) { Log.Warn($"library: stopping the PC's player failed: {e.Message}"); }
+        try { Aligner?.Dispose(); } catch (Exception e) { Log.Warn($"library: stopping the offline aligner failed: {e.Message}"); }
+        try { Render?.Dispose(); } catch (Exception e) { Log.Warn($"library: stopping render streams failed: {e.Message}"); }
+        try { Results?.Dispose(); } catch (Exception e) { Log.Warn($"library: stopping result delivery failed: {e.Message}"); }
+        try { Sync?.Dispose(); } catch (Exception e) { Log.Warn($"library: stopping the library sync failed: {e.Message}"); }
+        try { Library?.Dispose(); } catch (Exception e) { Log.Warn($"library: closing the library failed: {e.Message}"); }
+        LocalBackend = null;
+        LocalPlayer = null;
+        Aligner = null;
+        Render = null;
+        Results = null;
+        Sync = null;
+        Library = null;
+        // No library now: show only the phone's player until the restart.
+        Players = new BackendSwitch(PhoneBackend, null, () => Server.GetSnapshot().Connected);
+        LibraryChanged?.Invoke();
     }
 
     public string SongTitle(string songId)
     {
         try { return Library?.Song(songId)?.Title is { Length: > 0 } t ? t : songId; }
         catch (Exception e) when (e is not OutOfMemoryException) { return songId; }
-    }
-
-    /// <summary>
-    /// Uses <paramref name="folder"/> for the library from the next start. Only while this library is empty: moving
-    /// gigabytes of songs under a running sync is where a library gets lost, so a full one stays where it is (the
-    /// folder can still be pointed at a library moved by hand while the bridge was closed). Null when done, else why not.
-    /// </summary>
-    public string? SetLibraryFolder(string folder)
-    {
-        string target;
-        try { target = Path.GetFullPath(folder); }
-        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return "That isn't a folder."; }
-        string current = LibraryFolder;
-        if (string.Equals(target.TrimEnd('\\'), current.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-        {
-            Settings.LibraryFolder = Settings.LibraryFolder is null ? null : target;
-            Settings.Save(Log);
-            return null;
-        }
-        if (target.StartsWith(current.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
-            return "Pick a folder outside the library itself.";
-        if (LibraryUsageNow() is { } usage && (usage.SongsHeld > 0 || usage.BytesUsed > 0))
-            return "The library already has songs in it, so it stays where it is. To move it: close Prismatica Bridge, move the folder, " +
-                   "start the bridge and pick the folder where it is now (a folder with a library in it is used as it is).";
-        try
-        {
-            Directory.CreateDirectory(target);
-            string probe = Path.Combine(target, ".prismatica-write-test");
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return $"Can't write there: {e.Message}";
-        }
-        Settings.LibraryFolder = string.Equals(target, LibraryPaths.DefaultRoot(), StringComparison.OrdinalIgnoreCase) ? null : target;
-        Settings.Save(Log);
-        Log.Info($"library: the folder will be {target} from the next start");
-        LibraryChanged?.Invoke();
-        return null;
     }
 
     /// <summary>The most bytes the library may take (kept with the settings and in the library).</summary>
@@ -833,26 +871,47 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { log.Error("unobserved task exception", e.Exception); e.SetObserved(); };
 
         ApplicationConfiguration.Initialize();
-        var settings = AppSettings.Load(log);
-        using var app = new BridgeApp(log, settings, tcp);
-        using var form = new MainForm(app);
-        _ = form.Handle; // create the handle so other threads can BeginInvoke before the window is ever shown
-        // Resume and device changes renew the Bluetooth listener (it can stop accepting silently after sleep).
-        using var watcher = new Bluetooth.SystemWatcher(app.BluetoothHost, log);
+        bool restart = RunBridge(tcp, minimized);
 
-        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-        var stopShow = new ManualResetEvent(false);
-        var showThread = new Thread(() =>
+        if (restart)
         {
-            var handles = new WaitHandle[] { showEvent, stopShow };
-            while (WaitHandle.WaitAny(handles) == 0) form.ShowFromOtherThread();
-        }) { IsBackground = true, Name = "Show listener" };
-        showThread.Start();
-
-        if (!minimized) form.Show();
-        Application.Run();
-        stopShow.Set();
-        log.Info("Prismatica Bridge exiting");
+            // The app (its library store and listeners) is disposed by now: release the single-instance mutex before
+            // starting the new process, or it would only wake this one and exit.
+            try { mutex.ReleaseMutex(); } catch (ApplicationException) { }
+            try
+            {
+                log.Info("Prismatica Bridge restarting");
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true });
+            }
+            catch (Exception e) { log.Error("restarting Prismatica Bridge failed", e); }
+        }
         return 0;
+
+        // Everything that needs the app (and its disposal) before a move can restart it: owned here so the store is
+        // closed before Process.Start.
+        bool RunBridge(IPAddress? tcpAddress, bool startMinimized)
+        {
+            var settings = AppSettings.Load(log);
+            using var app = new BridgeApp(log, settings, tcpAddress);
+            using var form = new MainForm(app);
+            _ = form.Handle; // create the handle so other threads can BeginInvoke before the window is ever shown
+            // Resume and device changes renew the Bluetooth listener (it can stop accepting silently after sleep).
+            using var watcher = new Bluetooth.SystemWatcher(app.BluetoothHost, log);
+
+            using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+            var stopShow = new ManualResetEvent(false);
+            var showThread = new Thread(() =>
+            {
+                var handles = new WaitHandle[] { showEvent, stopShow };
+                while (WaitHandle.WaitAny(handles) == 0) form.ShowFromOtherThread();
+            }) { IsBackground = true, Name = "Show listener" };
+            showThread.Start();
+
+            if (!startMinimized) form.Show();
+            Application.Run();
+            stopShow.Set();
+            log.Info("Prismatica Bridge exiting");
+            return app.RestartRequested;
+        }
     }
 }

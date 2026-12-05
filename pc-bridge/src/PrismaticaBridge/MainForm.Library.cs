@@ -31,9 +31,18 @@ internal interface ILibraryHost
     /// <summary>The start-up re-check of files stored before the decoders could place them (0 when it isn't running).</summary>
     LibraryRecheckSnapshot Recheck { get; }
     string LibraryFolder { get; }
-    string? PendingLibraryFolder { get; }
+
+    /// <summary>What moving the library to <paramref name="folder"/> would take, or why it can't (nothing is touched).</summary>
+    LibraryMovePlan PlanLibraryMove(string folder);
+
+    /// <summary>Moves the whole library; on success (or a failure after it was stopped) the bridge restarts.</summary>
+    LibraryMoveResult MoveLibrary(LibraryMovePlan plan,
+        IProgress<(long Done, long Total, string Step)> progress, CancellationToken cancel);
+
+    /// <summary>The bridge should restart once the window closes (set by a move).</summary>
+    bool RestartRequested { get; }
+
     string SongTitle(string songId);
-    string? SetLibraryFolder(string folder);
     string? SetLibraryCap(ulong bytes);
     OfflineAlignerSnapshot? AlignerSnapshot { get; }
     bool AlignerPaused { get; }
@@ -198,7 +207,7 @@ internal sealed partial class MainForm
             else lib.PauseDelivery();
             ShowLibrary();
         };
-        _tips.SetToolTip(_libraryFolder, "Where the library is kept (a change takes effect the next time Prismatica Bridge starts)");
+        _tips.SetToolTip(_libraryFolder, "Where the library is kept: picking another folder moves the whole library there and starts Prismatica Bridge again");
         _tips.SetToolTip(_libraryCap, "The most space the library may take on this PC");
         _tips.SetToolTip(_libraryTime, "Syncs the lyrics of the library's songs on this PC, word by word; no phone needed");
         _tips.SetToolTip(_librarySend, "Asks the connected phone to fetch the timed lyrics and the vocals waiting for it now");
@@ -296,7 +305,6 @@ internal sealed partial class MainForm
                 line += $" — re-checking {rc.Checked:N0}/{rc.Total:N0} files ({rc.Repaired:N0} now play)";
         }
         line += $" ({lib.LibraryFolder})";
-        if (lib.PendingLibraryFolder is { } next) line += $" · from the next start: {next}";
         if (_libraryLine.Text != line) _libraryLine.Text = line;
         _tips.SetToolTip(_libraryLine, line);
         _column.SetItemVisible(_libraryLine, true);
@@ -465,21 +473,68 @@ internal sealed partial class MainForm
 
     private static string Bytes(ulong bytes) => bytes >= 1_000_000_000 ? $"{bytes / 1e9:0.0} GB" : $"{bytes / 1e6:0} MB";
 
+    /// <summary>
+    /// "Folder…": picks where the library should live, then moves the whole library there (asking first) and restarts
+    /// the bridge. A folder that can't take it is refused with the reason and nothing changes.
+    /// </summary>
     private void PickLibraryFolder(ILibraryHost lib)
     {
+        if (!lib.HasLibrary)
+        {
+            MessageBox.Show(this, "There's no library on this PC to move.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         using var dialog = new FolderBrowserDialog
         {
             Description = "Where to keep the library",
             UseDescriptionForTitle = true,
-            SelectedPath = lib.PendingLibraryFolder ?? lib.LibraryFolder,
+            SelectedPath = lib.LibraryFolder,
             ShowNewFolderButton = true,
         };
         if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.SelectedPath)) return;
-        if (lib.SetLibraryFolder(dialog.SelectedPath) is { } why)
+        LibraryMovePlan plan = lib.PlanLibraryMove(dialog.SelectedPath);
+        if (plan.Error is { } why)
+        {
             MessageBox.Show(this, why, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-        else if (lib.PendingLibraryFolder is not null)
-            MessageBox.Show(this, "The library will be kept there from the next time Prismatica Bridge starts.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-        _usageAtMs = long.MinValue / 2;
+            return;
+        }
+        string question = plan.ReuseExisting
+            ? $"A complete copy of this library is already in {plan.Target}.\n\nUse it and remove the old copy in {plan.Source}? Prismatica Bridge will restart."
+            : $"Move the library ({Bytes((ulong)Math.Max(0, plan.Bytes))}) to {plan.Target}?\n\nThe bridge will restart when it's done.";
+        if (MessageBox.Show(this, question, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        LibraryMoveResult result = LibraryMoveDialog.Run(this, lib, plan);
+        switch (result.Outcome)
+        {
+            case LibraryMoveOutcome.Moved:
+            case LibraryMoveOutcome.ReusedExisting:
+                MessageBox.Show(this, $"The library is now in {result.Target}. Prismatica Bridge will restart now.",
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _usageAtMs = long.MinValue / 2;
+                ExitApp();
+                return;
+            case LibraryMoveOutcome.Cancelled:
+                if (lib.RestartRequested)
+                {
+                    MessageBox.Show(this, "Nothing was moved: the old library is where it was. Prismatica Bridge will restart now.",
+                        Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    _usageAtMs = long.MinValue / 2;
+                    ExitApp();
+                }
+                else
+                {
+                    MessageBox.Show(this, "Nothing was moved: the old library is where it was.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                break;
+            default:
+                MessageBox.Show(this, $"The library wasn't moved: {result.Error}", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (lib.RestartRequested)
+                {
+                    _usageAtMs = long.MinValue / 2;
+                    ExitApp();
+                }
+                break;
+        }
         ShowLibrary();
     }
 
