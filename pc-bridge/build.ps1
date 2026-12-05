@@ -37,6 +37,34 @@ function Get-Ffmpeg {
     $dist = Join-Path $cache "dist"
     New-Item -ItemType Directory -Force $cache | Out-Null
 
+    # A slim FFmpeg built from source (tools/build-ffmpeg-slim.ps1) is used when it is there: the same four libraries
+    # with only the demuxers and decoders the bridge needs, about 3 MB against the full build's 110 MB. Nothing in the
+    # app changes (same names, same versions); without it the pinned full build below is downloaded and used unchanged.
+    $slim = Join-Path $root "tools/ffmpeg-slim"
+    $slimLibs = @("avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "swresample-7.dll")
+    if (@($slimLibs | Where-Object { -not (Test-Path (Join-Path $slim $_)) }).Count -eq 0) {
+        $slimStamp = Join-Path $dist "SOURCE.txt"
+        $slimHash = (Get-FileHash (Join-Path $slim "avcodec-63.dll") -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (-not ((Test-Path $slimStamp) -and ((Get-Content $slimStamp -Raw).Trim() -eq "slim-$slimHash"))) {
+            if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+            New-Item -ItemType Directory -Force $dist | Out-Null
+            foreach ($n in $slimLibs) { Copy-Item (Join-Path $slim $n) $dist }
+            Copy-Item (Join-Path $slim "LICENSE-FFmpeg-LGPL.txt") (Join-Path $dist "LICENSE-FFmpeg-LGPL.txt")
+            Set-Content -Encoding ASCII $slimStamp "slim-$slimHash"
+        }
+        @"
+Prismatica Bridge uses FFmpeg (https://ffmpeg.org) to decode audio files, licensed under the GNU Lesser General
+Public License (VERSION: 2.1 or later); these libraries are unmodified parts of a build made from the FFmpeg source,
+loaded dynamically from this folder, and you may replace them with your own build of FFmpeg 9.0 (avcodec-63,
+avformat-63, avutil-61, swresample-7). The source and the exact configure line are in tools/build-ffmpeg-slim.ps1.
+
+This build carries only what the bridge decodes: Opus, AAC, MP3, FLAC, ALAC, Vorbis and PCM (WAV, AIFF), in the
+Matroska/WebM, MP4/MOV, MP3, FLAC, Ogg, WAV and AIFF containers, reading files only; no encoders, filters, programs or
+network protocols.
+"@ | Set-Content -Encoding UTF8 (Join-Path $dist "NOTICE-FFmpeg.txt")
+        return $dist
+    }
+
     $stamp = Join-Path $dist "SOURCE.txt"
     if (-not ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $FfmpegSha256))) {
         if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $FfmpegSha256) {

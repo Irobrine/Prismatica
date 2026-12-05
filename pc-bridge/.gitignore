@@ -6,3 +6,4 @@ TestResults/
 out-screens/
 __pycache__/
 tools/ffmpeg-cache/
+tools/ffmpeg-slim/

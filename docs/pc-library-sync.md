@@ -23,7 +23,7 @@ It sits on top of the bridge's protocol (docs/pc-bridge.md) and its lyrics engin
 | The phone connects while the PC plays on its own | The phone takes over: local playback pauses, its queue is kept |
 | Where the library lives | Picked in the bridge (default `%LOCALAPPDATA%\PrismaticaBridge\library`, cap 80 % of free space) |
 | Changes made on the PC (likes, playlists, history) | Read-only on the PC for now |
-| Decoding on the PC | FFmpeg, bundled (the prebuilt LGPL v3 shared build, about 110 MB, with its licence notice; a slimmer build of only the needed decoders may come later) |
+| Decoding on the PC | FFmpeg, bundled (LGPL, about 3 MB: a build of only the demuxers and decoders the bridge uses, made by `pc-bridge/tools/build-ffmpeg-slim.ps1`; the full prebuilt build is the fallback) |
 | How files travel | Over the cable only; lists, details and lyrics over either link |
 | The sync itself | Pausable, resumable (across disconnects and restarts too), cancellable, incremental |
 

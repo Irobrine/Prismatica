@@ -110,6 +110,9 @@ public class MediaDecoderTests
     private static double SeekTolerance(string file) => file switch
     {
         "opus.webm" => 1e-3,
+        // A different FFmpeg build rounds MP3's float path by up to one 16-bit step (1/32768) after a seek; the
+        // position is still exact, and the app works in 16 bits where the samples agree.
+        "mp3.mp3" => 1e-6 + 1.0 / 32768,
         "aac.m4a" => 0.08,
         _ => 1e-6,
     };
