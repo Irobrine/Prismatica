@@ -1,0 +1,9 @@
+# Raw test audio and fixtures: never touched by line-ending conversion.
+*.pcm binary
+*.wav binary
+*.flac binary
+*.webm binary
+*.m4a binary
+*.mp3 binary
+*.ogg binary
+pc-bridge/tests/fixtures/fingerprint/*.bin binary

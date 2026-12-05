@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Komprimerat, ryms i en långsam anslutning</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s buffrat</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Bibliotek på datorn</string>
+    <string name="pc_library_sync_info">Prismatica Bridge har en egen kopia av ditt bibliotek: låtarnas uppgifter, omslag och låttexter, och ljudet för låtar som redan finns på den här telefonen (bara via USB-kabeln). Den fortsätter där den slutade.</string>
+    <string name="pc_library_not_connected">Datorn är inte ansluten</string>
+    <string name="pc_library_idle">Inte synkat än</string>
+    <string name="pc_library_listing">Går igenom ditt bibliotek</string>
+    <string name="pc_library_comparing">Jämför med datorn</string>
+    <string name="pc_library_sending">Skickar</string>
+    <string name="pc_library_paused">Pausad</string>
+    <string name="pc_library_paused_full">Pausad: biblioteket på datorn är fullt</string>
+    <string name="pc_library_waiting_cable">Väntar på USB-kabeln</string>
+    <string name="pc_library_waiting_wifi">Väntar på wifi</string>
+    <string name="pc_library_done">Uppdaterat</string>
+    <string name="pc_library_failed">Stoppad: datorn svarade inte</string>
+    <string name="pc_library_songs">%1$d av %2$d låtar</string>
+    <string name="pc_library_bytes">%1$s av %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d skickades inte</string>
+    <string name="pc_library_now">Skickas nu</string>
+    <string name="pc_library_percent">%1$d %%</string>
+    <string name="pc_library_step_details">Uppgifter</string>
+    <string name="pc_library_step_audio">Ljud</string>
+    <string name="pc_library_step_cover">Omslag</string>
+    <string name="pc_library_step_lyrics">Låttext</string>
+    <string name="pc_library_start">Synka nu</string>
+    <string name="pc_library_pause">Pausa synkningen</string>
+    <string name="pc_library_resume">Återuppta synkningen</string>
+    <string name="pc_library_cancel">Avbryt synkningen</string>
+    <string name="pc_library_cancel_info">Låtar som redan kopierats finns kvar på datorn</string>
 </resources>

@@ -219,6 +219,73 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         return store.apply(lyrics, record)
     }
 
+    /** Japanese is sung as its readings: with the dictionary on the phone, the readings of [lyrics]' lines; else null. */
+    private suspend fun readingsFor(lyrics: Lyrics, language: AlignLanguage): List<List<com.prism.music.data.lyrics.RubySpan>>? =
+        if (language == AlignLanguage.JAPANESE && c.romanizer.furiganaReady) {
+            runCatching { c.romanizer.furigana(lyrics.lines) }.getOrNull()
+        } else null
+
+    /**
+     * Whether [record] is current for [song] with lyrics hashed [lyricsHash]: made from them and this recording (by the
+     * fingerprint measured, when there is one), by the PC or by the phone's model as installed (or none installed) —
+     * what [overlay] would show.
+     */
+    fun recordCurrent(record: AlignmentRecord, song: Song, lyricsHash: String): Boolean {
+        if (record.lyricsHash != lyricsHash || record.audioKey != EnhanceKeys.audioKey(song)) return false
+        val known = store.currentFingerprint(song.id)
+        if (known != null && record.audioFingerprint.isNotEmpty() && known != record.audioFingerprint) return false
+        val installed = models.versionOnPhone(EnhanceModel.ALIGNER)
+        return record.modelVersion.startsWith(PC_VERSION) || installed == null || installed == record.modelVersion
+    }
+
+    /** What the PC is asked to time for a song while the phone is away (LIB_LYRICS), and the plan kept for its answer. */
+    class PcLyricsAsk(
+        val lyrics: Lyrics,
+        val lyricsHash: String,
+        val audioKey: String,
+        val language: AlignLanguage,
+        val settingsKey: String,
+        val plan: PcAlignPlan,
+        val planHash: Long,
+        /** BridgeLibraryProtocol's WANTS_NO (a current `pc:` record is here), WANTS_ALIGN, or WANTS_ALIGN_ON_VOCALS. */
+        val wants: Int,
+    )
+
+    /**
+     * The plan [alignOnPc] would send for [song] now (docs/pc-library-sync.md, "Lyrics timed on the PC"), from the
+     * enhancement's source lyrics, kept in the store by its hash (wants 0: nothing kept, there's nothing to ask). Null
+     * for a song it couldn't time: no lyrics, nothing sung in them, a language the aligner doesn't take, or no known
+     * length (the live job takes it from the audio, which isn't decoded here). The PC aligns on its own separated
+     * vocals when the listener has the words timed against the vocals (the phone's batch separates first then too).
+     */
+    suspend fun pcLyricsAsk(song: Song): PcLyricsAsk? {
+        if (song.isEpisode || song.durationSec <= 0) return null
+        val lyrics = c.lyrics.enhancementSource(song) ?: return null
+        val nonGap = lyrics.lines.filter { !it.isGap && it.text.isNotBlank() }
+        if (nonGap.isEmpty()) return null
+        val language = dominantLanguage(nonGap) ?: return null
+        val plan = PcAlignFinish.plan(lyrics.lines, song.durationSec * 1000L, language, readingsFor(lyrics, language))
+            ?.takeIf { it.unitCount > 0 } ?: return null
+        val lyricsHash = EnhanceKeys.lyricsHash(lyrics)
+        val withVocals = c.settings.current.enhanceAlignWithVocals
+        val settingsKey = EnhanceKeys.settingsKey(withVocals, language.name)
+        val have = store.alignment(song.id)?.let {
+            it.modelVersion.startsWith(PC_VERSION) && it.settingsKey == settingsKey && recordCurrent(it, song, lyricsHash)
+        } == true
+        val wants = when {
+            have -> com.prism.music.bridge.BridgeLibraryProtocol.WANTS_NO
+            withVocals -> com.prism.music.bridge.BridgeLibraryProtocol.WANTS_ALIGN_ON_VOCALS
+            else -> com.prism.music.bridge.BridgeLibraryProtocol.WANTS_ALIGN
+        }
+        // Wants 0 (a current `pc:` record is here): nothing to time, so no plan is kept for it.
+        val planHash = if (have) PcAlignFinish.planHash(plan) else store.putPcPlan(song.id, plan, song)
+        return PcLyricsAsk(lyrics, lyricsHash, EnhanceKeys.audioKey(song), language, settingsKey, plan, planHash, wants)
+    }
+
+    /** Whether the listener has a LYRICS job queued or running for [songId] (their own request, which a PC result doesn't replace). */
+    fun lyricsJobPending(songId: String): Boolean =
+        _tasks.value.any { it.song.id == songId && it.kind == EnhanceKind.LYRICS && (it.state == "queued" || it.state == "running") }
+
     // ------------------------------------------------------------------ public operations
 
     /**
@@ -259,9 +326,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             if (audio.isEmpty()) throw EnhanceNoAudio()
             // Japanese is sung as its readings: with the dictionary on the phone the aligner is given わだち for 轍,
             // which is what the voice actually says. The display keeps the kanji; the units keep their offsets.
-            val ruby = if (language == AlignLanguage.JAPANESE && c.romanizer.furiganaReady) {
-                runCatching { c.romanizer.furigana(lyrics.lines) }.getOrNull()
-            } else null
+            val ruby = readingsFor(lyrics, language)
             val record = withContext(heavy) {
                 if (onPc) alignOnPc(lyrics, lyricsHash, audio, language, audioKey, fingerprint, useVocals, settingsKey, song, cancel, report, ruby)
                 else alignLyrics(lyrics, lyricsHash, audio, language, audioKey, fingerprint, useVocals, settingsKey, song, cancel, report, ruby)
@@ -464,6 +529,8 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         )
         store.putSeparation(record)
         store.putGeneratedInstrumental(record)
+        // Sing takes the PC's vocals in place of its own (they're better, and it needn't separate the song itself).
+        runCatching { c.sing.offerPcVocals(song.id) }
         val room = c.settings.current.enhanceAudioMb.toLong() * 1_048_576L
         store.trim(room, keepForTrim(song.id))
         report(1f)
@@ -495,68 +562,32 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val pc = pc() ?: throw IOException(tr(R.string.enhance_failed))
         val engine = pc.engine ?: throw IOException(tr(R.string.enhance_failed))
         val durationMs = if (song.durationSec > 0) song.durationSec * 1000L else audio.size.toLong() * 1000 / 16_000
-        val source = CreditLines.strip(lyrics.lines)
-        val whole = durationMs <= PC_WHOLE_SONG_MS
-        val plans = ChunkPlanner.plans(source, durationMs, language, if (whole) PC_WHOLE_SONG_MS else ChunkPlanner.MAX_CHUNK_MS, ruby, maxUnits = PC_MAX_UNITS)
-        if (plans.isEmpty()) throw EnhanceNoLyrics()
-        // A character at a time in Japanese and Chinese (what was measured, and what lets a long kana run follow the
-        // voice). A unit with nothing to say (nothing left once cleaned) can't be timed: the phone's own aligner skips
-        // them too.
-        val sent = plans.map { p -> p to LyricsUnits.perCharacter(p.units, language).filter { it.spoken.isNotBlank() } }
-            .filter { it.second.isNotEmpty() }
-        val pieces = sent.map { (p, units) -> com.prism.music.bridge.BridgeProtocol.JobPiece(p.fromMs, p.toMs, units.map { it.spoken }) }
+        // The same plan the PC gets for timing while the phone is away (pcLyricsAsk).
+        val plan = PcAlignFinish.plan(lyrics.lines, durationMs, language, ruby) ?: throw EnhanceNoLyrics()
+        val pieces = plan.spokenPieces()
         val started = android.os.SystemClock.elapsedRealtime()
         // With readings (kanji given what the dictionary says they're read as), the kanji as written go too: a reading
         // that isn't what's sung leaves the model guessing, and line by line the version it was surer of is kept.
-        val readings = sent.any { (_, units) -> units.any { it.spoken != it.clean } }
+        val readings = plan.readings
         val answer = pc.align(audio, pieces, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * (if (readings) 0.6f else 0.9f)) }, ::setStage)
         val written = if (!readings || answer.none { it.certainty != null }) null else runCatching {
-            pc.align(audio, sent.map { (p, units) -> com.prism.music.bridge.BridgeProtocol.JobPiece(p.fromMs, p.toMs, units.map { it.clean }) },
+            pc.align(audio, plan.writtenPieces(),
                 jobTitle(song), { cancel.get() }, { f -> report(0.65f + f * 0.3f) }) { setStage("$it, with the kanji as written") }
         }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-
-        /** The units with one answer's times, and its certainty per unit (a PC that doesn't say: every unit is sure). */
-        fun timed(answer: List<com.prism.music.bridge.BridgeProtocol.AlignedPiece>): Pair<List<AlignedUnit>, FloatArray> {
-            val units = ArrayList<AlignedUnit>()
-            val certainty = ArrayList<Float>()
-            for ((k, pair) in sent.withIndex()) {
-                val piece = answer[k]
-                for ((i, u) in pair.second.withIndex()) {
-                    units += AlignedUnit(u.clean, u.start, u.end, u.group, piece.starts[i], max(piece.starts[i], piece.ends[i]), u.line)
-                    certainty += piece.certainty?.getOrNull(i) ?: 1f
-                }
-            }
-            return units to certainty.toFloatArray()
-        }
-        val (byReading, readingCertainty) = timed(answer)
-        val (units, certainty) = written?.let { w ->
-            val (asWritten, writtenCertainty) = timed(w)
-            AlignRepair.pickByLine(byReading, readingCertainty, asWritten, writtenCertainty)
-        } ?: (byReading to readingCertainty)
-        val averageConfidence = when {
-            units.isEmpty() -> 0f
-            answer.any { it.certainty != null } -> certainty.average().toFloat()
-            // A PC that doesn't say per unit: its pieces' own figures.
-            else -> (answer.indices.sumOf { answer[it].confidence.toDouble() * sent[it].second.size } / units.size).toFloat()
-        }
-        val voiced = AlignRepair.voiced(audio)
-        val loud = AlignRepair.voiced(audio, AlignRepair.ONSET_DB)
-        // Lines brought back together, onto their own times, untangled where the model piled words up or guessed, then
-        // every word given its length (AlignRepair, each found on a real song).
-        val anchored = AlignRepair.anchor(AlignRepair.regroup(units, voiced), source)
-        val repaired = AlignRepair.fill(AlignRepair.untangle(anchored, certainty, voiced), voiced, loud)
-        val quality = AlignmentQualityCheck.evaluate(repaired, audio, averageConfidence, minConfidence = PC_MIN_CONFIDENCE)
+        // The rest is the same whether the phone waited for the answer or the PC timed the song while it was away.
+        val done = PcAlignFinish.finish(plan, answer, written, lyrics.lines, AlignRepair.rmsFrames(audio), PC_MIN_CONFIDENCE)
+        val quality = done.quality
         Log.i(
             "PrismEnhance",
-            "aligned ${song.id} on the PC (${engine.aligner}, ${engine.detail}): ${units.size} units in ${pieces.size} piece(s), " +
+            "aligned ${song.id} on the PC (${engine.aligner}, ${engine.detail}): ${done.units.size} units in ${pieces.size} piece(s), " +
                 "${android.os.SystemClock.elapsedRealtime() - started} ms with the transfer, score ${"%.2f".format(quality.score)}, " +
-                "confidence ${"%.2f".format(averageConfidence)}, reliable ${quality.reliable}${if (quality.reasons.isEmpty()) "" else " ${quality.reasons}"}",
+                "confidence ${"%.2f".format(done.averageConfidence)}, reliable ${quality.reliable}${if (quality.reasons.isEmpty()) "" else " ${quality.reasons}"}",
         )
         report(1f)
         return AlignmentRecord(
             songId = song.id, lyricsHash = lyricsHash, audioKey = audioKey, audioFingerprint = fingerprint,
             modelVersion = PC_VERSION + engine.aligner, settingsKey = settingsKey, createdAt = System.currentTimeMillis(),
-            language = language.name, usedVocals = usedVocals, quality = quality, lines = overlayLines(lyrics.lines, repaired, quality),
+            language = language.name, usedVocals = usedVocals, quality = quality, lines = done.lines,
         )
     }
 
@@ -703,41 +734,9 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         )
     }
 
-    /** The generated lines, preserving every original line's text and (when it has one) its own stamps. */
-    private fun overlayLines(source: List<LyricLine>, aligned: List<AlignedUnit>, quality: AlignmentQuality): List<AlignedLine> {
-        val byLine = aligned.groupBy { it.line }
-        val out = ArrayList<AlignedLine>(source.size)
-        var previousEnd = 0L
-        for ((i, line) in source.withIndex()) {
-            val units = byLine[i].orEmpty()
-            if (line.isGap || units.isEmpty()) {
-                if (line.isGap) {
-                    val start = if (line.timeMs >= 0) line.timeMs else previousEnd
-                    val end = if (line.endMs > start) line.endMs else start
-                    out += AlignedLine(i, line.text, start, end, isGap = true)
-                    previousEnd = max(previousEnd, end)
-                } else out += AlignedLine(i, line.text, line.timeMs, line.endMs)
-                continue
-            }
-            val words = LyricsUnits.buildWords(units, line.text)
-            if (words.isEmpty()) { out += AlignedLine(i, line.text, line.timeMs, line.endMs); continue }
-            val start = if (line.timeMs >= 0) line.timeMs else words.first().startMs
-            val end = if (line.endMs > line.timeMs) line.endMs else words.last().endMs
-            out += AlignedLine(i, line.text, start, max(start + 1, end), words = words)
-            previousEnd = max(previousEnd, end)
-        }
-        // A plain-text set has no stamps at all; the generated gaps keep the display's order sensible.
-        if (source.all { it.timeMs < 0 }) {
-            for (j in out.indices) {
-                val l = out[j]
-                if (!l.isGap || l.endMs > l.timeMs) continue
-                val next = out.drop(j + 1).firstOrNull { !it.isGap && it.timeMs >= 0 }?.timeMs
-                val start = out.take(j).lastOrNull { !it.isGap && it.endMs >= 0 }?.endMs ?: 0L
-                out[j] = l.copy(timeMs = start, endMs = (next ?: start + 1_000).coerceAtLeast(start + 1))
-            }
-        }
-        return out
-    }
+    /** The generated lines ([PcAlignFinish.overlayLines]). */
+    private fun overlayLines(source: List<LyricLine>, aligned: List<AlignedUnit>, quality: AlignmentQuality): List<AlignedLine> =
+        PcAlignFinish.overlayLines(source, aligned, quality)
 
     // ------------------------------------------------------------------ queue and recovery
 
@@ -1180,17 +1179,13 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
     private companion object {
         /** A record made by the PC's engine: its model version starts with this (then the PC's own version name). */
         const val PC_VERSION = PC_MODEL_PREFIX
-        const val PC_METHOD = "PC"
-        /** Up to this long the song is aligned in one piece on the PC (the model's limit is five minutes). */
-        const val PC_WHOLE_SONG_MS = 290_000L
-        /** A piece on the PC holds the whole song's units (the PC takes up to 8000 a job). */
-        const val PC_MAX_UNITS = 4000
+        const val PC_METHOD = PC_SEPARATION_METHOD
         /**
          * The PC's model at full precision spreads its timestamp probabilities wider than the phone's 4-bit one: a song
          * it timed well (median 65 ms off Apple Music's line times) averaged 0.28 as one piece, and 0.40–0.44 in the
          * phone's piece sizes, against the phone's 0.55 bar. Measured on one song so far.
          */
-        const val PC_MIN_CONFIDENCE = 0.2f
+        const val PC_MIN_CONFIDENCE = PcAlignFinish.MIN_CONFIDENCE
         const val MIN_FREE_BYTES = 900L * 1_048_576L
         /** Room the aligner's session needs on top of what's in use (its Q4 model is ~1.05 GB). */
         const val ALIGNER_HEADROOM = 1_700L * 1_048_576L

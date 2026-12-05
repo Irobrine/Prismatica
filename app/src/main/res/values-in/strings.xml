@@ -5845,4 +5845,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Terkompresi, cocok untuk koneksi lambat</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s dtk di-buffer</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Koleksi di PC</string>
+    <string name="pc_library_sync_info">Prismatica Bridge menyimpan salinan koleksimu sendiri: info lagu, sampul dan lirik, serta audio lagu yang sudah ada di ponsel ini (hanya lewat kabel USB). Ia melanjutkan dari tempat terakhir berhenti.</string>
+    <string name="pc_library_not_connected">PC tidak terhubung</string>
+    <string name="pc_library_idle">Belum disinkronkan</string>
+    <string name="pc_library_listing">Memeriksa koleksimu</string>
+    <string name="pc_library_comparing">Membandingkan dengan PC</string>
+    <string name="pc_library_sending">Mengirim</string>
+    <string name="pc_library_paused">Dijeda</string>
+    <string name="pc_library_paused_full">Dijeda: koleksi di PC penuh</string>
+    <string name="pc_library_waiting_cable">Menunggu kabel USB</string>
+    <string name="pc_library_waiting_wifi">Menunggu Wi-Fi</string>
+    <string name="pc_library_done">Terbaru</string>
+    <string name="pc_library_failed">Berhenti: PC tidak merespons</string>
+    <string name="pc_library_songs">%1$d dari %2$d lagu</string>
+    <string name="pc_library_bytes">%1$s dari %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d tidak terkirim</string>
+    <string name="pc_library_now">Sedang dikirim</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Info</string>
+    <string name="pc_library_step_audio">Audio</string>
+    <string name="pc_library_step_cover">Sampul</string>
+    <string name="pc_library_step_lyrics">Lirik</string>
+    <string name="pc_library_start">Sinkronkan sekarang</string>
+    <string name="pc_library_pause">Jeda sinkronisasi</string>
+    <string name="pc_library_resume">Lanjutkan sinkronisasi</string>
+    <string name="pc_library_cancel">Batalkan sinkronisasi</string>
+    <string name="pc_library_cancel_info">Lagu yang sudah disalin tetap ada di PC</string>
 </resources>

@@ -62,7 +62,19 @@ class NormalizerProcessor : BaseAudioProcessor() {
         taken = a
         targetGain = a.gain
         glideSec = a.glideSec
+        renderGain?.let { runCatching { it.gainAt(renderFrames, 20f * kotlin.math.log10(targetGain), glideSec) } }
     }
+
+    /** Hears the song's gain as it changes, by the frame it changes at (render mode, docs/pc-library-sync.md). */
+    fun interface GainSink {
+        /** From frame [frame] since the last flush on, the song's gain goes to [gainDb] over [glideS] seconds (0: at once). */
+        fun gainAt(frame: Long, gainDb: Float, glideS: Float)
+    }
+
+    /** Render mode's trace; null: nothing is told, and nothing else changes. */
+    @Volatile var renderGain: GainSink? = null
+    /** Frames through since the last flush (counted only for [renderGain]). */
+    private var renderFrames = 0L
 
     /**
      * D62 (1.8.5): the gain (dB) a song gets from what's known of it now, asked here on the audio thread when its sound
@@ -133,6 +145,7 @@ class NormalizerProcessor : BaseAudioProcessor() {
         takeAsk()
         val bytes = inputBuffer.remaining()
         if (bytes == 0) return
+        if (renderGain != null) renderFrames += bytes / ((if (float) 4 else 2) * inputAudioFormat.channelCount.coerceAtLeast(1))
         val out = replaceOutputBuffer(bytes)
         val target = targetGain
         val volTarget = appVolume * fadeVolume * sleepVolume
@@ -179,6 +192,7 @@ class NormalizerProcessor : BaseAudioProcessor() {
      * sound.
      */
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        renderFrames = 0
         val uid = streamMetadata.periodUid
         if (uid != null && uid != periodUid) {
             val tl = streamMetadata.timeline
@@ -199,6 +213,8 @@ class NormalizerProcessor : BaseAudioProcessor() {
         periodUid = uid
         takeAsk()
         gain = targetGain
+        // At once from the flush on (render mode's copy of it too).
+        renderGain?.let { runCatching { it.gainAt(0, 20f * kotlin.math.log10(targetGain), 0f) } }
         // Nor does the limiter hold the last sound's peaks down on the next (its instant attack still catches the new ones).
         env = 0f
     }

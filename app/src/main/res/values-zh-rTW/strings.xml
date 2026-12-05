@@ -5845,4 +5845,33 @@
     <string name="pc_bridge_opus">Opus，%1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">壓縮，適合較慢的連線</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s，已緩衝 %2$s 秒</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">電腦上的音樂庫</string>
+    <string name="pc_library_sync_info">Prismatica Bridge 會保留一份你的音樂庫副本：歌曲資訊、封面和歌詞，以及這支手機上已有歌曲的音訊（僅透過 USB 傳輸線）。會從上次中斷的地方繼續。</string>
+    <string name="pc_library_not_connected">電腦未連線</string>
+    <string name="pc_library_idle">尚未同步</string>
+    <string name="pc_library_listing">正在瀏覽你的音樂庫</string>
+    <string name="pc_library_comparing">正在與電腦比對</string>
+    <string name="pc_library_sending">正在傳送</string>
+    <string name="pc_library_paused">已暫停</string>
+    <string name="pc_library_paused_full">已暫停：電腦上的音樂庫已滿</string>
+    <string name="pc_library_waiting_cable">正在等待 USB 傳輸線</string>
+    <string name="pc_library_waiting_wifi">正在等待 Wi-Fi</string>
+    <string name="pc_library_done">已是最新</string>
+    <string name="pc_library_failed">已停止：電腦沒有回應</string>
+    <string name="pc_library_songs">%1$d / %2$d 首歌曲</string>
+    <string name="pc_library_bytes">%1$s / %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d 首未傳送</string>
+    <string name="pc_library_now">目前傳送</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">資訊</string>
+    <string name="pc_library_step_audio">音訊</string>
+    <string name="pc_library_step_cover">封面</string>
+    <string name="pc_library_step_lyrics">歌詞</string>
+    <string name="pc_library_start">立即同步</string>
+    <string name="pc_library_pause">暫停同步</string>
+    <string name="pc_library_resume">繼續同步</string>
+    <string name="pc_library_cancel">取消同步</string>
+    <string name="pc_library_cancel_info">已複製的歌曲會保留在電腦上</string>
 </resources>

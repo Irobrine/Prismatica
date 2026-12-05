@@ -76,7 +76,7 @@ public class SessionTests : IDisposable
         using var phone = new TestPhone(_server);
         phone.SendRaw(new byte[] { 0x7F, 2, 0, 0, 0, 1, 2 }); // unknown before HELLO: skipped
         phone.Hello();
-        phone.SendRaw(new byte[] { 0x55, 0, 0, 0, 0 });
+        phone.SendRaw(new byte[] { 0x7D, 0, 0, 0, 0 }); // a type no version has (0x55 became LIB_FILE_DONE)
         phone.Send(new PingMessage(123456789));
         Assert.Equal(new PongMessage(123456789), phone.Next());
     }

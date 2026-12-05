@@ -1,0 +1,11 @@
+{
+  "generator": "byte i of a file of n bytes = ((i * 2654435761 + n * 40503) >>> 11) & 0xFF",
+  "vectors": [
+    { "file": "size-0.bin", "size": 0, "fingerprint": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc" },
+    { "file": "size-100.bin", "size": 100, "fingerprint": "5d628703e98ee8265ebf2353bbdefad928883c822a092546eb8e72fe0af8f697" },
+    { "file": "size-131072.bin", "size": 131072, "fingerprint": "b1684ccac0557b5a0beabb35420996f9ffdbf60db0009777fd09876c6d5c774e" },
+    { "file": "size-307200.bin", "size": 307200, "fingerprint": "8c1c82bde2fc35c8da4f0a0164bf6d9bbb0b56e09a0895a1fb3c782924e8b784" },
+    { "file": "size-1048576.bin", "size": 1048576, "fingerprint": "dedaabd94908efb59a7137363f9562ec1aefd348e620a4e4e576a075569ddb64" },
+    { "file": "size-2097152.bin", "size": 2097152, "fingerprint": "81cafa53c13385f3486c19b4d84da10d7fd533d5f52a54066ab5e15eae8a7a01" }
+  ]
+}

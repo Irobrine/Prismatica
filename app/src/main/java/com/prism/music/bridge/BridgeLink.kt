@@ -142,6 +142,26 @@ class BridgeLink(
     private val _engine = MutableStateFlow<Engine?>(null)
     val engine: StateFlow<Engine?> = _engine.asStateFlow()
 
+    // ---- Library sync and render streams (docs/pc-library-sync.md)
+
+    /** The PC of the greeted session speaks the library messages (WELCOME's flags bit 0); false between sessions. */
+    @Volatile var pcLibrary = false
+        private set
+
+    /** Handlers of the PC's library and render stream messages, by type (see [on]). */
+    private val handlers = java.util.concurrent.ConcurrentHashMap<Int, (ByteBuffer) -> Unit>()
+
+    /**
+     * Registers [handler] for a PC → phone message of the library sync or render streams ([BridgeLibraryProtocol.LIBRARY],
+     * LIB_CONTROL, LIB_HAVE, LIB_FILE_ACK, LIB_FILE_DONE, LIB_RESULT, RSTREAM_MISS), replacing any earlier one. It's
+     * called on the link's reader thread, only in a greeted session, with a copy of the payload (little-endian); an
+     * exception it throws is dropped. The session it belongs to is [sessionSerial] at the time.
+     */
+    fun on(type: Int, handler: (ByteBuffer) -> Unit) {
+        require(type in BridgeLibraryProtocol.PC_TYPES) { "not a library message from the PC: 0x${type.toString(16)}" }
+        handlers[type] = handler
+    }
+
     /** A job's answer from the PC (JOB_PROGRESS, JOB_STEM, JOB_ALIGNED, JOB_DONE); [payload] is a copy. Reader thread. */
     @Volatile var onJobMessage: ((type: Int, payload: ByteBuffer) -> Unit)? = null
 
@@ -151,6 +171,13 @@ class BridgeLink(
     /** Grows with each greeted session: a job remembers the one it was sent on. */
     @Volatile var sessionSerial = 0L
         private set
+
+    private val _serialFlow = MutableStateFlow(0L)
+    /**
+     * [sessionSerial] as a flow: a new value is a new greeted session. A connection dropped and made again in the same
+     * breath changes this even while [ready] doesn't, so whoever follows sessions sees both.
+     */
+    val serialFlow: StateFlow<Long> = _serialFlow.asStateFlow()
 
     /** Something big to send in pieces after audio (a job's audio): [next] gives the next message, null when done. */
     interface Upload {
@@ -210,6 +237,7 @@ class BridgeLink(
         lock.withLock {
             stopLocked(byeReason)
             _state.value = State.Off
+            pcLibrary = false
         }
         _ready.value = false
         _stats.value = null
@@ -281,6 +309,18 @@ class BridgeLink(
             session?.takeIf { it.greeted && it.alive }?.open(sampleRate, channels, bits, waveMask, startThresholdMs, gain, kbps)
         }
 
+    /**
+     * Opens a render stream (docs/pc-library-sync.md, "Render streams"): RSTREAM_OPEN with the effects at its frame 0
+     * ([fx]), sharing stream ids, PLAY…CLOSE and STATUS with the audio streams. Null when not connected or when this
+     * PC doesn't speak them ([pcLibrary]). Any thread (the playback threads).
+     */
+    fun openRenderStream(
+        sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, fx: List<BridgeLibraryProtocol.Fx>,
+    ): LinkStream? = lock.withLock {
+        if (!pcLibrary) return@withLock null
+        session?.takeIf { it.greeted && it.alive }?.openRender(sampleRate, channels, bits, waveMask, startThresholdMs, gain, fx)
+    }
+
     /** The connection asked for is the USB cable. */
     val onWire: Boolean get() = lock.withLock { connector?.wired == true }
 
@@ -309,6 +349,7 @@ class BridgeLink(
             val current = lock.withLock {
                 if (session === s) session = null
                 if (gen != generation) return@withLock false
+                pcLibrary = false
                 // The state first, then ready: whoever reacts to ready going sees why (ended by the PC, or only lost).
                 if (final) {
                     supervisor = null
@@ -401,7 +442,7 @@ class BridgeLink(
             writer.join(2_000)
             reader.join(2_000)
             lock.withLock {
-                for (s in streams.values) { s.dead = true; s.encoder.release() }
+                for (s in streams.values) { s.dead = true; s.encoder?.release() }
                 streams.clear()
                 wake.signalAll()
             }
@@ -507,7 +548,7 @@ class BridgeLink(
             val ahead = minOf(DEFAULT_AHEAD_MS, pcMaxAheadMs)
             val s = LinkStream(this@BridgeLink, id, sampleRate, channels, bits, (sampleRate * ahead / 1000).toInt(), gain, opusKbps) { wake.signalAll() }
             streams[id] = s
-            val e = s.encoder
+            val e = s.encoder ?: error("a stream to open has an encoder")
             val wireBits = if (e.codec == BridgeProtocol.CODEC_OPUS) 16 else bits
             controls.add(
                 MessageWriter().begin(BridgeProtocol.STREAM_OPEN).u32(id).u8(e.codec).u32(e.wireRate)
@@ -515,6 +556,17 @@ class BridgeLink(
             )
             wake.signalAll()
             log(if (e.codec == BridgeProtocol.CODEC_OPUS) "stream $id: Opus $opusKbps kbit/s from $sampleRate Hz, $channels ch" else "stream $id: FLAC $bits-bit $sampleRate Hz, $channels ch")
+            return s
+        }
+
+        fun openRender(sampleRate: Int, channels: Int, bits: Int, waveMask: Int, startThresholdMs: Int, gain: Float, fx: List<BridgeLibraryProtocol.Fx>): LinkStream {
+            val id = nextId++
+            val ahead = minOf(DEFAULT_AHEAD_MS, pcMaxAheadMs)
+            val s = LinkStream(this@BridgeLink, id, sampleRate, channels, bits, (sampleRate * ahead / 1000).toInt(), gain, 0, render = true) { wake.signalAll() }
+            streams[id] = s
+            controls.add(BridgeLibraryProtocol.rstreamOpen(id, sampleRate, channels, waveMask, startThresholdMs, gain, fx))
+            wake.signalAll()
+            log("stream $id: render, $sampleRate Hz, $channels ch (inline as FLAC $bits-bit)")
             return s
         }
 
@@ -536,7 +588,12 @@ class BridgeLink(
                                 pcName = w.pcName
                                 pcMaxAheadMs = w.maxBufferMs.coerceIn(MIN_AHEAD_MS, DEFAULT_AHEAD_MS)
                                 greeted = true
-                                if (gen == generation) sessionSerial++
+                                if (gen == generation) {
+                                    sessionSerial++
+                                    _serialFlow.value = sessionSerial
+                                    // Before ready goes up: whoever reacts to it sees what this PC speaks.
+                                    pcLibrary = w.library
+                                }
                             }
                             log("connected to ${w.pcName} (Prismatica Bridge ${w.appVersion})")
                             lock.withLock {
@@ -618,6 +675,13 @@ class BridgeLink(
                             val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
                             runCatching { onJobMessage?.invoke(type, copy) }
                         }
+                        in BridgeLibraryProtocol.PC_TYPES -> if (greeted) {
+                            // Only a PC that said it speaks them sends these; a handler that isn't there skips it.
+                            handlers[type]?.let { h ->
+                                val copy = ByteBuffer.allocate(p.remaining()).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(p).flip() as ByteBuffer
+                                runCatching { h(copy) }
+                            }
+                        }
                         BridgeProtocol.QUEUE_REQUEST -> if (greeted && p.remaining() >= 10) {
                             val version = p.int.toLong() and 0xFFFF_FFFFL
                             val first = p.int
@@ -691,7 +755,7 @@ class BridgeLink(
                                     if (samples.size < FlacEncoder.DEFAULT_BLOCK * s.channels) samples = IntArray(FlacEncoder.DEFAULT_BLOCK * s.channels)
                                     jobFrames = s.takeBlock(samples, FlacEncoder.DEFAULT_BLOCK)
                                     // The stream's end: whatever the encoder holds goes with it, then DRAIN.
-                                    jobLast = s.drainRequested && s.sentFrames == s.acceptedFrames
+                                    jobLast = s.drainRequested && s.waiting == 0L
                                     if (jobLast) s.flushed = true
                                 }
                                 if (job != null) break
@@ -706,8 +770,11 @@ class BridgeLink(
                                 break
                             }
                             // The end of some audio short of a block goes after [PARTIAL_NS]: woken for it only then.
-                            val partial = streams.values.any { !it.closed && it.acceptedFrames > it.sentFrames }
-                            wake.awaitNanos(if (partial) minOf(pingNs - (now - lastPing), PARTIAL_NS) else pingNs - (now - lastPing))
+                            val partial = streams.values.any { !it.closed && it.waiting > 0 }
+                            var wait = if (partial) minOf(pingNs - (now - lastPing), PARTIAL_NS) else pingNs - (now - lastPing)
+                            // A render stream's grant held back to coalesce goes once it's due (at least every 100 ms).
+                            if (streams.values.any { it.grantWaiting }) wait = minOf(wait, LinkStream.GRANT_EVERY_NS)
+                            wake.awaitNanos(wait)
                         }
                     }
                     bye?.let {
@@ -732,7 +799,7 @@ class BridgeLink(
                     }
                     job?.let { s ->
                         val t0 = System.nanoTime()
-                        val any = s.encoder.encode(s.id, samples, jobFrames, jobLast, msg)
+                        val any = if (s.render) s.encodeInline(samples, jobFrames, msg) else s.encoder!!.encode(s.id, samples, jobFrames, jobLast, msg)
                         val t1 = System.nanoTime()
                         if (any) out.write(msg.bytes, 0, msg.size)
                         val t2 = System.nanoTime()
@@ -787,20 +854,28 @@ class LinkStream internal constructor(
     gain: Float,
     /** The low bitrate mode's rate (Opus), 0 for lossless (FLAC). */
     private val opusKbps: Int = 0,
+    /**
+     * A render stream (docs/pc-library-sync.md, "Render streams"): the PC plays its own copy. [accept] counts the
+     * output's frames (after Sonic) and they go as RSTREAM_GRANT; only the inline pieces' PCM is sent ([pushInline]:
+     * FLAC frames numbered in pre-Sonic frames), and the tap's RSTREAM_PIECE/FX go in order ([queueRender]).
+     */
+    val render: Boolean = false,
     private val signal: () -> Unit,
 ) {
-    internal val encoder: StreamEncoder = StreamEncoder.of(sampleRate, channels, bits, opusKbps)
+    /** The stream's encoder (a render stream sends only FLAC inline frames, so it makes none and holds none). */
+    internal val encoder: StreamEncoder? = if (render) null else StreamEncoder.of(sampleRate, channels, bits, opusKbps)
     /** Opus' rate when this stream is Opus (more than 2 channels stay FLAC), else 0. */
-    val opusKbpsUsed: Int get() = if (encoder.codec == BridgeProtocol.CODEC_OPUS) opusKbps else 0
+    val opusKbpsUsed: Int get() = if (encoder?.codec == BridgeProtocol.CODEC_OPUS) opusKbps else 0
     /** The PC counts frames at the wire's rate (48 kHz for Opus); here everything is at the source's. */
-    private val wireRate = encoder.wireRate
+    private val wireRate = encoder?.wireRate ?: sampleRate
     private val capacity = maxAheadFrames + FlacEncoder.DEFAULT_BLOCK
-    // 16-bit audio (all of it, as Prismatica plays today) is kept as shorts: half the memory.
-    private val ring16 = if (bits == 16) ShortArray(capacity * channels) else null
-    private val ring32 = if (bits == 16) null else IntArray(capacity * channels)
+    // 16-bit audio (all of it, as Prismatica plays today) is kept as shorts: half the memory. A render stream's ring
+    // (inline audio only) is made when the first inline audio comes.
+    private var ring16 = if (bits == 16 && !render) ShortArray(capacity * channels) else null
+    private var ring32 = if (bits == 16 || render) null else IntArray(capacity * channels)
     private val ringSize = capacity * channels
 
-    /** Frames the output has handed over. */
+    /** Frames the output has handed over (a render stream: the output frames granted). */
     var acceptedFrames = 0L
         private set
     /** Frames taken for sending. */
@@ -836,14 +911,87 @@ class LinkStream internal constructor(
     internal val linkReady: Boolean get() = link.ready.value
 
     /** Frames sent but not yet played by the PC: the stream furthest behind is fed first. */
-    internal val ahead: Long get() = sentFrames - pcPlayed
+    internal val ahead: Long get() = (if (render) acceptedFrames else sentFrames) - pcPlayed
 
-    /** How many frames [push] takes now. */
+    /** How many frames [push] (a render stream: [accept]) takes now. */
     fun room(): Int {
         if (dead || closed || drainAsked) return 0
         val byAhead = maxAheadFrames - (acceptedFrames - pcPlayed)
-        val byRing = capacity - (acceptedFrames - sentFrames)
+        // A render stream's grant holds no audio here: only how far ahead of the PC's playing it may go.
+        val byRing = if (render) Long.MAX_VALUE else capacity - (acceptedFrames - sentFrames)
         return minOf(byAhead, byRing).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    // ---- Render streams
+
+    /** Inline frames put in and taken for sending; where each run of them is in the stream ([at], frames). */
+    private var inlineIn = 0L
+    private var inlineOut = 0L
+    private val segments = ArrayDeque<LongArray>()
+    /** The pre-Sonic frame the block [takeBlock] last took starts at (a render stream's). */
+    private var blockAt = 0L
+    /** RSTREAM_PIECE/FX waiting, in order. */
+    private val renderOut = ArrayDeque<ByteArray>()
+    private var grantSent = 0L
+    private var grantAt = 0L
+    /** Inline audio's FLAC (the writer's). */
+    private val inlineFlac by lazy { FlacEncoder(sampleRate, channels, bits) }
+    private val inlineSink by lazy { FlacSink() }
+
+    /** The output took [frames] more (after Sonic): the PC may play that much further (RSTREAM_GRANT). */
+    fun accept(frames: Int) {
+        if (frames <= 0 || dead || closed || drainAsked) return
+        acceptedFrames += frames
+        signal()
+    }
+
+    /** A control message of the render stream (RSTREAM_PIECE, RSTREAM_FX), after those before it. */
+    fun queueRender(m: ByteArray) {
+        if (closed || dead) return
+        renderOut.addLast(m)
+        signal()
+    }
+
+    /** How many inline frames [pushInline] takes now; [Int.MAX_VALUE] when the stream is done with (they're dropped). */
+    fun inlineRoom(): Int =
+        if (dead || closed || drainAsked) Int.MAX_VALUE
+        else (capacity - (inlineIn - inlineOut)).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+
+    /** Inline audio: [frames] frames of [src] from pre-Sonic frame [at] (at most [inlineRoom]). */
+    fun pushInline(at: Long, src: IntArray, frames: Int) {
+        if (frames <= 0 || dead || closed || drainAsked) return
+        if (ring16 == null && ring32 == null) {
+            if (bits == 16) ring16 = ShortArray(ringSize) else ring32 = IntArray(ringSize)
+        }
+        var p = ((inlineIn % capacity) * channels).toInt()
+        val n = frames * channels
+        val r16 = ring16
+        val r32 = ring32
+        for (i in 0 until n) {
+            if (r16 != null) r16[p] = src[i].toShort() else r32!![p] = src[i]
+            if (++p == ringSize) p = 0
+        }
+        val last = segments.peekLast()
+        if (last != null && last[0] + last[1] == at) last[1] += frames.toLong() else segments.addLast(longArrayOf(at, frames.toLong()))
+        inlineIn += frames
+        lastPushAt = System.nanoTime()
+        signal()
+    }
+
+    /** Frames waiting to be sent (a render stream's: inline ones). */
+    internal val waiting: Long get() = if (render) inlineIn - inlineOut else acceptedFrames - sentFrames
+
+    /** A grant is held back for now (coalesced): the writer wakes for it. */
+    internal val grantWaiting: Boolean get() = render && !closed && acceptedFrames > grantSent
+
+    /** The inline block [takeBlock] took, as a STREAM_AUDIO message (one FLAC frame, numbered from its pre-Sonic frame). Writer thread. */
+    internal fun encodeInline(samples: IntArray, frames: Int, msg: MessageWriter): Boolean {
+        if (frames == 0) return false
+        val sink = inlineSink
+        sink.reset()
+        inlineFlac.encodeFrame(samples, 0, frames, blockAt, sink)
+        msg.begin(BridgeProtocol.STREAM_AUDIO).u32(id).u64(blockAt).u32(frames).bytes(sink.bytes, 0, sink.size).finish()
+        return true
     }
 
     /** Adds [frames] frames of interleaved samples from [src] (at most [room]). */
@@ -913,9 +1061,11 @@ class LinkStream internal constructor(
             if (closeSent) return null
             closeSent = true
             // Done with: the encoder lets go here, on the writer thread, where nothing can be encoding with it.
-            encoder.release()
+            encoder?.release()
             return MessageWriter(16).begin(BridgeProtocol.STREAM_CLOSE).u32(id).finish().toArray()
         }
+        // A render stream's pieces and effects first: they say what the frames granted below are.
+        renderOut.pollFirst()?.let { return it }
         pendingGain?.let { g ->
             pendingGain = null
             return MessageWriter(16).begin(BridgeProtocol.STREAM_GAIN).u32(id).f32(g).finish().toArray()
@@ -924,7 +1074,16 @@ class LinkStream internal constructor(
             pendingPlay = null
             return MessageWriter(16).begin(if (on) BridgeProtocol.STREAM_PLAY else BridgeProtocol.STREAM_PAUSE).u32(id).finish().toArray()
         }
-        if (drainAsked && !drainSent && sentFrames == acceptedFrames && flushed) {
+        if (render && acceptedFrames > grantSent) {
+            val now = System.nanoTime()
+            // Coalesced: at most every GRANT_EVERY_NS, the last one at once when the stream ends.
+            if (drainAsked || now - grantAt >= GRANT_EVERY_NS) {
+                grantSent = acceptedFrames
+                grantAt = now
+                return BridgeLibraryProtocol.rstreamGrant(id, grantSent)
+            }
+        }
+        if (drainAsked && !drainSent && waiting == 0L && flushed && (!render || grantSent == acceptedFrames)) {
             drainSent = true
             return MessageWriter(16).begin(BridgeProtocol.STREAM_DRAIN).u32(id).finish().toArray()
         }
@@ -933,15 +1092,17 @@ class LinkStream internal constructor(
 
     internal fun hasAudioToSend(now: Long): Boolean {
         if (closed) return false
-        val waiting = acceptedFrames - sentFrames
+        val w = waiting
         // Drained with everything taken: one last call tells the encoder (Opus sends what it holds).
-        if (waiting <= 0) return drainAsked && !flushed
+        if (w <= 0) return drainAsked && !flushed
         // Whole blocks go at once; the end of the audio goes when no more is coming (drained, or nothing new for a bit).
-        return waiting >= FlacEncoder.DEFAULT_BLOCK || drainAsked || now - lastPushAt >= BridgeLink.PARTIAL_NS
+        // A render stream's inline run followed by another (a copy between) is whole too.
+        return w >= FlacEncoder.DEFAULT_BLOCK || drainAsked || now - lastPushAt >= BridgeLink.PARTIAL_NS || (render && segments.size > 1)
     }
 
     /** Takes up to [max] frames for sending into [dst]; returns how many. Writer thread. */
     internal fun takeBlock(dst: IntArray, max: Int): Int {
+        if (render) return takeInline(dst, max)
         val frames = minOf(max.toLong(), acceptedFrames - sentFrames).toInt()
         var at = ((sentFrames % capacity) * channels).toInt()
         val n = frames * channels
@@ -956,5 +1117,31 @@ class LinkStream internal constructor(
         }
         sentFrames += frames
         return frames
+    }
+
+    /** A render stream's next inline block: never across a gap in its frame numbers (a copy between). */
+    private fun takeInline(dst: IntArray, max: Int): Int {
+        val seg = segments.peekFirst() ?: return 0
+        val frames = minOf(max.toLong(), seg[1]).toInt()
+        var p = ((inlineOut % capacity) * channels).toInt()
+        val n = frames * channels
+        val r16 = ring16
+        val r32 = ring32
+        for (i in 0 until n) {
+            dst[i] = if (r16 != null) r16[p].toInt() else r32!![p]
+            if (++p == ringSize) p = 0
+        }
+        blockAt = seg[0]
+        seg[0] += frames
+        seg[1] -= frames
+        if (seg[1] == 0L) segments.pollFirst()
+        inlineOut += frames
+        sentFrames += frames
+        return frames
+    }
+
+    internal companion object {
+        /** A render stream's grant goes at most this often (coalesced), and so at least every 100 ms while it grows. */
+        const val GRANT_EVERY_NS = 20_000_000L
     }
 }

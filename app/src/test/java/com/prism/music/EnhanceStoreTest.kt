@@ -8,6 +8,7 @@ import com.prism.music.data.enhance.AlignedWord
 import com.prism.music.data.enhance.EnhanceKeys
 import com.prism.music.data.enhance.EnhanceStore
 import com.prism.music.data.enhance.ExternalInstrumentalRecord
+import com.prism.music.data.enhance.PC_SEPARATION_METHOD
 import com.prism.music.data.enhance.SeparationRecord
 import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.lyrics.LyricWord
@@ -332,6 +333,30 @@ class EnhanceStoreTest {
         store.clearAudio()
         assertFalse(store.hasVocals("song"))
         assertTrue("the listener's instrumental is still there", store.hasExternalInstrumental("song"))
+    }
+
+    @Test fun aWholeStemFromThePcIsTakenAsTheSongsVocals() {
+        val dir = temp()
+        val store = EnhanceStore(dir)
+        val part = File(dir, "a.stem.part")
+        part.writeBytes(ByteArray(4 * 30) { (it * 3).toByte() })
+        // The wrong size for the frames asked is refused, and nothing old is touched.
+        assertFalse(store.adoptPcStem("song", 44_100, 10, part))
+        assertTrue("the part is left for a resume", part.isFile)
+        assertTrue(store.adoptPcStem("song", 44_100, 30, part))
+        assertFalse("moved, not copied", part.exists())
+        assertTrue(store.hasVocals("song"))
+        val meta = store.vocals.meta("song")!!
+        assertEquals(44_100, meta.rate)
+        assertEquals(30L, meta.totalFrames)
+        assertTrue(meta.complete)
+        assertEquals(PC_SEPARATION_METHOD, meta.method)
+        // The same size in a new part replaces it.
+        val again = File(dir, "b.stem.part")
+        again.writeBytes(ByteArray(4 * 40))
+        assertTrue(store.adoptPcStem("song", 48_000, 40, again))
+        assertEquals(48_000, store.vocals.meta("song")!!.rate)
+        assertEquals(40L, store.vocals.meta("song")!!.totalFrames)
     }
 
     @Test fun removingAModelFolderLeavesGeneratedWork() {

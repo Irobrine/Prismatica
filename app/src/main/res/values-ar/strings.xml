@@ -6220,4 +6220,33 @@
     <string name="pc_bridge_opus">Opus، %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">مضغوط، يناسب الاتصال البطيء</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s، %2$s ث في المخزن المؤقت</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">المكتبة على الكمبيوتر</string>
+    <string name="pc_library_sync_info">يحتفظ Prismatica Bridge بنسخة خاصة من مكتبتك: بيانات الأغاني والأغلفة والكلمات، وصوت الأغاني الموجودة على هذا الهاتف بالفعل (عبر كابل USB فقط). يتابع من حيث توقف.</string>
+    <string name="pc_library_not_connected">الكمبيوتر غير متصل</string>
+    <string name="pc_library_idle">لم تتم المزامنة بعد</string>
+    <string name="pc_library_listing">جارٍ استعراض مكتبتك</string>
+    <string name="pc_library_comparing">جارٍ المقارنة مع الكمبيوتر</string>
+    <string name="pc_library_sending">جارٍ الإرسال</string>
+    <string name="pc_library_paused">متوقفة مؤقتًا</string>
+    <string name="pc_library_paused_full">متوقفة مؤقتًا: مكتبة الكمبيوتر ممتلئة</string>
+    <string name="pc_library_waiting_cable">في انتظار كابل USB</string>
+    <string name="pc_library_waiting_wifi">في انتظار Wi-Fi</string>
+    <string name="pc_library_done">محدّثة</string>
+    <string name="pc_library_failed">توقفت: لم يستجب الكمبيوتر</string>
+    <string name="pc_library_songs">%1$d من %2$d أغنية</string>
+    <string name="pc_library_bytes">%1$s من %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">لم يُرسل %1$d</string>
+    <string name="pc_library_now">يُرسل الآن</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">البيانات</string>
+    <string name="pc_library_step_audio">الصوت</string>
+    <string name="pc_library_step_cover">الغلاف</string>
+    <string name="pc_library_step_lyrics">الكلمات</string>
+    <string name="pc_library_start">مزامنة الآن</string>
+    <string name="pc_library_pause">إيقاف المزامنة مؤقتًا</string>
+    <string name="pc_library_resume">استئناف المزامنة</string>
+    <string name="pc_library_cancel">إلغاء المزامنة</string>
+    <string name="pc_library_cancel_info">تبقى الأغاني المنسوخة بالفعل على الكمبيوتر</string>
 </resources>

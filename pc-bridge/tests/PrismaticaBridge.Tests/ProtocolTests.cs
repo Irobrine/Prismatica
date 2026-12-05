@@ -52,6 +52,60 @@ public class ProtocolTests
         yield return new object[] { new JobAlignedMessage(8, new[] { new AlignedPiece(0.25f, new[] { new UnitTime(9280, 9280), new UnitTime(9520, 9680) }), new AlignedPiece(0, Array.Empty<UnitTime>()) }) };
         yield return new object[] { new JobDoneMessage(8, JobResult.Failed, "the engine stopped: ÄÖ") };
         yield return new object[] { new JobAlignedMessage(9, new[] { new AlignedPiece(0.3f, new[] { new UnitTime(1, 2), new UnitTime(3, 4) }, new byte[] { 255, 3 }), new AlignedPiece(0, Array.Empty<UnitTime>(), Array.Empty<byte>()) }) };
+
+        // ---- Library sync and render streams (docs/pc-library-sync.md)
+        var sha = Enumerable.Range(0, 32).Select(i => (byte)(i * 7)).ToArray();
+        var pieces = new[] { new AlignedPiece(0.5f, new[] { new UnitTime(100, 200) }, new byte[] { 128 }), new AlignedPiece(0, Array.Empty<UnitTime>()) };
+        yield return new object[] { new LibraryMessage(1, "6f1c0b8e-1d2a-4f8b-9a7e-2c3d4e5f6a7b", LibraryState.Ready, 21_000_000_000, ulong.MaxValue, 80_000_000_000, 5000, uint.MaxValue, 3) };
+        yield return new object[] { new LibraryMessage(1, "", LibraryState.Off, 0, 0, 0, 0, 0, 0) };
+        yield return new object[] { new LibControlMessage(LibControl.Start, LibScope.All) };
+        yield return new object[] { new LibControlMessage(LibControl.Start) };
+        yield return new object[] { new LibControlMessage(LibControl.Cancel) };
+        yield return new object[] { new LibStatusMessage(1, LibSyncState.WaitingForCable, 12, 5000, 1, 48_000_000, 20_000_000_000, "POOL — Rusui", "sending the file", 0.25f) };
+        yield return new object[] { new LibStatusMessage(1, LibSyncState.Idle, 0, 0, 0, 0, 0, "", "", 0) };
+        yield return new object[] { new LibHaveRequestMessage(7, 1000, 500) };
+        yield return new object[] { new LibHaveMessage(7, 42, 2, 0, new[] { new LibHaveEntry("song-ä", "form:1", sha, 3, "h1", LibHaveFlags.AudioComplete | LibHaveFlags.Stems), new LibHaveEntry("", "", new byte[32], 0, "", LibHaveFlags.None) }) };
+        yield return new object[] { new LibHaveMessage(8, 0, 0, 0, Array.Empty<LibHaveEntry>()) };
+        yield return new object[] { new LibListsMessage(3, new[] { new LibListEntry("liked", LibListKind.Liked, "Liked songs", 1200), new LibListEntry("pl:ß", LibListKind.Playlist, "", 0) }) };
+        yield return new object[] { new LibListsMessage(0, Array.Empty<LibListEntry>()) };
+        yield return new object[] { new LibListSongsMessage("liked", 3, 1200, 1000, new[] { "a", "ü", "" }) };
+        yield return new object[] { new LibListSongsMessage("empty", 1, 0, 0, Array.Empty<string>()) };
+        yield return new object[] { new LibSongMessage("id", "form", 9, "ハウメニ", new[] { new LibArtist("RIM", "UC1"), new LibArtist("", "") }, "Album", "MPRE1", 215_000, LibSongFlags.Explicit | LibSongFlags.Video, float.NaN, -1.5f, 2) };
+        yield return new object[] { new LibSongMessage("", "", 0, "", Array.Empty<LibArtist>(), "", "", 0, LibSongFlags.None, -14f, 0f, 0) };
+        yield return new object[] { new LibFileMessage(5, "song", "form", "audio/webm", "webm", 4_123_456, sha, 215_000, new[] { 0.1f, 0f, 1e-9f }) };
+        yield return new object[] { new LibFileMessage(6, "", "", "", "", 0, new byte[32], 0, Array.Empty<float>()) };
+        yield return new object[] { new LibFileAckMessage(5, LibFileAckResult.Send, 1_048_576) };
+        yield return new object[] { new LibFileAckMessage(5, LibFileAckResult.NoRoom) };
+        yield return new object[] { new LibFileDataMessage(5, 1_048_576, new byte[] { 1, 2, 3 }) };
+        yield return new object[] { new LibFileDataMessage(5, 0, Array.Empty<byte>()) };
+        yield return new object[] { new LibFileDoneMessage(5, LibFileResult.Stored, "4123456:abcdef", 48000, 2, 10_320_000) };
+        yield return new object[] { new LibFileDoneMessage(5, LibFileResult.CantDecode, "", 0, 0, 0) };
+        yield return new object[] { new LibArtMessage("song", new byte[] { 0xFF, 0xD8, 0xFF }) };
+        yield return new object[] { new LibArtMessage("song", Array.Empty<byte>()) };
+        yield return new object[] { new LibLyricsMessage("song", MessageCodec.Encode(new LyricsRequestMessage("x"))[5..], new byte[] { 9 }, "lh", "ak", "ja", LibAlignWants.AlignOnVocals, 0xDEADBEEF,
+            new[] { new LibPlanPiece(0, 300_000, new[] { new LibPlanUnit("は", "春", 0, 0, 1, 0), new LibPlanUnit("る", "", 0, 0, 1, 0) }), new LibPlanPiece(1, 2, Array.Empty<LibPlanUnit>()) }) };
+        yield return new object[] { new LibLyricsMessage("", Array.Empty<byte>(), Array.Empty<byte>(), "", "", "", LibAlignWants.No, 0, Array.Empty<LibPlanPiece>()) };
+        yield return new object[] { new LibRemoveMessage(new[] { "a", "b" }) };
+        yield return new object[] { new LibRemoveMessage(Array.Empty<string>()) };
+        yield return new object[] { new LibSoundMessage("{\"schema\":1,\"eq\":{\"on\":true}}") };
+        yield return new object[] { new LibResultRequestMessage("") };
+        yield return new object[] { new LibResultMessage("song", "lh", "ak", "ja", true, "fp", "qwen3/1", "polar/1", 77, 1_765_000_000_000, pieces, pieces, new[] { 0.5f, 0f }) };
+        yield return new object[] { new LibResultMessage("song", "", "", "", false, "", "", "", 0, 0, Array.Empty<AlignedPiece>(), null, Array.Empty<float>()) };
+        yield return new object[] { new LibResultAckMessage("song", LibResultAckResult.KeptOwn) };
+        yield return new object[] { new RstreamOpenMessage(3, 44100, 2, 3, 250, 1f, new RenderFx[]
+        {
+            new SongGainFx(-6.5f, 0.03f), new ChainVolumeFx(0.8f), new EqFx(true, -2f, new[] { 1f, 2f, 3f }, 4f, 5f),
+            new HeadphoneEqFx(new[] { new HeadphoneFilter(1, 105f, 3f, 0.7f) }, 0.5f, -4.2f), new SpatialFx(0.3f), new SingFx(true, 0.2f, SingSource.Instrumental),
+            new SpeedPitchFx(1.1f, 0.94f),
+        }) };
+        yield return new object[] { new RstreamOpenMessage(4, 48000, 1, 0, 250, 0f, Array.Empty<RenderFx>()) };
+        yield return new object[] { new RstreamPieceMessage(3, 0, RenderPieceKind.Copy, "form", "song", 123_456_789_012) };
+        yield return new object[] { new RstreamPieceMessage(3, 44100, RenderPieceKind.Silence) };
+        yield return new object[] { new RstreamPieceMessage(3, ulong.MaxValue - 1, RenderPieceKind.Inline) };
+        yield return new object[] { new RstreamFxMessage(3, LibraryProtocol.Now, new RenderFx[] { new EqFx(false, 0, Array.Empty<float>(), 0, 0), new HeadphoneEqFx(Array.Empty<HeadphoneFilter>(), 0) }) };
+        yield return new object[] { new RstreamFxMessage(3, 0, Array.Empty<RenderFx>()) };
+        yield return new object[] { new RstreamGrantMessage(3, ulong.MaxValue) };
+        yield return new object[] { new RstreamMissMessage(3, "form", RenderMissReason.NoStems) };
     }
 
     [Fact]

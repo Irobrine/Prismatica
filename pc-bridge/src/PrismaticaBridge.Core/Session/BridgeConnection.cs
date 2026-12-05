@@ -33,7 +33,7 @@ internal sealed class ActiveStream
 /// One connection: a reader thread (owned by <see cref="BridgeServer"/>'s handler) and a writer thread fed by a bounded
 /// queue, so nothing that sends (the tick, the UI, the audio side) ever blocks on the network.
 /// </summary>
-internal sealed class BridgeConnection : Enhance.IJobLink
+internal sealed class BridgeConnection : Enhance.IJobLink, IExtensionLink
 {
     /// <summary>A peer that doesn't read this much queued output is stalled; the connection is dropped.</summary>
     private const long MaxQueuedBytes = 4 * 1024 * 1024;
@@ -56,11 +56,20 @@ internal sealed class BridgeConnection : Enhance.IJobLink
     }
 
     public int Id { get; }
+    /// <summary>The phone session this connection belongs to (shared with the same phone's other link).</summary>
+    public long SessionId { get; set; }
     public IBridgeTransport Transport { get; }
     public ConnectionPhase Phase { get; set; } = ConnectionPhase.Pending;
     public string PhoneName { get; set; } = "";
     public string PhoneAppVersion { get; set; } = "";
+    /// <summary>HELLO's flags (<see cref="ProtocolConstants.FlagLibrary"/>: the phone speaks library sync and render streams).</summary>
+    public ushort PhoneFlags { get; set; }
+    /// <summary>The link is the USB cable (adb's forwarding), not Bluetooth.</summary>
+    public bool IsWired => LinkKinds.Of(Transport.RemoteDescription) == LinkKind.Usb;
+    /// <summary>The extensions told of this connection's HELLO (null: none were): they're told of its end too.</summary>
+    public volatile IBridgeExtension[]? ExtensionsWelcomed;
     public long LastReceiveMs;
+    long IExtensionLink.LastReceiveMs => Volatile.Read(ref LastReceiveMs);
     public long LastStatusMs = long.MinValue / 2;
     public long ClosingSinceMs = -1;
     public long BytesReceived;

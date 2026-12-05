@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus، %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">فشرده، مناسب اتصال کند</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s، %2$s ثانیه بافر شده</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">کتابخانه روی رایانه</string>
+    <string name="pc_library_sync_info">Prismatica Bridge نسخه‌ای از کتابخانه‌ی شما را برای خودش نگه می‌دارد: مشخصات آهنگ‌ها، کاورها و متن ترانه‌ها، و صدای آهنگ‌هایی که از قبل روی این گوشی هستند (فقط با کابل USB). از همان جایی که مانده بود ادامه می‌دهد.</string>
+    <string name="pc_library_not_connected">رایانه وصل نیست</string>
+    <string name="pc_library_idle">هنوز همگام نشده</string>
+    <string name="pc_library_listing">در حال مرور کتابخانه‌ی شما</string>
+    <string name="pc_library_comparing">در حال مقایسه با رایانه</string>
+    <string name="pc_library_sending">در حال ارسال</string>
+    <string name="pc_library_paused">مکث شد</string>
+    <string name="pc_library_paused_full">مکث شد: کتابخانه‌ی رایانه پر است</string>
+    <string name="pc_library_waiting_cable">در انتظار کابل USB</string>
+    <string name="pc_library_waiting_wifi">در انتظار وای‌فای</string>
+    <string name="pc_library_done">به‌روز</string>
+    <string name="pc_library_failed">متوقف شد: رایانه پاسخ نداد</string>
+    <string name="pc_library_songs">%1$d از %2$d آهنگ</string>
+    <string name="pc_library_bytes">%1$s از %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d ارسال نشد</string>
+    <string name="pc_library_now">اکنون در حال ارسال</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">مشخصات</string>
+    <string name="pc_library_step_audio">صدا</string>
+    <string name="pc_library_step_cover">کاور</string>
+    <string name="pc_library_step_lyrics">متن ترانه</string>
+    <string name="pc_library_start">همگام‌سازی اکنون</string>
+    <string name="pc_library_pause">مکث همگام‌سازی</string>
+    <string name="pc_library_resume">ادامه‌ی همگام‌سازی</string>
+    <string name="pc_library_cancel">لغو همگام‌سازی</string>
+    <string name="pc_library_cancel_info">آهنگ‌هایی که کپی شده‌اند روی رایانه می‌مانند</string>
 </resources>

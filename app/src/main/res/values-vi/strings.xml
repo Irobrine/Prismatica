@@ -5845,4 +5845,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Nén, vừa với kết nối chậm</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, đã đệm %2$s giây</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Thư viện trên PC</string>
+    <string name="pc_library_sync_info">Prismatica Bridge giữ một bản sao thư viện của bạn: thông tin bài hát, ảnh bìa và lời bài hát, cùng âm thanh của các bài đã có trên điện thoại này (chỉ qua cáp USB). Tiếp tục từ chỗ đã dừng.</string>
+    <string name="pc_library_not_connected">PC chưa được kết nối</string>
+    <string name="pc_library_idle">Chưa đồng bộ</string>
+    <string name="pc_library_listing">Đang xem thư viện của bạn</string>
+    <string name="pc_library_comparing">Đang so sánh với PC</string>
+    <string name="pc_library_sending">Đang gửi</string>
+    <string name="pc_library_paused">Đã tạm dừng</string>
+    <string name="pc_library_paused_full">Đã tạm dừng: thư viện trên PC đã đầy</string>
+    <string name="pc_library_waiting_cable">Đang chờ cáp USB</string>
+    <string name="pc_library_waiting_wifi">Đang chờ Wi-Fi</string>
+    <string name="pc_library_done">Đã cập nhật</string>
+    <string name="pc_library_failed">Đã dừng: PC không phản hồi</string>
+    <string name="pc_library_songs">%1$d/%2$d bài hát</string>
+    <string name="pc_library_bytes">%1$s/%2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d bài chưa gửi được</string>
+    <string name="pc_library_now">Đang gửi bài</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Thông tin</string>
+    <string name="pc_library_step_audio">Âm thanh</string>
+    <string name="pc_library_step_cover">Ảnh bìa</string>
+    <string name="pc_library_step_lyrics">Lời bài hát</string>
+    <string name="pc_library_start">Đồng bộ ngay</string>
+    <string name="pc_library_pause">Tạm dừng đồng bộ</string>
+    <string name="pc_library_resume">Tiếp tục đồng bộ</string>
+    <string name="pc_library_cancel">Hủy đồng bộ</string>
+    <string name="pc_library_cancel_info">Các bài đã sao chép vẫn ở trên PC</string>
 </resources>

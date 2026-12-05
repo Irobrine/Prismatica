@@ -5995,4 +5995,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Comprimat, încape într-o conexiune lentă</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s în buffer</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Biblioteca pe PC</string>
+    <string name="pc_library_sync_info">Prismatica Bridge își păstrează propria copie a bibliotecii tale: detaliile melodiilor, copertele și versurile, plus sunetul melodiilor aflate deja pe acest telefon (doar prin cablul USB). Continuă de unde a rămas.</string>
+    <string name="pc_library_not_connected">PC-ul nu este conectat</string>
+    <string name="pc_library_idle">Nesincronizată încă</string>
+    <string name="pc_library_listing">Se parcurge biblioteca</string>
+    <string name="pc_library_comparing">Se compară cu PC-ul</string>
+    <string name="pc_library_sending">Se trimite</string>
+    <string name="pc_library_paused">Întreruptă</string>
+    <string name="pc_library_paused_full">Întreruptă: biblioteca de pe PC e plină</string>
+    <string name="pc_library_waiting_cable">Se așteaptă cablul USB</string>
+    <string name="pc_library_waiting_wifi">Se așteaptă Wi-Fi</string>
+    <string name="pc_library_done">La zi</string>
+    <string name="pc_library_failed">Oprită: PC-ul nu a răspuns</string>
+    <string name="pc_library_songs">%1$d din %2$d melodii</string>
+    <string name="pc_library_bytes">%1$s din %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d netrimise</string>
+    <string name="pc_library_now">Se trimite acum</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Detalii</string>
+    <string name="pc_library_step_audio">Sunet</string>
+    <string name="pc_library_step_cover">Copertă</string>
+    <string name="pc_library_step_lyrics">Versuri</string>
+    <string name="pc_library_start">Sincronizează acum</string>
+    <string name="pc_library_pause">Întrerupe sincronizarea</string>
+    <string name="pc_library_resume">Reia sincronizarea</string>
+    <string name="pc_library_cancel">Anulează sincronizarea</string>
+    <string name="pc_library_cancel_info">Melodiile deja copiate rămân pe PC</string>
 </resources>

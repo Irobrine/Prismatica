@@ -100,7 +100,8 @@ internal sealed partial class MainForm
         var p = _palette;
         var np = _connected ? _nowPlaying?.Message : null;
         bool song = np is { IsEmpty: false };
-        bool extras = song && np!.Extra is not null; // an older phone: no like from the PC
+        // An older phone: no like from the PC. The PC's own player: read-only (likes are the phone's).
+        bool extras = song && np!.Extra is not null && !_localShown;
         bool liked = extras && LikedNow, marked = extras && NotForMeNow;
         _like.Enabled = _notForMe.Enabled = extras;
         _songMore.Enabled = song;

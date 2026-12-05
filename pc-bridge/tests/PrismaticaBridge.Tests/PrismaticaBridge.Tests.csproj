@@ -23,4 +23,14 @@
     <ProjectReference Include="..\..\src\PrismaticaBridge.Core\PrismaticaBridge.Core.csproj" />
   </ItemGroup>
 
+  <!-- The window app's PC player (Local/: no WinForms in it), compiled here too for LocalPlayerTests and the rest. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\PrismaticaBridge\Local\*.cs" Link="Local\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- DSP golden fixtures (DspGoldenTests): the phone's processors' outputs, copied next to the tests as fixtures/dsp. -->
+  <ItemGroup>
+    <None Include="..\fixtures\dsp\**\*" Link="fixtures\dsp\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

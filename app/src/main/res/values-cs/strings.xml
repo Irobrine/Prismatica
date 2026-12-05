@@ -6070,4 +6070,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Komprimovaně, vejde se do pomalého spojení</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, ve vyrovnávací paměti %2$s s</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Knihovna v počítači</string>
+    <string name="pc_library_sync_info">Prismatica Bridge si drží vlastní kopii vaší knihovny: údaje o skladbách, obaly a texty a zvuk skladeb, které už jsou v tomto telefonu (jen přes kabel USB). Pokračuje tam, kde skončila.</string>
+    <string name="pc_library_not_connected">Počítač není připojen</string>
+    <string name="pc_library_idle">Zatím nesynchronizováno</string>
+    <string name="pc_library_listing">Procházím vaši knihovnu</string>
+    <string name="pc_library_comparing">Porovnávám s počítačem</string>
+    <string name="pc_library_sending">Odesílání</string>
+    <string name="pc_library_paused">Pozastaveno</string>
+    <string name="pc_library_paused_full">Pozastaveno: knihovna v počítači je plná</string>
+    <string name="pc_library_waiting_cable">Čekám na kabel USB</string>
+    <string name="pc_library_waiting_wifi">Čekám na Wi-Fi</string>
+    <string name="pc_library_done">Aktuální</string>
+    <string name="pc_library_failed">Zastaveno: počítač neodpověděl</string>
+    <string name="pc_library_songs">%1$d z %2$d skladeb</string>
+    <string name="pc_library_bytes">%1$s z %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">Neodesláno: %1$d</string>
+    <string name="pc_library_now">Právě se odesílá</string>
+    <string name="pc_library_percent">%1$d %%</string>
+    <string name="pc_library_step_details">Údaje</string>
+    <string name="pc_library_step_audio">Zvuk</string>
+    <string name="pc_library_step_cover">Obal</string>
+    <string name="pc_library_step_lyrics">Text</string>
+    <string name="pc_library_start">Synchronizovat teď</string>
+    <string name="pc_library_pause">Pozastavit synchronizaci</string>
+    <string name="pc_library_resume">Pokračovat v synchronizaci</string>
+    <string name="pc_library_cancel">Zrušit synchronizaci</string>
+    <string name="pc_library_cancel_info">Už zkopírované skladby v počítači zůstanou</string>
 </resources>

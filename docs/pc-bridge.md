@@ -134,8 +134,8 @@ A receiver skips message types it doesn't know (it has the length), so later ver
 
 | Type | Name | Direction | Payload |
 | --- | --- | --- | --- |
-| `0x01` | HELLO | phone → PC | `"PRSM"` (4 ASCII bytes), `u16` protocol version (1), `u16` flags (0), `str` phone name, `str` app version |
-| `0x02` | WELCOME | PC → phone | `"PRSM"`, `u16` protocol version, `u16` flags (0), `u32` max buffer ms (how far ahead the phone may send), `str` PC name, `str` app version |
+| `0x01` | HELLO | phone → PC | `"PRSM"` (4 ASCII bytes), `u16` protocol version (1), `u16` flags (bit 0: the phone speaks library sync and render streams, `0x4A`–`0x65`; an older phone sends 0), `str` phone name, `str` app version |
+| `0x02` | WELCOME | PC → phone | `"PRSM"`, `u16` protocol version, `u16` flags (bit 0: the PC speaks library sync and render streams, set only while its library is there to answer; an older PC sends 0), `u32` max buffer ms (how far ahead the phone may send), `str` PC name, `str` app version |
 | `0x03` | BYE | both | `u8` reason, `str` message. Reasons: 0 normal, 1 disconnected by the user on that side (don't retry), 2 replaced by a newer connection, 3 unsupported version, 4 shutting down (retry later) |
 | `0x04` | PING | phone → PC | `u64` token |
 | `0x05` | PONG | PC → phone | `u64` the same token |
@@ -180,6 +180,34 @@ A receiver skips message types it doesn't know (it has the length), so later ver
 | `0x47` | JOB_DONE | PC → phone | `u32` job id, `u8` result (0 done, 1 failed, 2 cancelled, 3 no engine), `str` why (empty when done). The last message of a job: after its stems or JOB_ALIGNED |
 | `0x48` | ENHANCE_STATUS | phone → PC | What the phone's enhancement queue is doing, for the PC's window, whenever it changes (at most 4 a second) and to a new connection: `str` the song ("Title — Artist"; empty: none), `u8` the job (0 none, 1 lyrics, 2 vocals, 3 instrumental), `str` its step in words ("downloading the song", "decoding the song", "sending the song to the PC", "separating on the PC", "receiving the stems", "saving the stems", "timing the lyrics on the PC"…), `f32` how far 0–1 (negative: unknown), `u16` jobs done and `u16` jobs in all since the queue was last idle, `str` what's being got ready before jobs are queued ("Looking at lyrics: 12 of 50"; empty: nothing). Then (added later) `u8` 1 when the queue is paused (jobs are waiting and none will start until resumed). All empty and 0: idle |
 | `0x49` | ENHANCE_CONTROL | PC → phone | `u8` 1 pause (the job running finishes, nothing new starts), 2 resume, 3 cancel (every job waiting, and the one running, stopped where it is; a batch still looking at lyrics stops too). The phone's ENHANCE_STATUS follows |
+| `0x4A` | LIBRARY | PC → phone | The PC's copy of the library: its id, state, disk and inventory revision. Payloads of `0x4A`–`0x65`: docs/pc-library-sync.md, "Protocol". Only between a phone and a PC whose HELLO and WELCOME both have flags bit 0 |
+| `0x4B` | LIB_CONTROL | PC → phone | Start (with a scope), pause, resume or cancel the phone's sync run |
+| `0x4C` | LIB_STATUS | phone → PC | How the sync run is going |
+| `0x4D` | LIB_HAVE_REQUEST | phone → PC | A page of the PC's inventory, please |
+| `0x4E` | LIB_HAVE | PC → phone | A page of what the PC holds |
+| `0x4F` | LIB_LISTS | phone → PC | The synced lists |
+| `0x50` | LIB_LIST_SONGS | phone → PC | Part of a synced list's songs |
+| `0x51` | LIB_SONG | phone → PC | A song's details |
+| `0x52` | LIB_FILE | phone → PC | A song's file is coming |
+| `0x53` | LIB_FILE_ACK | PC → phone | Send it (from an offset), or not |
+| `0x54` | LIB_FILE_DATA | phone → PC | Part of the file, only on the cable, after audio |
+| `0x55` | LIB_FILE_DONE | PC → phone | The file is stored, or why not |
+| `0x56` | LIB_ART | phone → PC | A song's cover, 512 px |
+| `0x57` | LIB_LYRICS | phone → PC | A song's lyrics (LYRICS and LYRICS_EXTRA bodies) and what to time on the PC |
+| `0x58` | LIB_REMOVE | phone → PC | Songs no longer in any synced list |
+| `0x59` | LIB_SOUND | phone → PC | The phone's sound settings (JSON) |
+| `0x5A` | LIB_RESULT_REQUEST | phone → PC | A lyrics result timed on the PC, please |
+| `0x5B` | LIB_RESULT | PC → phone | A lyrics result timed on the PC (JOB_ALIGNED bodies and an RMS envelope) |
+| `0x5C` | LIB_RESULT_ACK | phone → PC | What the phone did with it |
+| `0x5D` | RSTREAM_OPEN | phone → PC | A render stream: the PC plays its own copy with the phone's effects; it shares stream ids, and STREAM_PLAY…CLOSE and STATUS, with `0x10` |
+| `0x5E` | RSTREAM_PIECE | phone → PC | From a frame on, play a copy, silence, or inline audio (STREAM_AUDIO) |
+| `0x5F` | RSTREAM_FX | phone → PC | Effects from a frame on, or now |
+| `0x60` | RSTREAM_GRANT | phone → PC | How far the PC may play the stream |
+| `0x61` | RSTREAM_MISS | PC → phone | The PC can't copy that form: the phone sends it inline |
+| `0x62` | LIB_STEM_OFFER | PC → phone | Separated vocals the PC holds for a song (wired link only) |
+| `0x63` | LIB_STEM_REQUEST | phone → PC | Send the stem from an offset (0 first, the kept part's length after a drop) |
+| `0x64` | LIB_STEM_DATA | PC → phone | A piece of the stem, 16-bit stereo PCM (≤ 1 MiB) |
+| `0x65` | LIB_STEM_END | phone → PC | Stored, cancelled or no room |
 
 Stream states in STATUS: 0 BUFFERING (not started yet), 1 PLAYING, 2 PAUSED, 3 ENDED (drained and fully played),
 4 STARVED (ran dry while playing; waiting for the start threshold again).

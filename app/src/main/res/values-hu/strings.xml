@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Tömörített, lassú kapcsolatba is belefér</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s mp pufferelve</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Könyvtár a számítógépen</string>
+    <string name="pc_library_sync_info">A Prismatica Bridge saját másolatot tart a könyvtáradról: a dalok adatairól, borítóiról és dalszövegeiről, valamint a telefonon már meglévő dalok hangjáról (csak USB-kábelen). Ott folytatja, ahol abbahagyta.</string>
+    <string name="pc_library_not_connected">A számítógép nincs csatlakoztatva</string>
+    <string name="pc_library_idle">Még nincs szinkronizálva</string>
+    <string name="pc_library_listing">A könyvtár átnézése</string>
+    <string name="pc_library_comparing">Összevetés a számítógéppel</string>
+    <string name="pc_library_sending">Küldés</string>
+    <string name="pc_library_paused">Szüneteltetve</string>
+    <string name="pc_library_paused_full">Szüneteltetve: a számítógépen megtelt a könyvtár</string>
+    <string name="pc_library_waiting_cable">Várakozás az USB-kábelre</string>
+    <string name="pc_library_waiting_wifi">Várakozás a Wi-Fire</string>
+    <string name="pc_library_done">Naprakész</string>
+    <string name="pc_library_failed">Leállt: a számítógép nem válaszolt</string>
+    <string name="pc_library_songs">%1$d / %2$d dal</string>
+    <string name="pc_library_bytes">%1$s / %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d nem lett elküldve</string>
+    <string name="pc_library_now">Most küldi</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Adatok</string>
+    <string name="pc_library_step_audio">Hang</string>
+    <string name="pc_library_step_cover">Borító</string>
+    <string name="pc_library_step_lyrics">Dalszöveg</string>
+    <string name="pc_library_start">Szinkronizálás most</string>
+    <string name="pc_library_pause">Szinkronizálás szüneteltetése</string>
+    <string name="pc_library_resume">Szinkronizálás folytatása</string>
+    <string name="pc_library_cancel">Szinkronizálás megszakítása</string>
+    <string name="pc_library_cancel_info">A már átmásolt dalok a számítógépen maradnak</string>
 </resources>

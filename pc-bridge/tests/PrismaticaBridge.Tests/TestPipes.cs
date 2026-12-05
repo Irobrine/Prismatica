@@ -152,9 +152,9 @@ internal sealed class TestPhone : IDisposable
 
     public void ExpectEnd() => Assert.Null(Next());
 
-    public void Hello(string name = "Pixel")
+    public void Hello(string name = "Pixel", ushort flags = 0)
     {
-        Send(new HelloMessage(1, 0, name, "9.9"));
+        Send(new HelloMessage(1, flags, name, "9.9"));
         Expect<WelcomeMessage>();
         Expect<OutputMessage>();
     }

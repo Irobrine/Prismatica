@@ -163,13 +163,21 @@ object BridgeProtocol {
     const val STATE_ENDED = 3
     const val STATE_STARVED = 4
 
+    /**
+     * HELLO's and WELCOME's flags bit 0: library sync and render streams (docs/pc-library-sync.md). The phone uses those
+     * messages only when WELCOME has it; an older PC sends 0 and ignores the phone's.
+     */
+    const val FLAG_LIBRARY = 1
+
     private val MAGIC = byteArrayOf('P'.code.toByte(), 'R'.code.toByte(), 'S'.code.toByte(), 'M'.code.toByte())
 
-    internal fun hello(phoneName: String, appVersion: String): MessageWriter = MessageWriter().begin(HELLO)
-        .bytes(MAGIC).u16(VERSION).u16(0).str(phoneName).str(appVersion)
+    internal fun hello(phoneName: String, appVersion: String, flags: Int = FLAG_LIBRARY): MessageWriter = MessageWriter().begin(HELLO)
+        .bytes(MAGIC).u16(VERSION).u16(flags).str(phoneName).str(appVersion)
 
-    /** What the PC said about itself (WELCOME). */
-    class Welcome(val version: Int, val maxBufferMs: Long, val pcName: String, val appVersion: String)
+    /** What the PC said about itself (WELCOME); [flags] bit 0 ([FLAG_LIBRARY]): it speaks the library messages. */
+    class Welcome(val version: Int, val maxBufferMs: Long, val pcName: String, val appVersion: String, val flags: Int = 0) {
+        val library: Boolean get() = flags and FLAG_LIBRARY != 0
+    }
 
     /** The PC's output device (OUTPUT). */
     class Output(val deviceName: String, val sampleRate: Int, val channels: Int, val bits: Int)
@@ -183,8 +191,9 @@ object BridgeProtocol {
         val magic = ByteArray(4).also { p.get(it) }
         if (!magic.contentEquals(MAGIC)) throw IOException("not a Prismatica Bridge")
         val version = p.u16()
-        p.u16()
-        return Welcome(version, p.u32(), p.str(), p.str())
+        val flags = p.u16()
+        val maxBufferMs = p.u32()
+        return Welcome(version, maxBufferMs, p.str(), p.str(), flags)
     }
 
     internal fun readOutput(p: ByteBuffer) = Output(p.str(), p.u32().toInt(), p.u16(), p.u16())

@@ -5845,4 +5845,33 @@
     <string name="pc_bridge_opus">Opus、%1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">圧縮、遅い接続向け</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s、バッファ %2$s 秒</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">PC のライブラリ</string>
+    <string name="pc_library_sync_info">Prismatica Bridge がライブラリのコピーを持ちます：曲の情報、ジャケット、歌詞、そしてこのスマホにすでにある曲の音声（USB ケーブル経由のみ）。中断したところから再開します。</string>
+    <string name="pc_library_not_connected">PC が接続されていません</string>
+    <string name="pc_library_idle">まだ同期していません</string>
+    <string name="pc_library_listing">ライブラリを確認中</string>
+    <string name="pc_library_comparing">PC と比較中</string>
+    <string name="pc_library_sending">送信中</string>
+    <string name="pc_library_paused">一時停止中</string>
+    <string name="pc_library_paused_full">一時停止中：PC のライブラリがいっぱいです</string>
+    <string name="pc_library_waiting_cable">USB ケーブルを待っています</string>
+    <string name="pc_library_waiting_wifi">Wi-Fi を待っています</string>
+    <string name="pc_library_done">最新の状態です</string>
+    <string name="pc_library_failed">停止：PC が応答しませんでした</string>
+    <string name="pc_library_songs">%2$d 曲中 %1$d 曲</string>
+    <string name="pc_library_bytes">%2$s 中 %1$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d 曲を送信できませんでした</string>
+    <string name="pc_library_now">送信中の曲</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">情報</string>
+    <string name="pc_library_step_audio">音声</string>
+    <string name="pc_library_step_cover">ジャケット</string>
+    <string name="pc_library_step_lyrics">歌詞</string>
+    <string name="pc_library_start">今すぐ同期</string>
+    <string name="pc_library_pause">同期を一時停止</string>
+    <string name="pc_library_resume">同期を再開</string>
+    <string name="pc_library_cancel">同期をキャンセル</string>
+    <string name="pc_library_cancel_info">コピー済みの曲は PC に残ります</string>
 </resources>

@@ -53,6 +53,71 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     @Volatile var routing = false
         private set
 
+    // ---- Render mode (docs/pc-library-sync.md, "Render streams")
+
+    /** What the connected PC holds of the library (the sync keeps it); null: none known, no render streams by default. */
+    @Volatile var inventory: PcInventory? = null
+
+    /** Render mode as set: null follows the default (on while [inventory] is there). Off: today's streams. */
+    @Volatile var renderMode: Boolean? = null
+
+    /** The live effects for render streams (RSTREAM_OPEN, then FX now as they change); the playback service sets it. */
+    @Volatile var renderFx: (() -> List<BridgeLibraryProtocol.Fx>)? = null
+
+    /**
+     * New outputs open render streams: the kill switch, a PC that speaks them ([BridgeLink.pcLibrary]), render mode on,
+     * and lossless (a weak link's Opus stays as it is: inline parts would go as FLAC).
+     */
+    val renderNow: Boolean
+        get() = RENDER_STREAMS && link.pcLibrary && renderable(inventory) && (opusKbps == 0 || link.onWire)
+
+    /** Forms the PC said it can't copy after all (RSTREAM_MISS), with the session they were said in. */
+    private val missing = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * May a render stream copy [formId] from the PC's copy now: it's held, not missed this session, and with Sing on
+     * ([sing]) the PC has its stems and the backing is the song's own ([singOwnBacking]: a generated or the listener's
+     * instrumental is only on the phone). The playback threads.
+     */
+    fun mayCopy(formId: String, sing: Boolean, singOwnBacking: Boolean = false): Boolean {
+        if (formId.isEmpty() || singOwnBacking) return false
+        val inv = inventory ?: return false
+        if (missing[formId] == link.sessionSerial) return false
+        return inv.hasForm(formId) && (!sing || inv.stems(formId))
+    }
+
+    /** RSTREAM_MISS: the form isn't copied again this session, and the player moves (a new stream sends it inline). */
+    private fun missed(m: BridgeLibraryProtocol.RstreamMiss, scope: CoroutineScope) {
+        missing[m.formId] = link.sessionSerial
+        runCatching { inventory?.markMissing(m.formId) }
+        // Once per stream: the seek makes new outputs for both players.
+        if (!BridgeAudioOutput.renderStreams.remove(m.streamId)) return
+        AudioDiagnostics.log("bridge", "the PC can't copy ${m.formId} (${m.reason}): inline from here")
+        link.remoteLog("render stream ${m.streamId}: ${m.formId} missed (${m.reason}), reopening inline")
+        scope.launch {
+            val p = player ?: return@launch
+            if (routing) switchOutputs(p)
+        }
+    }
+
+    /** The playback service's scope, while attached (for [reopen]). */
+    @Volatile private var scope: CoroutineScope? = null
+
+    /**
+     * The players' outputs are made again where they are ([why] for the logs): a render stream that can't go on as one
+     * (Media3's silence skipper came on for an episode) is replaced, and the new output picks its path afresh. Any thread.
+     */
+    fun reopen(why: String) {
+        val s = scope ?: return
+        s.launch {
+            val p = player ?: return@launch
+            if (!routing) return@launch
+            AudioDiagnostics.log("bridge", "outputs made again: $why")
+            link.remoteLog("outputs made again: $why")
+            switchOutputs(p)
+        }
+    }
+
     private val resume = BridgeResume()
     /** The bridge paused and will play again when the PC is back ([BridgeResume.waiting]). */
     val waiting: Boolean get() = resume.waiting
@@ -87,6 +152,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     fun attach(player: ExoPlayer, hooks: Hooks, scope: CoroutineScope) {
         this.player = player
         this.hooks = hooks
+        this.scope = scope
         player.addListener(listener)
         // Prismatica Bridge's buttons: carried out on the main thread as Prismatica's own buttons do.
         link.onCommand = { cmd, arg, uid -> scope.launch { command(cmd, arg, uid) } }
@@ -116,6 +182,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                 }
             }
         }
+        // Render streams: a form the PC can't copy after all.
+        link.on(BridgeLibraryProtocol.RSTREAM_MISS) { p -> missed(BridgeLibraryProtocol.readRstreamMiss(p), scope) }
         // The PC started playing a stream (after a skip, a seek, buffering): its clock starts from the place now.
         link.onStreamPlaying = { scope.launch { publishNowPlaying(); lists.streamStarted() } }
         // A queued song the PC's song menu acts on: by its uid (and index), as COMMAND 10 finds it.
@@ -211,6 +279,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         resume.cancel()
         player = null
         hooks = null
+        scope = null
     }
 
     private var lists: BridgeLists? = null
@@ -715,6 +784,8 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
     }
 
     private companion object {
+        /** Render streams' kill switch: false, and every output streams its audio as before render mode. */
+        const val RENDER_STREAMS = true
         /** As the phone's lyric timing sheet. */
         const val MAX_LYRIC_OFFSET_MS = 120_000L
         const val LOOPBACK = "127.0.0.1"

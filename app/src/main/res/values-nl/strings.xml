@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Gecomprimeerd, past op een trage verbinding</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s gebufferd</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Bibliotheek op de pc</string>
+    <string name="pc_library_sync_info">Prismatica Bridge houdt een eigen kopie van je bibliotheek bij: gegevens van nummers, hoezen en songteksten, en de audio van nummers die al op deze telefoon staan (alleen via de USB-kabel). Het gaat verder waar het gebleven was.</string>
+    <string name="pc_library_not_connected">De pc is niet verbonden</string>
+    <string name="pc_library_idle">Nog niet gesynchroniseerd</string>
+    <string name="pc_library_listing">Je bibliotheek doorlopen</string>
+    <string name="pc_library_comparing">Vergelijken met de pc</string>
+    <string name="pc_library_sending">Verzenden</string>
+    <string name="pc_library_paused">Gepauzeerd</string>
+    <string name="pc_library_paused_full">Gepauzeerd: de bibliotheek op de pc is vol</string>
+    <string name="pc_library_waiting_cable">Wachten op de USB-kabel</string>
+    <string name="pc_library_waiting_wifi">Wachten op wifi</string>
+    <string name="pc_library_done">Bijgewerkt</string>
+    <string name="pc_library_failed">Gestopt: de pc gaf geen antwoord</string>
+    <string name="pc_library_songs">%1$d van %2$d nummers</string>
+    <string name="pc_library_bytes">%1$s van %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d niet verzonden</string>
+    <string name="pc_library_now">Wordt nu verzonden</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Gegevens</string>
+    <string name="pc_library_step_audio">Audio</string>
+    <string name="pc_library_step_cover">Hoes</string>
+    <string name="pc_library_step_lyrics">Songtekst</string>
+    <string name="pc_library_start">Nu synchroniseren</string>
+    <string name="pc_library_pause">Synchronisatie pauzeren</string>
+    <string name="pc_library_resume">Synchronisatie hervatten</string>
+    <string name="pc_library_cancel">Synchronisatie annuleren</string>
+    <string name="pc_library_cancel_info">Al gekopieerde nummers blijven op de pc</string>
 </resources>

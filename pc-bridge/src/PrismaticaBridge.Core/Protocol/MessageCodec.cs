@@ -69,22 +69,9 @@ public static class MessageCodec
                 w.U32(m.JobId); w.U8((byte)m.Stem); w.U64(m.FirstFrame); w.Bytes(m.Pcm.Span);
                 break;
             case JobAlignedMessage m:
-                w.U32(m.JobId); w.U16((ushort)m.Pieces.Count);
-                foreach (var p in m.Pieces)
-                {
-                    w.F32(p.Confidence); w.U16((ushort)p.Times.Count);
-                    foreach (var t in p.Times) { w.U32(t.StartMs); w.U32(t.EndMs); }
-                }
-                // Each unit's certainty (added later; an older phone reads past it), piece by piece.
-                if (m.Pieces.Any(p => p.Certainty is not null))
-                {
-                    foreach (var p in m.Pieces)
-                    {
-                        var c = p.Certainty ?? Array.Empty<byte>();
-                        w.U16((ushort)c.Count);
-                        foreach (byte b in c) w.U8(b);
-                    }
-                }
+                w.U32(m.JobId);
+                // Each unit's certainty came later (an older phone reads past it): sent only when there is some.
+                WriteAligned(w, m.Pieces, alwaysCertainty: false);
                 break;
             case JobDoneMessage m:
                 w.U32(m.JobId); w.U8((byte)m.Result); w.Str(m.Message);
@@ -311,8 +298,500 @@ public static class MessageCodec
                 w.Bytes(m.Payload.Span);
                 break;
             default:
-                throw new ArgumentException($"unsupported message {message.GetType().Name}", nameof(message));
+                if (!WriteLibrary(message, w))
+                    throw new ArgumentException($"unsupported message {message.GetType().Name}", nameof(message));
+                break;
         }
+    }
+
+    // ---- Library sync and render streams (docs/pc-library-sync.md, "Protocol") ----
+
+    /// <summary>Writes a library or render stream message's payload; false when it isn't one.</summary>
+    private static bool WriteLibrary(BridgeMessage message, PayloadWriter w)
+    {
+        switch (message)
+        {
+            case LibraryMessage m:
+                w.U16(m.Schema); w.Str(m.LibraryId); w.U8((byte)m.State); w.U64(m.BytesUsed); w.U64(m.BytesFree); w.U64(m.Cap);
+                w.U32(m.SongsHeld); w.U32(m.InventoryRevision); w.U32(m.ResultsWaiting);
+                return true;
+            case LibControlMessage m:
+                w.U8((byte)m.Control);
+                if (m.Control == LibControl.Start) w.U8((byte)m.Scope);
+                return true;
+            case LibStatusMessage m:
+                w.U16(m.Schema); w.U8((byte)m.State); w.U32(m.SongsDone); w.U32(m.SongsToDo); w.U32(m.Failed);
+                w.U64(m.BytesDone); w.U64(m.BytesToDo); w.Str(m.Song); w.Str(m.Step); w.F32(m.SongProgress);
+                return true;
+            case LibHaveRequestMessage m:
+                if (m.Count > LibraryProtocol.MaxHavePage)
+                    throw new ArgumentException($"LIB_HAVE_REQUEST asks for at most {LibraryProtocol.MaxHavePage} entries, not {m.Count}", nameof(message));
+                w.U32(m.Request); w.U32(m.First); w.U16(m.Count);
+                return true;
+            case LibHaveMessage m:
+                w.U32(m.Request); w.U32(m.Revision); w.U32(m.Total); w.U32(m.First); w.U16(Count16(m.Entries.Count, "LIB_HAVE entries"));
+                foreach (var e in m.Entries)
+                {
+                    w.Str(e.SongId); w.Str(e.FormId); Sha(w, e.Sha256); w.U32(e.DetailsRevision); w.Str(e.LyricsHash); w.U8((byte)e.Flags);
+                }
+                return true;
+            case LibListsMessage m:
+                w.U32(m.Revision); w.U16(Count16(m.Lists.Count, "LIB_LISTS lists"));
+                foreach (var l in m.Lists)
+                {
+                    w.Str(l.ListId); w.U8((byte)l.Kind); w.Str(l.Title); w.U32(l.Count);
+                }
+                return true;
+            case LibListSongsMessage m:
+                w.Str(m.ListId); w.U32(m.Revision); w.U32(m.Total); w.U32(m.First); w.U16(Count16(m.SongIds.Count, "LIB_LIST_SONGS songs"));
+                foreach (string id in m.SongIds) w.Str(id);
+                return true;
+            case LibSongMessage m:
+                if (m.Artists.Count > byte.MaxValue) throw new ArgumentException("LIB_SONG carries at most 255 artists", nameof(message));
+                w.Str(m.SongId); w.Str(m.FormId); w.U32(m.DetailsRevision); w.Str(m.Title); w.U8((byte)m.Artists.Count);
+                foreach (var a in m.Artists) { w.Str(a.Name); w.Str(a.Id); }
+                w.Str(m.Album); w.Str(m.AlbumId); w.U32(m.DurationMs); w.U8((byte)m.Flags); w.F32(m.Lufs); w.F32(m.PeakDb); w.U8(m.LoudnessSource);
+                return true;
+            case LibFileMessage m:
+                w.U32(m.Transfer); w.Str(m.SongId); w.Str(m.FormId); w.Str(m.Mime); w.Str(m.Extension); w.U64(m.Size); Sha(w, m.Sha256);
+                w.U32(m.DurationMs); w.U16(Count16(m.Energy.Count, "LIB_FILE energy frames"));
+                foreach (float e in m.Energy) w.F32(e);
+                return true;
+            case LibFileAckMessage m:
+                w.U32(m.Transfer); w.U8((byte)m.Result); w.U64(m.Offset);
+                return true;
+            case LibFileDataMessage m:
+                if (m.Data.Length > LibraryProtocol.MaxFileData)
+                    throw new ArgumentException($"LIB_FILE_DATA carries at most {LibraryProtocol.MaxFileData} bytes, not {m.Data.Length}", nameof(message));
+                w.U32(m.Transfer); w.U64(m.Offset); w.Bytes(m.Data.Span);
+                return true;
+            case LibFileDoneMessage m:
+                w.U32(m.Transfer); w.U8((byte)m.Result); w.Str(m.Fingerprint); w.U32(m.Rate); w.U8(m.Channels); w.U64(m.Frames);
+                return true;
+            case LibArtMessage m:
+                w.Str(m.SongId); w.Bytes(m.Jpeg.Span);
+                return true;
+            case LibLyricsMessage m:
+                w.Str(m.SongId); Blob(w, m.LyricsBody); Blob(w, m.ExtraBody);
+                w.Str(m.LyricsHash); w.Str(m.AudioKey); w.Str(m.Language); w.U8((byte)m.Wants); w.U32(m.PlanHash);
+                w.U16(Count16(m.Pieces.Count, "LIB_LYRICS pieces"));
+                foreach (var p in m.Pieces)
+                {
+                    w.U32(p.FromMs); w.U32(p.ToMs); w.U16(Count16(p.Units.Count, "LIB_LYRICS units"));
+                    foreach (var u in p.Units)
+                    {
+                        w.Str(u.Spoken); w.Str(u.Clean); w.U16(u.Line); w.U16(u.Start); w.U16(u.End); w.U16(u.Group);
+                    }
+                }
+                return true;
+            case LibRemoveMessage m:
+                w.U16(Count16(m.SongIds.Count, "LIB_REMOVE songs"));
+                foreach (string id in m.SongIds) w.Str(id);
+                return true;
+            case LibSoundMessage m:
+                // Cut short, JSON would be broken: refuse rather than truncate as Str does.
+                if (Utf8.GetByteCount(m.Json) > ushort.MaxValue) throw new ArgumentException("LIB_SOUND's JSON is longer than 65535 bytes", nameof(message));
+                w.Str(m.Json);
+                return true;
+            case LibResultRequestMessage m:
+                w.Str(m.SongId);
+                return true;
+            case LibResultMessage m:
+                w.Str(m.SongId); w.Str(m.LyricsHash); w.Str(m.AudioKey); w.Str(m.Language); w.U8(m.UsedVocals ? (byte)1 : (byte)0);
+                w.Str(m.Fingerprint); w.Str(m.Aligner); w.Str(m.Separator); w.U32(m.PlanHash); w.U64(m.CreatedUnixMs);
+                // Embedded JOB_ALIGNED bodies always carry their certainty (fields follow them).
+                WriteAligned(w, m.ByReadings, alwaysCertainty: true);
+                if (m.AsWritten is { } written)
+                {
+                    w.U8(1);
+                    WriteAligned(w, written, alwaysCertainty: true);
+                }
+                else w.U8(0);
+                w.U32((uint)m.Rms.Count);
+                foreach (float v in m.Rms) w.F32(v);
+                return true;
+            case LibResultAckMessage m:
+                w.Str(m.SongId); w.U8((byte)m.Result);
+                return true;
+            case RstreamOpenMessage m:
+                w.U32(m.StreamId); w.U32(m.SampleRate); w.U8(m.Channels); w.U32(m.ChannelMask); w.U32(m.StartThresholdMs); w.F32(m.Gain);
+                WriteFx(w, m.Fx);
+                return true;
+            case RstreamPieceMessage m:
+                w.U32(m.StreamId); w.U64(m.At); w.U8((byte)m.Kind);
+                if (m.Kind == RenderPieceKind.Copy) { w.Str(m.FormId); w.Str(m.SongId); w.U64(m.SourceFrame); }
+                return true;
+            case RstreamFxMessage m:
+                w.U32(m.StreamId); w.U64(m.At);
+                WriteFx(w, m.Fx);
+                return true;
+            case RstreamGrantMessage m:
+                w.U32(m.StreamId); w.U64(m.OutputFrames);
+                return true;
+            case RstreamMissMessage m:
+                w.U32(m.StreamId); w.Str(m.FormId); w.U8((byte)m.Reason);
+                return true;
+            case LibStemOfferMessage m:
+                w.U32(m.Offer); w.Str(m.SongId); w.Str(m.FormId); w.U32(m.Rate); w.U8(m.Channels); w.U64(m.Frames); w.U64(m.Bytes);
+                return true;
+            case LibStemRequestMessage m:
+                w.U32(m.Offer); w.U64(m.Offset);
+                return true;
+            case LibStemDataMessage m:
+                if (m.Data.Length > LibraryProtocol.MaxStemData)
+                    throw new ArgumentException($"LIB_STEM_DATA carries at most {LibraryProtocol.MaxStemData} bytes, not {m.Data.Length}", nameof(message));
+                w.U32(m.Offer); w.U64(m.Offset); w.Bytes(m.Data.Span);
+                return true;
+            case LibStemEndMessage m:
+                w.U32(m.Offer); w.U8((byte)m.Result); w.Str(m.Reason);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static ushort Count16(int count, string what) =>
+        count <= ushort.MaxValue ? (ushort)count : throw new ArgumentException($"at most 65535 {what}, not {count}");
+
+    private static void Sha(PayloadWriter w, ReadOnlyMemory<byte> sha)
+    {
+        if (sha.Length != LibraryProtocol.Sha256Length) throw new ArgumentException($"a SHA-256 is {LibraryProtocol.Sha256Length} bytes, not {sha.Length}");
+        w.Bytes(sha.Span);
+    }
+
+    /// <summary>A <c>u32</c> length and the bytes (an embedded message body).</summary>
+    private static void Blob(PayloadWriter w, ReadOnlyMemory<byte> b)
+    {
+        w.U32((uint)b.Length);
+        w.Bytes(b.Span);
+    }
+
+    /// <summary>
+    /// A JOB_ALIGNED body after its job id: <c>u16</c> pieces, each its confidence and unit times, then each piece's
+    /// certainty. On its own (JOB_ALIGNED) the certainty goes only when some piece has it; embedded (LIB_RESULT) always.
+    /// </summary>
+    private static void WriteAligned(PayloadWriter w, IReadOnlyList<AlignedPiece> pieces, bool alwaysCertainty)
+    {
+        w.U16(Count16(pieces.Count, "aligned pieces"));
+        foreach (var p in pieces)
+        {
+            w.F32(p.Confidence); w.U16(Count16(p.Times.Count, "aligned units"));
+            foreach (var t in p.Times) { w.U32(t.StartMs); w.U32(t.EndMs); }
+        }
+        if (!alwaysCertainty && !pieces.Any(p => p.Certainty is not null)) return;
+        foreach (var p in pieces)
+        {
+            var c = p.Certainty ?? Array.Empty<byte>();
+            w.U16(Count16(c.Count, "certainties"));
+            foreach (byte b in c) w.U8(b);
+        }
+    }
+
+    /// <summary>
+    /// Reads what <see cref="WriteAligned"/> writes. On its own, the certainty is there when bytes are left (an older PC
+    /// leaves it out); <paramref name="embedded"/>, it always is.
+    /// </summary>
+    private static AlignedPiece[] ReadAligned(ref PayloadReader r, bool embedded)
+    {
+        int n = r.U16();
+        if ((long)n * 6 > r.Remaining) throw new ProtocolException("JOB_ALIGNED piece count exceeds payload");
+        var pieces = new AlignedPiece[n];
+        for (int i = 0; i < n; i++)
+        {
+            float confidence = r.F32();
+            int units = r.U16();
+            if ((long)units * 8 > r.Remaining) throw new ProtocolException("JOB_ALIGNED unit count exceeds payload");
+            var times = new UnitTime[units];
+            for (int u = 0; u < units; u++) times[u] = new UnitTime(r.U32(), r.U32());
+            pieces[i] = new AlignedPiece(confidence, times);
+        }
+        if (embedded || r.Remaining >= 2)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int count = r.U16();
+                if (count > r.Remaining) throw new ProtocolException("JOB_ALIGNED certainty count exceeds payload");
+                var c = new byte[count];
+                for (int u = 0; u < count; u++) c[u] = r.U8();
+                pieces[i] = pieces[i] with { Certainty = c };
+            }
+        }
+        return pieces;
+    }
+
+    /// <summary>An FX block: <c>u8</c> n, then each parameter's id and value.</summary>
+    private static void WriteFx(PayloadWriter w, IReadOnlyList<RenderFx> fx)
+    {
+        if (fx.Count > byte.MaxValue) throw new ArgumentException("an FX block carries at most 255 parameters");
+        w.U8((byte)fx.Count);
+        foreach (var f in fx)
+        {
+            w.U8((byte)f.Param);
+            switch (f)
+            {
+                case SongGainFx g: w.F32(g.GainDb); w.F32(g.GlideS); break;
+                case ChainVolumeFx v: w.F32(v.Volume); break;
+                case EqFx e:
+                    if (e.Bands.Count > byte.MaxValue) throw new ArgumentException("an EQ carries at most 255 bands");
+                    w.U8(e.On ? (byte)1 : (byte)0); w.F32(e.PreampDb); w.U8((byte)e.Bands.Count);
+                    foreach (float b in e.Bands) w.F32(b);
+                    w.F32(e.Bass); w.F32(e.Loudness);
+                    break;
+                case HeadphoneEqFx h:
+                    if (h.Filters.Count > byte.MaxValue) throw new ArgumentException("a headphone EQ carries at most 255 filters");
+                    w.U8((byte)h.Filters.Count);
+                    foreach (var filter in h.Filters) { w.U8(filter.FilterType); w.F32(filter.Hz); w.F32(filter.GainDb); w.F32(filter.Q); }
+                    w.F32(h.Strength); w.F32(h.PreampDb);
+                    break;
+                case SpatialFx s: w.F32(s.Amount); break;
+                case SingFx s: w.U8(s.On ? (byte)1 : (byte)0); w.F32(s.Level); w.U8((byte)s.Source); break;
+                case SpeedPitchFx s: w.F32(s.Speed); w.F32(s.Pitch); break;
+                default: throw new ArgumentException($"unsupported FX parameter {f.GetType().Name}");
+            }
+        }
+    }
+
+    /// <summary>Reads an FX block; at a parameter it doesn't know (no length to skip it by) it stops, ignoring the rest.</summary>
+    private static RenderFx[] ReadFx(ref PayloadReader r)
+    {
+        int n = r.U8();
+        var fx = new List<RenderFx>(n);
+        for (int i = 0; i < n; i++)
+        {
+            RenderFx? f;
+            switch ((RenderFxParam)r.U8())
+            {
+                case RenderFxParam.SongGain: f = new SongGainFx(r.F32(), r.F32()); break;
+                case RenderFxParam.ChainVolume: f = new ChainVolumeFx(r.F32()); break;
+                case RenderFxParam.Eq:
+                {
+                    bool on = r.U8() == 1;
+                    float preamp = r.F32();
+                    int bands = r.U8();
+                    if ((long)bands * 4 > r.Remaining) throw new ProtocolException("FX EQ band count exceeds payload");
+                    var b = new float[bands];
+                    for (int k = 0; k < bands; k++) b[k] = r.F32();
+                    f = new EqFx(on, preamp, b, r.F32(), r.F32());
+                    break;
+                }
+                case RenderFxParam.HeadphoneEq:
+                {
+                    int count = r.U8();
+                    // A filter is 13 bytes.
+                    if ((long)count * 13 > r.Remaining) throw new ProtocolException("FX headphone EQ filter count exceeds payload");
+                    var filters = new HeadphoneFilter[count];
+                    for (int k = 0; k < count; k++) filters[k] = new HeadphoneFilter(r.U8(), r.F32(), r.F32(), r.F32());
+                    f = new HeadphoneEqFx(filters, r.F32(), r.F32());
+                    break;
+                }
+                case RenderFxParam.Spatial: f = new SpatialFx(r.F32()); break;
+                case RenderFxParam.Sing: f = new SingFx(r.U8() == 1, r.F32(), (SingSource)r.U8()); break;
+                case RenderFxParam.SpeedPitch: f = new SpeedPitchFx(r.F32(), r.F32()); break;
+                default: f = null; break;
+            }
+            if (f is null) { r.Rest(); break; }
+            fx.Add(f);
+        }
+        return fx.ToArray();
+    }
+
+    /// <summary>Parses a library or render stream message's payload; null when <paramref name="type"/> isn't one.</summary>
+    private static BridgeMessage? ReadLibrary(MessageType type, ref PayloadReader r)
+    {
+        switch (type)
+        {
+            case MessageType.Library:
+                return new LibraryMessage(r.U16(), r.Str(), (LibraryState)r.U8(), r.U64(), r.U64(), r.U64(), r.U32(), r.U32(), r.U32());
+            case MessageType.LibControl:
+            {
+                var control = (LibControl)r.U8();
+                return new LibControlMessage(control, control == LibControl.Start ? (LibScope)r.U8() : LibScope.None);
+            }
+            case MessageType.LibStatus:
+                return new LibStatusMessage(r.U16(), (LibSyncState)r.U8(), r.U32(), r.U32(), r.U32(), r.U64(), r.U64(), r.Str(), r.Str(), r.F32());
+            case MessageType.LibHaveRequest:
+            {
+                var m = new LibHaveRequestMessage(r.U32(), r.U32(), r.U16());
+                if (m.Count > LibraryProtocol.MaxHavePage)
+                    throw new ProtocolException($"LIB_HAVE_REQUEST for {m.Count} entries (at most {LibraryProtocol.MaxHavePage})");
+                return m;
+            }
+            case MessageType.LibHave:
+            {
+                uint request = r.U32(), revision = r.U32(), total = r.U32(), first = r.U32();
+                int n = r.U16();
+                // An entry is at least 43 bytes (three empty strings, the SHA-256, a revision, flags).
+                if ((long)n * 43 > r.Remaining) throw new ProtocolException("LIB_HAVE count exceeds payload");
+                var entries = new LibHaveEntry[n];
+                for (int i = 0; i < n; i++)
+                    entries[i] = new LibHaveEntry(r.Str(), r.Str(), r.Slice(LibraryProtocol.Sha256Length).ToArray(), r.U32(), r.Str(), (LibHaveFlags)r.U8());
+                return new LibHaveMessage(request, revision, total, first, entries);
+            }
+            case MessageType.LibLists:
+            {
+                uint revision = r.U32();
+                int n = r.U16();
+                // A list is at least 9 bytes (two empty strings, a kind, a count).
+                if ((long)n * 9 > r.Remaining) throw new ProtocolException("LIB_LISTS count exceeds payload");
+                var lists = new LibListEntry[n];
+                for (int i = 0; i < n; i++) lists[i] = new LibListEntry(r.Str(), (LibListKind)r.U8(), r.Str(), r.U32());
+                return new LibListsMessage(revision, lists);
+            }
+            case MessageType.LibListSongs:
+            {
+                string list = r.Str();
+                uint revision = r.U32(), total = r.U32(), first = r.U32();
+                return new LibListSongsMessage(list, revision, total, first, ReadStrings(ref r, "LIB_LIST_SONGS"));
+            }
+            case MessageType.LibSong:
+            {
+                string songId = r.Str(), formId = r.Str();
+                uint revision = r.U32();
+                string title = r.Str();
+                int n = r.U8();
+                if ((long)n * 4 > r.Remaining) throw new ProtocolException("LIB_SONG artist count exceeds payload");
+                var artists = new LibArtist[n];
+                for (int i = 0; i < n; i++) artists[i] = new LibArtist(r.Str(), r.Str());
+                return new LibSongMessage(songId, formId, revision, title, artists, r.Str(), r.Str(), r.U32(), (LibSongFlags)r.U8(), r.F32(), r.F32(), r.U8());
+            }
+            case MessageType.LibFile:
+            {
+                uint transfer = r.U32();
+                string songId = r.Str(), formId = r.Str(), mime = r.Str(), ext = r.Str();
+                ulong size = r.U64();
+                byte[] sha = r.Slice(LibraryProtocol.Sha256Length).ToArray();
+                uint duration = r.U32();
+                int n = r.U16();
+                if ((long)n * 4 > r.Remaining) throw new ProtocolException("LIB_FILE energy count exceeds payload");
+                var energy = new float[n];
+                for (int i = 0; i < n; i++) energy[i] = r.F32();
+                return new LibFileMessage(transfer, songId, formId, mime, ext, size, sha, duration, energy);
+            }
+            case MessageType.LibFileAck: return new LibFileAckMessage(r.U32(), (LibFileAckResult)r.U8(), r.U64());
+            case MessageType.LibFileData:
+            {
+                uint transfer = r.U32();
+                ulong offset = r.U64();
+                var data = r.Rest();
+                if (data.Length > LibraryProtocol.MaxFileData) throw new ProtocolException($"LIB_FILE_DATA of {data.Length} bytes (at most {LibraryProtocol.MaxFileData})");
+                return new LibFileDataMessage(transfer, offset, data);
+            }
+            case MessageType.LibFileDone:
+                return new LibFileDoneMessage(r.U32(), (LibFileResult)r.U8(), r.Str(), r.U32(), r.U8(), r.U64());
+            case MessageType.LibArt:
+            {
+                string songId = r.Str();
+                return new LibArtMessage(songId, r.Rest());
+            }
+            case MessageType.LibLyrics:
+            {
+                string songId = r.Str();
+                var lyrics = ReadBlob(ref r);
+                var extra = ReadBlob(ref r);
+                string hash = r.Str(), audioKey = r.Str(), language = r.Str();
+                var wants = (LibAlignWants)r.U8();
+                uint planHash = r.U32();
+                int n = r.U16();
+                // A piece is at least 10 bytes (two u32, a unit count); a unit at least 12 (two empty strings, four u16).
+                if ((long)n * 10 > r.Remaining) throw new ProtocolException("LIB_LYRICS piece count exceeds payload");
+                var pieces = new LibPlanPiece[n];
+                for (int i = 0; i < n; i++)
+                {
+                    uint from = r.U32(), to = r.U32();
+                    int units = r.U16();
+                    if ((long)units * 12 > r.Remaining) throw new ProtocolException("LIB_LYRICS unit count exceeds payload");
+                    var list = new LibPlanUnit[units];
+                    for (int u = 0; u < units; u++) list[u] = new LibPlanUnit(r.Str(), r.Str(), r.U16(), r.U16(), r.U16(), r.U16());
+                    pieces[i] = new LibPlanPiece(from, to, list);
+                }
+                return new LibLyricsMessage(songId, lyrics, extra, hash, audioKey, language, wants, planHash, pieces);
+            }
+            case MessageType.LibRemove: return new LibRemoveMessage(ReadStrings(ref r, "LIB_REMOVE"));
+            case MessageType.LibSound: return new LibSoundMessage(r.Str());
+            case MessageType.LibResultRequest: return new LibResultRequestMessage(r.Str());
+            case MessageType.LibResult:
+            {
+                string songId = r.Str(), hash = r.Str(), audioKey = r.Str(), language = r.Str();
+                bool vocals = r.U8() == 1;
+                string fingerprint = r.Str(), aligner = r.Str(), separator = r.Str();
+                uint planHash = r.U32();
+                ulong created = r.U64();
+                var byReadings = ReadAligned(ref r, embedded: true);
+                AlignedPiece[]? asWritten = r.U8() == 1 ? ReadAligned(ref r, embedded: true) : null;
+                uint n = r.U32();
+                if ((ulong)n * 4 > (ulong)r.Remaining) throw new ProtocolException("LIB_RESULT RMS count exceeds payload");
+                var rms = new float[n];
+                for (int i = 0; i < n; i++) rms[i] = r.F32();
+                return new LibResultMessage(songId, hash, audioKey, language, vocals, fingerprint, aligner, separator, planHash, created,
+                    byReadings, asWritten, rms);
+            }
+            case MessageType.LibResultAck: return new LibResultAckMessage(r.Str(), (LibResultAckResult)r.U8());
+            case MessageType.RstreamOpen:
+            {
+                uint id = r.U32(), rate = r.U32();
+                byte channels = r.U8();
+                uint mask = r.U32(), threshold = r.U32();
+                float gain = r.F32();
+                return new RstreamOpenMessage(id, rate, channels, mask, threshold, gain, ReadFx(ref r));
+            }
+            case MessageType.RstreamPiece:
+            {
+                uint id = r.U32();
+                ulong at = r.U64();
+                var kind = (RenderPieceKind)r.U8();
+                return kind == RenderPieceKind.Copy
+                    ? new RstreamPieceMessage(id, at, kind, r.Str(), r.Str(), r.U64())
+                    : new RstreamPieceMessage(id, at, kind);
+            }
+            case MessageType.RstreamFx:
+            {
+                uint id = r.U32();
+                ulong at = r.U64();
+                return new RstreamFxMessage(id, at, ReadFx(ref r));
+            }
+            case MessageType.RstreamGrant: return new RstreamGrantMessage(r.U32(), r.U64());
+            case MessageType.RstreamMiss: return new RstreamMissMessage(r.U32(), r.Str(), (RenderMissReason)r.U8());
+            case MessageType.LibStemOffer:
+                return new LibStemOfferMessage(r.U32(), r.Str(), r.Str(), r.U32(), r.U8(), r.U64(), r.U64());
+            case MessageType.LibStemRequest:
+                return new LibStemRequestMessage(r.U32(), r.U64());
+            case MessageType.LibStemData:
+            {
+                uint offer = r.U32();
+                ulong offset = r.U64();
+                var data = r.Rest();
+                if (data.Length > LibraryProtocol.MaxStemData) throw new ProtocolException($"LIB_STEM_DATA of {data.Length} bytes (at most {LibraryProtocol.MaxStemData})");
+                return new LibStemDataMessage(offer, offset, data);
+            }
+            case MessageType.LibStemEnd:
+            {
+                uint offer = r.U32();
+                var result = (LibStemResult)r.U8();
+                // An older phone's message ends after the result.
+                string reason = r.Remaining > 0 ? r.Str() : "";
+                return new LibStemEndMessage(offer, result, reason);
+            }
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>A <c>u16</c> count and that many strings.</summary>
+    private static string[] ReadStrings(ref PayloadReader r, string what)
+    {
+        int n = r.U16();
+        if ((long)n * 2 > r.Remaining) throw new ProtocolException($"{what} count exceeds payload");
+        var list = new string[n];
+        for (int i = 0; i < n; i++) list[i] = r.Str();
+        return list;
+    }
+
+    /// <summary>A <c>u32</c> length and the bytes, copied (the payload buffer isn't kept).</summary>
+    private static byte[] ReadBlob(ref PayloadReader r)
+    {
+        uint n = r.U32();
+        if (n > (uint)r.Remaining) throw new ProtocolException("an embedded body runs past the payload");
+        return r.Slice((int)n).ToArray();
     }
 
     private static void WriteWords(PayloadWriter w, IReadOnlyList<LyricWord> words)
@@ -674,30 +1153,7 @@ public static class MessageCodec
                 case MessageType.JobAligned:
                 {
                     uint id = r.U32();
-                    int n = r.U16();
-                    if ((long)n * 6 > r.Remaining) throw new ProtocolException("JOB_ALIGNED piece count exceeds payload");
-                    var pieces = new AlignedPiece[n];
-                    for (int i = 0; i < n; i++)
-                    {
-                        float confidence = r.F32();
-                        int units = r.U16();
-                        if ((long)units * 8 > r.Remaining) throw new ProtocolException("JOB_ALIGNED unit count exceeds payload");
-                        var times = new UnitTime[units];
-                        for (int u = 0; u < units; u++) times[u] = new UnitTime(r.U32(), r.U32());
-                        pieces[i] = new AlignedPiece(confidence, times);
-                    }
-                    if (r.Remaining >= 2)
-                    {
-                        for (int i = 0; i < n; i++)
-                        {
-                            int count = r.U16();
-                            if (count > r.Remaining) throw new ProtocolException("JOB_ALIGNED certainty count exceeds payload");
-                            var c = new byte[count];
-                            for (int u = 0; u < count; u++) c[u] = r.U8();
-                            pieces[i] = pieces[i] with { Certainty = c };
-                        }
-                    }
-                    return new JobAlignedMessage(id, pieces);
+                    return new JobAlignedMessage(id, ReadAligned(ref r, embedded: false));
                 }
                 case MessageType.JobDone: return new JobDoneMessage(r.U32(), (JobResult)r.U8(), r.Str());
                 case MessageType.EnhanceStatus:
@@ -708,7 +1164,7 @@ public static class MessageCodec
                 }
                 case MessageType.EnhanceControl: return new EnhanceControlMessage((EnhanceControl)r.U8());
                 default:
-                    return new UnknownMessage(type, payload);
+                    return ReadLibrary((MessageType)type, ref r) ?? new UnknownMessage(type, payload);
             }
         }
         catch (ArgumentOutOfRangeException e)
@@ -784,6 +1240,15 @@ public static class MessageCodec
         public ulong U64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
         public float F32() => BinaryPrimitives.ReadSingleLittleEndian(Take(4));
         public string Str() { int n = U16(); return Utf8.GetString(Take(n)); }
+
+        /// <summary>The next <paramref name="n"/> bytes, referencing the payload.</summary>
+        public ReadOnlyMemory<byte> Slice(int n)
+        {
+            if (n > Remaining) throw new ArgumentOutOfRangeException(nameof(n));
+            var s = _mem.Slice(_pos, n);
+            _pos += n;
+            return s;
+        }
 
         public ReadOnlyMemory<byte> Rest()
         {

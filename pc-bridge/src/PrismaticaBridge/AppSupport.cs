@@ -91,6 +91,15 @@ internal sealed class AppSettings
     public string? LastPhoneAddress { get; set; }
     public string? LastPhoneName { get; set; }
 
+    /// <summary>
+    /// The library's folder (docs/pc-library-sync.md; null: <c>%LOCALAPPDATA%\PrismaticaBridge\library</c>). Read at
+    /// start: a change takes effect the next time the bridge starts.
+    /// </summary>
+    public string? LibraryFolder { get; set; }
+
+    /// <summary>The most bytes the library may take, as the listener set it (null: the library's default, 80 % of the free space when it was made).</summary>
+    public ulong? LibraryCapBytes { get; set; }
+
     /// <summary>The slider position (always set after <see cref="Load"/>).</summary>
     [JsonIgnore]
     public int Percent => VolumePercent ?? VolumeCurve.DefaultPercent;

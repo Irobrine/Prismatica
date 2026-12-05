@@ -6015,4 +6015,33 @@
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s buffered</string>
     <string name="license_concentus" translatable="false">Concentus (Opus)</string>
     <string name="license_concentus_by" translatable="false">Logan Stromberg, Xiph.Org Foundation and others</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Library on the PC</string>
+    <string name="pc_library_sync_info">Prismatica Bridge keeps its own copy of your library: songs\' details, covers and lyrics, and the audio of songs already on this phone (over the USB cable only). It picks up where it left off.</string>
+    <string name="pc_library_not_connected">The PC isn\'t connected</string>
+    <string name="pc_library_idle">Not synced yet</string>
+    <string name="pc_library_listing">Looking through your library</string>
+    <string name="pc_library_comparing">Comparing with the PC</string>
+    <string name="pc_library_sending">Sending</string>
+    <string name="pc_library_paused">Paused</string>
+    <string name="pc_library_paused_full">Paused: the PC\'s library is full</string>
+    <string name="pc_library_waiting_cable">Waiting for the USB cable</string>
+    <string name="pc_library_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="pc_library_done">Up to date</string>
+    <string name="pc_library_failed">Stopped: the PC didn\'t answer</string>
+    <string name="pc_library_songs">%1$d of %2$d songs</string>
+    <string name="pc_library_bytes">%1$s of %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d not sent</string>
+    <string name="pc_library_now">Now sending</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Details</string>
+    <string name="pc_library_step_audio">Audio</string>
+    <string name="pc_library_step_cover">Cover</string>
+    <string name="pc_library_step_lyrics">Lyrics</string>
+    <string name="pc_library_start">Sync now</string>
+    <string name="pc_library_pause">Pause sync</string>
+    <string name="pc_library_resume">Resume sync</string>
+    <string name="pc_library_cancel">Cancel sync</string>
+    <string name="pc_library_cancel_info">Songs already copied stay on the PC</string>
 </resources>

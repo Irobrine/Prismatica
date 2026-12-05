@@ -5995,4 +5995,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">דחוס, מתאים לחיבור איטי</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s שנ׳ במאגר</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">הספרייה במחשב</string>
+    <string name="pc_library_sync_info">Prismatica Bridge שומר עותק משלו של הספרייה שלך: פרטי השירים, העטיפות והמילים, והשמע של שירים שכבר נמצאים בטלפון הזה (רק דרך כבל USB). הוא ממשיך מהמקום שבו הפסיק.</string>
+    <string name="pc_library_not_connected">המחשב לא מחובר</string>
+    <string name="pc_library_idle">עדיין לא סונכרנה</string>
+    <string name="pc_library_listing">עובר על הספרייה שלך</string>
+    <string name="pc_library_comparing">משווה עם המחשב</string>
+    <string name="pc_library_sending">שולח</string>
+    <string name="pc_library_paused">מושהה</string>
+    <string name="pc_library_paused_full">מושהה: הספרייה במחשב מלאה</string>
+    <string name="pc_library_waiting_cable">ממתין לכבל USB</string>
+    <string name="pc_library_waiting_wifi">ממתין ל-Wi-Fi</string>
+    <string name="pc_library_done">מעודכנת</string>
+    <string name="pc_library_failed">נעצר: המחשב לא ענה</string>
+    <string name="pc_library_songs">%1$d מתוך %2$d שירים</string>
+    <string name="pc_library_bytes">%1$s מתוך %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d לא נשלחו</string>
+    <string name="pc_library_now">נשלח עכשיו</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">פרטים</string>
+    <string name="pc_library_step_audio">שמע</string>
+    <string name="pc_library_step_cover">עטיפה</string>
+    <string name="pc_library_step_lyrics">מילים</string>
+    <string name="pc_library_start">סנכרון עכשיו</string>
+    <string name="pc_library_pause">השהיית הסנכרון</string>
+    <string name="pc_library_resume">המשך הסנכרון</string>
+    <string name="pc_library_cancel">ביטול הסנכרון</string>
+    <string name="pc_library_cancel_info">שירים שכבר הועתקו נשארים במחשב</string>
 </resources>

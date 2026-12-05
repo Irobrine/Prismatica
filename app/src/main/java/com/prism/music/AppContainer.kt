@@ -1143,6 +1143,31 @@ class AppContainer(val app: Application) {
     val handoff by lazy { com.prism.music.connect.Handoff(app, this) }
     /** Play on a PC: the phone's finished sound to Prismatica Bridge over Bluetooth (docs/pc-bridge.md). */
     val pcBridge by lazy { com.prism.music.bridge.PcBridge(app, this) }
+    /** The PC's own copy of the library (docs/pc-library-sync.md, "The sync"): kept per PC, run over the bridge's link. */
+    val pcLibrarySync by lazy { com.prism.music.bridge.PcLibrarySync.forApp(this) }
+    init {
+        // The library messages' handlers go on now, at construction: the link may greet (and the PC send its LIBRARY)
+        // before anything waits on a setting, and a handler registered later would miss it.
+        // Lyrics the PC times while the phone is away (package 9): the plan sent ahead, and its results taken in.
+        pcLibrarySync.lyricsPlanner = com.prism.music.bridge.PcLyricsPlanner { song, _, pcHoldsAudio ->
+            // The PC won't hold the audio: nothing to time it against, and no plan kept for an answer unusable there.
+            if (!pcHoldsAudio) null else enhance.pcLyricsAsk(song)?.let { a ->
+                // Wants 0 (a current `pc:` record is here): nothing to time, no plan kept.
+                val asks = a.wants != com.prism.music.bridge.BridgeLibraryProtocol.WANTS_NO
+                com.prism.music.bridge.PcLyricsPlan(
+                    a.lyricsHash, a.language.name, a.wants,
+                    if (asks) com.prism.music.bridge.wirePlanHash(a.planHash) else 0,
+                    if (asks) com.prism.music.bridge.wirePlan(a.plan) else emptyList(),
+                )
+            }
+        }
+        // Plans no PC answered in two months go when a run starts.
+        pcLibrarySync.prunePlans = { enhanceStore.prunePcPlans() }
+        pcLibrarySync.start()
+        com.prism.music.bridge.PcLibraryResults.forApp(this@AppContainer).start()
+        // Render mode copies from what the PC holds (it asks this inventory, and marks forms it misses).
+        pcBridge.inventory = pcLibrarySync.inventory
+    }
     init {
         // Force TV mode (Settings → Speakers, TVs & browser): read now, before the first screen asks what this device is
         // (a phone that is one every check reads it from TvDevice, never from here).

@@ -41,6 +41,66 @@ public sealed record JobSnapshot(JobKind Kind, string Title, JobPhase Phase, dou
     public double? Bar => Phase is JobPhase.Waiting or JobPhase.Starting ? null : Math.Clamp(Progress, 0, 1);
 }
 
+/// <summary>
+/// The engine is one (one GPU, one helper): whoever calls it holds this gate, so the phone's jobs and the offline
+/// aligner never run engine calls at once. The phone comes first: while a phone job waits for or holds the gate,
+/// <see cref="PhoneFirst"/> is true and the offline side doesn't get in (it gives way: <see cref="PhoneWants"/> tells
+/// it to cancel what it's running).
+/// </summary>
+public sealed class EngineGate
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private int _phone;
+
+    /// <summary>A phone job is waiting for the engine (raised on its thread, before it waits).</summary>
+    public event Action? PhoneWants;
+
+    /// <summary>A phone job waits for or holds the engine.</summary>
+    public bool PhoneFirst => Volatile.Read(ref _phone) > 0;
+
+    /// <summary>For a phone job: waits for the engine (the offline side is told to give way), released by disposing.</summary>
+    public async Task<IDisposable> EnterPhoneAsync(CancellationToken token)
+    {
+        Interlocked.Increment(ref _phone);
+        try
+        {
+            PhoneWants?.Invoke();
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _phone);
+            throw;
+        }
+        return new Release(this, phone: true);
+    }
+
+    /// <summary>For the offline aligner: waits for the engine, but gives way (throws <see cref="OperationCanceledException"/>) to a phone job.</summary>
+    public async Task<IDisposable> EnterOfflineAsync(CancellationToken token)
+    {
+        if (PhoneFirst) throw new OperationCanceledException("the phone's job comes first", token);
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        if (PhoneFirst)
+        {
+            _gate.Release();
+            throw new OperationCanceledException("the phone's job comes first", token);
+        }
+        return new Release(this, phone: false);
+    }
+
+    private sealed class Release(EngineGate owner, bool phone) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) != 0) return;
+            if (phone) Interlocked.Decrement(ref owner._phone);
+            owner._gate.Release();
+        }
+    }
+}
+
 /// <summary>Where a job's answers go: the phone's connection (or a fake in tests).</summary>
 public interface IJobLink
 {
@@ -81,15 +141,19 @@ public sealed class EnhanceJobs : IDisposable
     private readonly Task _worker;
     private int _nextFile;
 
-    public EnhanceJobs(IEnhanceEngine engine, string workDirectory, IBridgeLog log)
+    public EnhanceJobs(IEnhanceEngine engine, string workDirectory, IBridgeLog log, EngineGate? gate = null)
     {
         _engine = engine;
         _workDirectory = workDirectory;
         _log = log;
+        Gate = gate ?? new EngineGate();
         _worker = Task.Run(WorkAsync);
     }
 
     public IEnhanceEngine Engine => _engine;
+
+    /// <summary>Held around every engine call; the offline aligner shares it (and gives way to the phone's jobs).</summary>
+    public EngineGate Gate { get; }
 
     /// <summary>What the window shows changed (any thread; at most a few times a second while a job moves).</summary>
     public event Action? Changed;
@@ -330,13 +394,25 @@ public sealed class EnhanceJobs : IDisposable
         try
         {
             Move(job, JobPhase.Starting, 0);
-            await _engine.EnsureStartedAsync(token).ConfigureAwait(false);
-            job.Link.Send(new JobProgressMessage(m.JobId, JobStage.Working, 0));
-            Move(job, JobPhase.Working, 0);
+            // The engine is the phone's until the answer is in (the offline aligner gives way meanwhile); sending
+            // stems back doesn't need it.
+            var gate = await Gate.EnterPhoneAsync(token).ConfigureAwait(false);
+            try
+            {
+                await _engine.EnsureStartedAsync(token).ConfigureAwait(false);
+                job.Link.Send(new JobProgressMessage(m.JobId, JobStage.Working, 0));
+                Move(job, JobPhase.Working, 0);
+            }
+            catch
+            {
+                gate.Dispose();
+                throw;
+            }
             if (m.Kind == JobKind.Separate)
             {
                 string vocals = job.Prefix + ".vocals.pcm", instrumental = job.Prefix + ".instrumental.pcm";
-                await _engine.SeparateAsync(new SeparateRequest(job.Input, (int)m.SampleRate, m.Channels, vocals, instrumental), progress, token).ConfigureAwait(false);
+                using (gate)
+                    await _engine.SeparateAsync(new SeparateRequest(job.Input, (int)m.SampleRate, m.Channels, vocals, instrumental), progress, token).ConfigureAwait(false);
                 double took = (DateTime.UtcNow - started).TotalSeconds;
                 _log.Info($"enhance: job {m.JobId} separated in {took:0.0} s; sending the stems");
                 SendStem(job, JobStemKind.Vocals, vocals, token);
@@ -345,7 +421,9 @@ public sealed class EnhanceJobs : IDisposable
             }
             else
             {
-                var pieces = await _engine.AlignAsync(new AlignRequest(job.Input, (int)m.SampleRate, m.Channels, m.Pieces), progress, token).ConfigureAwait(false);
+                IReadOnlyList<AlignedPiece> pieces;
+                using (gate)
+                    pieces = await _engine.AlignAsync(new AlignRequest(job.Input, (int)m.SampleRate, m.Channels, m.Pieces), progress, token).ConfigureAwait(false);
                 if (pieces.Count != m.Pieces.Count || pieces.Where((p, i) => p.Times.Count != m.Pieces[i].Units.Count).Any())
                     throw new InvalidOperationException("the engine's answer doesn't match the job's pieces");
                 double took = (DateTime.UtcNow - started).TotalSeconds;

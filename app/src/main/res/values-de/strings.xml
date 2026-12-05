@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Komprimiert, passt zu einer langsamen Verbindung</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s gepuffert</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Mediathek auf dem PC</string>
+    <string name="pc_library_sync_info">Prismatica Bridge behält eine eigene Kopie deiner Mediathek: Angaben zu den Songs, Cover und Songtexte sowie den Ton der Songs, die schon auf diesem Handy sind (nur über das USB-Kabel). Es macht dort weiter, wo es aufgehört hat.</string>
+    <string name="pc_library_not_connected">Der PC ist nicht verbunden</string>
+    <string name="pc_library_idle">Noch nicht abgeglichen</string>
+    <string name="pc_library_listing">Mediathek wird durchgesehen</string>
+    <string name="pc_library_comparing">Wird mit dem PC verglichen</string>
+    <string name="pc_library_sending">Wird gesendet</string>
+    <string name="pc_library_paused">Pausiert</string>
+    <string name="pc_library_paused_full">Pausiert: Die Mediathek auf dem PC ist voll</string>
+    <string name="pc_library_waiting_cable">Warte auf das USB-Kabel</string>
+    <string name="pc_library_waiting_wifi">Warte auf WLAN</string>
+    <string name="pc_library_done">Auf dem neuesten Stand</string>
+    <string name="pc_library_failed">Angehalten: Der PC hat nicht geantwortet</string>
+    <string name="pc_library_songs">%1$d von %2$d Songs</string>
+    <string name="pc_library_bytes">%1$s von %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d nicht gesendet</string>
+    <string name="pc_library_now">Wird gerade gesendet</string>
+    <string name="pc_library_percent">%1$d %%</string>
+    <string name="pc_library_step_details">Angaben</string>
+    <string name="pc_library_step_audio">Audio</string>
+    <string name="pc_library_step_cover">Cover</string>
+    <string name="pc_library_step_lyrics">Songtext</string>
+    <string name="pc_library_start">Jetzt abgleichen</string>
+    <string name="pc_library_pause">Abgleich pausieren</string>
+    <string name="pc_library_resume">Abgleich fortsetzen</string>
+    <string name="pc_library_cancel">Abgleich abbrechen</string>
+    <string name="pc_library_cancel_info">Bereits kopierte Songs bleiben auf dem PC</string>
 </resources>

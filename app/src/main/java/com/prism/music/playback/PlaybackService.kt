@@ -172,6 +172,9 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private val normalizer = NormalizerProcessor()
     /** Play on a PC: the equalizer, bass and loudness boost in the sound itself while it goes to the PC (Android's effects don't). */
     private val bridgeFx = com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow })
+    /** Play on a PC that has the library's copy (docs/pc-library-sync.md, "Render streams"): what the chain puts out, and its tap. */
+    private val renderTrace = com.prism.music.bridge.RenderTrace(::renderFormOf)
+    private val renderTap = com.prism.music.bridge.BridgeRenderTap(renderTrace, ::renderCopyable)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val likeCommand = SessionCommand("prism.LIKE", Bundle.EMPTY)
@@ -258,6 +261,12 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         effects = AudioEffects(this)
         // D62: each song's gain from its very first sample, not the last song's until the main thread catches up.
         normalizer.songGainDb = ::startingGain
+        // Render mode's trace hears the edges' runs and the song's gain; the effects heard live go with each stream.
+        edges.render = renderTrace
+        normalizer.renderGain = renderTrace
+        c.pcBridge.renderFx = ::renderFx
+        // An episode under Media3's skipper plays on today's path: one that becomes current on a render stream reopens.
+        renderTrace.onSkipper = { c.pcBridge.reopen("Media3's silence skipper is on: off the render stream") }
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
                 return DefaultAudioSink.Builder(context)
@@ -272,14 +281,18 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     // The phone's AudioTrack, or the PC while playing on one (docs/pc-bridge.md).
-                    .setAudioOutputProvider(com.prism.music.bridge.BridgeOutputProvider(context, c.pcBridge))
+                    .setAudioOutputProvider(com.prism.music.bridge.BridgeOutputProvider(context, c.pcBridge, renderTrace))
                     // The visualizer's tap last (1.7.4): what you hear; it passes the sound through untouched and
                     // only copies it while a visualizer is on screen. Songs' silence is trimmed after Sing (which
                     // counts the song's own frames) and before the effects, through a chain that tells the player what
-                    // was left out (#210).
+                    // was left out (#210). Render mode's tap after it all (it only watches), and the chain tells it the
+                    // speed and pitch.
                     .setAudioProcessorChain(
-                        EdgeSilenceProcessor.Chain(
-                            edges, arrayOf(vocals, edges, headphoneEq, spatial, normalizer, bridgeFx, androidx.media3.exoplayer.audio.TeeAudioProcessor(VisualizerTap)),
+                        com.prism.music.bridge.BridgeRenderTap.Chain(
+                            EdgeSilenceProcessor.Chain(
+                                edges, arrayOf(vocals, edges, headphoneEq, spatial, normalizer, bridgeFx, androidx.media3.exoplayer.audio.TeeAudioProcessor(VisualizerTap), renderTap),
+                            ),
+                            renderTrace,
                         )
                     )
                     .build()
@@ -712,14 +725,27 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val tailNormalizer = NormalizerProcessor().apply { setGainDb(normalizeGainDb) }
         // The same headphone correction as the main player, so a blend doesn't change the sound.
         val tailEq = ParametricEqProcessor().apply { c.headphoneEq.active.value.let { configure(it?.profile, it?.strength ?: 1f) } }
+        // Render mode for the tail too: its shift places the frames, its normalizer has its gain (a stream of its own).
+        val tailTrace = com.prism.music.bridge.RenderTrace(::renderFormOf)
+        shift.render = tailTrace
+        tailNormalizer.renderGain = tailTrace
+        val tailTap = com.prism.music.bridge.BridgeRenderTap(tailTrace, ::renderCopyable)
         // Audio renderers only: it plays a song's ending and nothing else (plan 5.1).
         val renderers = object : AudioOnlyRenderers(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioOutputProvider(com.prism.music.bridge.BridgeOutputProvider(context, c.pcBridge))
-                    .setAudioProcessors(arrayOf(shift, tailEq, tailSpatial, tailNormalizer, com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow })))
+                    .setAudioOutputProvider(com.prism.music.bridge.BridgeOutputProvider(context, c.pcBridge, tailTrace))
+                    // As setAudioProcessors makes it, with render mode's tap last and the speed told to its trace.
+                    .setAudioProcessorChain(
+                        com.prism.music.bridge.BridgeRenderTap.Chain(
+                            DefaultAudioSink.DefaultAudioProcessorChain(
+                                shift, tailEq, tailSpatial, tailNormalizer, com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow }), tailTap,
+                            ),
+                            tailTrace,
+                        )
+                    )
                     .build()
 
             override fun buildAudioRenderers(
@@ -873,6 +899,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         }
         mix.release()
         c.pcBridge.detach()
+        c.pcBridge.renderFx = null
         muteWatch.release()
         if (guardAttached) {
             player.removeListener(playbackGuard)
@@ -1943,6 +1970,45 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             return if (song != null) c.loudnessIndex.formId(song.id, item.videoModeId) else item.audioId
         }
         return trackedSong?.let { c.loudnessIndex.formId(it.id, null) }
+    }
+
+    /**
+     * Render mode (docs/pc-library-sync.md): the form [item] plays as, for the PC's copy of it, or "" when its sound
+     * can't come from a copy: a live stream, a music video's sound, an episode whose pauses Media3's skipper shortens
+     * (after the tap, so the frames wouldn't match). The playback threads.
+     */
+    private fun renderFormOf(item: MediaItem): String {
+        val song = item.toSong() ?: return ""
+        if (song.isLive || item.videoModeId != null) return ""
+        if (EdgeSilenceProcessor.pausesSkipped(song.isEpisode, c.settings.current.sound.skipSilenceEpisodes)) return ""
+        return c.loudnessIndex.formId(song.id, null)
+    }
+
+    /** Render mode: the PC may play [formId] (of [mediaId]) from its copy now, Sing included. The playback threads. */
+    private fun renderCopyable(mediaId: String, formId: String): Boolean {
+        val sing = c.sing.onNow
+        val ownBacking = sing && c.sing.instrumentalKind(mediaId) != com.prism.music.data.enhance.InstrumentalKind.ORIGINAL
+        return c.pcBridge.mayCopy(formId, sing, ownBacking)
+    }
+
+    /** Render mode: the effects heard live, as a render stream carries them (RSTREAM_FX 2–6). Any thread. */
+    private fun renderFx(): List<com.prism.music.bridge.BridgeLibraryProtocol.Fx> {
+        val s = c.settings.current
+        val eq = eqNow
+        val hp = c.headphoneEq.active.value
+        return listOf(
+            com.prism.music.bridge.BridgeLibraryProtocol.Fx.ChainVolume(NormalizerProcessor.appVolume * NormalizerProcessor.fadeVolume * NormalizerProcessor.sleepVolume),
+            // Bass boost as its 0–1000 strength, loudness boost in millibels, as the settings keep them.
+            com.prism.music.bridge.BridgeLibraryProtocol.Fx.Eq(eq.enabled, eq.preampDb, eq.bands, eq.bassBoost.toFloat(), eq.loudnessGainMb.toFloat()),
+            com.prism.music.bridge.BridgeLibraryProtocol.Fx.HeadphoneEq(
+                hp?.profile?.filters.orEmpty().map { com.prism.music.bridge.BridgeLibraryProtocol.HeadphoneFilter(it.type.ordinal, it.hz.toFloat(), it.gainDb.toFloat(), it.q.toFloat()) },
+                hp?.strength ?: 1f,
+                // The profile's preamp (ParametricEqProcessor applies it × strength, as the PC does).
+                hp?.profile?.preampDb?.toFloat() ?: 0f,
+            ),
+            com.prism.music.bridge.BridgeLibraryProtocol.Fx.Spatial(if (s.spatial) s.spatialAmount else 0f),
+            com.prism.music.bridge.BridgeLibraryProtocol.Fx.Sing(c.sing.onNow, c.sing.levelNow, com.prism.music.bridge.BridgeLibraryProtocol.SING_SONG_VOCALS),
+        )
     }
 
     /** Why a gain is worked out: a form starting, a figure landing, or a setting changing. */

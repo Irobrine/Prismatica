@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Συμπιεσμένο, χωράει σε αργή σύνδεση</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s στο buffer</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Βιβλιοθήκη στον υπολογιστή</string>
+    <string name="pc_library_sync_info">Το Prismatica Bridge κρατά δικό του αντίγραφο της βιβλιοθήκης σου: στοιχεία τραγουδιών, εξώφυλλα και στίχους, και τον ήχο των τραγουδιών που υπάρχουν ήδη σε αυτό το τηλέφωνο (μόνο μέσω καλωδίου USB). Συνεχίζει από εκεί που σταμάτησε.</string>
+    <string name="pc_library_not_connected">Ο υπολογιστής δεν είναι συνδεδεμένος</string>
+    <string name="pc_library_idle">Δεν έχει συγχρονιστεί ακόμα</string>
+    <string name="pc_library_listing">Εξέταση της βιβλιοθήκης σου</string>
+    <string name="pc_library_comparing">Σύγκριση με τον υπολογιστή</string>
+    <string name="pc_library_sending">Αποστολή</string>
+    <string name="pc_library_paused">Σε παύση</string>
+    <string name="pc_library_paused_full">Σε παύση: η βιβλιοθήκη στον υπολογιστή είναι γεμάτη</string>
+    <string name="pc_library_waiting_cable">Αναμονή για το καλώδιο USB</string>
+    <string name="pc_library_waiting_wifi">Αναμονή για Wi-Fi</string>
+    <string name="pc_library_done">Ενημερωμένη</string>
+    <string name="pc_library_failed">Διακόπηκε: ο υπολογιστής δεν απάντησε</string>
+    <string name="pc_library_songs">%1$d από %2$d τραγούδια</string>
+    <string name="pc_library_bytes">%1$s από %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d δεν στάλθηκαν</string>
+    <string name="pc_library_now">Αποστέλλεται τώρα</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Στοιχεία</string>
+    <string name="pc_library_step_audio">Ήχος</string>
+    <string name="pc_library_step_cover">Εξώφυλλο</string>
+    <string name="pc_library_step_lyrics">Στίχοι</string>
+    <string name="pc_library_start">Συγχρονισμός τώρα</string>
+    <string name="pc_library_pause">Παύση συγχρονισμού</string>
+    <string name="pc_library_resume">Συνέχιση συγχρονισμού</string>
+    <string name="pc_library_cancel">Ακύρωση συγχρονισμού</string>
+    <string name="pc_library_cancel_info">Τα τραγούδια που έχουν ήδη αντιγραφεί μένουν στον υπολογιστή</string>
 </resources>

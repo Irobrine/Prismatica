@@ -1,0 +1,1674 @@
+{
+  "schema": 1,
+  "generator": "app/src/test/java/com/prism/music/DspGoldenFixtures.kt",
+  "media3": "1.11.1",
+  "format": "raw 16-bit signed little-endian, stereo interleaved (L, R); no header. All processors here run on 16-bit PCM.",
+  "lifecycle": "configure(rate, 2 ch, PCM_16BIT) → flush(streamMetadata) → for each buffer of bufferFrames (the last one shorter): apply the events whose frame is this buffer's first input frame, queueInput, take the output → queueEndOfStream, take the rest of the output. Settings set in 'setup' are applied before configure. 'frame' is always an input frame index.",
+  "signals": [
+    {
+      "file": "sweep_44k1.in.pcm",
+      "signal": "sweep",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "ddbe816fbb214066e1a79784b874443b39ee412935396f458037411e01b547ac",
+      "description": "2 s exponential sine sweep 20 Hz to 20 kHz, amplitude 0.5, L = R (mono-ish)"
+    },
+    {
+      "file": "hot_48k.in.pcm",
+      "signal": "hot",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "fcad325b84d0f1eecd9c55d3a761ead27ac32e0fac0a602e59b4d90624858b66",
+      "description": "2 s near-full-scale: L = 0.97 (0.7 sin 60 Hz + 0.3 sin 2.5 kHz), R = 0.97 (0.6 sin 90 Hz + 0.4 sin 1.7 kHz)"
+    },
+    {
+      "file": "noise_48k.in.pcm",
+      "signal": "noise",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "b2af9173cb1596cb44dfce4075ab296a0b55557f9efcbcfb782b4612d94b6299",
+      "description": "2 s white noise, uniform amplitude 0.3, independent channels (wide); xorshift64* seed 0x5052495353 + rate"
+    },
+    {
+      "file": "sweep_48k.in.pcm",
+      "signal": "sweep",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "810ccb258fff1c9dd363e0be2e29da674bb6fef47c87958d63f6b3f8cecc91ec",
+      "description": "2 s exponential sine sweep 20 Hz to 20 kHz, amplitude 0.5, L = R (mono-ish)"
+    },
+    {
+      "file": "pair_44k1.in.pcm",
+      "signal": "pair",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "7d5e24e7b2708ecf22e8e6fd27a6160d006a7a212d74a9f4bf4917e499cf8671",
+      "description": "2 s stereo-different pair: L = 0.45 sin 220 Hz + 0.15 sin 3.3 kHz, R = 0.4 sin(330 Hz + 0.5) + 0.2 sin 5.1 kHz"
+    },
+    {
+      "file": "noise_44k1.in.pcm",
+      "signal": "noise",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "1fc7ee213d08d17b160f8727e9207ea87e2ecd8818b8bd3a86411cedc2cdbc44",
+      "description": "2 s white noise, uniform amplitude 0.3, independent channels (wide); xorshift64* seed 0x5052495353 + rate"
+    },
+    {
+      "file": "pair_48k.in.pcm",
+      "signal": "pair",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "ea94d0b021ab87216a4c123a3b5432a3724fb2fa05dcd0206b465c78a37249de",
+      "description": "2 s stereo-different pair: L = 0.45 sin 220 Hz + 0.15 sin 3.3 kHz, R = 0.4 sin(330 Hz + 0.5) + 0.2 sin 5.1 kHz"
+    },
+    {
+      "file": "hot_44k1.in.pcm",
+      "signal": "hot",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "ad932aef0c2dea426d4a2b56b7b21d7f56217fc830a66dbd660ce9814c1e8146",
+      "description": "2 s near-full-scale: L = 0.97 (0.7 sin 60 Hz + 0.3 sin 2.5 kHz), R = 0.97 (0.6 sin 90 Hz + 0.4 sin 1.7 kHz)"
+    },
+    {
+      "file": "edges_44k1.in.pcm",
+      "signal": "edges",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "a9c08714d5d2a89c89673caa3cef54c52a059942d0516cca7f8cfb72eb462e1a",
+      "description": "2 s: 0.4 s silence, 0.5 s tone (L 440 Hz, R 550 Hz, 0.3, phase 1.0), 0.3 s pause, 0.5 s tone, 0.3 s silence"
+    },
+    {
+      "file": "edges_48k.in.pcm",
+      "signal": "edges",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "3d934e04288a1734fc9921bf2b0e71353c379cb6d54f4f7414a30b7da9496c39",
+      "description": "2 s: 0.4 s silence, 0.5 s tone (L 440 Hz, R 550 Hz, 0.3, phase 1.0), 0.3 s pause, 0.5 s tone, 0.3 s silence"
+    },
+    {
+      "file": "edges_hiss_48k.in.pcm",
+      "signal": "edges_hiss",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "a4b97b56e2b566f72fb4c550171a681d0c6b82792d192f8f143a83a6029ea706",
+      "description": "2 s: 0.4 s silence, 0.5 s tone (L 440 Hz, R 550 Hz, 0.3, phase 1.0), 0.3 s pause, 0.5 s tone, 0.3 s silence; the silent parts are uniform noise of amplitude 0.0015 (below the 0.002 silence threshold)"
+    },
+    {
+      "file": "edges_two_44k1.in.pcm",
+      "signal": "edges_two",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "1aa1f0627870ee7648b14821013e90c145eaf22b32fed098cdb4990833ff60c2",
+      "description": "two 1 s songs back to back: song 0 = 0.2 s silence, 0.6 s tone, 0.2 s silence; song 1 = 0.25 s silence, 0.5 s tone, 0.25 s silence"
+    },
+    {
+      "file": "sing_music_48k.in.pcm",
+      "signal": "sing_music",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "44afcf12096dfc00bab7c320747b7a55ea588c3f8a5c4b772c5da70d755ac1e0",
+      "description": "2 s music = round(0.35 × sweep + sing_vocals) per 16-bit sample (the vocals are part of the music)"
+    },
+    {
+      "file": "sing_vocals_48k.in.pcm",
+      "signal": "sing_vocals",
+      "sampleRate": 48000,
+      "frames": 96000,
+      "sha256": "0e7de58286fba6d755bbe272b47e68dd34bffeb5653fd0803937581db583b28e",
+      "description": "2 s vocal stem stand-in: 523.25 Hz with 5 Hz vibrato, L 0.25, R 0.22 (phase +0.1)"
+    },
+    {
+      "file": "sing_music_44k1.in.pcm",
+      "signal": "sing_music",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "f635d0dcb8403c97c25f525889108faa0da15eaee91ab20356d6fc297d99ed7b",
+      "description": "2 s music = round(0.35 × sweep + sing_vocals) per 16-bit sample (the vocals are part of the music)"
+    },
+    {
+      "file": "sing_vocals_44k1.in.pcm",
+      "signal": "sing_vocals",
+      "sampleRate": 44100,
+      "frames": 88200,
+      "sha256": "4ad5a36f55cd066a042fee19fa1b048f857980405fcf810a99142d3c5da6e386",
+      "description": "2 s vocal stem stand-in: 523.25 Hz with 5 Hz vibrato, L 0.25, R 0.22 (phase +0.1)"
+    }
+  ],
+  "cases": [
+    {
+      "name": "normalizer_gain_minus6_sweep_44k1",
+      "processor": "NormalizerProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "sweep_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "normalizer_gain_minus6_sweep_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "ae41efb2689ec96ed5f1f56ecdb1cb71bd87c65d45cad1a4b504933f6b5b2613"
+      },
+      "setup": {
+        "setGainDb": {
+          "db": -6.0,
+          "glideSec": 0.1,
+          "note": "asked before the first flush: the flush takes it and the gain is there at once"
+        },
+        "appVolume": 1.0,
+        "fadeVolume": 1.0,
+        "sleepVolume": 1.0,
+        "songGainDb": null
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Single-precision float throughout. x = short/32768f; gain and vol glide once per frame (before the frame's first sample): gain += (target − gain)·(1 − exp(−1/(glideSec × rate))), vol += (volTarget − vol)·(1 − exp(−1/(0.03 × rate))); x·gain·vol; limiter env per sample, shared by both channels: env = |x| if |x| > env else env + (|x| − env)·(1 − exp(−1/(0.15 × rate))); y = x·(0.89/env) when env > 0.89; clamp ±0.99; out = round(y × 32767) (round half up). Constant -6 dB from the first sample (the flush snaps the gain to the target)."
+    },
+    {
+      "name": "normalizer_gain_plus6_limiter_hot_48k",
+      "processor": "NormalizerProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "hot_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "normalizer_gain_plus6_limiter_hot_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "12b3429eb7ac0b76f3a0284b8ac51c65f26d2f95e1de33637723c9d986c143a1"
+      },
+      "setup": {
+        "setGainDb": {
+          "db": 6.0,
+          "glideSec": 0.1,
+          "note": "asked before the first flush: the flush takes it and the gain is there at once"
+        },
+        "appVolume": 1.0,
+        "fadeVolume": 1.0,
+        "sleepVolume": 1.0,
+        "songGainDb": null
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 49152,
+          "action": "flush",
+          "streamMetadata": "default"
+        }
+      ],
+      "results": {},
+      "notes": "Single-precision float throughout. x = short/32768f; gain and vol glide once per frame (before the frame's first sample): gain += (target − gain)·(1 − exp(−1/(glideSec × rate))), vol += (volTarget − vol)·(1 − exp(−1/(0.03 × rate))); x·gain·vol; limiter env per sample, shared by both channels: env = |x| if |x| > env else env + (|x| − env)·(1 − exp(−1/(0.15 × rate))); y = x·(0.89/env) when env > 0.89; clamp ±0.99; out = round(y × 32767) (round half up). +6 dB on near-full-scale content: the limiter is engaged throughout; a flush (seek) at frame 49152 resets the envelope to 0 and snaps the gain to its target."
+    },
+    {
+      "name": "normalizer_glide_noise_48k",
+      "processor": "NormalizerProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "noise_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "normalizer_glide_noise_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "e5efcb103a0694318fd5a14f200f846a1e7a31b93e6baf8be9003ec021a87ca0"
+      },
+      "setup": {
+        "setGainDb": {
+          "db": 3.0,
+          "glideSec": 0.1,
+          "note": "asked before the first flush: the flush takes it and the gain is there at once"
+        },
+        "appVolume": 1.0,
+        "fadeVolume": 1.0,
+        "sleepVolume": 1.0,
+        "songGainDb": null
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 24576,
+          "action": "setGainDb",
+          "db": -9.0,
+          "glideSec": 1.5,
+          "effectiveGlideSec": 1.5
+        },
+        {
+          "frame": 73728,
+          "action": "setGainDb",
+          "db": 2.0,
+          "glideSec": 0.001,
+          "effectiveGlideSec": 0.01
+        }
+      ],
+      "results": {},
+      "notes": "Single-precision float throughout. x = short/32768f; gain and vol glide once per frame (before the frame's first sample): gain += (target − gain)·(1 − exp(−1/(glideSec × rate))), vol += (volTarget − vol)·(1 − exp(−1/(0.03 × rate))); x·gain·vol; limiter env per sample, shared by both channels: env = |x| if |x| > env else env + (|x| − env)·(1 − exp(−1/(0.15 × rate))); y = x·(0.89/env) when env > 0.89; clamp ±0.99; out = round(y × 32767) (round half up). Starts at +3 dB; at frame 24576 asked for -9 dB over 1.5 s (one-pole glide, time constant glideSec); at 73728 asked for +2 dB with glideSec 0.001, clamped to 0.01. The processor takes an ask only at the start of queueInput, so a change asked for mid-buffer lands on the next buffer's first frame; the glide itself runs across buffers."
+    },
+    {
+      "name": "normalizer_back_to_unity_sweep_48k",
+      "processor": "NormalizerProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "sweep_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "normalizer_back_to_unity_sweep_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "311a82f6925b6b10a34cdf60d05ee74b7443aea9e99e8aeee046261c40ea95d9"
+      },
+      "setup": {
+        "setGainDb": {
+          "db": -3.0,
+          "glideSec": 0.1,
+          "note": "asked before the first flush: the flush takes it and the gain is there at once"
+        },
+        "appVolume": 1.0,
+        "fadeVolume": 1.0,
+        "sleepVolume": 1.0,
+        "songGainDb": null
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 16384,
+          "action": "setGainDb",
+          "db": 0.0,
+          "glideSec": 0.1,
+          "effectiveGlideSec": 0.1
+        }
+      ],
+      "results": {},
+      "notes": "Single-precision float throughout. x = short/32768f; gain and vol glide once per frame (before the frame's first sample): gain += (target − gain)·(1 − exp(−1/(glideSec × rate))), vol += (volTarget − vol)·(1 − exp(−1/(0.03 × rate))); x·gain·vol; limiter env per sample, shared by both channels: env = |x| if |x| > env else env + (|x| − env)·(1 − exp(−1/(0.15 × rate))); y = x·(0.89/env) when env > 0.89; clamp ±0.99; out = round(y × 32767) (round half up). -3 dB, then at frame 16384 back to 0 dB over 0.1 s. A buffer passes straight through untouched (bit-exact copy, gain and vol set to exactly 1) when, at its start, target == 1, volTarget == 1, |gain − 1| < 1e-4, |vol − 1| < 1e-4 and env < 0.89. Here it never does: in float32 the glide stalls once (1 − gain)·glide is under half an ulp (at 48 kHz, 0.1 s: gain 0.99985695, 1.43e-4 short), so every later buffer is processed. The port must reproduce the stall (single-precision arithmetic, same operation order)."
+    },
+    {
+      "name": "normalizer_volumes_pair_44k1",
+      "processor": "NormalizerProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "pair_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "normalizer_volumes_pair_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "b28c95ae16e8efb26674879fe5aa04c211697b37db58df6dfbe6f7338d45b441"
+      },
+      "setup": {
+        "setGainDb": null,
+        "appVolume": 0.5,
+        "fadeVolume": 1.0,
+        "sleepVolume": 1.0,
+        "songGainDb": null
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 30720,
+          "action": "fadeVolume",
+          "value": 0.25
+        },
+        {
+          "frame": 61440,
+          "action": "sleepVolume",
+          "value": 0.64000005
+        }
+      ],
+      "results": {},
+      "notes": "Single-precision float throughout. x = short/32768f; gain and vol glide once per frame (before the frame's first sample): gain += (target − gain)·(1 − exp(−1/(glideSec × rate))), vol += (volTarget − vol)·(1 − exp(−1/(0.03 × rate))); x·gain·vol; limiter env per sample, shared by both channels: env = |x| if |x| > env else env + (|x| − env)·(1 − exp(−1/(0.15 × rate))); y = x·(0.89/env) when env > 0.89; clamp ±0.99; out = round(y × 32767) (round half up). No song gain (target 1). appVolume 0.5 from the start (vol starts at 1 and glides to 0.5 with a 30 ms time constant: a flush doesn't snap vol), fadeVolume 0.25 at frame 30720, sleepVolume volumeFor(0.8) = 0.64 at 61440. The volume target is appVolume × fadeVolume × sleepVolume (float products in that order), read at the start of each queueInput."
+    },
+    {
+      "name": "spatial_amount1_sweep_48k",
+      "processor": "SpatialAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "sweep_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "spatial_amount1_sweep_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "1071863d37e90c700c0506f7aafb30a3b46e1ba1db29e4129f6fec66dd3284bf"
+      },
+      "setup": {
+        "enabled": true,
+        "amount": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "wet starts at 0 on a new processor and glides to the amount per frame (time constant 50 ms), so even a constant amount fades in over the first ~150 ms. Mono-ish input at full amount."
+    },
+    {
+      "name": "spatial_amount1_noise_44k1",
+      "processor": "SpatialAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "noise_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "spatial_amount1_noise_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "15bbed7ff44240b23260838c4dc2c935ff79c2c6c105042319fa3da9434f2ea4"
+      },
+      "setup": {
+        "enabled": true,
+        "amount": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "wet starts at 0 on a new processor and glides to the amount per frame (time constant 50 ms), so even a constant amount fades in over the first ~150 ms. Wide input at full amount."
+    },
+    {
+      "name": "spatial_amount05_pair_48k",
+      "processor": "SpatialAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "pair_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "spatial_amount05_pair_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "bddf17f870dcbd574ac5ea4e0a7508831491f83d9b730e4ea063156c8d46bff6"
+      },
+      "setup": {
+        "enabled": true,
+        "amount": 0.5
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 49152,
+          "action": "flush"
+        }
+      ],
+      "results": {},
+      "notes": "wet starts at 0 on a new processor and glides to the amount per frame (time constant 50 ms), so even a constant amount fades in over the first ~150 ms. Half amount; a flush at frame 49152 clears the delay lines, filters and reverb but keeps wet."
+    },
+    {
+      "name": "spatial_amount1_hot_44k1",
+      "processor": "SpatialAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "hot_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "spatial_amount1_hot_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "5856bcb7c75d8445a44fab98df8ce52d5e72b0a9c2aa6f09255e9ff14ee8f49f"
+      },
+      "setup": {
+        "enabled": true,
+        "amount": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "wet starts at 0 on a new processor and glides to the amount per frame (time constant 50 ms), so even a constant amount fades in over the first ~150 ms. Near-full-scale: the soft clip above 0.9 (0.9 + over / (1 + 10 over)) and the 16-bit clamp."
+    },
+    {
+      "name": "spatial_on_then_off_pair_44k1",
+      "processor": "SpatialAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "pair_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "spatial_on_then_off_pair_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "1e1680724445d9b70a8299bbca0cd6fb5f3e2e22b569615d6d16204b9e04eb08"
+      },
+      "setup": {
+        "enabled": true,
+        "amount": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 45056,
+          "action": "configure",
+          "enabled": true,
+          "amount": 0.0
+        }
+      ],
+      "results": {},
+      "notes": "wet starts at 0 on a new processor and glides to the amount per frame (time constant 50 ms), so even a constant amount fades in over the first ~150 ms. Amount 1, then 0 at frame 45056: wet glides out; once a buffer starts with target 0 and wet < 1e-4 the buffer passes straight through (bit-exact) and wet is set to 0. Amount 0 from the start is a plain copy (not a case)."
+    },
+    {
+      "name": "peq_A_s1_sweep_48k",
+      "processor": "ParametricEqProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "sweep_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "peq_A_s1_sweep_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "2fec06f8ead7a648cd63b6eecba71530b71f210caf442003f7a574744900c672"
+      },
+      "setup": {
+        "profile": {
+          "name": "golden A",
+          "preampDb": -6.0,
+          "filters": [
+            {
+              "type": "PEAK",
+              "hz": 105.0,
+              "gainDb": 4.5,
+              "q": 0.7
+            },
+            {
+              "type": "LOW_SHELF",
+              "hz": 80.0,
+              "gainDb": 6.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_SHELF",
+              "hz": 9000.0,
+              "gainDb": -4.0,
+              "q": 0.9
+            },
+            {
+              "type": "PEAK",
+              "hz": 3100.0,
+              "gainDb": -3.2,
+              "q": 2.5
+            },
+            {
+              "type": "LOW_PASS",
+              "hz": 18000.0,
+              "gainDb": 0.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_PASS",
+              "hz": 25.0,
+              "gainDb": 0.0,
+              "q": 0.5
+            },
+            {
+              "type": "PEAK",
+              "hz": 22000.0,
+              "gainDb": 3.0,
+              "q": 1.0
+            }
+          ]
+        },
+        "strength": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Double precision, transposed direct form II, filters in the profile's order after the preamp (10^(preampDb × strength / 20)); gains scaled by strength, LOW_PASS/HIGH_PASS unscaled (dropped at strength 0), bands at hz >= 0.49 × rate dropped. The first buffer after a flush crossfades from 'no EQ' to the profile over 20 ms (round(rate × 0.02) frames, linear: y = new × (1 − k/len) + old × k/len with k counting down from len). All five filter types; the 22 kHz peak is kept at 48 kHz."
+    },
+    {
+      "name": "peq_A_s1_noise_44k1",
+      "processor": "ParametricEqProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "noise_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "peq_A_s1_noise_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "093eab0417e59443961db364551c96d08f6c93a1f439a6d68faeb4eccac37063"
+      },
+      "setup": {
+        "profile": {
+          "name": "golden A",
+          "preampDb": -6.0,
+          "filters": [
+            {
+              "type": "PEAK",
+              "hz": 105.0,
+              "gainDb": 4.5,
+              "q": 0.7
+            },
+            {
+              "type": "LOW_SHELF",
+              "hz": 80.0,
+              "gainDb": 6.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_SHELF",
+              "hz": 9000.0,
+              "gainDb": -4.0,
+              "q": 0.9
+            },
+            {
+              "type": "PEAK",
+              "hz": 3100.0,
+              "gainDb": -3.2,
+              "q": 2.5
+            },
+            {
+              "type": "LOW_PASS",
+              "hz": 18000.0,
+              "gainDb": 0.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_PASS",
+              "hz": 25.0,
+              "gainDb": 0.0,
+              "q": 0.5
+            },
+            {
+              "type": "PEAK",
+              "hz": 22000.0,
+              "gainDb": 3.0,
+              "q": 1.0
+            }
+          ]
+        },
+        "strength": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Double precision, transposed direct form II, filters in the profile's order after the preamp (10^(preampDb × strength / 20)); gains scaled by strength, LOW_PASS/HIGH_PASS unscaled (dropped at strength 0), bands at hz >= 0.49 × rate dropped. The first buffer after a flush crossfades from 'no EQ' to the profile over 20 ms (round(rate × 0.02) frames, linear: y = new × (1 − k/len) + old × k/len with k counting down from len). The 22 kHz peak is dropped at 44.1 kHz."
+    },
+    {
+      "name": "peq_A_s05_pair_48k",
+      "processor": "ParametricEqProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "pair_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "peq_A_s05_pair_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "cb760f0cf34db49f6b94a60b3023f6c3a9f08a096a571780b589e568e84385f4"
+      },
+      "setup": {
+        "profile": {
+          "name": "golden A",
+          "preampDb": -6.0,
+          "filters": [
+            {
+              "type": "PEAK",
+              "hz": 105.0,
+              "gainDb": 4.5,
+              "q": 0.7
+            },
+            {
+              "type": "LOW_SHELF",
+              "hz": 80.0,
+              "gainDb": 6.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_SHELF",
+              "hz": 9000.0,
+              "gainDb": -4.0,
+              "q": 0.9
+            },
+            {
+              "type": "PEAK",
+              "hz": 3100.0,
+              "gainDb": -3.2,
+              "q": 2.5
+            },
+            {
+              "type": "LOW_PASS",
+              "hz": 18000.0,
+              "gainDb": 0.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_PASS",
+              "hz": 25.0,
+              "gainDb": 0.0,
+              "q": 0.5
+            },
+            {
+              "type": "PEAK",
+              "hz": 22000.0,
+              "gainDb": 3.0,
+              "q": 1.0
+            }
+          ]
+        },
+        "strength": 0.5
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Double precision, transposed direct form II, filters in the profile's order after the preamp (10^(preampDb × strength / 20)); gains scaled by strength, LOW_PASS/HIGH_PASS unscaled (dropped at strength 0), bands at hz >= 0.49 × rate dropped. The first buffer after a flush crossfades from 'no EQ' to the profile over 20 ms (round(rate × 0.02) frames, linear: y = new × (1 − k/len) + old × k/len with k counting down from len). Strength 0.5."
+    },
+    {
+      "name": "peq_A_s05_sweep_44k1",
+      "processor": "ParametricEqProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "sweep_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "peq_A_s05_sweep_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "21bf51b316da73613b0a00be3e7c846d073d98944923be07143817940ad450f7"
+      },
+      "setup": {
+        "profile": {
+          "name": "golden A",
+          "preampDb": -6.0,
+          "filters": [
+            {
+              "type": "PEAK",
+              "hz": 105.0,
+              "gainDb": 4.5,
+              "q": 0.7
+            },
+            {
+              "type": "LOW_SHELF",
+              "hz": 80.0,
+              "gainDb": 6.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_SHELF",
+              "hz": 9000.0,
+              "gainDb": -4.0,
+              "q": 0.9
+            },
+            {
+              "type": "PEAK",
+              "hz": 3100.0,
+              "gainDb": -3.2,
+              "q": 2.5
+            },
+            {
+              "type": "LOW_PASS",
+              "hz": 18000.0,
+              "gainDb": 0.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_PASS",
+              "hz": 25.0,
+              "gainDb": 0.0,
+              "q": 0.5
+            },
+            {
+              "type": "PEAK",
+              "hz": 22000.0,
+              "gainDb": 3.0,
+              "q": 1.0
+            }
+          ]
+        },
+        "strength": 0.5
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Double precision, transposed direct form II, filters in the profile's order after the preamp (10^(preampDb × strength / 20)); gains scaled by strength, LOW_PASS/HIGH_PASS unscaled (dropped at strength 0), bands at hz >= 0.49 × rate dropped. The first buffer after a flush crossfades from 'no EQ' to the profile over 20 ms (round(rate × 0.02) frames, linear: y = new × (1 − k/len) + old × k/len with k counting down from len). Strength 0.5."
+    },
+    {
+      "name": "peq_B_s1_hot_48k",
+      "processor": "ParametricEqProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "hot_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "peq_B_s1_hot_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "97ce37c928bc104a6d4bcb05d4b7025e10340f3d0b20dfdb4dac43e5ff660ec3"
+      },
+      "setup": {
+        "profile": {
+          "name": "golden B",
+          "preampDb": -2.0,
+          "filters": [
+            {
+              "type": "PEAK",
+              "hz": 1000.0,
+              "gainDb": 6.0,
+              "q": 1.41
+            },
+            {
+              "type": "HIGH_SHELF",
+              "hz": 5000.0,
+              "gainDb": 3.0,
+              "q": 0.707
+            }
+          ]
+        },
+        "strength": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Double precision, transposed direct form II, filters in the profile's order after the preamp (10^(preampDb × strength / 20)); gains scaled by strength, LOW_PASS/HIGH_PASS unscaled (dropped at strength 0), bands at hz >= 0.49 × rate dropped. The first buffer after a flush crossfades from 'no EQ' to the profile over 20 ms (round(rate × 0.02) frames, linear: y = new × (1 − k/len) + old × k/len with k counting down from len). Boost on near-full-scale input: the 16-bit clamp."
+    },
+    {
+      "name": "peq_change_noise_48k",
+      "processor": "ParametricEqProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "noise_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "peq_change_noise_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "40f7598ac05da93c0392dd498a621c56b04f43f6d31489e8f0aa6965085eeac4"
+      },
+      "setup": {
+        "profile": {
+          "name": "golden A",
+          "preampDb": -6.0,
+          "filters": [
+            {
+              "type": "PEAK",
+              "hz": 105.0,
+              "gainDb": 4.5,
+              "q": 0.7
+            },
+            {
+              "type": "LOW_SHELF",
+              "hz": 80.0,
+              "gainDb": 6.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_SHELF",
+              "hz": 9000.0,
+              "gainDb": -4.0,
+              "q": 0.9
+            },
+            {
+              "type": "PEAK",
+              "hz": 3100.0,
+              "gainDb": -3.2,
+              "q": 2.5
+            },
+            {
+              "type": "LOW_PASS",
+              "hz": 18000.0,
+              "gainDb": 0.0,
+              "q": 0.707
+            },
+            {
+              "type": "HIGH_PASS",
+              "hz": 25.0,
+              "gainDb": 0.0,
+              "q": 0.5
+            },
+            {
+              "type": "PEAK",
+              "hz": 22000.0,
+              "gainDb": 3.0,
+              "q": 1.0
+            }
+          ]
+        },
+        "strength": 1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 49152,
+          "action": "configure",
+          "profile": {
+            "name": "golden B",
+            "preampDb": -2.0,
+            "filters": [
+              {
+                "type": "PEAK",
+                "hz": 1000.0,
+                "gainDb": 6.0,
+                "q": 1.41
+              },
+              {
+                "type": "HIGH_SHELF",
+                "hz": 5000.0,
+                "gainDb": 3.0,
+                "q": 0.707
+              }
+            ]
+          },
+          "strength": 1.0
+        },
+        {
+          "frame": 73728,
+          "action": "configure",
+          "profile": null,
+          "strength": 1.0
+        }
+      ],
+      "results": {},
+      "notes": "Double precision, transposed direct form II, filters in the profile's order after the preamp (10^(preampDb × strength / 20)); gains scaled by strength, LOW_PASS/HIGH_PASS unscaled (dropped at strength 0), bands at hz >= 0.49 × rate dropped. The first buffer after a flush crossfades from 'no EQ' to the profile over 20 ms (round(rate × 0.02) frames, linear: y = new × (1 − k/len) + old × k/len with k counting down from len). At frame 49152 profile B: a new chain with fresh state crossfades in over 20 ms against the old chain (its state carried on). At 73728 no profile: crossfade to an empty chain (gain 1), then straight copy once the fade ends at a buffer start."
+    },
+    {
+      "name": "bfx_bands_sweep_48k",
+      "processor": "BridgeEffectsProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "sweep_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "bfx_bands_sweep_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "61360d664570d65a6f5e1d748e9967615bf254422c8592f99bf9c3e5720b8fd4"
+      },
+      "setup": {
+        "routing": true,
+        "enabled": true,
+        "bands": [3.0, 2.0, 0.0, -1.0, -2.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+        "bassBoost": 0,
+        "loudnessGainMb": 0,
+        "preampDb": -3.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Bands: peaking filters at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz, Q 1.41, only the non-zero ones, in band order; then bass boost as a low shelf at 100 Hz, Q 0.7, bassBoost/1000 × 12 dB. Gain 10^((preampDb + max(loudnessGainMb, 0)/100) / 20) before the filters. Limiter per frame on the max |y| of the channels: above 0.891, 10:1; attack at once, release exp(−1/(0.06 × rate)). Output scaled by 32768 (not 32767), rounded, clamped. Bands and preamp."
+    },
+    {
+      "name": "bfx_bass_noise_44k1",
+      "processor": "BridgeEffectsProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "noise_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "bfx_bass_noise_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "1cae516667b73e68719fb088b9e4828fb92ff63542da6655220d1e1d39dc9900"
+      },
+      "setup": {
+        "routing": true,
+        "enabled": true,
+        "bands": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "bassBoost": 600,
+        "loudnessGainMb": 0,
+        "preampDb": 0.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Bands: peaking filters at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz, Q 1.41, only the non-zero ones, in band order; then bass boost as a low shelf at 100 Hz, Q 0.7, bassBoost/1000 × 12 dB. Gain 10^((preampDb + max(loudnessGainMb, 0)/100) / 20) before the filters. Limiter per frame on the max |y| of the channels: above 0.891, 10:1; attack at once, release exp(−1/(0.06 × rate)). Output scaled by 32768 (not 32767), rounded, clamped. Bass boost 600."
+    },
+    {
+      "name": "bfx_loudness_hot_48k",
+      "processor": "BridgeEffectsProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "hot_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "bfx_loudness_hot_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "f3bb15217c8cbb4765ecd18bb13edcf5254d8740459e2426277b451c6cbb6b90"
+      },
+      "setup": {
+        "routing": true,
+        "enabled": true,
+        "bands": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "bassBoost": 0,
+        "loudnessGainMb": 600,
+        "preampDb": 0.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Bands: peaking filters at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz, Q 1.41, only the non-zero ones, in band order; then bass boost as a low shelf at 100 Hz, Q 0.7, bassBoost/1000 × 12 dB. Gain 10^((preampDb + max(loudnessGainMb, 0)/100) / 20) before the filters. Limiter per frame on the max |y| of the channels: above 0.891, 10:1; attack at once, release exp(−1/(0.06 × rate)). Output scaled by 32768 (not 32767), rounded, clamped. Loudness +6 dB on near-full-scale content: the limiter works throughout."
+    },
+    {
+      "name": "bfx_all_pair_44k1",
+      "processor": "BridgeEffectsProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "pair_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "bfx_all_pair_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "e8421e6df35261bbb4e3b5719d96c52ef62440aa562fee0dcdea855a5ff340e5"
+      },
+      "setup": {
+        "routing": true,
+        "enabled": true,
+        "bands": [3.0, 2.0, 0.0, -1.0, -2.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+        "bassBoost": 400,
+        "loudnessGainMb": 300,
+        "preampDb": -1.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Bands: peaking filters at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz, Q 1.41, only the non-zero ones, in band order; then bass boost as a low shelf at 100 Hz, Q 0.7, bassBoost/1000 × 12 dB. Gain 10^((preampDb + max(loudnessGainMb, 0)/100) / 20) before the filters. Limiter per frame on the max |y| of the channels: above 0.891, 10:1; attack at once, release exp(−1/(0.06 × rate)). Output scaled by 32768 (not 32767), rounded, clamped. Everything at once."
+    },
+    {
+      "name": "bfx_change_noise_48k",
+      "processor": "BridgeEffectsProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "noise_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "bfx_change_noise_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "038a05395c9d31c544b3e2e9ca071d9229a1fe2174c28014a3781e4d8c0a7b8e"
+      },
+      "setup": {
+        "routing": true,
+        "enabled": true,
+        "bands": [3.0, 2.0, 0.0, -1.0, -2.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+        "bassBoost": 0,
+        "loudnessGainMb": 0,
+        "preampDb": -3.0
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 32768,
+          "action": "settings",
+          "enabled": true,
+          "bands": [6.0, 2.0, 0.0, -1.0, -2.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+          "bassBoost": 0,
+          "loudnessGainMb": 0,
+          "preampDb": -3.0
+        },
+        {
+          "frame": 65536,
+          "action": "settings",
+          "enabled": true,
+          "bands": [3.0, 2.0, 0.0, -1.0, -2.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+          "bassBoost": 400,
+          "loudnessGainMb": 300,
+          "preampDb": -1.0
+        }
+      ],
+      "results": {},
+      "notes": "Bands: peaking filters at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz, Q 1.41, only the non-zero ones, in band order; then bass boost as a low shelf at 100 Hz, Q 0.7, bassBoost/1000 × 12 dB. Gain 10^((preampDb + max(loudnessGainMb, 0)/100) / 20) before the filters. Limiter per frame on the max |y| of the channels: above 0.891, 10:1; attack at once, release exp(−1/(0.06 × rate)). Output scaled by 32768 (not 32767), rounded, clamped. At 32768 band 0 goes 3 → 6 dB: the same number of filters, so their state carries on with the new coefficients. At 65536 bass boost is added (one more filter): every filter's state starts at 0. Settings are read at the start of each queueInput."
+    },
+    {
+      "name": "sonic_speed075_sweep_44k1",
+      "processor": "SonicAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "sweep_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "sonic_speed075_sweep_44k1.out.pcm",
+        "frames": 117600,
+        "sha256": "c0ce3e9d9238c7d49127dfb9d6c93c841235483b2d0f4a34c158478c5edcd374"
+      },
+      "setup": {
+        "speed": 0.75,
+        "pitch": 1.0,
+        "outputSampleRate": "unchanged"
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {
+        "outputFramesPerBuffer": [3860, 5364, 5644, 5900, 5590, 4938, 5440, 6252, 4920, 5040, 5556, 5772, 5224, 5568, 5336, 5544, 5318, 5378, 5496, 5300, 5504, 2966],
+        "eosOutputFrames": 1690
+      },
+      "notes": "androidx.media3.common.audio.SonicAudioProcessor (media3 1.11.1), as DefaultAudioSink's chain uses it: setSpeed/setPitch before configure, then flush. The output frame count is exact and must match; outputFramesPerBuffer shows Sonic's internal buffering (what each queueInput released), eosOutputFrames what queueEndOfStream flushed out."
+    },
+    {
+      "name": "sonic_speed125_noise_48k",
+      "processor": "SonicAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "noise_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "sonic_speed125_noise_48k.out.pcm",
+        "frames": 76800,
+        "sha256": "da927e03eb5cbb3b199a954ffddd845bd72cc342c7ca828a1fd0eef745e2010f"
+      },
+      "setup": {
+        "speed": 1.25,
+        "pitch": 1.0,
+        "outputSampleRate": "unchanged"
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {
+        "outputFramesPerBuffer": [2072, 3834, 2770, 3968, 2277, 4375, 2860, 3382, 2886, 3169, 3883, 3512, 2535, 3485, 3100, 3480, 2960, 3612, 2991, 3225, 3408, 3155, 3437, 1148],
+        "eosOutputFrames": 1276
+      },
+      "notes": "androidx.media3.common.audio.SonicAudioProcessor (media3 1.11.1), as DefaultAudioSink's chain uses it: setSpeed/setPitch before configure, then flush. The output frame count is exact and must match; outputFramesPerBuffer shows Sonic's internal buffering (what each queueInput released), eosOutputFrames what queueEndOfStream flushed out."
+    },
+    {
+      "name": "sonic_speed125_pair_44k1",
+      "processor": "SonicAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "pair_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "sonic_speed125_pair_44k1.out.pcm",
+        "frames": 70560,
+        "sha256": "23b0b726f444ec49440da532fa97bd29e3dc949f4a1e40ed55f90f3b56abd567"
+      },
+      "setup": {
+        "speed": 1.25,
+        "pitch": 1.0,
+        "outputSampleRate": "unchanged"
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {
+        "outputFramesPerBuffer": [0, 398, 1194, 398, 1194, 1592, 0, 1592, 0, 1592, 0, 1592, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 1592, 0, 1592, 0, 1592, 0, 1592, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 398, 1194, 1592, 0, 1592, 0, 1592, 0, 1592, 398, 1194, 398, 1194, 0],
+        "eosOutputFrames": 512
+      },
+      "notes": "androidx.media3.common.audio.SonicAudioProcessor (media3 1.11.1), as DefaultAudioSink's chain uses it: setSpeed/setPitch before configure, then flush. The output frame count is exact and must match; outputFramesPerBuffer shows Sonic's internal buffering (what each queueInput released), eosOutputFrames what queueEndOfStream flushed out."
+    },
+    {
+      "name": "sonic_speed15_pair_48k",
+      "processor": "SonicAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "pair_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "sonic_speed15_pair_48k.out.pcm",
+        "frames": 64000,
+        "sha256": "71525effad084fc2799fae3c9c3489adbfebe23caa0c3fe6cf7654d90d79127d"
+      },
+      "setup": {
+        "speed": 1.5,
+        "pitch": 1.0,
+        "outputSampleRate": "unchanged"
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {
+        "outputFramesPerBuffer": [2170, 2604, 2604, 2604, 2604, 3038, 2604, 3038, 2604, 2604, 2604, 2604, 3038, 2604, 3038, 2604, 2604, 2604, 2604, 3038, 2604, 3038, 2604, 868],
+        "eosOutputFrames": 1070
+      },
+      "notes": "androidx.media3.common.audio.SonicAudioProcessor (media3 1.11.1), as DefaultAudioSink's chain uses it: setSpeed/setPitch before configure, then flush. The output frame count is exact and must match; outputFramesPerBuffer shows Sonic's internal buffering (what each queueInput released), eosOutputFrames what queueEndOfStream flushed out."
+    },
+    {
+      "name": "sonic_pitch09_sweep_48k",
+      "processor": "SonicAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "sweep_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "sonic_pitch09_sweep_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "a5ab3e6547f0b26d630f522b44b4c216ff7cd6b9a03978866491af1f88a977df"
+      },
+      "setup": {
+        "speed": 1.0,
+        "pitch": 0.9,
+        "outputSampleRate": "unchanged"
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {
+        "outputFramesPerBuffer": [2679, 4160, 4074, 4496, 3280, 5450, 2980, 4979, 3441, 4070, 4662, 3538, 4125, 4725, 3770, 3718, 4982, 3245, 4985, 3573, 3987, 3840, 4860, 1270],
+        "eosOutputFrames": 1111
+      },
+      "notes": "androidx.media3.common.audio.SonicAudioProcessor (media3 1.11.1), as DefaultAudioSink's chain uses it: setSpeed/setPitch before configure, then flush. The output frame count is exact and must match; outputFramesPerBuffer shows Sonic's internal buffering (what each queueInput released), eosOutputFrames what queueEndOfStream flushed out."
+    },
+    {
+      "name": "sonic_pitch112_pair_44k1",
+      "processor": "SonicAudioProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "pair_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "sonic_pitch112_pair_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "df73462940bb308693a252ff4ecee4d928a5751d11ed106cbbefdaf3c0b00b0b"
+      },
+      "setup": {
+        "speed": 1.0,
+        "pitch": 1.12,
+        "outputSampleRate": "unchanged"
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {
+        "outputFramesPerBuffer": [3132, 4211, 4528, 4528, 3316, 4212, 4527, 3317, 4528, 3501, 5238, 3316, 4528, 3317, 4211, 4528, 4527, 3317, 4211, 4528, 3317, 3316],
+        "eosOutputFrames": 46
+      },
+      "notes": "androidx.media3.common.audio.SonicAudioProcessor (media3 1.11.1), as DefaultAudioSink's chain uses it: setSpeed/setPitch before configure, then flush. The output frame count is exact and must match; outputFramesPerBuffer shows Sonic's internal buffering (what each queueInput released), eosOutputFrames what queueEndOfStream flushed out."
+    },
+    {
+      "name": "edge_lead_trail_44k1",
+      "processor": "EdgeSilenceProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "edges_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "edge_lead_trail_44k1.out.pcm",
+        "frames": 57330,
+        "sha256": "9b0f1816007e88ae16e8f4ea1245aff20445beed99932613b6cd142048ea66b7"
+      },
+      "setup": {
+        "enabled": true,
+        "repeatMode": "OFF",
+        "shuffle": false
+      },
+      "flush": {
+        "timeline": [
+          {
+            "periodUid": "song0",
+            "durationUs": 2000000
+          }
+        ],
+        "periodUid": "song0",
+        "positionOffsetUs": 0
+      },
+      "events": [],
+      "results": {
+        "droppedFrames": 30870,
+        "skippedFrames": 30870,
+        "outputFramesPerBuffer": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 792, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 778, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13558, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 218, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "eosOutputFrames": 0
+      },
+      "notes": "Silence: every channel's |sample/32768| <= 0.002. Leading silence (from a flush at position 0 or a gapless move to the next song) is held and dropped when sound comes within 10 s; in a song's last 10 s silence is held, released when sound comes back, dropped when the song ends in it (at the gapless move or queueEndOfStream). Song frames = durationUs × rate / 1e6 (integer division); a buffer is split at a song's end. The C# port needs only the decision (which frames go out); droppedFrames = input frames − output frames = the skipped count after end of stream. 0.4 s lead dropped, the 0.3 s pause kept (held, then released when the tone comes back), the 0.3 s tail dropped."
+    },
+    {
+      "name": "edge_lead_trail_48k",
+      "processor": "EdgeSilenceProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "edges_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "edge_lead_trail_48k.out.pcm",
+        "frames": 62400,
+        "sha256": "cd689651eaceab6c5fc5f52c07ea5d657fbdf72ca38c9143b0b832c878f8c362"
+      },
+      "setup": {
+        "enabled": true,
+        "repeatMode": "OFF",
+        "shuffle": false
+      },
+      "flush": {
+        "timeline": [
+          {
+            "periodUid": "song0",
+            "durationUs": 2000000
+          }
+        ],
+        "periodUid": "song0",
+        "positionOffsetUs": 0
+      },
+      "events": [],
+      "results": {
+        "droppedFrames": 33600,
+        "skippedFrames": 33600,
+        "outputFramesPerBuffer": [0, 0, 0, 0, 1280, 4096, 4096, 4096, 4096, 4096, 2240, 0, 0, 0, 18240, 4096, 4096, 4096, 4096, 3776, 0, 0, 0, 0],
+        "eosOutputFrames": 0
+      },
+      "notes": "Silence: every channel's |sample/32768| <= 0.002. Leading silence (from a flush at position 0 or a gapless move to the next song) is held and dropped when sound comes within 10 s; in a song's last 10 s silence is held, released when sound comes back, dropped when the song ends in it (at the gapless move or queueEndOfStream). Song frames = durationUs × rate / 1e6 (integer division); a buffer is split at a song's end. The C# port needs only the decision (which frames go out); droppedFrames = input frames − output frames = the skipped count after end of stream. As the 44.1 kHz case."
+    },
+    {
+      "name": "edge_hiss_48k",
+      "processor": "EdgeSilenceProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "edges_hiss_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "edge_hiss_48k.out.pcm",
+        "frames": 62400,
+        "sha256": "5206e9622a1fdec319f6b522d520db2208fdd3a0472a55fca671ab16f8625d61"
+      },
+      "setup": {
+        "enabled": true,
+        "repeatMode": "OFF",
+        "shuffle": false
+      },
+      "flush": {
+        "timeline": [
+          {
+            "periodUid": "song0",
+            "durationUs": 2000000
+          }
+        ],
+        "periodUid": "song0",
+        "positionOffsetUs": 0
+      },
+      "events": [],
+      "results": {
+        "droppedFrames": 33600,
+        "skippedFrames": 33600,
+        "outputFramesPerBuffer": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 256, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 192, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15168, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 704, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        "eosOutputFrames": 0
+      },
+      "notes": "Silence: every channel's |sample/32768| <= 0.002. Leading silence (from a flush at position 0 or a gapless move to the next song) is held and dropped when sound comes within 10 s; in a song's last 10 s silence is held, released when sound comes back, dropped when the song ends in it (at the gapless move or queueEndOfStream). Song frames = durationUs × rate / 1e6 (integer division); a buffer is split at a song's end. The C# port needs only the decision (which frames go out); droppedFrames = input frames − output frames = the skipped count after end of stream. Low-level noise below the threshold counts as silence: trimmed as in edge_lead_trail."
+    },
+    {
+      "name": "edge_seek_48k",
+      "processor": "EdgeSilenceProcessor",
+      "harness": "real processor",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "edges_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "edge_seek_48k.out.pcm",
+        "frames": 81600,
+        "sha256": "8c966f96ace383377cdd6ab8f239d0f5bed44c11cb0a0638e42990371c6e5dfa"
+      },
+      "setup": {
+        "enabled": true,
+        "repeatMode": "OFF",
+        "shuffle": false
+      },
+      "flush": {
+        "timeline": [
+          {
+            "periodUid": "song0",
+            "durationUs": 2200000
+          }
+        ],
+        "periodUid": "song0",
+        "positionOffsetUs": 200000
+      },
+      "events": [],
+      "results": {
+        "droppedFrames": 14400,
+        "skippedFrames": 14400,
+        "outputFramesPerBuffer": [0, 0, 0, 0, 20480, 4096, 4096, 4096, 4096, 4096, 2240, 0, 0, 0, 18240, 4096, 4096, 4096, 4096, 3776, 0, 0, 0, 0],
+        "eosOutputFrames": 0
+      },
+      "notes": "Silence: every channel's |sample/32768| <= 0.002. Leading silence (from a flush at position 0 or a gapless move to the next song) is held and dropped when sound comes within 10 s; in a song's last 10 s silence is held, released when sound comes back, dropped when the song ends in it (at the gapless move or queueEndOfStream). Song frames = durationUs × rate / 1e6 (integer division); a buffer is split at a song's end. The C# port needs only the decision (which frames go out); droppedFrames = input frames − output frames = the skipped count after end of stream. A flush at 0.2 s into a 2.2 s song (a seek): no leading trim, so the input's first 0.4 s of silence passes (held as tail-zone silence, then released); the tail is still dropped."
+    },
+    {
+      "name": "edge_gapless_44k1",
+      "processor": "EdgeSilenceProcessor",
+      "harness": "real processor",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "edges_two_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "edge_gapless_44k1.out.pcm",
+        "frames": 48510,
+        "sha256": "2b971aab0e7a0f595dbd5c26d1cdeeab8f7d24350a29b05e6ef8935bdce349b0"
+      },
+      "setup": {
+        "enabled": true,
+        "repeatMode": "OFF",
+        "shuffle": false
+      },
+      "flush": {
+        "timeline": [
+          {
+            "periodUid": "song0",
+            "durationUs": 1000000
+          },
+          {
+            "periodUid": "song1",
+            "durationUs": 1000000
+          }
+        ],
+        "periodUid": "song0",
+        "positionOffsetUs": 0
+      },
+      "events": [],
+      "results": {
+        "droppedFrames": 39690,
+        "skippedFrames": 39690,
+        "outputFramesPerBuffer": [0, 0, 3468, 4096, 4096, 4096, 4096, 4096, 2512, 0, 0, 0, 0, 2219, 4096, 4096, 4096, 4096, 3447, 0, 0, 0],
+        "eosOutputFrames": 0
+      },
+      "notes": "Silence: every channel's |sample/32768| <= 0.002. Leading silence (from a flush at position 0 or a gapless move to the next song) is held and dropped when sound comes within 10 s; in a song's last 10 s silence is held, released when sound comes back, dropped when the song ends in it (at the gapless move or queueEndOfStream). Song frames = durationUs × rate / 1e6 (integer division); a buffer is split at a song's end. The C# port needs only the decision (which frames go out); droppedFrames = input frames − output frames = the skipped count after end of stream. Two 1 s songs, one flush: the processor moves to song 1 itself at frame 44100 (mid-buffer): song 0's tail is dropped there, song 1's lead and tail too."
+    },
+    {
+      "name": "sing_level0_48k",
+      "processor": "VocalStemProcessor",
+      "harness": "math reproduction (VocalStemProcessor.processRun's loop)",
+      "sampleRate": 48000,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 4096,
+      "inputs": {
+        "input": {
+          "file": "sing_music_48k.in.pcm",
+          "frames": 96000
+        },
+        "vocals": {
+          "file": "sing_vocals_48k.in.pcm",
+          "frames": 96000
+        }
+      },
+      "output": {
+        "file": "sing_level0_48k.out.pcm",
+        "frames": 96000,
+        "sha256": "6b529c1dc405a186e1589aa197cbe403694d4b8f5cd262eddaabd78e0c65e06f"
+      },
+      "setup": {
+        "level": 0.0,
+        "lagFrames": 0,
+        "quickStems": false,
+        "instrumental": null
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [],
+      "results": {},
+      "notes": "Math reproduced from VocalStemProcessor.processRun (the processor's alignment thread makes it time-dependent and it reads stems from StemStore files): per frame fade += (1 − fade)·g; gain += ((1 − level)·fade − gain)·g with g = 1 − exp(−1/(0.03 × rate)), from fade = gain = 0 (a fresh processor whose vocals just lined up); per sample y = music − gain × vocals (vocals 0 while gain < 1e-5), music and vocals as short/32768f, output round(y × 32767) clamped. Level is read per buffer (per run). Float (single precision) arithmetic throughout. Level 0: all of the vocals out once the 30 ms glides settle."
+    },
+    {
+      "name": "sing_level03_to07_44k1",
+      "processor": "VocalStemProcessor",
+      "harness": "math reproduction (VocalStemProcessor.processRun's loop)",
+      "sampleRate": 44100,
+      "channels": 2,
+      "encoding": "pcm16le",
+      "bufferFrames": 1024,
+      "inputs": {
+        "input": {
+          "file": "sing_music_44k1.in.pcm",
+          "frames": 88200
+        },
+        "vocals": {
+          "file": "sing_vocals_44k1.in.pcm",
+          "frames": 88200
+        }
+      },
+      "output": {
+        "file": "sing_level03_to07_44k1.out.pcm",
+        "frames": 88200,
+        "sha256": "1634bb31dc93874ddcdd0e8a71ac2532f1492dad72b68177203496fd19be1684"
+      },
+      "setup": {
+        "level": 0.3,
+        "lagFrames": 0,
+        "quickStems": false,
+        "instrumental": null
+      },
+      "flush": {
+        "default": true
+      },
+      "events": [
+        {
+          "frame": 45056,
+          "action": "level",
+          "value": 0.7
+        }
+      ],
+      "results": {},
+      "notes": "Math reproduced from VocalStemProcessor.processRun (the processor's alignment thread makes it time-dependent and it reads stems from StemStore files): per frame fade += (1 − fade)·g; gain += ((1 − level)·fade − gain)·g with g = 1 − exp(−1/(0.03 × rate)), from fade = gain = 0 (a fresh processor whose vocals just lined up); per sample y = music − gain × vocals (vocals 0 while gain < 1e-5), music and vocals as short/32768f, output round(y × 32767) clamped. Level is read per buffer (per run). Float (single precision) arithmetic throughout. Level 0.3, then 0.7 from frame 45056."
+    }
+  ]
+}

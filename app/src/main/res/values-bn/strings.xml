@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">কম্প্রেসড, ধীর কানেকশনের জন্য</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s সেকেন্ড বাফার করা</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">পিসিতে লাইব্রেরি</string>
+    <string name="pc_library_sync_info">Prismatica Bridge আপনার লাইব্রেরির নিজস্ব কপি রাখে: গানের তথ্য, কভার ও লিরিক্স, আর এই ফোনে আগে থেকেই থাকা গানের অডিও (শুধু USB কেবল দিয়ে)। যেখানে থেমেছিল সেখান থেকে আবার চালু হয়।</string>
+    <string name="pc_library_not_connected">পিসি সংযুক্ত নেই</string>
+    <string name="pc_library_idle">এখনও সিঙ্ক হয়নি</string>
+    <string name="pc_library_listing">আপনার লাইব্রেরি দেখা হচ্ছে</string>
+    <string name="pc_library_comparing">পিসির সঙ্গে মেলানো হচ্ছে</string>
+    <string name="pc_library_sending">পাঠানো হচ্ছে</string>
+    <string name="pc_library_paused">বিরতি দেওয়া হয়েছে</string>
+    <string name="pc_library_paused_full">বিরতি: পিসির লাইব্রেরি ভরে গেছে</string>
+    <string name="pc_library_waiting_cable">USB কেবলের অপেক্ষায়</string>
+    <string name="pc_library_waiting_wifi">ওয়াই-ফাইয়ের অপেক্ষায়</string>
+    <string name="pc_library_done">হালনাগাদ</string>
+    <string name="pc_library_failed">থেমে গেছে: পিসি সাড়া দেয়নি</string>
+    <string name="pc_library_songs">%2$d টির মধ্যে %1$d টি গান</string>
+    <string name="pc_library_bytes">%2$s এর মধ্যে %1$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d টি পাঠানো যায়নি</string>
+    <string name="pc_library_now">এখন পাঠানো হচ্ছে</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">তথ্য</string>
+    <string name="pc_library_step_audio">অডিও</string>
+    <string name="pc_library_step_cover">কভার</string>
+    <string name="pc_library_step_lyrics">লিরিক্স</string>
+    <string name="pc_library_start">এখনই সিঙ্ক করুন</string>
+    <string name="pc_library_pause">সিঙ্ক বিরতি দিন</string>
+    <string name="pc_library_resume">সিঙ্ক আবার চালু করুন</string>
+    <string name="pc_library_cancel">সিঙ্ক বাতিল করুন</string>
+    <string name="pc_library_cancel_info">আগে কপি হওয়া গান পিসিতে থেকে যাবে</string>
 </resources>

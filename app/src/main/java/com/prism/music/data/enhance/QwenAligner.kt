@@ -220,6 +220,18 @@ internal fun fixTimestamps(data: IntArray) {
 object AlignmentQualityCheck {
     /** [minConfidence]: the bar for the model's own confidence, which depends on the model (the PC's is lower). */
     fun evaluate(aligned: List<AlignedUnit>, audio16k: FloatArray, averageConfidence: Float, minConfidence: Float = 0.55f): AlignmentQuality {
+        // Audio shorter than one frame is still one (partial) frame here, as it always was.
+        val frame = AlignRepair.FRAME_SAMPLES
+        val rms = if (audio16k.size >= frame) AlignRepair.rmsFrames(audio16k) else {
+            var s = 0.0
+            for (k in audio16k.indices) s += audio16k[k] * audio16k[k]
+            floatArrayOf(sqrt(s / frame).toFloat())
+        }
+        return evaluateRms(aligned, rms, averageConfidence, minConfidence)
+    }
+
+    /** [evaluate] from the 20 ms envelope [AlignRepair.rmsFrames] made (none at all counts as one silent frame). */
+    fun evaluateRms(aligned: List<AlignedUnit>, rmsFrames: FloatArray, averageConfidence: Float, minConfidence: Float = 0.55f): AlignmentQuality {
         if (aligned.isEmpty()) return AlignmentQuality(reliable = false, reasons = listOf("no_words"))
         val reasons = ArrayList<String>()
         // Monotonicity and zero-length words.
@@ -247,15 +259,9 @@ object AlignmentQualityCheck {
         val phonetic = consistent.toFloat() / perUnit.size
         if (phonetic < 0.7f) reasons += "word_lengths_irregular"
         // Voice where the words are: 20 ms RMS frames over the audio this alignment saw.
-        val frame = 320
-        val rms = FloatArray(max(1, audio16k.size / frame))
+        val rms = if (rmsFrames.isEmpty()) FloatArray(1) else rmsFrames
         var total = 0.0
-        for (i in rms.indices) {
-            var s = 0.0
-            for (k in i * frame until min(audio16k.size, (i + 1) * frame)) s += audio16k[k] * audio16k[k]
-            rms[i] = sqrt(s / frame).toFloat()
-            total += rms[i]
-        }
+        for (i in rms.indices) total += rms[i]
         val threshold = max(0.004f, (total / rms.size).toFloat() * 0.25f)
         var activeWords = 0
         var coverage = 0.0

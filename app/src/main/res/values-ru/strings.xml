@@ -6070,4 +6070,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Сжатый, подходит для медленного соединения</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, в буфере %2$s с</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Медиатека на ПК</string>
+    <string name="pc_library_sync_info">Prismatica Bridge хранит собственную копию вашей медиатеки: сведения о песнях, обложки и тексты, а также звук песен, которые уже есть на этом телефоне (только по USB-кабелю). Продолжает с того места, где остановилась.</string>
+    <string name="pc_library_not_connected">ПК не подключён</string>
+    <string name="pc_library_idle">Ещё не синхронизирована</string>
+    <string name="pc_library_listing">Просмотр медиатеки</string>
+    <string name="pc_library_comparing">Сравнение с ПК</string>
+    <string name="pc_library_sending">Отправка</string>
+    <string name="pc_library_paused">Пауза</string>
+    <string name="pc_library_paused_full">Пауза: медиатека на ПК заполнена</string>
+    <string name="pc_library_waiting_cable">Ожидание USB-кабеля</string>
+    <string name="pc_library_waiting_wifi">Ожидание Wi-Fi</string>
+    <string name="pc_library_done">Актуальна</string>
+    <string name="pc_library_failed">Остановлено: ПК не ответил</string>
+    <string name="pc_library_songs">%1$d из %2$d песен</string>
+    <string name="pc_library_bytes">%1$s из %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">Не отправлено: %1$d</string>
+    <string name="pc_library_now">Сейчас отправляется</string>
+    <string name="pc_library_percent">%1$d %%</string>
+    <string name="pc_library_step_details">Сведения</string>
+    <string name="pc_library_step_audio">Звук</string>
+    <string name="pc_library_step_cover">Обложка</string>
+    <string name="pc_library_step_lyrics">Текст</string>
+    <string name="pc_library_start">Синхронизировать сейчас</string>
+    <string name="pc_library_pause">Приостановить синхронизацию</string>
+    <string name="pc_library_resume">Продолжить синхронизацию</string>
+    <string name="pc_library_cancel">Отменить синхронизацию</string>
+    <string name="pc_library_cancel_info">Уже скопированные песни останутся на ПК</string>
 </resources>

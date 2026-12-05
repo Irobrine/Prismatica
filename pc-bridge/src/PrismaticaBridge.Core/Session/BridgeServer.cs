@@ -87,6 +87,7 @@ public sealed class BridgeServer : IDisposable
     private readonly List<BridgeConnection> _connections = new();
     private BridgeConnection? _current;
     private int _nextId;
+    private long _nextSessionId;
     private long _totalBytes;
     private bool _shutDown;
     private readonly Thread? _tickThread;
@@ -209,6 +210,15 @@ public sealed class BridgeServer : IDisposable
         }
         DiscardStreams(conn);
         _jobs?.Drop(conn);
+        if (conn.ExtensionsWelcomed is { } welcomed)
+        {
+            conn.ExtensionsWelcomed = null;
+            foreach (var x in welcomed)
+            {
+                try { x.OnClosed(conn); }
+                catch (Exception e) { _log.Error($"extension {x.GetType().Name}: OnClosed failed", e); }
+            }
+        }
         if (released is not null) ReleaseState(released);
         if (!linger) ReleaseState(conn);
         // A connection closed before HELLO is nothing to note (the phone checking the wired link is there).
@@ -270,7 +280,7 @@ public sealed class BridgeServer : IDisposable
                 _log.Info($"connection #{conn.Id}: phone: {line.Text}");
                 break;
             case NowPlayingMessage np:
-                conn.NowPlaying.Set(np, _clock.NowMs, conn.AnyStreamPlaying());
+                conn.NowPlaying.Set(np, _clock.NowMs, AnyStreamPlaying(conn));
                 RaiseChanged();
                 break;
             case QueueMessage q:
@@ -332,19 +342,94 @@ public sealed class BridgeServer : IDisposable
             case StreamAudioMessage audio:
                 OnAudio(conn, audio);
                 break;
-            case StreamPlayMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Play()); break;
-            case StreamPauseMessage m: WithStream(conn, m.StreamId, s => s.Buffer.Pause()); break;
-            case StreamGainMessage m: WithStream(conn, m.StreamId, s => s.Buffer.SetGain(m.Gain)); break;
-            case StreamDrainMessage m: WithStream(conn, m.StreamId, Drain); break;
-            case StreamCloseMessage m: CloseStream(conn, m.StreamId); break;
+            // A stream id the server has no stream for may be an extension's (a render stream shares stream ids).
+            case StreamPlayMessage m: if (!ExtensionStream(conn, m.StreamId, m)) WithStream(conn, m.StreamId, s => s.Buffer.Play()); break;
+            case StreamPauseMessage m: if (!ExtensionStream(conn, m.StreamId, m)) WithStream(conn, m.StreamId, s => s.Buffer.Pause()); break;
+            case StreamGainMessage m: if (!ExtensionStream(conn, m.StreamId, m)) WithStream(conn, m.StreamId, s => s.Buffer.SetGain(m.Gain)); break;
+            case StreamDrainMessage m: if (!ExtensionStream(conn, m.StreamId, m)) WithStream(conn, m.StreamId, Drain); break;
+            case StreamCloseMessage m: if (!ExtensionStream(conn, m.StreamId, m)) CloseStream(conn, m.StreamId); break;
             case UnknownMessage:
+                OfferToExtensions(conn, message);
                 break;
             default:
-                // PC → phone types arriving at the PC: not ours to act on; skip like an unknown type.
-                _log.Warn($"connection #{conn.Id}: ignoring {message.Type} from the phone");
+                // The library's messages and the like go to the extensions; with none taking it, a PC → phone type
+                // arriving at the PC (or one nothing here speaks) is skipped like an unknown type.
+                if (!OfferToExtensions(conn, message)) _log.Warn($"connection #{conn.Id}: ignoring {message.Type} from the phone");
                 break;
         }
         return true;
+    }
+
+    // ---- Extensions (docs/pc-library-sync.md: the library sync, render streams and lyrics results plug in here)
+
+    private IBridgeExtension[] _extensions = Array.Empty<IBridgeExtension>();
+
+    /// <summary>
+    /// Adds an extension: it is offered every message of the current connection the server doesn't handle itself, told
+    /// of each connection that completes HELLO and of its end, and its <see cref="IBridgeExtension.WelcomeFlags"/> go
+    /// into WELCOME. Add extensions before phones connect: one that connected earlier isn't told of it.
+    /// </summary>
+    public void AddExtension(IBridgeExtension extension)
+    {
+        lock (_lock) _extensions = _extensions.Append(extension).ToArray();
+    }
+
+    private IBridgeExtension[] Extensions
+    {
+        get { lock (_lock) return _extensions; }
+    }
+
+    /// <summary>Runs one extension's call; a failure is logged (a <see cref="ProtocolException"/> ends the connection).</summary>
+    private T CallExtension<T>(IBridgeExtension extension, Func<T> call, T fallback, string what)
+    {
+        try { return call(); }
+        catch (ProtocolException) { throw; }
+        catch (Exception e)
+        {
+            _log.Error($"extension {extension.GetType().Name}: {what} failed", e);
+            return fallback;
+        }
+    }
+
+    /// <summary>Offers a message to the extensions in order; true when one handled it.</summary>
+    private bool OfferToExtensions(BridgeConnection conn, BridgeMessage message)
+    {
+        foreach (var x in Extensions)
+            if (CallExtension(x, () => x.OnMessage(conn, message), false, $"{message.Type}")) return true;
+        return false;
+    }
+
+    /// <summary>A stream control for a stream the server doesn't have, taken by an extension (a render stream).</summary>
+    private bool ExtensionStream(BridgeConnection conn, uint streamId, BridgeMessage message)
+    {
+        var extensions = Extensions;
+        if (extensions.Length == 0) return false;
+        lock (conn.StreamsLock)
+            if (conn.Streams.ContainsKey(streamId)) return false;
+        return OfferToExtensions(conn, message);
+    }
+
+    /// <summary>An extension's query (not a message): any failure is logged and gives <paramref name="fallback"/>.</summary>
+    private T CallExtensionQuietly<T>(IBridgeExtension extension, Func<T> call, T fallback = default!)
+    {
+        try { return call(); }
+        catch (Exception e)
+        {
+            _log.Error($"extension {extension.GetType().Name}: a query failed", e);
+            return fallback;
+        }
+    }
+
+    /// <summary>Whether any stream, the server's or an extension's, is actually playing.</summary>
+    private bool AnyStreamPlaying(BridgeConnection conn) =>
+        conn.AnyStreamPlaying() || Extensions.Any(x => CallExtensionQuietly(x, () => x.AnyStreamPlaying(conn)));
+
+    /// <summary>The extensions' STATUS lines.</summary>
+    private StreamStatusEntry[] ExtensionStatus(BridgeConnection conn)
+    {
+        var extensions = Extensions;
+        if (extensions.Length == 0) return Array.Empty<StreamStatusEntry>();
+        return extensions.SelectMany(x => CallExtensionQuietly(x, () => x.StreamStatus(conn), Array.Empty<StreamStatusEntry>())).ToArray();
     }
 
     private void OnHello(BridgeConnection conn, HelloMessage hello)
@@ -369,10 +454,13 @@ public sealed class BridgeServer : IDisposable
             conn.Phase = ConnectionPhase.Active;
             conn.PhoneName = hello.PhoneName;
             conn.PhoneAppVersion = hello.AppVersion;
+            conn.PhoneFlags = hello.Flags;
             // The same phone on another link: it continues its session (nothing in the window empties meanwhile).
             if (old is not null && SamePhone(old, hello.PhoneName)) adopted = old;
             else if (lingering is not null && SamePhone(lingering, hello.PhoneName)) adopted = lingering;
             if (adopted is not null) conn.AdoptState(adopted);
+            // The session's number is shared by the same phone's links, so an extension can key state per session.
+            conn.SessionId = adopted?.SessionId ?? ++_nextSessionId;
             _current = conn;
         }
         if (lingering is not null && lingering != adopted) ReleaseState(lingering);
@@ -384,10 +472,16 @@ public sealed class BridgeServer : IDisposable
         }
         _log.Info($"connection #{conn.Id}: HELLO from \"{hello.PhoneName}\" (Prismatica {hello.AppVersion}) over {conn.Transport.RemoteDescription}" +
                   (adopted is not null ? $", continuing #{adopted.Id}'s session" : ""));
-        conn.Send(new WelcomeMessage(ProtocolConstants.Version, 0, _options.MaxBufferMs, _options.PcName, _options.AppVersion));
+        // Flags: what the extensions offer (bit 0, the library, once something here speaks it); 0 without any.
+        var extensions = Extensions;
+        ushort flags = 0;
+        foreach (var x in extensions) flags |= CallExtensionQuietly(x, () => x.WelcomeFlags, (ushort)0);
+        conn.Send(new WelcomeMessage(ProtocolConstants.Version, flags, _options.MaxBufferMs, _options.PcName, _options.AppVersion));
         conn.Send(MakeOutputMessage());
         // The lyrics engine is offered only on the cable (its jobs are tens of megabytes each way).
         if (_jobs is { } jobs && IsWired(conn)) conn.Send(jobs.Engine.Status.ToMessage());
+        conn.ExtensionsWelcomed = extensions;
+        foreach (var x in extensions) CallExtension(x, () => { x.OnWelcome(conn); return true; }, false, "OnWelcome");
         try { PhoneConnected?.Invoke(hello.PhoneName, conn.Transport.RemoteDescription); }
         catch (Exception e) { _log.Error("PhoneConnected handler failed", e); }
         RaiseChanged();
@@ -499,6 +593,8 @@ public sealed class BridgeServer : IDisposable
         lock (conn.StreamsLock) conn.Streams.TryGetValue(m.StreamId, out s);
         if (s is null)
         {
+            // A render stream's inline audio (render streams share stream ids): an extension's.
+            if (OfferToExtensions(conn, m)) return;
             _log.Warn($"connection #{conn.Id}: audio for unknown stream {m.StreamId} ignored");
             return;
         }
@@ -616,10 +712,25 @@ public sealed class BridgeServer : IDisposable
         }
         if (current is not null && !current.IsClosed)
         {
-            current.NowPlaying.Sample(now, current.AnyStreamPlaying());
+            var extensions = Extensions;
+            foreach (var x in extensions)
+            {
+                try { x.OnTick(current, now); }
+                catch (Exception e) { _log.Error($"extension {x.GetType().Name}: OnTick failed", e); }
+            }
+            current.NowPlaying.Sample(now, AnyStreamPlaying(current));
             ActiveStream[] streams;
             lock (current.StreamsLock) streams = current.Streams.Values.ToArray();
-            if (streams.Length == 0) return;
+            var extra = ExtensionStatus(current);
+            if (streams.Length == 0 && extra.Length == 0)
+            {
+                // An extension's last stream has gone: the one (empty) STATUS after the last stream closes. Only to a
+                // phone that has render streams (an older phone never got an empty STATUS, so it keeps not getting one).
+                if (extensions.Length > 0 && (current.PhoneFlags & ProtocolConstants.FlagLibrary) != 0 &&
+                    current.LastStatus is { Length: > 0 } && now - current.LastStatusMs >= _options.StatusIntervalMs)
+                    SendStatus(current, Array.Empty<StreamStatusEntry>());
+                return;
+            }
 
             if (!current.LinkStalled && now - Volatile.Read(ref current.LastReceiveMs) >= _options.LinkStallMs &&
                 streams.Any(s => s.Buffer.IsPlaying))
@@ -628,8 +739,9 @@ public sealed class BridgeServer : IDisposable
             }
 
             if (now - current.LastStatusMs < _options.StatusIntervalMs) return;
-            var entries = streams.Select(s => s.Buffer.GetStatus()).OrderBy(e => e.StreamId).ToArray();
-            bool active = streams.Any(s => s.Buffer.IsActive);
+            var entries = streams.Select(s => s.Buffer.GetStatus()).Concat(extra).OrderBy(e => e.StreamId).ToArray();
+            bool active = streams.Any(s => s.Buffer.IsActive) ||
+                          extensions.Any(x => CallExtensionQuietly(x, () => x.AnyStreamActive(current)));
             // Active: every 100 ms. Otherwise (paused, ended, not yet played) only when something in it changed, so
             // an idle stream doesn't keep the phone's radio busy.
             if (active || current.LastStatus is null || !entries.SequenceEqual(current.LastStatus))
@@ -640,7 +752,11 @@ public sealed class BridgeServer : IDisposable
     private void SendStatus(BridgeConnection conn, StreamStatusEntry[]? entries = null)
     {
         if (entries is null)
-            lock (conn.StreamsLock) entries = conn.Streams.Values.Select(s => s.Buffer.GetStatus()).OrderBy(e => e.StreamId).ToArray();
+        {
+            StreamStatusEntry[] own;
+            lock (conn.StreamsLock) own = conn.Streams.Values.Select(s => s.Buffer.GetStatus()).ToArray();
+            entries = own.Concat(ExtensionStatus(conn)).OrderBy(e => e.StreamId).ToArray();
+        }
         conn.LastStatusMs = _clock.NowMs;
         conn.LastStatus = entries;
         conn.Send(new StatusMessage(entries));

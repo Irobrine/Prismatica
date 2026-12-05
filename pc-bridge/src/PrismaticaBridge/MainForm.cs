@@ -100,6 +100,7 @@ internal sealed partial class MainForm : Form
         _card = BuildNowPlayingCard();
         var column = _column;
         column.Add(_card);
+        BuildPlayerSource(column);
         // The queue takes whatever height is left (a few rows at least), shrinking before the rest has to scroll.
         _queue.HeaderFont = new Font(UiFontFamily, 10.5f, FontStyle.Bold);
         _queue.RequestRange += (first, last) => _app.RequestQueueRange(first, last);
@@ -141,6 +142,7 @@ internal sealed partial class MainForm : Form
         column.Add(_tcp);
         BuildWired(column);
         BuildEnhance(column);
+        BuildLibrary(column);
         column.SetItemVisible(_tcp, false);
         column.Add(_output, gapLogical: 8);
         column.Add(_link);
@@ -958,6 +960,7 @@ internal sealed partial class MainForm : Form
         _phone.Text = DescribeConnection(snap);
         ShowWired();
         ShowEnhance();
+        ShowLibrary();
         // Disconnect while connected; Reconnect otherwise, when a phone is known (it connected over Bluetooth before).
         bool canReconnect = !snap.Connected && _app.CanReconnect;
         string connectText = snap.Connected ? "Disconnect" : "Reconnect";
@@ -1000,21 +1003,25 @@ internal sealed partial class MainForm : Form
             ? (snap.Connected ? "Not streaming" : "")
             : string.Join(Environment.NewLine, snap.Streams.OrderBy(s => s.StreamId).Select(DescribeStream));
 
-        bool changed = _connected != snap.Connected || !Equals(_nowPlaying?.Message, snap.NowPlaying?.Message);
-        _connected = snap.Connected;
-        _nowPlaying = snap.NowPlaying;
+        // The player shown: the phone's, or this PC's own while no phone is connected (MainForm.Library.cs).
+        bool wasLocal = _localShown;
+        ShowPlayerSource(snap);
+        var player = PlayerSnapshot(snap);
+        bool changed = _connected != player.Connected || wasLocal != _localShown || !Equals(_nowPlaying?.Message, player.NowPlaying?.Message);
+        _connected = player.Connected;
+        _nowPlaying = player.NowPlaying;
         ShowNowPlaying(force: changed);
-        _library.ShowState(snap);
-        ShowPlayerExtras(snap);
+        _library.ShowState(player);
+        ShowPlayerExtras(player);
         _library.Lyrics.SizeScale = _card.CurrentScale;
         // Lyrics from the phone only while they're shown (the tab, the window); "-" otherwise.
-        if (snap.Connected)
+        if (player.Connected)
         {
             bool wanted = _library.LyricsShown && Visible && WindowState != FormWindowState.Minimized;
-            _app.SetLyricsWanted(wanted, snap.NowPlaying?.Message.SongId ?? "");
+            _app.SetLyricsWanted(wanted, player.NowPlaying?.Message.SongId ?? "");
         }
 
-        string tip = TrayText(snap);
+        string tip = TrayText(player);
         _tray.Text = tip.Length > 63 ? tip[..63] : tip;
     }
 

@@ -5995,4 +5995,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Compresso, adatto a un collegamento lento</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s nel buffer</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Libreria sul PC</string>
+    <string name="pc_library_sync_info">Prismatica Bridge tiene una propria copia della tua libreria: i dati dei brani, le copertine e i testi, e l\'audio dei brani già su questo telefono (solo tramite il cavo USB). Riprende da dove si era fermato.</string>
+    <string name="pc_library_not_connected">Il PC non è connesso</string>
+    <string name="pc_library_idle">Non ancora sincronizzata</string>
+    <string name="pc_library_listing">Scorro la tua libreria</string>
+    <string name="pc_library_comparing">Confronto con il PC</string>
+    <string name="pc_library_sending">Invio in corso</string>
+    <string name="pc_library_paused">In pausa</string>
+    <string name="pc_library_paused_full">In pausa: la libreria del PC è piena</string>
+    <string name="pc_library_waiting_cable">In attesa del cavo USB</string>
+    <string name="pc_library_waiting_wifi">In attesa del Wi-Fi</string>
+    <string name="pc_library_done">Aggiornata</string>
+    <string name="pc_library_failed">Interrotta: il PC non ha risposto</string>
+    <string name="pc_library_songs">%1$d di %2$d brani</string>
+    <string name="pc_library_bytes">%1$s di %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d non inviati</string>
+    <string name="pc_library_now">In invio ora</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Dati</string>
+    <string name="pc_library_step_audio">Audio</string>
+    <string name="pc_library_step_cover">Copertina</string>
+    <string name="pc_library_step_lyrics">Testo</string>
+    <string name="pc_library_start">Sincronizza ora</string>
+    <string name="pc_library_pause">Metti in pausa la sincronizzazione</string>
+    <string name="pc_library_resume">Riprendi la sincronizzazione</string>
+    <string name="pc_library_cancel">Annulla la sincronizzazione</string>
+    <string name="pc_library_cancel_info">I brani già copiati restano sul PC</string>
 </resources>

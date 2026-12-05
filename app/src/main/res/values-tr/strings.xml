@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Sıkıştırılmış, yavaş bağlantıya sığar</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s sn arabellekte</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Bilgisayardaki kitaplık</string>
+    <string name="pc_library_sync_info">Prismatica Bridge kitaplığının kendi kopyasını tutar: şarkı bilgileri, kapaklar ve sözler ile bu telefonda zaten bulunan şarkıların sesi (yalnızca USB kablosuyla). Kaldığı yerden devam eder.</string>
+    <string name="pc_library_not_connected">Bilgisayar bağlı değil</string>
+    <string name="pc_library_idle">Henüz eşitlenmedi</string>
+    <string name="pc_library_listing">Kitaplığın taranıyor</string>
+    <string name="pc_library_comparing">Bilgisayarla karşılaştırılıyor</string>
+    <string name="pc_library_sending">Gönderiliyor</string>
+    <string name="pc_library_paused">Duraklatıldı</string>
+    <string name="pc_library_paused_full">Duraklatıldı: bilgisayardaki kitaplık dolu</string>
+    <string name="pc_library_waiting_cable">USB kablosu bekleniyor</string>
+    <string name="pc_library_waiting_wifi">Wi-Fi bekleniyor</string>
+    <string name="pc_library_done">Güncel</string>
+    <string name="pc_library_failed">Durdu: bilgisayar yanıt vermedi</string>
+    <string name="pc_library_songs">%1$d / %2$d şarkı</string>
+    <string name="pc_library_bytes">%1$s / %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d gönderilemedi</string>
+    <string name="pc_library_now">Şimdi gönderiliyor</string>
+    <string name="pc_library_percent">%%%1$d</string>
+    <string name="pc_library_step_details">Bilgiler</string>
+    <string name="pc_library_step_audio">Ses</string>
+    <string name="pc_library_step_cover">Kapak</string>
+    <string name="pc_library_step_lyrics">Sözler</string>
+    <string name="pc_library_start">Şimdi eşitle</string>
+    <string name="pc_library_pause">Eşitlemeyi duraklat</string>
+    <string name="pc_library_resume">Eşitlemeyi sürdür</string>
+    <string name="pc_library_cancel">Eşitlemeyi iptal et</string>
+    <string name="pc_library_cancel_info">Zaten kopyalanan şarkılar bilgisayarda kalır</string>
 </resources>

@@ -81,6 +81,66 @@ public enum MessageType : byte
     EnhanceStatus = 0x48,
     /// <summary>PC → phone: pause, resume or cancel the phone's enhancement queue.</summary>
     EnhanceControl = 0x49,
+
+    // ---- Library sync and render streams (docs/pc-library-sync.md, "Protocol"): only when HELLO and WELCOME have
+    // ProtocolConstants.FlagLibrary. ----
+
+    /// <summary>PC → phone: the PC's library (its id, state, disk, songs held, inventory revision, results waiting).</summary>
+    Library = 0x4A,
+    /// <summary>PC → phone: start, pause, resume or cancel the phone's sync run.</summary>
+    LibControl = 0x4B,
+    /// <summary>Phone → PC: how the sync run is going.</summary>
+    LibStatus = 0x4C,
+    /// <summary>Phone → PC: a page of the PC's inventory, please.</summary>
+    LibHaveRequest = 0x4D,
+    /// <summary>PC → phone: a page of what the PC holds.</summary>
+    LibHave = 0x4E,
+    /// <summary>Phone → PC: the synced lists.</summary>
+    LibLists = 0x4F,
+    /// <summary>Phone → PC: part of a list's songs.</summary>
+    LibListSongs = 0x50,
+    /// <summary>Phone → PC: a song's details.</summary>
+    LibSong = 0x51,
+    /// <summary>Phone → PC: a file is coming (its form, size, SHA-256 and first second's energy).</summary>
+    LibFile = 0x52,
+    /// <summary>PC → phone: send the file (from an offset), or not.</summary>
+    LibFileAck = 0x53,
+    /// <summary>Phone → PC: a piece of the file (wired link only).</summary>
+    LibFileData = 0x54,
+    /// <summary>PC → phone: the file is stored (or why not).</summary>
+    LibFileDone = 0x55,
+    /// <summary>Phone → PC: a song's cover (512 px JPEG).</summary>
+    LibArt = 0x56,
+    /// <summary>Phone → PC: a song's lyrics and what to time.</summary>
+    LibLyrics = 0x57,
+    /// <summary>Phone → PC: songs no longer in any synced list.</summary>
+    LibRemove = 0x58,
+    /// <summary>Phone → PC: the phone's sound settings (JSON).</summary>
+    LibSound = 0x59,
+    /// <summary>Phone → PC: a lyrics result timed on the PC, please.</summary>
+    LibResultRequest = 0x5A,
+    /// <summary>PC → phone: a lyrics result timed on the PC.</summary>
+    LibResult = 0x5B,
+    /// <summary>Phone → PC: what the phone did with a result.</summary>
+    LibResultAck = 0x5C,
+    /// <summary>Phone → PC: a render stream opens (the PC plays its own copy).</summary>
+    RstreamOpen = 0x5D,
+    /// <summary>Phone → PC: from this frame on, a render stream plays this (a copy, silence or inline audio).</summary>
+    RstreamPiece = 0x5E,
+    /// <summary>Phone → PC: effects of a render stream from a frame on (or now).</summary>
+    RstreamFx = 0x5F,
+    /// <summary>Phone → PC: how far the PC may play a render stream.</summary>
+    RstreamGrant = 0x60,
+    /// <summary>PC → phone: a render stream's form can't be copied here.</summary>
+    RstreamMiss = 0x61,
+    /// <summary>PC → phone: separated vocals the PC holds for a song, to fetch (wired link only).</summary>
+    LibStemOffer = 0x62,
+    /// <summary>Phone → PC: send the stem from an offset (0 first; the kept part's length after a drop).</summary>
+    LibStemRequest = 0x63,
+    /// <summary>PC → phone: a piece of the stem, 16-bit stereo PCM at the song's rate.</summary>
+    LibStemData = 0x64,
+    /// <summary>Phone → PC: the stem is stored, or wasn't (cancelled, no room).</summary>
+    LibStemEnd = 0x65,
 }
 
 /// <summary>BYE reasons.</summary>
@@ -212,6 +272,11 @@ public enum PlayHow : byte
 public static class ProtocolConstants
 {
     public const ushort Version = 1;
+    /// <summary>
+    /// HELLO's and WELCOME's flags bit 0: library sync and render streams (docs/pc-library-sync.md). A phone uses those
+    /// messages only when WELCOME has it, a PC only when HELLO has it; an older peer sends 0 and ignores it.
+    /// </summary>
+    public const ushort FlagLibrary = 1;
     public const int HeaderSize = 5;
     /// <summary>The largest payload a sender may produce.</summary>
     public const int MaxPayload = 4 * 1024 * 1024;
@@ -999,4 +1064,584 @@ public sealed record EnhanceControlMessage(EnhanceControl Control) : BridgeMessa
 public sealed record JobDoneMessage(uint JobId, JobResult Result, string Message) : BridgeMessage
 {
     public override MessageType Type => MessageType.JobDone;
+}
+
+// ---- Library sync and render streams (docs/pc-library-sync.md, "Protocol") ----
+
+/// <summary>Value equality for the library messages' lists and byte blobs (null and empty are the same list).</summary>
+internal static class Same
+{
+    public static bool List<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b) =>
+        (a ?? Array.Empty<T>()).SequenceEqual(b ?? Array.Empty<T>());
+
+    public static bool Bytes(ReadOnlyMemory<byte> a, ReadOnlyMemory<byte> b) => a.Span.SequenceEqual(b.Span);
+}
+
+/// <summary>Constants of the library messages.</summary>
+public static class LibraryProtocol
+{
+    /// <summary>The schema LIBRARY and LIB_STATUS carry.</summary>
+    public const ushort Schema = 1;
+    /// <summary>The most entries one LIB_HAVE_REQUEST asks for.</summary>
+    public const int MaxHavePage = 500;
+    /// <summary>The most file bytes one LIB_FILE_DATA carries.</summary>
+    public const int MaxFileData = 1024 * 1024;
+    /// <summary>The most stem bytes one LIB_STEM_DATA carries.</summary>
+    public const int MaxStemData = 1024 * 1024;
+    /// <summary>A SHA-256's length.</summary>
+    public const int Sha256Length = 32;
+    /// <summary>RSTREAM_FX's "at" that means now.</summary>
+    public const ulong Now = ulong.MaxValue;
+}
+
+/// <summary>LIBRARY's state.</summary>
+public enum LibraryState : byte
+{
+    Off = 0,
+    Ready = 1,
+    DiskFull = 2,
+}
+
+/// <summary>
+/// LIBRARY: the PC's library (its id, a GUID the phone keeps its sync state by), its state, the disk (bytes used, free,
+/// the cap), the songs it holds, its inventory's revision and the lyrics results waiting for the phone.
+/// </summary>
+public sealed record LibraryMessage(ushort Schema, string LibraryId, LibraryState State, ulong BytesUsed, ulong BytesFree, ulong Cap,
+    uint SongsHeld, uint InventoryRevision, uint ResultsWaiting) : BridgeMessage
+{
+    public override MessageType Type => MessageType.Library;
+}
+
+/// <summary>LIB_CONTROL's control.</summary>
+public enum LibControl : byte
+{
+    /// <summary>Start a run (with <see cref="LibControlMessage.Scope"/>).</summary>
+    Start = 1,
+    Pause = 2,
+    Resume = 3,
+    Cancel = 4,
+    /// <summary>Stop asking for timed lyrics and stop the stem stream after the piece in flight.</summary>
+    PauseDelivery = 5,
+    /// <summary>Ask for timed lyrics again, and carry the stem on from the offset it stopped at.</summary>
+    ResumeDelivery = 6,
+}
+
+/// <summary>What a run started with LIB_CONTROL 1 syncs.</summary>
+[Flags]
+public enum LibScope : byte
+{
+    None = 0,
+    Liked = 1,
+    Playlists = 2,
+    Downloads = 4,
+    LocalFiles = 8,
+    All = Liked | Playlists | Downloads | LocalFiles,
+}
+
+/// <summary>LIB_CONTROL: the bridge's buttons for the phone's sync run. <see cref="Scope"/> is sent only with <see cref="LibControl.Start"/>.</summary>
+public sealed record LibControlMessage(LibControl Control, LibScope Scope = LibScope.None) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibControl;
+}
+
+/// <summary>LIB_STATUS's state of the phone's sync run.</summary>
+public enum LibSyncState : byte
+{
+    Idle = 0,
+    Listing = 1,
+    Comparing = 2,
+    Sending = 3,
+    Paused = 4,
+    WaitingForCable = 5,
+    WaitingForWifi = 6,
+    Done = 7,
+    Failed = 8,
+}
+
+/// <summary>
+/// LIB_STATUS: the phone's sync run: its state, songs done, to do and failed, bytes done and to do, the song it's on,
+/// the step in words and how far within the song (0–1).
+/// </summary>
+public sealed record LibStatusMessage(ushort Schema, LibSyncState State, uint SongsDone, uint SongsToDo, uint Failed, ulong BytesDone, ulong BytesToDo,
+    string Song, string Step, float SongProgress) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibStatus;
+}
+
+/// <summary>LIB_HAVE_REQUEST: the PC's inventory from entry <see cref="First"/>, at most <see cref="LibraryProtocol.MaxHavePage"/> entries.</summary>
+public sealed record LibHaveRequestMessage(uint Request, uint First, ushort Count) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibHaveRequest;
+}
+
+/// <summary>Bits of a LIB_HAVE entry.</summary>
+[Flags]
+public enum LibHaveFlags : byte
+{
+    None = 0,
+    AudioComplete = 1 << 0,
+    Cover = 1 << 1,
+    Lyrics = 1 << 2,
+    ResultWaiting = 1 << 3,
+    Stems = 1 << 4,
+}
+
+/// <summary>One song the PC holds: its form, the file's SHA-256 (32 bytes), the details' revision and the lyrics' hash.</summary>
+public sealed record LibHaveEntry(string SongId, string FormId, ReadOnlyMemory<byte> Sha256, uint DetailsRevision, string LyricsHash, LibHaveFlags Flags)
+{
+    public bool Equals(LibHaveEntry? other) =>
+        other is not null && SongId == other.SongId && FormId == other.FormId && Same.Bytes(Sha256, other.Sha256) &&
+        DetailsRevision == other.DetailsRevision && LyricsHash == other.LyricsHash && Flags == other.Flags;
+
+    public override int GetHashCode() => HashCode.Combine(SongId, FormId, DetailsRevision);
+}
+
+/// <summary>LIB_HAVE: a page of the PC's inventory (of <see cref="Revision"/>, <see cref="Total"/> entries in all).</summary>
+public sealed record LibHaveMessage(uint Request, uint Revision, uint Total, uint First, IReadOnlyList<LibHaveEntry> Entries) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibHave;
+
+    public bool Equals(LibHaveMessage? other) =>
+        other is not null && Request == other.Request && Revision == other.Revision && Total == other.Total && First == other.First &&
+        Same.List(Entries, other.Entries);
+
+    public override int GetHashCode() => HashCode.Combine(Request, Revision, First, Entries.Count);
+}
+
+/// <summary>A synced list's kind (LIB_LISTS).</summary>
+public enum LibListKind : byte
+{
+    Liked = 1,
+    Downloads = 2,
+    Local = 3,
+    Playlist = 4,
+}
+
+/// <summary>One synced list: its id, kind, title and how many songs it has.</summary>
+public readonly record struct LibListEntry(string ListId, LibListKind Kind, string Title, uint Count);
+
+/// <summary>LIB_LISTS: every synced list, of the phone's lists' <see cref="Revision"/>.</summary>
+public sealed record LibListsMessage(uint Revision, IReadOnlyList<LibListEntry> Lists) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibLists;
+
+    public bool Equals(LibListsMessage? other) => other is not null && Revision == other.Revision && Same.List(Lists, other.Lists);
+
+    public override int GetHashCode() => HashCode.Combine(Revision, Lists.Count);
+}
+
+/// <summary>LIB_LIST_SONGS: the song ids at <see cref="First"/>.. of a list (<see cref="Total"/> in all); the list is replaced once its last part is in.</summary>
+public sealed record LibListSongsMessage(string ListId, uint Revision, uint Total, uint First, IReadOnlyList<string> SongIds) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibListSongs;
+
+    public bool Equals(LibListSongsMessage? other) =>
+        other is not null && ListId == other.ListId && Revision == other.Revision && Total == other.Total && First == other.First &&
+        Same.List(SongIds, other.SongIds);
+
+    public override int GetHashCode() => HashCode.Combine(ListId, Revision, First, SongIds.Count);
+}
+
+/// <summary>A song's artist and the artist's id (LIB_SONG).</summary>
+public readonly record struct LibArtist(string Name, string Id);
+
+/// <summary>LIB_SONG's flags.</summary>
+[Flags]
+public enum LibSongFlags : byte
+{
+    None = 0,
+    Explicit = 1,
+    Local = 2,
+    Upload = 4,
+    Episode = 8,
+    Video = 16,
+}
+
+/// <summary>
+/// LIB_SONG: a song's details (revision <see cref="DetailsRevision"/>), its form, and its loudness (<see cref="Lufs"/>
+/// NaN: unknown; <see cref="LoudnessSource"/> where it came from, as the phone counts it).
+/// </summary>
+public sealed record LibSongMessage(string SongId, string FormId, uint DetailsRevision, string Title, IReadOnlyList<LibArtist> Artists,
+    string Album, string AlbumId, uint DurationMs, LibSongFlags Flags, float Lufs, float PeakDb, byte LoudnessSource) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibSong;
+
+    public bool Equals(LibSongMessage? other) =>
+        other is not null && SongId == other.SongId && FormId == other.FormId && DetailsRevision == other.DetailsRevision &&
+        Title == other.Title && Same.List(Artists, other.Artists) && Album == other.Album && AlbumId == other.AlbumId &&
+        DurationMs == other.DurationMs && Flags == other.Flags && Lufs.Equals(other.Lufs) && PeakDb.Equals(other.PeakDb) &&
+        LoudnessSource == other.LoudnessSource;
+
+    public override int GetHashCode() => HashCode.Combine(SongId, FormId, DetailsRevision);
+}
+
+/// <summary>
+/// LIB_FILE: a file is coming (transfer <see cref="Transfer"/>): its song and form, MIME type and extension, size and
+/// SHA-256, the duration as the phone's player knows it, and the first second's energy in 10 ms frames as the phone
+/// decodes it (for the PC's offset check).
+/// </summary>
+public sealed record LibFileMessage(uint Transfer, string SongId, string FormId, string Mime, string Extension, ulong Size,
+    ReadOnlyMemory<byte> Sha256, uint DurationMs, IReadOnlyList<float> Energy) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibFile;
+
+    public bool Equals(LibFileMessage? other) =>
+        other is not null && Transfer == other.Transfer && SongId == other.SongId && FormId == other.FormId && Mime == other.Mime &&
+        Extension == other.Extension && Size == other.Size && Same.Bytes(Sha256, other.Sha256) && DurationMs == other.DurationMs &&
+        Same.List(Energy, other.Energy);
+
+    public override int GetHashCode() => HashCode.Combine(Transfer, FormId, Size);
+}
+
+/// <summary>LIB_FILE_ACK's answer.</summary>
+public enum LibFileAckResult : byte
+{
+    /// <summary>Send it from <see cref="LibFileAckMessage.Offset"/> (0, or where a kept .part ends).</summary>
+    Send = 0,
+    StoredAlready = 1,
+    NoRoom = 2,
+    Refused = 3,
+}
+
+/// <summary>LIB_FILE_ACK: the PC's answer to LIB_FILE. <see cref="Offset"/> is always sent (0 unless resuming).</summary>
+public sealed record LibFileAckMessage(uint Transfer, LibFileAckResult Result, ulong Offset = 0) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibFileAck;
+}
+
+/// <summary>LIB_FILE_DATA: the file's bytes from <see cref="Offset"/>, at most <see cref="LibraryProtocol.MaxFileData"/>, in order.</summary>
+public sealed record LibFileDataMessage(uint Transfer, ulong Offset, ReadOnlyMemory<byte> Data) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibFileData;
+
+    public bool Equals(LibFileDataMessage? other) =>
+        other is not null && Transfer == other.Transfer && Offset == other.Offset && Same.Bytes(Data, other.Data);
+
+    public override int GetHashCode() => HashCode.Combine(Transfer, Offset, Data.Length);
+}
+
+/// <summary>LIB_FILE_DONE's result.</summary>
+public enum LibFileResult : byte
+{
+    Stored = 0,
+    Sha256Mismatch = 1,
+    /// <summary>The PC can't decode it: the phone sends it again as FLAC from its own decoder.</summary>
+    CantDecode = 2,
+    NoRoom = 3,
+    Cancelled = 4,
+}
+
+/// <summary>LIB_FILE_DONE: how the file went, and when stored, its fingerprint (as EnhanceKeys'), rate, channels and frames.</summary>
+public sealed record LibFileDoneMessage(uint Transfer, LibFileResult Result, string Fingerprint, uint Rate, byte Channels, ulong Frames) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibFileDone;
+}
+
+/// <summary>LIB_ART: a song's cover, a square 512 px JPEG.</summary>
+public sealed record LibArtMessage(string SongId, ReadOnlyMemory<byte> Jpeg) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibArt;
+
+    public bool Equals(LibArtMessage? other) => other is not null && SongId == other.SongId && Same.Bytes(Jpeg, other.Jpeg);
+
+    public override int GetHashCode() => HashCode.Combine(SongId, Jpeg.Length);
+}
+
+/// <summary>What the phone wants timed (LIB_LYRICS).</summary>
+public enum LibAlignWants : byte
+{
+    No = 0,
+    Align = 1,
+    /// <summary>Time it on the vocals (separate first).</summary>
+    AlignOnVocals = 2,
+}
+
+/// <summary>
+/// One unit of a plan: what is sung (<see cref="Spoken"/>, as the aligner gets it) and the text it stands for
+/// (<see cref="Clean"/>, "" when the same), the line it's in, its UTF-16 range in that line, and its group.
+/// </summary>
+public readonly record struct LibPlanUnit(string Spoken, string Clean, ushort Line, ushort Start, ushort End, ushort Group);
+
+/// <summary>One piece of a plan: the part of the song (ms) and its units.</summary>
+public sealed record LibPlanPiece(uint FromMs, uint ToMs, IReadOnlyList<LibPlanUnit> Units)
+{
+    public bool Equals(LibPlanPiece? other) => other is not null && FromMs == other.FromMs && ToMs == other.ToMs && Same.List(Units, other.Units);
+
+    public override int GetHashCode() => HashCode.Combine(FromMs, ToMs, Units.Count);
+}
+
+/// <summary>
+/// LIB_LYRICS: a song's lyrics as LYRICS (0x36) and LYRICS_EXTRA (0x38) bodies, kept as bytes (empty: none), and what
+/// to time: the lyrics' hash, the audio key, the language, whether to, and the exact plan (its hash and pieces).
+/// </summary>
+public sealed record LibLyricsMessage(string SongId, ReadOnlyMemory<byte> LyricsBody, ReadOnlyMemory<byte> ExtraBody, string LyricsHash,
+    string AudioKey, string Language, LibAlignWants Wants, uint PlanHash, IReadOnlyList<LibPlanPiece> Pieces) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibLyrics;
+
+    public bool Equals(LibLyricsMessage? other) =>
+        other is not null && SongId == other.SongId && Same.Bytes(LyricsBody, other.LyricsBody) && Same.Bytes(ExtraBody, other.ExtraBody) &&
+        LyricsHash == other.LyricsHash && AudioKey == other.AudioKey && Language == other.Language && Wants == other.Wants &&
+        PlanHash == other.PlanHash && Same.List(Pieces, other.Pieces);
+
+    public override int GetHashCode() => HashCode.Combine(SongId, LyricsHash, PlanHash, Pieces.Count);
+}
+
+/// <summary>LIB_REMOVE: songs no longer in any synced list.</summary>
+public sealed record LibRemoveMessage(IReadOnlyList<string> SongIds) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibRemove;
+
+    public bool Equals(LibRemoveMessage? other) => other is not null && Same.List(SongIds, other.SongIds);
+
+    public override int GetHashCode() => SongIds.Count;
+}
+
+/// <summary>LIB_SOUND: the phone's sound settings as JSON (<c>schema</c> 1), at most 65535 bytes of UTF-8.</summary>
+public sealed record LibSoundMessage(string Json) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibSound;
+}
+
+/// <summary>LIB_RESULT_REQUEST: the result for a song ("": the next one waiting).</summary>
+public sealed record LibResultRequestMessage(string SongId) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibResultRequest;
+}
+
+/// <summary>
+/// LIB_RESULT: lyrics timed on the PC: the keys they were timed for, the engines, the plan's hash, when, the times by
+/// readings and (when the PC aligned them too) as written, as JOB_ALIGNED has them, and the 20 ms RMS envelope of the
+/// 16 kHz mono audio aligned.
+/// </summary>
+public sealed record LibResultMessage(string SongId, string LyricsHash, string AudioKey, string Language, bool UsedVocals, string Fingerprint,
+    string Aligner, string Separator, uint PlanHash, ulong CreatedUnixMs, IReadOnlyList<AlignedPiece> ByReadings,
+    IReadOnlyList<AlignedPiece>? AsWritten, IReadOnlyList<float> Rms) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibResult;
+
+    public bool Equals(LibResultMessage? other) =>
+        other is not null && SongId == other.SongId && LyricsHash == other.LyricsHash && AudioKey == other.AudioKey &&
+        Language == other.Language && UsedVocals == other.UsedVocals && Fingerprint == other.Fingerprint && Aligner == other.Aligner &&
+        Separator == other.Separator && PlanHash == other.PlanHash && CreatedUnixMs == other.CreatedUnixMs &&
+        Same.List(ByReadings, other.ByReadings) &&
+        (AsWritten is null ? other.AsWritten is null : other.AsWritten is not null && Same.List(AsWritten, other.AsWritten)) &&
+        Same.List(Rms, other.Rms);
+
+    public override int GetHashCode() => HashCode.Combine(SongId, LyricsHash, PlanHash, ByReadings.Count);
+}
+
+/// <summary>LIB_RESULT_ACK's answer.</summary>
+public enum LibResultAckResult : byte
+{
+    /// <summary>Stored: LIB_LYRICS follows with the final word timing.</summary>
+    Stored = 0,
+    /// <summary>Stale: dropped.</summary>
+    Stale = 1,
+    /// <summary>The phone kept its own.</summary>
+    KeptOwn = 2,
+}
+
+/// <summary>LIB_RESULT_ACK: what the phone did with a result.</summary>
+public sealed record LibResultAckMessage(string SongId, LibResultAckResult Result) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibResultAck;
+}
+
+/// <summary>An RSTREAM_FX parameter's id.</summary>
+public enum RenderFxParam : byte
+{
+    SongGain = 1,
+    ChainVolume = 2,
+    Eq = 3,
+    HeadphoneEq = 4,
+    Spatial = 5,
+    Sing = 6,
+    SpeedPitch = 7,
+}
+
+/// <summary>
+/// One effect parameter of a render stream (RSTREAM_OPEN's and RSTREAM_FX's FX block). A reader stops at a parameter
+/// it doesn't know (it has no length) and ignores the rest of the block: a later parameter goes last.
+/// </summary>
+public abstract record RenderFx
+{
+    public abstract RenderFxParam Param { get; }
+}
+
+/// <summary>1: the song's gain in dB, reached over <see cref="GlideS"/> seconds.</summary>
+public sealed record SongGainFx(float GainDb, float GlideS) : RenderFx
+{
+    public override RenderFxParam Param => RenderFxParam.SongGain;
+}
+
+/// <summary>2: the chain's volume (app × fade × sleep), linear.</summary>
+public sealed record ChainVolumeFx(float Volume) : RenderFx
+{
+    public override RenderFxParam Param => RenderFxParam.ChainVolume;
+}
+
+/// <summary>3: the equalizer (on, preamp dB, each band's dB), bass boost and loudness boost, as the bridge's PCM version.</summary>
+public sealed record EqFx(bool On, float PreampDb, IReadOnlyList<float> Bands, float Bass, float Loudness) : RenderFx
+{
+    public override RenderFxParam Param => RenderFxParam.Eq;
+
+    public bool Equals(EqFx? other) =>
+        other is not null && On == other.On && PreampDb.Equals(other.PreampDb) && Same.List(Bands, other.Bands) &&
+        Bass.Equals(other.Bass) && Loudness.Equals(other.Loudness);
+
+    public override int GetHashCode() => HashCode.Combine(On, PreampDb, Bands.Count);
+}
+
+/// <summary>One filter of a headphone EQ profile: its type (as the phone's EqProfile numbers them), frequency, gain dB and Q.</summary>
+public readonly record struct HeadphoneFilter(byte FilterType, float Hz, float GainDb, float Q);
+
+/// <summary>4: the headphone EQ's filters, strength and the profile's preamp dB (no filters: none).</summary>
+public sealed record HeadphoneEqFx(IReadOnlyList<HeadphoneFilter> Filters, float Strength, float PreampDb = 0f) : RenderFx
+{
+    public override RenderFxParam Param => RenderFxParam.HeadphoneEq;
+
+    public bool Equals(HeadphoneEqFx? other) =>
+        other is not null && Same.List(Filters, other.Filters) && Strength.Equals(other.Strength) && PreampDb.Equals(other.PreampDb);
+
+    public override int GetHashCode() => HashCode.Combine(Filters.Count, Strength, PreampDb);
+}
+
+/// <summary>5: Prism Spatial's amount (0: off).</summary>
+public sealed record SpatialFx(float Amount) : RenderFx
+{
+    public override RenderFxParam Param => RenderFxParam.Spatial;
+}
+
+/// <summary>What Sing takes the voice out with.</summary>
+public enum SingSource : byte
+{
+    /// <summary>The song's vocals stem, subtracted.</summary>
+    SongVocals = 0,
+    /// <summary>A generated instrumental.</summary>
+    Instrumental = 1,
+    /// <summary>The listener's own.</summary>
+    Listeners = 2,
+}
+
+/// <summary>6: Sing (on, its level 0–1, what it takes the voice out with).</summary>
+public sealed record SingFx(bool On, float Level, SingSource Source) : RenderFx
+{
+    public override RenderFxParam Param => RenderFxParam.Sing;
+}
+
+/// <summary>7: speed and pitch (Sonic).</summary>
+public sealed record SpeedPitchFx(float Speed, float Pitch) : RenderFx
+{
+    public override RenderFxParam Param => RenderFxParam.SpeedPitch;
+}
+
+/// <summary>RSTREAM_OPEN: a render stream (it shares stream ids with STREAM_OPEN's), with the effects at its frame 0.</summary>
+public sealed record RstreamOpenMessage(uint StreamId, uint SampleRate, byte Channels, uint ChannelMask, uint StartThresholdMs, float Gain,
+    IReadOnlyList<RenderFx> Fx) : BridgeMessage
+{
+    public override MessageType Type => MessageType.RstreamOpen;
+
+    public bool Equals(RstreamOpenMessage? other) =>
+        other is not null && StreamId == other.StreamId && SampleRate == other.SampleRate && Channels == other.Channels &&
+        ChannelMask == other.ChannelMask && StartThresholdMs == other.StartThresholdMs && Gain.Equals(other.Gain) && Same.List(Fx, other.Fx);
+
+    public override int GetHashCode() => HashCode.Combine(StreamId, SampleRate, Channels, Fx.Count);
+}
+
+/// <summary>What a render stream's piece plays.</summary>
+public enum RenderPieceKind : byte
+{
+    /// <summary>The PC's copy of a form, from a source frame.</summary>
+    Copy = 1,
+    Silence = 2,
+    /// <summary>PCM sent as STREAM_AUDIO FLAC frames, numbered in pre-Sonic frames.</summary>
+    Inline = 3,
+}
+
+/// <summary>
+/// RSTREAM_PIECE: from pre-Sonic frame <see cref="At"/> the stream plays this until the next piece or DRAIN. Form,
+/// song and source frame are sent only for <see cref="RenderPieceKind.Copy"/>.
+/// </summary>
+public sealed record RstreamPieceMessage(uint StreamId, ulong At, RenderPieceKind Kind, string FormId = "", string SongId = "", ulong SourceFrame = 0) : BridgeMessage
+{
+    public override MessageType Type => MessageType.RstreamPiece;
+}
+
+/// <summary>RSTREAM_FX: effects from pre-Sonic frame <see cref="At"/> on (<see cref="LibraryProtocol.Now"/>: now).</summary>
+public sealed record RstreamFxMessage(uint StreamId, ulong At, IReadOnlyList<RenderFx> Fx) : BridgeMessage
+{
+    public override MessageType Type => MessageType.RstreamFx;
+
+    public bool IsNow => At == LibraryProtocol.Now;
+
+    public bool Equals(RstreamFxMessage? other) => other is not null && StreamId == other.StreamId && At == other.At && Same.List(Fx, other.Fx);
+
+    public override int GetHashCode() => HashCode.Combine(StreamId, At, Fx.Count);
+}
+
+/// <summary>RSTREAM_GRANT: the output frames (after Sonic) the phone has produced: the PC never plays past them.</summary>
+public sealed record RstreamGrantMessage(uint StreamId, ulong OutputFrames) : BridgeMessage
+{
+    public override MessageType Type => MessageType.RstreamGrant;
+}
+
+/// <summary>Why a render stream's form can't be copied on the PC.</summary>
+public enum RenderMissReason : byte
+{
+    NotHeld = 1,
+    CantDecode = 2,
+    NoStems = 3,
+}
+
+/// <summary>RSTREAM_MISS: the phone stops copying <see cref="FormId"/> for the session and seeks, which sends it inline.</summary>
+public sealed record RstreamMissMessage(uint StreamId, string FormId, RenderMissReason Reason) : BridgeMessage
+{
+    public override MessageType Type => MessageType.RstreamMiss;
+}
+
+// ---- Separated vocals for the phone (docs/pc-library-sync.md, "Protocol" 0x62–0x65): wired link only, after audio.
+
+/// <summary>
+/// LIB_STEM_OFFER: the PC holds <see cref="SongId"/>'s separated vocals (its form <see cref="FormId"/>): 16-bit stereo
+/// PCM at <see cref="Rate"/>, <see cref="Frames"/> long, <see cref="Bytes"/> in all. The phone answers LIB_STEM_REQUEST.
+/// </summary>
+public sealed record LibStemOfferMessage(uint Offer, string SongId, string FormId, uint Rate, byte Channels, ulong Frames, ulong Bytes) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibStemOffer;
+}
+
+/// <summary>LIB_STEM_REQUEST: send the stem from <see cref="Offset"/> (0 first; the kept part's length after a drop).</summary>
+public sealed record LibStemRequestMessage(uint Offer, ulong Offset) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibStemRequest;
+}
+
+/// <summary>LIB_STEM_DATA: the stem's bytes from <see cref="Offset"/>, at most <see cref="LibraryProtocol.MaxStemData"/>, in order.</summary>
+public sealed record LibStemDataMessage(uint Offer, ulong Offset, ReadOnlyMemory<byte> Data) : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibStemData;
+
+    public bool Equals(LibStemDataMessage? other) =>
+        other is not null && Offer == other.Offer && Offset == other.Offset && Same.Bytes(Data, other.Data);
+
+    public override int GetHashCode() => HashCode.Combine(Offer, Offset, Data.Length);
+}
+
+/// <summary>LIB_STEM_END's result.</summary>
+public enum LibStemResult : byte
+{
+    Stored = 0,
+    Cancelled = 1,
+    NoRoom = 2,
+}
+
+/// <summary>
+/// LIB_STEM_END: what the phone did with the stem. Stored: the PC doesn't offer it again. <see cref="Reason"/> is the
+/// phone's own words for a decline (short: "not on the cable", "nothing keeps vocals here"), for the PC's log; empty
+/// from an older phone or the PC's own cancellation.
+/// </summary>
+public sealed record LibStemEndMessage(uint Offer, LibStemResult Result, string Reason = "") : BridgeMessage
+{
+    public override MessageType Type => MessageType.LibStemEnd;
 }

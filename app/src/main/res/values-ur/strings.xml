@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus، %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">کمپریسڈ، سست کنکشن کے لیے</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s، %2$s سیکنڈ بفر</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">پی سی پر لائبریری</string>
+    <string name="pc_library_sync_info">Prismatica Bridge آپ کی لائبریری کی اپنی کاپی رکھتا ہے: گانوں کی تفصیلات، کور اور بول، اور ان گانوں کی آڈیو جو پہلے سے اس فون پر ہیں (صرف USB کیبل سے)۔ یہ وہیں سے جاری رکھتا ہے جہاں رکا تھا۔</string>
+    <string name="pc_library_not_connected">پی سی منسلک نہیں ہے</string>
+    <string name="pc_library_idle">ابھی سنک نہیں ہوئی</string>
+    <string name="pc_library_listing">آپ کی لائبریری دیکھی جا رہی ہے</string>
+    <string name="pc_library_comparing">پی سی سے موازنہ ہو رہا ہے</string>
+    <string name="pc_library_sending">بھیجا جا رہا ہے</string>
+    <string name="pc_library_paused">روکا گیا</string>
+    <string name="pc_library_paused_full">روکا گیا: پی سی کی لائبریری بھر گئی ہے</string>
+    <string name="pc_library_waiting_cable">USB کیبل کا انتظار</string>
+    <string name="pc_library_waiting_wifi">وائی فائی کا انتظار</string>
+    <string name="pc_library_done">تازہ ترین</string>
+    <string name="pc_library_failed">رک گیا: پی سی نے جواب نہیں دیا</string>
+    <string name="pc_library_songs">%2$d میں سے %1$d گانے</string>
+    <string name="pc_library_bytes">%2$s میں سے %1$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d نہیں بھیجے گئے</string>
+    <string name="pc_library_now">ابھی بھیجا جا رہا ہے</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">تفصیلات</string>
+    <string name="pc_library_step_audio">آڈیو</string>
+    <string name="pc_library_step_cover">کور</string>
+    <string name="pc_library_step_lyrics">بول</string>
+    <string name="pc_library_start">ابھی سنک کریں</string>
+    <string name="pc_library_pause">سنک روکیں</string>
+    <string name="pc_library_resume">سنک دوبارہ شروع کریں</string>
+    <string name="pc_library_cancel">سنک منسوخ کریں</string>
+    <string name="pc_library_cancel_info">پہلے سے کاپی شدہ گانے پی سی پر رہیں گے</string>
 </resources>

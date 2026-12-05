@@ -23,8 +23,12 @@ import kotlin.math.roundToInt
  * in another format), so a switch takes effect at the next one; [PcBridge] makes one by seeking to where it is.
  */
 @OptIn(UnstableApi::class)
-class BridgeOutputProvider(context: Context, private val bridge: PcBridge) :
-    ForwardingAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(context).build()) {
+class BridgeOutputProvider(
+    context: Context,
+    private val bridge: PcBridge,
+    /** This player's render trace (its chain has the hooks and the [BridgeRenderTap]); null: never a render stream. */
+    private val trace: RenderTrace? = null,
+) : ForwardingAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(context).build()) {
 
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
         if (bridge.routing) {
@@ -32,6 +36,10 @@ class BridgeOutputProvider(context: Context, private val bridge: PcBridge) :
             val format = BridgeAudioOutput.Format.of(config) ?: run {
                 bridge.link.remoteLog("output: on the phone (the bridge can't carry encoding ${config.encoding}, mask ${config.channelMask})")
                 return super.getAudioOutput(config)
+            }
+            // A PC with the library's copy: it plays from that (docs/pc-library-sync.md, "Render streams").
+            if (BridgeAudioOutput.renders(trace, bridge.renderNow)) {
+                BridgeAudioOutput.openRender(bridge.link, config, format, trace!!, bridge.renderFx)?.let { return it }
             }
             // Connected: to the PC. The link just gone (the bridge hasn't switched back yet): parked, not the phone's
             // speaker (with Android's equalizer on top of the bridge's) for a moment before it pauses.
@@ -55,6 +63,15 @@ class BridgeAudioOutput internal constructor(
     private val config: AudioOutputProvider.OutputConfig,
     /** Bytes per frame as written to us. */
     private val frameBytes: Int,
+    /**
+     * Render mode (docs/pc-library-sync.md, "Render streams", 3): [stream] is a render stream and this player's trace
+     * feeds it. The PCM written here is taken as always (`min(want, room)`), then dropped: it only moves the grant.
+     */
+    private val trace: RenderTrace? = null,
+    /** The live effects (EQ, headphone EQ, spatial, chain volume, Sing), sent as RSTREAM_FX now when they change. */
+    private val fxNow: (() -> List<BridgeLibraryProtocol.Fx>)? = null,
+    /** The live effects as RSTREAM_OPEN carried them. */
+    fxAtOpen: List<BridgeLibraryProtocol.Fx> = emptyList(),
 ) : AudioOutput {
     private val rate = config.sampleRate
     private val listeners = CopyOnWriteArrayList<AudioOutput.Listener>()
@@ -64,6 +81,31 @@ class BridgeAudioOutput internal constructor(
     private var reported = 0L
     private var advancingSaid = false
     private var underrunsSeen = 0L
+
+    /** Where the tap's pieces, effects and inline audio go (render mode). */
+    private val port: RenderTrace.Port? = if (trace == null) null else object : RenderTrace.Port {
+        private var samples = IntArray(0)
+        override val streamId: Int get() = stream.id
+        override fun send(message: ByteArray) = stream.lock.withLock { stream.queueRender(message) }
+        override fun inlineRoom(): Int = stream.lock.withLock { stream.inlineRoom() }
+        override fun inline(at: Long, pcm: ByteBuffer, encoding: Int, frames: Int) {
+            val n = frames * stream.channels
+            if (samples.size < n) samples = IntArray(n)
+            toSamples(pcm, encoding, n, samples)
+            stream.lock.withLock { stream.pushInline(at, samples, frames) }
+        }
+    }
+
+    init {
+        port?.let { p ->
+            trace!!.attach(p)
+            renderStreams += stream.id
+        }
+    }
+
+    /** The live effects last sent, by parameter, and when they were last looked at. */
+    private val fxSent = HashMap<Int, BridgeLibraryProtocol.Fx>().apply { fxAtOpen.forEach { put(it.param, it) } }
+    private var fxLookedAt = System.nanoTime()
 
     override fun play() {
         playing = true
@@ -78,6 +120,16 @@ class BridgeAudioOutput internal constructor(
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
         val wantFrames = buffer.remaining() / frameBytes
         if (wantFrames == 0) return true
+        if (port != null) {
+            // Render mode: the PC renders this from its copy (or the inline audio the tap sent); here it only says how far.
+            val take = stream.lock.withLock { minOf(wantFrames, stream.room()) }
+            if (take > 0) {
+                buffer.position(buffer.position() + take * frameBytes)
+                stream.lock.withLock { stream.accept(take) }
+            }
+            liveFx()
+            return !buffer.hasRemaining()
+        }
         val take = stream.lock.withLock { minOf(wantFrames, stream.room()) }
         if (take > 0) {
             val n = take * stream.channels
@@ -88,8 +140,29 @@ class BridgeAudioOutput internal constructor(
         return !buffer.hasRemaining()
     }
 
+    /** Render mode: the live effects that changed since last sent go as RSTREAM_FX now (looked at every 100 ms). */
+    private fun liveFx() {
+        val f = fxNow ?: return
+        val now = System.nanoTime()
+        if (now - fxLookedAt < FX_EVERY_NS) return
+        fxLookedAt = now
+        val all = runCatching { f() }.getOrNull() ?: return
+        val changed = all.filter { fxSent[it.param] != it }
+        if (changed.isEmpty()) return
+        for (fx in changed) fxSent[fx.param] = fx
+        stream.lock.withLock { stream.queueRender(BridgeLibraryProtocol.rstreamFx(stream.id, BridgeLibraryProtocol.AT_NOW, changed)) }
+    }
+
+    private fun letGo() {
+        port?.let { p ->
+            trace!!.detach(p)
+            renderStreams -= stream.id
+        }
+    }
+
     override fun flush() {
         // Media3 releases the output on a flush rather than flushing it; should it flush, what was sent is dropped.
+        letGo()
         stream.lock.withLock { stream.close() }
     }
 
@@ -98,6 +171,7 @@ class BridgeAudioOutput internal constructor(
     }
 
     override fun release() {
+        letGo()
         stream.lock.withLock { stream.close() }
         for (l in listeners) l.onReleased()
     }
@@ -220,11 +294,42 @@ class BridgeAudioOutput internal constructor(
         private const val FRESH_NS = 500_000_000L
         /** A stream starts on the PC once this much is there (and again after running dry). */
         const val START_THRESHOLD_MS = 1_000
+        /** A render stream starts once the PC has rendered this much (docs/pc-library-sync.md, "Render streams", 6). */
+        const val RENDER_START_THRESHOLD_MS = 250
+        /** How often render mode looks at the live effects. */
+        private const val FX_EVERY_NS = 100_000_000L
+
+        /** The render streams open now (their ids): RSTREAM_MISS for one of them moves the player ([PcBridge]). */
+        internal val renderStreams: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /**
+         * Whether a new output opens a render stream: a player with a trace, render mode on for this PC ([renderNow]),
+         * and Media3's own silence skipper off (an episode under it plays on today's path, exactly as before: the
+         * skipper runs after the tap, so a render stream's numbering would drift).
+         */
+        fun renders(trace: RenderTrace?, renderNow: Boolean): Boolean = trace != null && renderNow && !trace.skipperOn
 
         /** An output to the PC for [config] in [format], or null when not connected. */
         fun open(link: BridgeLink, config: AudioOutputProvider.OutputConfig, format: Format, opusKbps: Int = 0): BridgeAudioOutput? {
             val stream = link.openStream(config.sampleRate, format.channels, format.bits, waveMask(config.channelMask), START_THRESHOLD_MS, 1f, opusKbps) ?: return null
             return BridgeAudioOutput(stream, config, format.frameBytes)
+        }
+
+        /**
+         * A render stream's output for [config] in [format], fed by [trace] (its tap), with [fxNow]'s effects and the
+         * trace's song gain and speed at its frame 0; null when not connected or the PC doesn't take render streams.
+         * Playback thread (the stream's frame 0 is the tap's next frame).
+         */
+        fun openRender(
+            link: BridgeLink, config: AudioOutputProvider.OutputConfig, format: Format, trace: RenderTrace,
+            fxNow: (() -> List<BridgeLibraryProtocol.Fx>)?,
+        ): BridgeAudioOutput? {
+            val live = fxNow?.let { f -> runCatching { f() }.getOrNull() }.orEmpty()
+            val stream = link.openRenderStream(
+                config.sampleRate, format.channels, format.bits, waveMask(config.channelMask), RENDER_START_THRESHOLD_MS, 1f,
+                live + trace.positional(),
+            ) ?: return null
+            return BridgeAudioOutput(stream, config, format.frameBytes, trace, fxNow, live)
         }
 
         /** An output that takes nothing and stays put, until the player is moved back to the phone. */

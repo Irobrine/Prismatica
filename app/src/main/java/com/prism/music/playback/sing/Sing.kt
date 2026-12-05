@@ -349,6 +349,38 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
         if (letGo) throw Stopped(tr(R.string.sing_was_switched_off))
     }
 
+    /**
+     * The PC's vocals for [id] (BS-PolarFormer on its GPU, docs/pc-bridge.md), sent back with a separation done there
+     * for the lyrics or the library, taken as Sing's own: they're better than the phone's ways, and nothing has to
+     * run here. Copied once, complete, in Sing's own store (same format: 16-bit stereo at the song's rate); its quick
+     * stand-in goes. Run on Sing's worker, so it never meets a separation of the same song. True when Sing has them.
+     */
+    private fun adoptPc(id: String): Boolean {
+        val pc = c.enhanceStore.vocals
+        val m = pc.meta(id)?.takeIf { it.complete && it.method == com.prism.music.data.enhance.PC_SEPARATION_METHOD } ?: return false
+        if (store.meta(id)?.method == com.prism.music.data.enhance.PC_SEPARATION_METHOD && store.complete(id)) return true
+        val from = pc.pcm(id).takeIf { it.isFile } ?: return false
+        val tmp = File(store.dir, store.pcm(id).name + ".part")
+        return runCatching {
+            from.copyTo(tmp, overwrite = true)
+            // Put in place over Sing's own in one step: if that fails, Sing keeps the vocals it had.
+            java.nio.file.Files.move(tmp.toPath(), store.pcm(id).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            store.pcmFrom(id).delete()
+            store.writeMeta(id, StemStore.Meta(m.rate, m.totalFrames, complete = true, method = com.prism.music.data.enhance.PC_SEPARATION_METHOD))
+            quickStore.delete(id)
+            Log.i("PrismSing", "$id: the PC's vocals taken for Sing")
+            true
+        }.getOrElse { tmp.delete(); false }
+    }
+
+    /**
+     * The PC's vocals for [id] have just come (a separation done there): Sing takes them now, on its worker, so a song
+     * it already separated on the phone gets the better ones too.
+     */
+    fun offerPcVocals(id: String) {
+        scope.launch(worker) { adoptPc(id) }
+    }
+
     /** The quick way's stand-ins (1.8.x): done first, in seconds, so Sing takes effect at once. */
     override val quickStore: StemStore get() = store.quick!!
 
@@ -414,6 +446,16 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
     fun prepare(songs: List<Song>, /** Where the first of [songs] is playing (ms; read on the main thread). */ playheadMs: Long = 0) {
         if (!working || !engineReady()) return
         songs.firstOrNull()?.let { if (playheadMs > 0) playhead[it.id] = playheadMs to System.nanoTime() else playhead.remove(it.id) }
+        // Songs the PC separated (for their lyrics, or the library) that Sing did itself before: the PC's vocals instead.
+        // (Looked at on Sing's worker: reading the stores' files has no place on the caller's thread.)
+        val ids = songs.map { it.id }
+        scope.launch(worker) {
+            for (id in ids) {
+                if (store.meta(id)?.method != com.prism.music.data.enhance.PC_SEPARATION_METHOD &&
+                    c.enhanceStore.vocals.meta(id)?.let { it.complete && it.method == com.prism.music.data.enhance.PC_SEPARATION_METHOD } == true
+                ) adoptPc(id)
+            }
+        }
         val todo = songs.filter { canSing(it) && (!quickDone(it.id) || needsOwn(it.id)) }
         synchronized(wanted) {
             // The playing song goes to the front; anything no longer wanted is dropped.
@@ -605,6 +647,8 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
      */
     private fun separate(song: Song, quickPass: Boolean): String? {
         val id = song.id
+        // The PC's vocals, when the phone has them: better than any way here, and no work at all.
+        if (adoptPc(id)) return null
         if (if (quickPass) quickDone(id) else !needsOwn(id)) return null
         val target = if (quickPass) quickStore else store
         val started = System.nanoTime()

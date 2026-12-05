@@ -52,6 +52,17 @@ class ShiftProcessor : BaseAudioProcessor() {
         return inputAudioFormat
     }
 
+    /**
+     * Render mode's trace (docs/pc-library-sync.md, "Render streams"): told what goes out (the song's frames from where,
+     * the silence added) and of each flush. Null: nothing is told, and nothing else changes.
+     */
+    @Volatile var render: com.prism.music.bridge.RenderRuns? = null
+    /** The song [render] is told of, as of the last flush: media id, form, its frame next in, its length (-1 unknown). */
+    private var renderMedia = ""
+    private var renderForm = ""
+    private var renderPosition = 0L
+    private var renderPeriodFrames = -1L
+
     override fun queueInput(inputBuffer: ByteBuffer) {
         val add = requestedUs.getAndSet(0)
         if (add != 0L) pendingFrames += add * rate / 1_000_000
@@ -60,17 +71,49 @@ class ShiftProcessor : BaseAudioProcessor() {
             inputBuffer.position(inputBuffer.position() + (skip * frameBytes).toInt())
             pendingFrames -= skip
             appliedFrames += skip
+            renderPosition += skip
         }
         val silence = if (pendingFrames < 0) -pendingFrames else 0L
         pendingFrames += silence
         appliedFrames -= silence
         val silentBytes = (silence * frameBytes).toInt()
         if (silentBytes == 0 && !inputBuffer.hasRemaining()) return
+        render?.let { tell(it, silence.toInt(), inputBuffer.remaining() / frameBytes) }
         val out = replaceOutputBuffer(silentBytes + inputBuffer.remaining())
         repeat(silentBytes) { out.put(0) }
         out.put(inputBuffer)
         out.flip()
         meter(out)
+    }
+
+    /** The silence added, then the song's frames (past the song's end: no song known, so inline). */
+    private fun tell(r: com.prism.music.bridge.RenderRuns, silence: Int, frames: Int) {
+        r.onSilence(silence)
+        val inSong = if (renderPeriodFrames > 0) (renderPeriodFrames - renderPosition).coerceIn(0, frames.toLong()).toInt() else frames
+        r.onRun(renderMedia, renderForm, renderPosition, inSong)
+        if (frames > inSong) r.onRun("", "", 0, frames - inSong)
+        renderPosition += frames
+    }
+
+    /** Which song the audio is now, and where in it (for [render]); the shift's own state as [onFlush]. */
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        render?.let { r ->
+            r.onReset()
+            renderMedia = ""
+            renderForm = ""
+            renderPeriodFrames = -1
+            renderPosition = if (streamMetadata.positionOffsetUs == C.TIME_UNSET) 0 else streamMetadata.positionOffsetUs * rate / 1_000_000
+            val tl = streamMetadata.timeline
+            val index = streamMetadata.periodUid?.let { if (tl.isEmpty) C.INDEX_UNSET else tl.getIndexOfPeriod(it) } ?: C.INDEX_UNSET
+            if (index != C.INDEX_UNSET) {
+                val period = tl.getPeriod(index, androidx.media3.common.Timeline.Period())
+                val item = tl.getWindow(period.windowIndex, androidx.media3.common.Timeline.Window()).mediaItem
+                renderMedia = item.mediaId
+                renderForm = r.formOf(item)
+                if (period.durationUs != C.TIME_UNSET) renderPeriodFrames = period.durationUs * rate / 1_000_000
+            }
+        }
+        super.onFlush(streamMetadata)
     }
 
     /** Counts how long the audio has stayed quiet (the loudest sample in each buffer against [QUIET]). */

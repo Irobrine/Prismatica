@@ -34,6 +34,17 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
     @Volatile var repeatMode = Player.REPEAT_MODE_OFF
     @Volatile var shuffle = false
 
+    /**
+     * Render mode's trace (docs/pc-library-sync.md, "Render streams"): told what goes out, run by run (which song's
+     * frames, from where), and of each flush. Null: nothing is told, and nothing else changes.
+     */
+    @Volatile var render: com.prism.music.bridge.RenderRuns? = null
+    /** The song [render] is told of: its media id and form, as of [identify]. */
+    private var renderMedia = ""
+    private var renderForm = ""
+    /** The song frame the first held-back frame is. */
+    private var heldFrom = 0L
+
     /** Frames left out since the last flush (Media3 starts its own skipper's count again there too). */
     var skippedFrames = 0L
         private set
@@ -79,6 +90,7 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
     }
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        render?.onReset()
         newTimeline = null
         timeline = streamMetadata.timeline.takeIf { !it.isEmpty }
         periodUid = streamMetadata.periodUid
@@ -105,10 +117,17 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
     private fun identify() {
         periodFrames = -1
         trims = true
+        renderMedia = ""
+        renderForm = ""
         val tl = timeline ?: return
         val index = periodUid?.let { tl.getIndexOfPeriod(it) }?.takeIf { it != C.INDEX_UNSET } ?: return
         val period = tl.getPeriod(index, Timeline.Period())
-        trims = trims(tl.getWindow(period.windowIndex, Timeline.Window()).mediaItem)
+        val item = tl.getWindow(period.windowIndex, Timeline.Window()).mediaItem
+        trims = trims(item)
+        render?.let { r ->
+            renderMedia = item.mediaId
+            renderForm = r.formOf(item)
+        }
         periodFrames = if (period.durationUs == C.TIME_UNSET) -1 else period.durationUs * rate / 1_000_000
     }
 
@@ -157,6 +176,7 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
             input.limit(input.position() + frames * frameBytes)
             out.put(input)
             input.limit(limit)
+            render?.onRun(renderMedia, renderForm, position, frames)
             position += frames
             return
         }
@@ -164,6 +184,7 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
         val tailFrom = if (periodFrames > 0) periodFrames - edge else Long.MAX_VALUE
         // Frames that go out are copied in runs, from where the current run began.
         var runFrom = -1
+        var runFromPosition = 0L
         repeat(frames) {
             val start = input.position()
             var sound = false
@@ -188,14 +209,18 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
             }
             if (passes) {
                 leading = false
-                if (runFrom < 0) runFrom = start
+                if (runFrom < 0) { runFrom = start; runFromPosition = position }
             } else if (runFrom >= 0) {
                 copy(input, out, runFrom, start)
+                render?.onRun(renderMedia, renderForm, runFromPosition, (start - runFrom) / frameBytes)
                 runFrom = -1
             }
             position++
         }
-        if (runFrom >= 0) copy(input, out, runFrom, input.position())
+        if (runFrom >= 0) {
+            copy(input, out, runFrom, input.position())
+            render?.onRun(renderMedia, renderForm, runFromPosition, (input.position() - runFrom) / frameBytes)
+        }
     }
 
     private fun copy(input: ByteBuffer, out: ByteBuffer, from: Int, to: Int) {
@@ -203,6 +228,7 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
     }
 
     private fun hold(input: ByteBuffer, start: Int) {
+        if (heldBytes == 0) heldFrom = position
         if (held.size < heldBytes + frameBytes) held = held.copyOf(maxOf(held.size * 2, heldBytes + frameBytes, rate * frameBytes))
         for (i in 0 until frameBytes) held[heldBytes + i] = input.get(start + i)
         heldBytes += frameBytes
@@ -210,6 +236,7 @@ class EdgeSilenceProcessor : BaseAudioProcessor() {
 
     private fun release(out: ByteBuffer) {
         out.put(held, 0, heldBytes)
+        render?.onRun(renderMedia, renderForm, heldFrom, heldBytes / frameBytes)
         heldBytes = 0
     }
 

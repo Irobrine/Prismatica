@@ -14,6 +14,9 @@ import java.security.MessageDigest
 /** A record made by the PC's lyrics engine (docs/pc-bridge.md): its model version starts with this. */
 internal const val PC_MODEL_PREFIX = "pc:"
 
+/** Stems the PC's engine separated (BS-PolarFormer): their [com.prism.music.playback.sing.StemStore.Meta.method]. */
+const val PC_SEPARATION_METHOD = "PC"
+
 /** One word the aligner placed, exactly as it sits in the line (punctuation and spaces included). */
 @Serializable
 data class AlignedWord(
@@ -112,6 +115,13 @@ enum class InstrumentalKind { ORIGINAL, GENERATED, EXTERNAL }
  * processor can use either without a second audio path.
  */
 class EnhanceStore(private val filesDir: File) {
+    companion object {
+        /** Plans kept per song for the PC's answers ([putPcPlan]). */
+        const val MAX_PC_PLANS = 4
+        /** A plan no PC answered in this long is dropped ([prunePcPlans]): one that answers later is stale anyway. */
+        const val MAX_PC_PLAN_AGE_MS = 60L * 24 * 60 * 60 * 1000
+    }
+
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
     private val alignDir = File(filesDir, "lyrics-enhance").apply { mkdirs() }
     private val alignRecords = File(alignDir, "alignment").apply { mkdirs() }
@@ -130,6 +140,55 @@ class EnhanceStore(private val filesDir: File) {
 
     fun alignment(songId: String): AlignmentRecord? = read(alignmentFile(songId))
     fun putAlignment(r: AlignmentRecord) = write(alignmentFile(r.songId), r)
+
+    /**
+     * The plans the phone sent the PC to time while it's away (docs/pc-library-sync.md, "Lyrics timed on the PC"): one
+     * small JSON file per song and [PcAlignFinish.planHash], `<song>-<hash as 8 hex digits>.json`.
+     */
+    private val pcPlans = File(alignDir, "pc-plans")
+    private fun pcPlanFile(songId: String, planHash: Long) = File(pcPlans, "${safe(songId)}-${"%08x".format(planHash and 0xffffffffL)}.json")
+
+    private fun pcPlanSongFile(songId: String) = File(pcPlans, "${safe(songId)}.song.json")
+
+    /**
+     * Keeps [plan] for [songId] (and [song], which the PC's answer is checked against when it comes); returns its hash,
+     * the key it's read back by. A song keeps its [MAX_PC_PLANS] newest plans: an older one's answer may still be on its
+     * way (the readings changed, not the lyrics), but not forever.
+     */
+    fun putPcPlan(songId: String, plan: PcAlignPlan, song: Song? = null): Long {
+        val hash = PcAlignFinish.planHash(plan)
+        val file = pcPlanFile(songId, hash)
+        write(file, plan)
+        file.setLastModified(System.currentTimeMillis())
+        if (song != null) write(pcPlanSongFile(songId), song)
+        val prefix = "${safe(songId)}-"
+        pcPlans.listFiles { f -> f.name.startsWith(prefix) && f.name.length == prefix.length + 13 && f.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }?.drop(MAX_PC_PLANS)?.forEach { if (it != file) it.delete() }
+        return hash
+    }
+
+    /** The song [putPcPlan] was last given for [songId]. */
+    fun pcPlanSong(songId: String): Song? = read(pcPlanSongFile(songId))
+
+    /** The plan kept for [songId] under [planHash]; null when there's none, or what's there isn't that plan any more. */
+    fun pcPlan(songId: String, planHash: Long): PcAlignPlan? =
+        read<PcAlignPlan>(pcPlanFile(songId, planHash))?.takeIf { PcAlignFinish.planHash(it) == planHash }
+
+    fun deletePcPlan(songId: String, planHash: Long): Boolean = pcPlanFile(songId, planHash).delete()
+
+    /**
+     * Plans (and the songs kept beside them) older than [ageMs] go: a PC that hasn't answered one in that long won't
+     * (another library, another phone), and a result that does come is stale anyway. Returns how many went.
+     */
+    fun prunePcPlans(ageMs: Long = MAX_PC_PLAN_AGE_MS, now: Long = System.currentTimeMillis()): Int {
+        val cutoff = now - ageMs
+        val files = pcPlans.listFiles() ?: return 0
+        var gone = 0
+        for (f in files) {
+            if (f.isFile && f.lastModified() < cutoff && f.delete()) gone++
+        }
+        return gone
+    }
 
     /**
      * Whether the generated words are shown for this song: on until the listener turns them off, and the record is kept
@@ -170,6 +229,23 @@ class EnhanceStore(private val filesDir: File) {
         hasGeneratedInstrumental(songId) -> InstrumentalKind.GENERATED
         hasExternalInstrumental(songId) -> InstrumentalKind.EXTERNAL
         else -> InstrumentalKind.ORIGINAL
+    }
+
+    /**
+     * Takes the PC's whole stem [part] as [songId]'s vocals (docs/pc-library-sync.md, "Delivery to the phone"): 16-bit
+     * stereo at [rate], [totalFrames] long. It is moved in one step (a failure leaves the old vocals in place) and its
+     * meta written as the phone's own separations write it ([PC_SEPARATION_METHOD]). False when the part isn't the size
+     * the frames ask for, or can't be moved.
+     */
+    fun adoptPcStem(songId: String, rate: Int, totalFrames: Long, part: File): Boolean {
+        if (rate <= 0 || totalFrames <= 0 || !part.isFile || part.length() != totalFrames * StemStore.BYTES_PER_FRAME) return false
+        return try {
+            java.nio.file.Files.move(part.toPath(), vocals.pcm(songId).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            vocals.writeMeta(songId, StemStore.Meta(rate, totalFrames, complete = true, method = PC_SEPARATION_METHOD))
+            true
+        } catch (e: Throwable) {
+            false
+        }
     }
 
     /** Forgets this song's generated vocals and instrumental; an imported instrumental is kept. */
@@ -405,6 +481,8 @@ class EnhanceStore(private val filesDir: File) {
             is AlignmentRecord -> json.encodeToString(AlignmentRecord.serializer(), value)
             is SeparationRecord -> json.encodeToString(SeparationRecord.serializer(), value)
             is ExternalInstrumentalRecord -> json.encodeToString(ExternalInstrumentalRecord.serializer(), value)
+            is PcAlignPlan -> PcAlignFinish.canonicalJson(value)
+            is Song -> json.encodeToString(Song.serializer(), value)
             is Map<*, *> -> json.encodeToString(
                 kotlinx.serialization.builtins.MapSerializer(String.serializer(), String.serializer()),
                 @Suppress("UNCHECKED_CAST") (value as Map<String, String>),

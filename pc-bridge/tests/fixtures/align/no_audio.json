@@ -1,0 +1,692 @@
+{
+    "name": "no_audio",
+    "description": "English with an empty envelope (no voice known at all)",
+    "minConfidence": 0.2,
+    "input": {
+        "plan": [
+            {
+                "fromMs": 800,
+                "toMs": 20000,
+                "units": [
+                    {
+                        "spoken": "Hello",
+                        "clean": "Hello",
+                        "line": 0,
+                        "start": 0,
+                        "end": 5,
+                        "group": 0
+                    },
+                    {
+                        "spoken": "darling",
+                        "clean": "darling",
+                        "line": 0,
+                        "start": 7,
+                        "end": 14,
+                        "group": 1
+                    },
+                    {
+                        "spoken": "can",
+                        "clean": "can",
+                        "line": 0,
+                        "start": 17,
+                        "end": 20,
+                        "group": 2
+                    },
+                    {
+                        "spoken": "you",
+                        "clean": "you",
+                        "line": 0,
+                        "start": 21,
+                        "end": 24,
+                        "group": 3
+                    },
+                    {
+                        "spoken": "hear",
+                        "clean": "hear",
+                        "line": 0,
+                        "start": 25,
+                        "end": 29,
+                        "group": 4
+                    },
+                    {
+                        "spoken": "me",
+                        "clean": "me",
+                        "line": 0,
+                        "start": 30,
+                        "end": 32,
+                        "group": 5
+                    },
+                    {
+                        "spoken": "I've",
+                        "clean": "I've",
+                        "line": 1,
+                        "start": 0,
+                        "end": 4,
+                        "group": 0
+                    },
+                    {
+                        "spoken": "been",
+                        "clean": "been",
+                        "line": 1,
+                        "start": 5,
+                        "end": 9,
+                        "group": 1
+                    },
+                    {
+                        "spoken": "waiting",
+                        "clean": "waiting",
+                        "line": 1,
+                        "start": 10,
+                        "end": 17,
+                        "group": 2
+                    },
+                    {
+                        "spoken": "all",
+                        "clean": "all",
+                        "line": 1,
+                        "start": 18,
+                        "end": 21,
+                        "group": 3
+                    },
+                    {
+                        "spoken": "night",
+                        "clean": "night",
+                        "line": 1,
+                        "start": 22,
+                        "end": 27,
+                        "group": 4
+                    },
+                    {
+                        "spoken": "long",
+                        "clean": "long",
+                        "line": 1,
+                        "start": 28,
+                        "end": 32,
+                        "group": 5
+                    },
+                    {
+                        "spoken": "Running",
+                        "clean": "Running",
+                        "line": 3,
+                        "start": 0,
+                        "end": 7,
+                        "group": 0
+                    },
+                    {
+                        "spoken": "through",
+                        "clean": "through",
+                        "line": 3,
+                        "start": 8,
+                        "end": 15,
+                        "group": 1
+                    },
+                    {
+                        "spoken": "the",
+                        "clean": "the",
+                        "line": 3,
+                        "start": 16,
+                        "end": 19,
+                        "group": 2
+                    },
+                    {
+                        "spoken": "city",
+                        "clean": "city",
+                        "line": 3,
+                        "start": 20,
+                        "end": 24,
+                        "group": 3
+                    },
+                    {
+                        "spoken": "lights",
+                        "clean": "lights",
+                        "line": 3,
+                        "start": 25,
+                        "end": 31,
+                        "group": 4
+                    },
+                    {
+                        "spoken": "oh",
+                        "clean": "oh",
+                        "line": 3,
+                        "start": 33,
+                        "end": 35,
+                        "group": 5
+                    },
+                    {
+                        "spoken": "Don't",
+                        "clean": "Don't",
+                        "line": 4,
+                        "start": 0,
+                        "end": 5,
+                        "group": 0
+                    },
+                    {
+                        "spoken": "let",
+                        "clean": "let",
+                        "line": 4,
+                        "start": 6,
+                        "end": 9,
+                        "group": 1
+                    },
+                    {
+                        "spoken": "go",
+                        "clean": "go",
+                        "line": 4,
+                        "start": 10,
+                        "end": 12,
+                        "group": 2
+                    }
+                ]
+            }
+        ],
+        "readings": [
+            {
+                "confidenceBits": 1056358088,
+                "confidence": 0.4819243,
+                "starts": [
+                    2227,
+                    2661,
+                    3201,
+                    3630,
+                    4149,
+                    4639,
+                    6219,
+                    6650,
+                    6670,
+                    6690,
+                    6710,
+                    8627,
+                    12989,
+                    13457,
+                    13854,
+                    14269,
+                    14718,
+                    15190,
+                    16596,
+                    17079,
+                    17575
+                ],
+                "ends": [
+                    2642,
+                    3141,
+                    3630,
+                    4107,
+                    4620,
+                    5068,
+                    6219,
+                    7044,
+                    6680,
+                    6700,
+                    6720,
+                    9070,
+                    13406,
+                    13853,
+                    14240,
+                    14640,
+                    15037,
+                    15617,
+                    17057,
+                    17462,
+                    18042
+                ],
+                "certainty": [
+                    20,
+                    158,
+                    116,
+                    191,
+                    51,
+                    61,
+                    20,
+                    53,
+                    92,
+                    142,
+                    55,
+                    74,
+                    147,
+                    20,
+                    144,
+                    132,
+                    50,
+                    39,
+                    66,
+                    39,
+                    185
+                ]
+            }
+        ],
+        "asWritten": null,
+        "lines": [
+            {
+                "timeMs": 2000,
+                "text": "Hello, darling — can you hear me?",
+                "endMs": 5500,
+                "isGap": false
+            },
+            {
+                "timeMs": 6000,
+                "text": "I've been waiting all night long",
+                "endMs": 9500,
+                "isGap": false
+            },
+            {
+                "timeMs": 10000,
+                "text": "",
+                "endMs": 12500,
+                "isGap": true
+            },
+            {
+                "timeMs": 12800,
+                "text": "Running through the city lights (oh!)",
+                "endMs": 16000,
+                "isGap": false
+            },
+            {
+                "timeMs": 16400,
+                "text": "Don't let go",
+                "endMs": 18500,
+                "isGap": false
+            }
+        ],
+        "rmsBits": []
+    },
+    "output": {
+        "units": [
+            {
+                "clean": "Hello",
+                "start": 0,
+                "end": 5,
+                "group": 0,
+                "startMs": 2220,
+                "endMs": 2660,
+                "line": 0
+            },
+            {
+                "clean": "darling",
+                "start": 7,
+                "end": 14,
+                "group": 1,
+                "startMs": 2661,
+                "endMs": 3141,
+                "line": 0
+            },
+            {
+                "clean": "can",
+                "start": 17,
+                "end": 20,
+                "group": 2,
+                "startMs": 3201,
+                "endMs": 3630,
+                "line": 0
+            },
+            {
+                "clean": "you",
+                "start": 21,
+                "end": 24,
+                "group": 3,
+                "startMs": 3630,
+                "endMs": 4107,
+                "line": 0
+            },
+            {
+                "clean": "hear",
+                "start": 25,
+                "end": 29,
+                "group": 4,
+                "startMs": 4149,
+                "endMs": 4620,
+                "line": 0
+            },
+            {
+                "clean": "me",
+                "start": 30,
+                "end": 32,
+                "group": 5,
+                "startMs": 4639,
+                "endMs": 5068,
+                "line": 0
+            },
+            {
+                "clean": "I've",
+                "start": 0,
+                "end": 4,
+                "group": 0,
+                "startMs": 6200,
+                "endMs": 6640,
+                "line": 1
+            },
+            {
+                "clean": "been",
+                "start": 5,
+                "end": 9,
+                "group": 1,
+                "startMs": 6640,
+                "endMs": 6740,
+                "line": 1
+            },
+            {
+                "clean": "waiting",
+                "start": 10,
+                "end": 17,
+                "group": 2,
+                "startMs": 6740,
+                "endMs": 6980,
+                "line": 1
+            },
+            {
+                "clean": "all",
+                "start": 18,
+                "end": 21,
+                "group": 3,
+                "startMs": 6980,
+                "endMs": 7080,
+                "line": 1
+            },
+            {
+                "clean": "night",
+                "start": 22,
+                "end": 27,
+                "group": 4,
+                "startMs": 7080,
+                "endMs": 7200,
+                "line": 1
+            },
+            {
+                "clean": "long",
+                "start": 28,
+                "end": 32,
+                "group": 5,
+                "startMs": 7200,
+                "endMs": 7320,
+                "line": 1
+            },
+            {
+                "clean": "Running",
+                "start": 0,
+                "end": 7,
+                "group": 0,
+                "startMs": 12989,
+                "endMs": 13406,
+                "line": 3
+            },
+            {
+                "clean": "through",
+                "start": 8,
+                "end": 15,
+                "group": 1,
+                "startMs": 13400,
+                "endMs": 13840,
+                "line": 3
+            },
+            {
+                "clean": "the",
+                "start": 16,
+                "end": 19,
+                "group": 2,
+                "startMs": 13854,
+                "endMs": 14240,
+                "line": 3
+            },
+            {
+                "clean": "city",
+                "start": 20,
+                "end": 24,
+                "group": 3,
+                "startMs": 14269,
+                "endMs": 14640,
+                "line": 3
+            },
+            {
+                "clean": "lights",
+                "start": 25,
+                "end": 31,
+                "group": 4,
+                "startMs": 14718,
+                "endMs": 15037,
+                "line": 3
+            },
+            {
+                "clean": "oh",
+                "start": 33,
+                "end": 35,
+                "group": 5,
+                "startMs": 15190,
+                "endMs": 15617,
+                "line": 3
+            },
+            {
+                "clean": "Don't",
+                "start": 0,
+                "end": 5,
+                "group": 0,
+                "startMs": 16596,
+                "endMs": 17057,
+                "line": 4
+            },
+            {
+                "clean": "let",
+                "start": 6,
+                "end": 9,
+                "group": 1,
+                "startMs": 17079,
+                "endMs": 17462,
+                "line": 4
+            },
+            {
+                "clean": "go",
+                "start": 10,
+                "end": 12,
+                "group": 2,
+                "startMs": 17575,
+                "endMs": 18042,
+                "line": 4
+            }
+        ],
+        "certainty": [
+            0.078431375,
+            0.61960787,
+            0.45490196,
+            0.7490196,
+            0.2,
+            0.23921569,
+            0.078431375,
+            0.20784314,
+            0.36078432,
+            0.5568628,
+            0.21568628,
+            0.2901961,
+            0.5764706,
+            0.078431375,
+            0.5647059,
+            0.5176471,
+            0.19607843,
+            0.15294118,
+            0.25882354,
+            0.15294118,
+            0.7254902
+        ],
+        "averageConfidence": 0.34640524,
+        "quality": {
+            "confidence": 0.34640524,
+            "phonetic": 1.0,
+            "monotonic": 1.0,
+            "vocalActivity": 0.0,
+            "score": 0.53856206,
+            "reliable": false,
+            "reasons": [
+                "words_in_silence"
+            ]
+        },
+        "lines": [
+            {
+                "index": 0,
+                "text": "Hello, darling — can you hear me?",
+                "timeMs": 2000,
+                "endMs": 5500,
+                "isGap": false,
+                "words": [
+                    {
+                        "startMs": 2220,
+                        "endMs": 2660,
+                        "text": "Hello, ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 2661,
+                        "endMs": 3141,
+                        "text": "darling — ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 3201,
+                        "endMs": 3630,
+                        "text": "can ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 3630,
+                        "endMs": 4107,
+                        "text": "you ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 4149,
+                        "endMs": 4620,
+                        "text": "hear ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 4639,
+                        "endMs": 5068,
+                        "text": "me?",
+                        "parts": []
+                    }
+                ]
+            },
+            {
+                "index": 1,
+                "text": "I've been waiting all night long",
+                "timeMs": 6000,
+                "endMs": 9500,
+                "isGap": false,
+                "words": [
+                    {
+                        "startMs": 6200,
+                        "endMs": 6640,
+                        "text": "I've ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 6640,
+                        "endMs": 6740,
+                        "text": "been ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 6740,
+                        "endMs": 6980,
+                        "text": "waiting ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 6980,
+                        "endMs": 7080,
+                        "text": "all ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 7080,
+                        "endMs": 7200,
+                        "text": "night ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 7200,
+                        "endMs": 7320,
+                        "text": "long",
+                        "parts": []
+                    }
+                ]
+            },
+            {
+                "index": 2,
+                "text": "",
+                "timeMs": 10000,
+                "endMs": 12500,
+                "isGap": true,
+                "words": []
+            },
+            {
+                "index": 3,
+                "text": "Running through the city lights (oh!)",
+                "timeMs": 12800,
+                "endMs": 16000,
+                "isGap": false,
+                "words": [
+                    {
+                        "startMs": 12989,
+                        "endMs": 13406,
+                        "text": "Running ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 13400,
+                        "endMs": 13840,
+                        "text": "through ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 13854,
+                        "endMs": 14240,
+                        "text": "the ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 14269,
+                        "endMs": 14640,
+                        "text": "city ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 14718,
+                        "endMs": 15037,
+                        "text": "lights (",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 15190,
+                        "endMs": 15617,
+                        "text": "oh!)",
+                        "parts": []
+                    }
+                ]
+            },
+            {
+                "index": 4,
+                "text": "Don't let go",
+                "timeMs": 16400,
+                "endMs": 18500,
+                "isGap": false,
+                "words": [
+                    {
+                        "startMs": 16596,
+                        "endMs": 17057,
+                        "text": "Don't ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 17079,
+                        "endMs": 17462,
+                        "text": "let ",
+                        "parts": []
+                    },
+                    {
+                        "startMs": 17575,
+                        "endMs": 18042,
+                        "text": "go",
+                        "parts": []
+                    }
+                ]
+            }
+        ]
+    }
+}

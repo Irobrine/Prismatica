@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Naka-compress, kasya sa mabagal na koneksyon</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s na naka-buffer</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Library sa PC</string>
+    <string name="pc_library_sync_info">Nagtatago ang Prismatica Bridge ng sarili nitong kopya ng iyong library: mga detalye ng kanta, cover at lyrics, at ang audio ng mga kantang nasa phone na ito na (sa USB cable lang). Itinutuloy nito kung saan ito huminto.</string>
+    <string name="pc_library_not_connected">Hindi nakakonekta ang PC</string>
+    <string name="pc_library_idle">Hindi pa naka-sync</string>
+    <string name="pc_library_listing">Tinitingnan ang iyong library</string>
+    <string name="pc_library_comparing">Inihahambing sa PC</string>
+    <string name="pc_library_sending">Ipinapadala</string>
+    <string name="pc_library_paused">Naka-pause</string>
+    <string name="pc_library_paused_full">Naka-pause: puno na ang library sa PC</string>
+    <string name="pc_library_waiting_cable">Hinihintay ang USB cable</string>
+    <string name="pc_library_waiting_wifi">Hinihintay ang Wi-Fi</string>
+    <string name="pc_library_done">Napapanahon</string>
+    <string name="pc_library_failed">Huminto: hindi sumagot ang PC</string>
+    <string name="pc_library_songs">%1$d sa %2$d kanta</string>
+    <string name="pc_library_bytes">%1$s sa %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d ang hindi naipadala</string>
+    <string name="pc_library_now">Ipinapadala ngayon</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Mga detalye</string>
+    <string name="pc_library_step_audio">Audio</string>
+    <string name="pc_library_step_cover">Cover</string>
+    <string name="pc_library_step_lyrics">Lyrics</string>
+    <string name="pc_library_start">I-sync ngayon</string>
+    <string name="pc_library_pause">I-pause ang sync</string>
+    <string name="pc_library_resume">Ituloy ang sync</string>
+    <string name="pc_library_cancel">Kanselahin ang sync</string>
+    <string name="pc_library_cancel_info">Mananatili sa PC ang mga kantang nakopya na</string>
 </resources>

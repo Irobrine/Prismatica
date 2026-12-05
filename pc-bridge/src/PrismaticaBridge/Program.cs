@@ -3,8 +3,11 @@ using System.Reflection;
 using PrismaticaBridge.Audio;
 using PrismaticaBridge.Bluetooth;
 using PrismaticaBridge.Core;
+using PrismaticaBridge.Core.Library;
 using PrismaticaBridge.Core.Protocol;
+using PrismaticaBridge.Core.Render;
 using PrismaticaBridge.Core.Session;
+using PrismaticaBridge.Local;
 
 namespace PrismaticaBridge;
 
@@ -120,7 +123,7 @@ internal interface IBridgeHost
 }
 
 /// <summary>Wires the server, the audio engine and the listeners together; the UI talks to this.</summary>
-internal sealed class BridgeApp : IBridgeHost, IDisposable
+internal sealed class BridgeApp : IBridgeHost, ILibraryHost, IDisposable
 {
     public BridgeApp(IBridgeLog log, AppSettings settings, IPAddress? tcpAddress)
     {
@@ -162,6 +165,7 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
         Jobs.Changed += () => EnhanceChanged?.Invoke();
         Server.AttachEnhance(Jobs);
         log.Info($"enhance: {Enhance.Status.Describe()}");
+        OpenLibrary(enhancePaths);
         if (settings.AcceptConnections) StartListening();
         if (settings.UseUsbWhenPluggedIn) Adb.Start();
         else Adb.ShowDownload(new WiredStatus(WiredState.Off));
@@ -323,32 +327,38 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
 
     public BridgeSnapshot GetSnapshot() => Server.GetSnapshot();
 
+    // ---- The player: the phone's, or the PC's own while no phone is connected (Players, docs/pc-library-sync.md).
+
     public void SendCommand(BridgeCommand command, long argument = 0)
     {
-        if (!Server.SendCommand(command, argument)) Log.Info($"COMMAND {command} not sent: no phone connected");
+        var player = Players.Active;
+        if (!player.SendCommand(command, argument))
+            Log.Info(player.IsLocal ? $"COMMAND {command}: not done on this PC's player" : $"COMMAND {command} not sent: no phone connected");
     }
 
-    public void RequestQueueRange(int first, int last) => Server.RequestQueueRange(first, last);
+    public void RequestQueueRange(int first, int last) => Players.Active.RequestQueue(first, last - first + 1);
 
     public void PlayQueued(uint queueIndex, string uid, int position)
     {
-        if (!Server.PlayQueued(queueIndex, uid, position)) Log.Info("playing a queued song: no phone connected");
+        if (!Players.Active.PlayQueued(queueIndex, uid, position)) Log.Info("playing a queued song: no phone connected");
     }
 
-    public bool MoveQueued(int from, int to) => Server.MoveQueued(from, to);
+    public bool MoveQueued(int from, int to) => Players.Active.MoveQueued(from, to);
 
-    public void RequestListRange(string listId, int first, int last) => Server.RequestListRange(listId, first, last);
+    public void RequestListRange(string listId, int first, int last) => Players.Active.RequestList(listId, first, last - first + 1);
 
     public void PlayFromList(string listId, int position, string key, PlayHow how)
     {
-        if (!Server.PlayFromList(listId, position, key, how)) Log.Info("playing from a list: no phone connected");
+        var player = Players.Active;
+        if (!player.PlayFromList(listId, position, key, how))
+            Log.Info(player.IsLocal ? "playing from a list on this PC: not played" : "playing from a list: no phone connected");
     }
 
-    public void Search(string query, string? pill = null) => Server.Search(query, pill);
+    public void Search(string query, string? pill = null) => Players.Active.Search(query, pill);
 
-    public void SetListFilter(string listId, string filter) => Server.SetListFilter(listId, filter);
+    public void SetListFilter(string listId, string filter) => Players.Active.SetListFilter(listId, filter);
 
-    public bool ShuffleList(string listId) => Server.PlayFromList(listId, 0, "", PlayHow.ShuffleList);
+    public bool ShuffleList(string listId) => Players.Active.PlayFromList(listId, 0, "", PlayHow.ShuffleList);
 
     public PhoneReconnector Reconnector { get; }
 
@@ -356,6 +366,7 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
     private void OnPhoneConnected(string name, string remote)
     {
         Reconnector.OnConnected();
+        Players.PhoneConnected(); // the phone takes over: the PC's own player pauses, its queue kept
         if (BluetoothAddress.FromRemote(remote) is not { } address) return; // over TCP: nothing to call back
         if (address == Settings.LastPhoneAddress && name == Settings.LastPhoneName) return;
         Settings.LastPhoneAddress = address;
@@ -403,31 +414,40 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
 
     public void OpenPage(string listId, int position, string key)
     {
-        if (!Server.OpenPage(listId, position, key)) Log.Info("opening a page: no phone connected");
+        if (!Players.Active.OpenPage(listId, position, key)) Log.Info("opening a page: no phone connected");
     }
 
-    public void SetLyricsWanted(bool wanted, string songId) => Server.SetLyricsWanted(wanted, songId);
+    public void SetLyricsWanted(bool wanted, string songId)
+    {
+        var player = Players.Active;
+        if (wanted) player.RequestLyrics(songId);
+        else player.StopLyrics();
+    }
 
     public void SongAction(string listId, int position, string key, SongAction action, string argument = "")
     {
-        if (!Server.SongAction(listId, position, key, action, argument)) Log.Info($"song action {action}: no phone connected");
+        if (!Players.Active.SongAction(listId, position, key, action, argument)) Log.Info($"song action {action}: no phone connected");
     }
 
     public void RemoveQueued(uint queueIndex, string uid)
     {
-        if (!Server.RemoveQueued(queueIndex, uid)) Log.Info("removing a queued song: no phone connected");
+        if (!Players.Active.RemoveQueued(queueIndex, uid)) Log.Info("removing a queued song: no phone connected");
     }
 
-    public void RequestLyricsSources(string songId) => Server.RequestLyricsSources(songId);
+    // The lyrics' sources are the phone's (none on this PC).
+    public void RequestLyricsSources(string songId)
+    {
+        if (!Players.LocalActive) Server.RequestLyricsSources(songId);
+    }
 
     public void SongActions(string listId, SongAction action, string argument, IReadOnlyList<SongRef> songs)
     {
-        if (!Server.SongActions(listId, action, argument, songs)) Log.Info($"song actions {action}: no phone connected");
+        if (!Players.Active.SongActions(listId, action, argument, songs)) Log.Info($"song actions {action}: not done");
     }
 
     public void SetLyricsSource(string songId, string sourceId)
     {
-        if (!Server.SetLyricsSource(songId, sourceId)) Log.Info("choosing a lyrics source: no phone connected");
+        if (Players.LocalActive || !Server.SetLyricsSource(songId, sourceId)) Log.Info("choosing a lyrics source: no phone connected");
     }
 
     private void StartListening(string? reason = null)
@@ -466,6 +486,277 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
 
     public void Disconnect() => Server.Disconnect(ByeReason.DisconnectedByUser, "disconnected on the PC");
 
+    // ---- The library (docs/pc-library-sync.md): the store, its sync, render streams, lyrics timed on the PC, the PC's player
+
+    public LibraryStore? Library { get; private set; }
+    public LibrarySyncServer? Sync { get; private set; }
+    public RenderStreams? Render { get; private set; }
+    public OfflineAligner? Aligner { get; private set; }
+    public ResultDelivery? Results { get; private set; }
+    public LocalPlayer? LocalPlayer { get; private set; }
+    public LocalBackend? LocalBackend { get; private set; }
+    public PhoneBackend PhoneBackend { get; private set; } = null!;
+
+    /// <summary>The player the window shows: the phone's while one is connected, else the PC's own.</summary>
+    public BackendSwitch Players { get; private set; } = null!;
+
+    /// <summary>
+    /// Opens the library (the folder from the settings, null the default) and registers what serves it with the server,
+    /// before any phone connects. FFmpeg is found in <c>ffmpeg\</c> beside the exe (FfmpegLibrary's own first place
+    /// after a test's SearchPath, which is internal to Core). A library that doesn't open leaves the bridge as it was
+    /// before (no library flag in WELCOME, no local player).
+    /// </summary>
+    private void OpenLibrary(Core.Enhance.EnhancePaths enhancePaths)
+    {
+        try
+        {
+            Library = new LibraryStore(Settings.LibraryFolder);
+            if (Settings.LibraryCapBytes is ulong cap && cap > 0 && cap != Library.Cap) Library.Cap = cap;
+            Log.Info($"library: {Library.Root} (id {Library.LibraryId}, cap {Library.Cap / 1e9:0.#} GB)");
+        }
+        catch (Exception e)
+        {
+            Log.Error($"library: opening {(Settings.LibraryFolder ?? "the default folder")} failed; library sync and the PC's player are off", e);
+            Library = null;
+        }
+        if (Library is { } store)
+        {
+            var decoders = Core.Media.FfmpegDecoderFactory.Instance;
+            Sync = new LibrarySyncServer(store, Log, decoders);
+            Server.AddExtension(Sync);
+            Render = new RenderStreams(new RenderPipelineFactory(store, decoders, Log), Engine, Log);
+            Server.AddExtension(Render);
+
+            // ---- Lyrics timed on the PC (package 6a): the offline aligner beside the phone's jobs, results to the phone.
+            OfflineAligner.CleanWorkDirectory(enhancePaths.Work, Log);
+            Aligner = OfflineAligner.Beside(Jobs, store, enhancePaths.Work, Log);
+            Results = new ResultDelivery(store, Log);
+            Server.AddExtension(Results);
+
+            // ---- The PC's own player (package 7).
+            LocalPlayer = new LocalPlayer(new LibraryFormSource(store), decoders, Engine, Log);
+            LocalBackend = new LocalBackend(store, LocalPlayer, Log)
+            {
+                // Package 6b: the PC's own word timing (null when the phone's final words are in the stored lyrics already).
+                TimedLyrics = songId => Core.Enhance.AlignFinish.FinalFor(store, songId),
+            };
+
+            Sync.Changed += () => LibraryChanged?.Invoke();
+            Aligner.Changed += () => LibraryChanged?.Invoke();
+            store.Changed += () => LibraryChanged?.Invoke();
+        }
+        PhoneBackend = new PhoneBackend(Server);
+        Players = new BackendSwitch(PhoneBackend, LocalBackend, () => Server.GetSnapshot().Connected);
+        Players.Switched += () =>
+        {
+            Log.Info(Players.LocalActive ? "player: on this PC" : "player: the phone's");
+            LibraryChanged?.Invoke();
+        };
+    }
+
+    // ILibraryHost (MainForm.Library.cs)
+
+    public BridgeSnapshot PlayerSnapshot() => Players.Active.GetSnapshot();
+
+    public bool LocalActive => Players.LocalActive;
+
+    public bool HasLibrary => Library is not null;
+
+    public event Action? LibraryChanged;
+
+    public LibrarySyncSnapshot SyncSnapshot => Sync?.Snapshot ?? LibrarySyncSnapshot.None;
+
+    public bool CanControlSync => Sync?.CanControl == true;
+
+    public bool ControlSync(LibControl control)
+    {
+        if (Sync is not { } sync) return false;
+        bool sent = control switch
+        {
+            LibControl.Start => sync.Start(),
+            LibControl.Pause => sync.Pause(),
+            LibControl.Resume => sync.Resume(),
+            LibControl.Cancel => sync.Cancel(),
+            _ => false,
+        };
+        Log.Info($"library sync: {control} {(sent ? "sent" : "not sent (no phone)")}");
+        return sent;
+    }
+
+    public LibraryUsage? LibraryUsageNow()
+    {
+        try { return Library?.Usage(); }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Log.Warn($"library: reading its size failed: {e.Message}");
+            return null;
+        }
+    }
+
+    public LibraryState LibraryStateNow => Library?.State ?? LibraryState.Off;
+
+    public LibraryRecheckSnapshot Recheck => Sync?.Recheck ?? LibraryRecheckSnapshot.None;
+
+    public string LibraryFolder => Library?.Root ?? LibraryPaths.ResolveRoot(Settings.LibraryFolder);
+
+    /// <summary>A folder picked for the next start (different from the one in use), or null.</summary>
+    public string? PendingLibraryFolder
+    {
+        get
+        {
+            string next = LibraryPaths.ResolveRoot(Settings.LibraryFolder);
+            return Library is not null && !string.Equals(next, Library.Root, StringComparison.OrdinalIgnoreCase) ? next : null;
+        }
+    }
+
+    public string SongTitle(string songId)
+    {
+        try { return Library?.Song(songId)?.Title is { Length: > 0 } t ? t : songId; }
+        catch (Exception e) when (e is not OutOfMemoryException) { return songId; }
+    }
+
+    /// <summary>
+    /// Uses <paramref name="folder"/> for the library from the next start. Only while this library is empty: moving
+    /// gigabytes of songs under a running sync is where a library gets lost, so a full one stays where it is (the
+    /// folder can still be pointed at a library moved by hand while the bridge was closed). Null when done, else why not.
+    /// </summary>
+    public string? SetLibraryFolder(string folder)
+    {
+        string target;
+        try { target = Path.GetFullPath(folder); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return "That isn't a folder."; }
+        string current = LibraryFolder;
+        if (string.Equals(target.TrimEnd('\\'), current.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+        {
+            Settings.LibraryFolder = Settings.LibraryFolder is null ? null : target;
+            Settings.Save(Log);
+            return null;
+        }
+        if (target.StartsWith(current.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+            return "Pick a folder outside the library itself.";
+        if (LibraryUsageNow() is { } usage && (usage.SongsHeld > 0 || usage.BytesUsed > 0))
+            return "The library already has songs in it, so it stays where it is. To move it: close Prismatica Bridge, move the folder, " +
+                   "start the bridge and pick the folder where it is now (a folder with a library in it is used as it is).";
+        try
+        {
+            Directory.CreateDirectory(target);
+            string probe = Path.Combine(target, ".prismatica-write-test");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"Can't write there: {e.Message}";
+        }
+        Settings.LibraryFolder = string.Equals(target, LibraryPaths.DefaultRoot(), StringComparison.OrdinalIgnoreCase) ? null : target;
+        Settings.Save(Log);
+        Log.Info($"library: the folder will be {target} from the next start");
+        LibraryChanged?.Invoke();
+        return null;
+    }
+
+    /// <summary>The most bytes the library may take (kept with the settings and in the library).</summary>
+    public string? SetLibraryCap(ulong bytes)
+    {
+        if (Library is not { } store) return "There's no library on this PC.";
+        if (bytes < 1_000_000_000) return "At least 1 GB.";
+        try { store.Cap = bytes; }
+        catch (Exception e) when (e is not OutOfMemoryException) { return $"Couldn't change it: {e.Message}"; }
+        Settings.LibraryCapBytes = bytes;
+        Settings.Save(Log);
+        Log.Info($"library: cap {bytes / 1e9:0.#} GB");
+        LibraryChanged?.Invoke();
+        return null;
+    }
+
+    public OfflineAlignerSnapshot? AlignerSnapshot => Aligner?.Snapshot;
+
+    public bool AlignerPaused => Aligner?.IsPaused == true;
+
+    public void PauseAligner(bool pause)
+    {
+        if (pause) Aligner?.Pause();
+        else Aligner?.Resume();
+    }
+
+    public int AlignerCanTime => Aligner?.CanTimeNow() ?? 0;
+
+    public void TimeAllLyrics()
+    {
+        if (Aligner is not { } aligner) return;
+        aligner.EnqueueAll();
+        Log.Info($"offline aligner: timing every song that needs it ({aligner.QueuedCount} queued)");
+    }
+
+    public void TimeLyricsOnPc(string listId, IReadOnlyList<SongRef> songs)
+    {
+        if (Aligner is not { } aligner) return;
+        int queued = 0;
+        foreach (string songId in LocalSongIds(listId, songs).Distinct(StringComparer.Ordinal))
+            if (aligner.Enqueue(songId)) queued++;
+        Log.Info($"offline aligner: {queued} song(s) queued from the PC's player ({aligner.QueuedCount} queued)");
+    }
+
+    public void CancelAligner()
+    {
+        Aligner?.ClearQueue();
+        Log.Info("offline aligner: queue cleared");
+    }
+
+    public LibraryDeliverySnapshot Delivery => Sync?.Delivery ?? LibraryDeliverySnapshot.None;
+
+    public LibraryDeliveryPending? DeliveryPending => Sync?.PendingDelivery();
+
+    public bool PauseDelivery()
+    {
+        bool sent = Sync?.PauseDelivery() == true;
+        Log.Info($"library: delivery paused {(sent ? "" : "locally (no phone)")}");
+        return sent;
+    }
+
+    public bool ResumeDelivery()
+    {
+        bool sent = Sync?.ResumeDelivery() == true;
+        Log.Info($"library: delivery resumed {(sent ? "" : "locally (no phone)")}");
+        return sent;
+    }
+
+    /// <summary>
+    /// "Send to the phone": LIBRARY again and the stems offered anew. The line says what was asked for, counted before
+    /// the nudge so it names what the listener pressed for.
+    /// </summary>
+    public string? SendToPhone()
+    {
+        if (Sync is not { } sync) return "There's no library on this PC.";
+        if (sync.PendingDelivery() is not { } pending) return "No phone is connected: the timed lyrics and the vocals wait for one.";
+        if (!pending.Any) return "Nothing is waiting: no timed lyrics or vocals are left to send.";
+        if (!sync.Nudge()) return "The phone couldn't be asked: it may have disconnected.";
+        string results = pending.Results > 0 ? $"{pending.Results:N0} timed {(pending.Results == 1 ? "song" : "songs")}" : "";
+        string stems = pending.Stems > 0 ? $"{pending.Stems:N0} {(pending.Stems == 1 ? "set" : "sets")} of vocals" : "";
+        string what = results.Length > 0 && stems.Length > 0 ? results + " and " + stems : results + stems;
+        Log.Info($"library: asked the phone to fetch {what}");
+        return $"Asked the phone to fetch {what}.";
+    }
+
+    /// <summary>The song ids a song menu's targets stand for on the PC's own player (a list's key is its id, the queue's a uid).</summary>
+    private IEnumerable<string> LocalSongIds(string listId, IReadOnlyList<SongRef> songs)
+    {
+        if (listId is SongActionMessage.NowListId or SongActionMessage.QueueListId)
+        {
+            LocalPlayerState? state = LocalPlayer?.State();
+            if (listId == SongActionMessage.NowListId)
+            {
+                if (state?.CurrentEntry is { } current) yield return current.Track.SongId;
+                yield break;
+            }
+            foreach (SongRef song in songs)
+                if (state?.Queue.FirstOrDefault(e => e.Uid == song.Key) is { } entry) yield return entry.Track.SongId;
+            yield break;
+        }
+        foreach (SongRef song in songs)
+            if (song.Key.Length > 0) yield return song.Key;
+    }
+
     public void Dispose()
     {
         try { BluetoothHost.Stop(); } catch (Exception e) { Log.Error("stopping Bluetooth failed", e); }
@@ -473,9 +764,18 @@ internal sealed class BridgeApp : IBridgeHost, IDisposable
         try { WiredHost?.Stop(); } catch (Exception e) { Log.Error("stopping the USB listener failed", e); }
         // The reverses stay set on the phones (they point at a port nobody listens on): adb's other users are left alone.
         try { Adb.Dispose(); } catch (Exception e) { Log.Error("stopping adb watch failed", e); }
+        // The PC's player first (its output is the audio engine's), then the aligner (it uses the lyrics engine).
+        try { LocalBackend?.Dispose(); } catch (Exception e) { Log.Error("stopping the PC's player failed", e); }
+        try { LocalPlayer?.Dispose(); } catch (Exception e) { Log.Error("stopping the PC's player failed", e); }
+        try { Aligner?.Dispose(); } catch (Exception e) { Log.Error("stopping the offline aligner failed", e); }
         try { Jobs.Dispose(); } catch (Exception e) { Log.Error("stopping enhancement jobs failed", e); }
         try { Enhance.Dispose(); } catch (Exception e) { Log.Error("stopping the lyrics engine failed", e); }
         try { Server.Shutdown(TimeSpan.FromSeconds(1)); } catch (Exception e) { Log.Error("server shutdown failed", e); }
+        // After the server: render streams (their outputs), result delivery, the sync, and the store last.
+        try { Render?.Dispose(); } catch (Exception e) { Log.Error("stopping render streams failed", e); }
+        try { Results?.Dispose(); } catch (Exception e) { Log.Error("stopping result delivery failed", e); }
+        try { Sync?.Dispose(); } catch (Exception e) { Log.Error("stopping the library sync failed", e); }
+        try { Library?.Dispose(); } catch (Exception e) { Log.Error("closing the library failed", e); }
         try { Engine.Dispose(); } catch (Exception e) { Log.Error("audio shutdown failed", e); }
         Settings.Save(Log);
     }

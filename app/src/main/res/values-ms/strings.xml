@@ -5845,4 +5845,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Dimampatkan, sesuai untuk sambungan perlahan</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s ditimbal</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">Pustaka pada PC</string>
+    <string name="pc_library_sync_info">Prismatica Bridge menyimpan salinan pustaka anda sendiri: butiran lagu, kulit album dan lirik, serta audio lagu yang sudah ada pada telefon ini (melalui kabel USB sahaja). Ia menyambung dari tempat ia berhenti.</string>
+    <string name="pc_library_not_connected">PC tidak bersambung</string>
+    <string name="pc_library_idle">Belum disegerakkan</string>
+    <string name="pc_library_listing">Meneliti pustaka anda</string>
+    <string name="pc_library_comparing">Membandingkan dengan PC</string>
+    <string name="pc_library_sending">Menghantar</string>
+    <string name="pc_library_paused">Dijeda</string>
+    <string name="pc_library_paused_full">Dijeda: pustaka pada PC sudah penuh</string>
+    <string name="pc_library_waiting_cable">Menunggu kabel USB</string>
+    <string name="pc_library_waiting_wifi">Menunggu Wi-Fi</string>
+    <string name="pc_library_done">Terkini</string>
+    <string name="pc_library_failed">Terhenti: PC tidak menjawab</string>
+    <string name="pc_library_songs">%1$d daripada %2$d lagu</string>
+    <string name="pc_library_bytes">%1$s daripada %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d tidak dihantar</string>
+    <string name="pc_library_now">Sedang dihantar</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">Butiran</string>
+    <string name="pc_library_step_audio">Audio</string>
+    <string name="pc_library_step_cover">Kulit album</string>
+    <string name="pc_library_step_lyrics">Lirik</string>
+    <string name="pc_library_start">Segerakkan sekarang</string>
+    <string name="pc_library_pause">Jeda penyegerakan</string>
+    <string name="pc_library_resume">Sambung penyegerakan</string>
+    <string name="pc_library_cancel">Batalkan penyegerakan</string>
+    <string name="pc_library_cancel_info">Lagu yang sudah disalin kekal pada PC</string>
 </resources>

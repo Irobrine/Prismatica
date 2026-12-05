@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -117,7 +118,7 @@ fun SpeakersTvsBrowserPage(bottomPadding: Dp, find: String? = null, showBack: Bo
             val paired by c.handoff.pairedDevices.collectAsState()
             if (shown != null || paired.isNotEmpty()) PairedDevicesRow(shown, paired) { c.handoff.forget(it) }
         }
-        group(tr(R.string.pc_audio)) { PcBridgeRows(pcChanged, qualityChanged) }
+        group(tr(R.string.pc_audio)) { PcBridgeRows(pcChanged, qualityChanged); PcLibrarySyncRow() }
     }
 }
 
@@ -445,6 +446,9 @@ internal fun ConnectSheetLine(
     icon: ImageVector? = null,
     iconLabel: String? = null,
     onIcon: (() -> Unit)? = null,
+    /** How many lines the title and its value may take; one with [overflow] elides long content instead of growing. */
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -454,8 +458,11 @@ internal fun ConnectSheetLine(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
-            if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface.copy(alpha = 0.7f))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, maxLines = maxLines, overflow = overflow)
+            if (value != null) Text(
+                value, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface.copy(alpha = 0.7f),
+                maxLines = maxLines, overflow = overflow,
+            )
         }
         if (icon != null) {
             Spacer(Modifier.width(12.dp))
@@ -520,6 +527,11 @@ val speakersTvsBrowserIndex: List<SettingEntry> by lazy {
             SettingEntry(page, pcGroup, tr(R.string.pc_bridge_connect_now), tr(R.string.pc_bridge_keywords), needs = pcBridge),
             // In the PC row's sheet.
             SettingEntry(page, pcGroup, tr(R.string.pc_bridge_pair_new), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_library_sync), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_library_start), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_library_pause), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_library_resume), tr(R.string.pc_bridge_keywords)),
+            SettingEntry(page, pcGroup, tr(R.string.pc_library_cancel), tr(R.string.pc_bridge_keywords)),
             SettingEntry(page, tvGroup, tr(R.string.share_prism_with_a_tv), tr(R.string.tv_install_keywords) + " " + tr(R.string.from_this_phone_over_your_wi_fi)),
             SettingEntry(page, tvGroup, tr(R.string.downloader_code), tr(R.string.tv_install_keywords)),
             SettingEntry(page, tvGroup, tr(R.string.force_tv_mode), tr(R.string.tv_install_keywords)),

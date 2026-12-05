@@ -31,16 +31,33 @@ internal object AlignRepair {
      * Where there's voice in [audio16k] (the vocal stem, or the mix), a 20 ms frame at a time. A sound shorter than
      * three frames (a breath, a click of bleed) doesn't count.
      */
-    fun voiced(audio16k: FloatArray, thresholdDb: Float = VOICE_DB): BooleanArray {
-        val frame = 16 * FRAME_MS
+    fun voiced(audio16k: FloatArray, thresholdDb: Float = VOICE_DB): BooleanArray = voicedFromRms(rmsFrames(audio16k), thresholdDb)
+
+    /** Samples in one [FRAME_MS] frame at 16 kHz. */
+    const val FRAME_SAMPLES = 16 * FRAME_MS
+
+    /**
+     * The 20 ms RMS envelope of [audio16k]: one value per whole [FRAME_SAMPLES] frame (a trailing partial frame is
+     * left out; audio shorter than a frame has none). This is what [voicedFromRms] and
+     * [AlignmentQualityCheck.evaluateRms] read, and what the PC sends with lyrics it timed while the phone was away.
+     */
+    fun rmsFrames(audio16k: FloatArray): FloatArray {
+        val frame = FRAME_SAMPLES
         val n = audio16k.size / frame
-        if (n == 0) return BooleanArray(0)
         val rms = FloatArray(n)
         for (i in 0 until n) {
             var s = 0.0
             for (k in i * frame until (i + 1) * frame) s += audio16k[k] * audio16k[k]
-            rms[i] = kotlin.math.sqrt(s / frame).toFloat() + 1e-9f
+            rms[i] = kotlin.math.sqrt(s / frame).toFloat()
         }
+        return rms
+    }
+
+    /** [voiced] from the envelope [rmsFrames] made. */
+    fun voicedFromRms(rmsFrames: FloatArray, thresholdDb: Float = VOICE_DB): BooleanArray {
+        val n = rmsFrames.size
+        if (n == 0) return BooleanArray(0)
+        val rms = FloatArray(n) { rmsFrames[it] + 1e-9f }
         val loud = rms.sorted()[((n - 1) * 0.95).toInt()]
         val on = BooleanArray(n) { 20 * log10(rms[it] / loud) > thresholdDb }
         val out = BooleanArray(n)

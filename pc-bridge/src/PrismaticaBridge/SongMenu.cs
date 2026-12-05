@@ -112,6 +112,11 @@ internal sealed class SongMenu
     private readonly List<ToolStripItem> _single = new();
     private readonly ToolStripMenuItem _addTo;
     private readonly ToolStripMenuItem _sync;
+    private readonly ToolStripMenuItem _timeOnPc;
+    /// <summary>What only the phone can do (a radio, its playlists, its lyrics engine): hidden on the PC's own player.</summary>
+    private readonly List<ToolStripItem> _phone = new();
+    /// <summary>What only the PC's own player can do (time lyrics here): hidden with the phone's player.</summary>
+    private readonly List<ToolStripItem> _localOnly = new();
     private SongTarget? _opened;
     private IReadOnlyList<SongTarget> _openedMany = Array.Empty<SongTarget>();
     private string _shownTargets = "";
@@ -126,18 +131,19 @@ internal sealed class SongMenu
         Target = target;
         Many = many;
         if (separatorFirst) _items.Add(new ToolStripSeparator());
-        void Item(string text, SongAction action)
+        void Item(string text, SongAction action, bool phone = false)
         {
             var item = new ToolStripMenuItem(text, null, (_, _) => Choose(action, ""));
             _items.Add(item);
             _single.Add(item);
+            if (phone) _phone.Add(item);
         }
-        Item("Start radio", SongAction.StartRadio);
+        Item("Start radio", SongAction.StartRadio, phone: true);
         Item("Go to artist", SongAction.GoToArtist);
         Item("Go to album", SongAction.GoToAlbum);
         Item("More from this artist", SongAction.MoreFromArtist);
         Item("More from this album", SongAction.MoreFromAlbum);
-        Item("Playlists with this song", SongAction.PlaylistsWithSong);
+        Item("Playlists with this song", SongAction.PlaylistsWithSong, phone: true);
         _addTo = new ToolStripMenuItem("Add to playlist");
         _addTo.DropDownItems.Add(new ToolStripMenuItem("Loading…") { Enabled = false });
         _addTo.DropDownOpening += (_, _) => FillTargets(force: true);
@@ -153,6 +159,12 @@ internal sealed class SongMenu
             _sync.DropDown.BackColor = _menu.BackColor;
         };
         _items.Add(_sync);
+        _phone.Add(_addTo);
+        _phone.Add(_sync);
+        // The PC's own aligner: queued here, no phone needed (the PC's player only).
+        _timeOnPc = new ToolStripMenuItem("Time lyrics on the PC", null, (_, _) => TimeOnPc());
+        _items.Add(_timeOnPc);
+        _localOnly.Add(_timeOnPc);
         menu.Items.AddRange(_items.ToArray());
         menu.Opening += (_, e) =>
         {
@@ -163,13 +175,22 @@ internal sealed class SongMenu
             if (!song) return;
             // Several songs: what applies to them together (the window's own items say how many).
             foreach (var item in _single) item.Visible = _openedMany.Count == 1;
+            if (!PhoneItems) foreach (var item in _phone) item.Visible = false;
+            foreach (var item in _localOnly) item.Visible = !PhoneItems;
             _sync.Text = _openedMany.Count > 1 ? $"Sync lyrics ({_openedMany.Count} songs)" : "Sync lyrics";
+            _timeOnPc.Text = _openedMany.Count > 1 ? $"Time lyrics on the PC ({_openedMany.Count} songs)" : "Time lyrics on the PC";
             TargetsWanted?.Invoke();
             FillTargets(force: true);
         };
     }
 
     public Func<SongTarget?> Target { get; }
+
+    /// <summary>
+    /// Whether the phone's own items show (Start radio, Playlists with this song, Add to playlist, Sync lyrics): false on
+    /// the PC's own player, which is read-only and has no radio.
+    /// </summary>
+    public bool PhoneItems { get; set; } = true;
 
     /// <summary>The songs picked together (more than one), or null when the menu is for one song at a time.</summary>
     public Func<IReadOnlyList<SongTarget>>? Many { get; }
@@ -193,6 +214,16 @@ internal sealed class SongMenu
 
     /// <summary>An action picked: the song, the action, its argument (a playlist id, a new playlist's name).</summary>
     public event Action<SongTarget, SongAction, string>? ActionChosen;
+
+    /// <summary>The song menu's "Time lyrics on the PC": the songs it opened for, to queue on this PC's aligner.</summary>
+    public event Action<IReadOnlyList<SongTarget>>? TimeLyricsRequested;
+
+    /// <summary>The song menu's "Time lyrics on the PC": queues the songs it opened for on this PC's aligner.</summary>
+    private void TimeOnPc()
+    {
+        if (_openedMany.Count == 0) return;
+        TimeLyricsRequested?.Invoke(_openedMany);
+    }
 
     /// <summary>The menu opened: load add:targets.</summary>
     public event Action? TargetsWanted;

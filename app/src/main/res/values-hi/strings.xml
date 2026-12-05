@@ -5920,4 +5920,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">कंप्रेस्ड, धीमे कनेक्शन के लिए</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s सेकंड बफ़र</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">पीसी पर लाइब्रेरी</string>
+    <string name="pc_library_sync_info">Prismatica Bridge आपकी लाइब्रेरी की अपनी कॉपी रखता है: गानों की जानकारी, कवर और बोल, और उन गानों का ऑडियो जो पहले से इस फ़ोन पर हैं (सिर्फ़ USB केबल से)। यह वहीं से आगे बढ़ता है जहाँ रुका था।</string>
+    <string name="pc_library_not_connected">पीसी कनेक्ट नहीं है</string>
+    <string name="pc_library_idle">अभी सिंक नहीं हुई</string>
+    <string name="pc_library_listing">आपकी लाइब्रेरी देखी जा रही है</string>
+    <string name="pc_library_comparing">पीसी से तुलना हो रही है</string>
+    <string name="pc_library_sending">भेजा जा रहा है</string>
+    <string name="pc_library_paused">रोका गया</string>
+    <string name="pc_library_paused_full">रोका गया: पीसी की लाइब्रेरी भर गई है</string>
+    <string name="pc_library_waiting_cable">USB केबल का इंतज़ार</string>
+    <string name="pc_library_waiting_wifi">वाई-फ़ाई का इंतज़ार</string>
+    <string name="pc_library_done">अप टू डेट</string>
+    <string name="pc_library_failed">रुक गया: पीसी ने जवाब नहीं दिया</string>
+    <string name="pc_library_songs">%2$d में से %1$d गाने</string>
+    <string name="pc_library_bytes">%2$s में से %1$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">%1$d नहीं भेजे गए</string>
+    <string name="pc_library_now">अभी भेजा जा रहा है</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">जानकारी</string>
+    <string name="pc_library_step_audio">ऑडियो</string>
+    <string name="pc_library_step_cover">कवर</string>
+    <string name="pc_library_step_lyrics">बोल</string>
+    <string name="pc_library_start">अभी सिंक करें</string>
+    <string name="pc_library_pause">सिंक रोकें</string>
+    <string name="pc_library_resume">सिंक फिर शुरू करें</string>
+    <string name="pc_library_cancel">सिंक रद्द करें</string>
+    <string name="pc_library_cancel_info">पहले से कॉपी हुए गाने पीसी पर रहेंगे</string>
 </resources>

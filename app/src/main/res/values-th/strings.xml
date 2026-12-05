@@ -5845,4 +5845,33 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">บีบอัด เหมาะกับการเชื่อมต่อที่ช้า</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, บัฟเฟอร์ %2$s วิ</string>
+    <!-- The library on the PC (docs/pc-library-sync.md, Settings → PC audio). -->
+    <string name="pc_library_sync">คลังเพลงบนพีซี</string>
+    <string name="pc_library_sync_info">Prismatica Bridge เก็บสำเนาคลังเพลงของคุณไว้เอง: ข้อมูลเพลง ปก และเนื้อเพลง รวมถึงเสียงของเพลงที่มีอยู่ในโทรศัพท์เครื่องนี้แล้ว (ผ่านสาย USB เท่านั้น) และทำต่อจากจุดที่หยุดไว้</string>
+    <string name="pc_library_not_connected">พีซีไม่ได้เชื่อมต่อ</string>
+    <string name="pc_library_idle">ยังไม่ได้ซิงค์</string>
+    <string name="pc_library_listing">กำลังดูคลังเพลงของคุณ</string>
+    <string name="pc_library_comparing">กำลังเปรียบเทียบกับพีซี</string>
+    <string name="pc_library_sending">กำลังส่ง</string>
+    <string name="pc_library_paused">หยุดชั่วคราว</string>
+    <string name="pc_library_paused_full">หยุดชั่วคราว: คลังเพลงบนพีซีเต็ม</string>
+    <string name="pc_library_waiting_cable">กำลังรอสาย USB</string>
+    <string name="pc_library_waiting_wifi">กำลังรอ Wi-Fi</string>
+    <string name="pc_library_done">เป็นปัจจุบัน</string>
+    <string name="pc_library_failed">หยุดแล้ว: พีซีไม่ตอบสนอง</string>
+    <string name="pc_library_songs">%1$d จาก %2$d เพลง</string>
+    <string name="pc_library_bytes">%1$s จาก %2$s</string>
+    <string name="pc_library_speed">%1$s/s</string>
+    <string name="pc_library_failed_songs">ส่งไม่ได้ %1$d เพลง</string>
+    <string name="pc_library_now">กำลังส่งตอนนี้</string>
+    <string name="pc_library_percent">%1$d%%</string>
+    <string name="pc_library_step_details">ข้อมูล</string>
+    <string name="pc_library_step_audio">เสียง</string>
+    <string name="pc_library_step_cover">ปก</string>
+    <string name="pc_library_step_lyrics">เนื้อเพลง</string>
+    <string name="pc_library_start">ซิงค์เลย</string>
+    <string name="pc_library_pause">หยุดการซิงค์ชั่วคราว</string>
+    <string name="pc_library_resume">ซิงค์ต่อ</string>
+    <string name="pc_library_cancel">ยกเลิกการซิงค์</string>
+    <string name="pc_library_cancel_info">เพลงที่คัดลอกแล้วจะยังอยู่บนพีซี</string>
 </resources>
