@@ -1092,7 +1092,7 @@ internal sealed class SearchPage : Panel
 /// which only moves while it plays) plus the lyrics' offset. It redraws ~30 times a second only while shown and
 /// playing. Clicking a synced line seeks there.
 /// </summary>
-internal sealed class LyricsView : Control
+internal sealed class LyricsView : Control, IDragScroller
 {
     private const long UserScrollHoldMs = 5000;
 
@@ -1114,6 +1114,18 @@ internal sealed class LyricsView : Control
     private float _fontScale;
     private LyricsLayout? _layout;
     private int _shownLine = -2;
+
+    /// <summary>How far the lyrics may still scroll (they fit: 0).</summary>
+    int IDragScroller.ScrollRoom => _layout is { } l ? Math.Max(0, (int)(l.Height - Height)) : 0;
+
+    /// <summary>Middle-click scrolling: moves the lyrics and keeps the current line's glide off for a while.</summary>
+    void IDragScroller.ScrollByPixels(int pixels)
+    {
+        if (_layout is not { } l) return;
+        _scroll = Math.Clamp(_scroll + pixels, 0, Math.Max(0, l.Height - Height));
+        _userScrolledAtMs = _clock.ElapsedMilliseconds;
+        Invalidate();
+    }
 
     public LyricsView()
     {
@@ -1758,9 +1770,8 @@ internal sealed class LibrarySection : Panel, IColumnFill
     // IColumnFill: the queue's sizes under the tabs; the other pages as tall as the space allows.
     public int MinHeight(int width) => TabsHeight + Queue.MinHeight(width);
 
-    public int MaxHeight(int width) => _selected == QueueKey
-        ? TabsHeight + Queue.MaxHeight(width)
-        : TabsHeight + Queue.MinHeight(width) + Math.Max(0, Math.Max(OpeningRows, ListRows()) - MinRows) * Queue.List.RowHeight;
+    /// <summary>As tall as the window leaves, whichever tab: the list reaches the bottom of the window.</summary>
+    public int MaxHeight(int width) => int.MaxValue / 4;
 
     public int OpeningHeight(int width) => TabsHeight + Queue.OpeningHeight(width);
 

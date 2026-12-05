@@ -277,24 +277,31 @@ internal sealed class ColumnPanel : Panel
         int x = Math.Max(pad, (clientWidth - column) / 2);
 
         var heights = new int[_items.Count];
-        int fixedTotal = 2 * pad;
+        for (int i = 0; i < _items.Count; i++)
+        {
+            var (c, gap) = _items[i];
+            if (_hidden.Contains(c) || _detached.Contains(c) || c is IColumnFill) continue;
+            heights[i] = HeightOf(c, column);
+        }
+        // The filling item (the queue, or the list under a tab) runs from its place to the window's bottom: what
+        // comes after it (the connection and engine's lines) sits below the fold and the column scrolls to it. That
+        // is what a tall window shows — the list to the bottom, not a short list with the window's height under it.
+        int above = 2 * pad;
         for (int i = 0; i < _items.Count; i++)
         {
             var (c, gap) = _items[i];
             if (_hidden.Contains(c) || _detached.Contains(c)) continue;
-            fixedTotal += Px(gap);
-            if (c is IColumnFill) continue;
-            heights[i] = HeightOf(c, column);
-            fixedTotal += heights[i];
-        }
-        for (int i = 0; i < _items.Count; i++)
-        {
-            if (_items[i].Control is not IColumnFill fill || _hidden.Contains(_items[i].Control) || _detached.Contains(_items[i].Control)) continue;
-            int min = fill.MinHeight(column), max = Math.Max(min, fill.MaxHeight(column));
-            heights[i] = clientHeight is int h
-                ? Math.Clamp(h - fixedTotal, min, max)
-                : Math.Clamp(fill.OpeningHeight(column), min, max);
-            fixedTotal += heights[i];
+            above += Px(gap);
+            if (c is IColumnFill fill)
+            {
+                int min = fill.MinHeight(column), max = Math.Max(min, fill.MaxHeight(column));
+                heights[i] = clientHeight is int h
+                    ? Math.Clamp(h - above, min, max)
+                    : Math.Clamp(fill.OpeningHeight(column), min, max);
+                above += heights[i];
+                continue;
+            }
+            above += heights[i];
         }
 
         int y = pad;

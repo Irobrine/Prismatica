@@ -174,8 +174,11 @@ internal sealed class QueueList : ListBox
                 if (count > 0) Items.AddRange(Enumerable.Range(0, count).Select(i => (object)i).ToArray());
                 if (count > 0)
                 {
+                    // SelectedIndex scrolls the list to the row it picks, so it comes before TopIndex (and only when
+                    // it changed): the kept scroll position is what stays.
+                    if (selected >= 0 && selected < count && old?.Version == queue!.Version && SelectedIndex != selected)
+                        SelectedIndex = selected;
                     TopIndex = Math.Clamp(top, 0, count - 1);
-                    if (selected >= 0 && selected < count && old?.Version == queue!.Version) SelectedIndex = selected;
                 }
             }
             finally
@@ -770,7 +773,11 @@ internal sealed class QueueSection : Panel, IColumnFill
 
     public int MinHeight(int width) => Chrome + MinRows * List.RowHeight;
 
-    public int MaxHeight(int width) => Chrome + Math.Max(MinRows, List.Items.Count) * List.RowHeight;
+    /// <summary>
+    /// As tall as the window leaves: in a tall window the queue reaches the bottom (the rows' own area ending above
+    /// it doesn't leave a band of empty window under the list), and its list scrolls when there are more songs than fit.
+    /// </summary>
+    public int MaxHeight(int width) => int.MaxValue / 4;
 
     public int OpeningHeight(int width) => Chrome + OpeningRows * List.RowHeight;
 
@@ -795,11 +802,15 @@ internal sealed class QueueSection : Panel, IColumnFill
         bool versionChanged = queue?.Version != _shownVersion;
         if (current != _shownCurrent || versionChanged)
         {
-            bool first = _shownCurrent == -2 || versionChanged;
+            // Only the very first queue takes the view to the playing song. A new version (the phone added, moved or
+            // shuffled songs) is not a reason to yank the list away from where the listener just scrolled — that read
+            // as the wheel "carrying on" after it stopped, since a version change also re-fetches the rows around.
+            bool first = _shownCurrent == -2;
+            bool moved = current != _shownCurrent && current >= 0;
             _shownCurrent = current;
             _shownVersion = queue?.Version;
             // The song changed: keep it in view, unless the user is looking elsewhere right now.
-            if (current >= 0 && (first || _sw.ElapsedMilliseconds - _userScrolledAtMs > UserScrollHoldMs))
+            if (current >= 0 && (first || (moved && _sw.ElapsedMilliseconds - _userScrolledAtMs > UserScrollHoldMs)))
                 List.BringIntoView(current);
             ScheduleRequest();
         }

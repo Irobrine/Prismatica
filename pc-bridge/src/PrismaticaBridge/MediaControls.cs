@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using PrismaticaBridge.Core.Protocol;
 using PrismaticaBridge.Core.Session;
 using Windows.Media;
+using Windows.Storage;
 using Windows.Storage.Streams;
 
 namespace PrismaticaBridge;
@@ -134,15 +135,7 @@ internal sealed class MediaControls : IDisposable
                 {
                     _coverStream?.Dispose();
                     _coverStream = null;
-                    if (cover is { HasCover: true })
-                    {
-                        _coverStream = new MemoryStream(cover.Jpeg.ToArray()).AsRandomAccessStream();
-                        d.Thumbnail = RandomAccessStreamReference.CreateFromStream(_coverStream);
-                    }
-                    else
-                    {
-                        d.Thumbnail = null;
-                    }
+                    d.Thumbnail = cover is { HasCover: true } c ? Thumbnail(c) : null;
                 }
                 d.Update();
                 if (song != _songShown) _timelineAtMs = long.MinValue / 2; // a new song: its timeline at once
@@ -206,6 +199,39 @@ internal sealed class MediaControls : IDisposable
                 _lastErrorMs = _sw.ElapsedMilliseconds;
                 _log.Warn($"media controls: update failed ({e.GetType().Name}: {e.Message})");
             }
+        }
+    }
+
+    /// <summary>
+    /// The cover as the flyout's thumbnail. Windows reads it from a file rather than from a memory stream: with a
+    /// stream the flyout kept showing the app's own icon on several builds, while a file's picture came through.
+    /// One file per picture (the song and the JPEG's length), so a cached one is never shown for another song; the
+    /// newer ones are pruned to a handful. Falls back to the stream if the file can't be written.
+    /// </summary>
+    private RandomAccessStreamReference Thumbnail(CoverMessage cover)
+    {
+        try
+        {
+            byte[] jpeg = cover.Jpeg.ToArray();
+            string id = string.Concat(cover.SongId.Where(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_'));
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrismaticaBridge", "smtc");
+            Directory.CreateDirectory(folder);
+            string file = Path.Combine(folder, $"{id}-{jpeg.Length}.jpg");
+            File.WriteAllBytes(file, jpeg);
+            foreach (string old in Directory.EnumerateFiles(folder, "*.jpg"))
+            {
+                if (old == file) continue;
+                try { File.Delete(old); } catch (IOException) { /* in use: next time */ }
+            }
+            // A StorageFile, not a bare URI: that is the form Windows 11's Quick Settings card reads a thumbnail in.
+            var stored = Task.Run(() => StorageFile.GetFileFromPathAsync(file).AsTask()).GetAwaiter().GetResult();
+            return RandomAccessStreamReference.CreateFromFile(stored);
+        }
+        catch (Exception e)
+        {
+            _log.Warn($"media controls: the cover couldn't be written for the flyout ({e.GetType().Name}: {e.Message}); using memory");
+            _coverStream = new MemoryStream(cover.Jpeg.ToArray()).AsRandomAccessStream();
+            return RandomAccessStreamReference.CreateFromStream(_coverStream);
         }
     }
 

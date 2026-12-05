@@ -57,6 +57,7 @@ internal sealed partial class MainForm : Form
     private readonly ToolStripMenuItem _trayNext;
     private readonly ToolStripMenuItem _trayPrevious;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
+    private readonly MiddleDragScroll _middleDrag;
     private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 600 };
     private Palette _palette = Theme.Current;
     private NowPlayingSnapshot? _nowPlaying;
@@ -96,6 +97,10 @@ internal sealed partial class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Font = SystemFonts.MessageBoxFont ?? Font;
         Icon = AppIcon.Create();
+
+        // Windows' middle-button drag scrolling, over the lists and the page alike.
+        _middleDrag = new MiddleDragScroll();
+        Application.AddMessageFilter(_middleDrag);
 
         _card = BuildNowPlayingCard();
         var column = _column;
@@ -913,6 +918,8 @@ internal sealed partial class MainForm : Form
     {
         if (disposing)
         {
+            Application.RemoveMessageFilter(_middleDrag);
+            _middleDrag.Dispose();
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _timer.Dispose();
             _saveTimer.Dispose();
