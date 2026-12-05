@@ -80,6 +80,12 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
     /// <summary>A stem the phone declined waits this long before it's offered again (no room: not again this session).</summary>
     public const int StemDeclinedRetryMs = 5 * 60_000;
 
+    /// <summary>Files whose check (fingerprint, decode probe) may be in flight at once; the receiver holds the next LIB_FILE meanwhile.</summary>
+    public const int MaxPendingChecks = 8;
+
+    /// <summary>Threads that check received files beside the receiver (so the next file's ACK never waits for a probe).</summary>
+    public const int CheckThreads = 2;
+
     /// <summary>How often songs removed more than 30 days ago are purged.</summary>
     public static readonly TimeSpan PurgeEvery = TimeSpan.FromHours(1);
 
@@ -95,6 +101,11 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
     private readonly ConcurrentDictionary<long, SessionState> _sessions = new();
     private readonly BlockingCollection<Action> _queue = new();
     private readonly Thread _worker;
+    /// <summary>The files received and waiting for (or in) their check: at most <see cref="MaxPendingChecks"/>.</summary>
+    private readonly BlockingCollection<Action> _checks = new(MaxPendingChecks);
+    private readonly SemaphoreSlim _checkSlots = new(MaxPendingChecks, MaxPendingChecks);
+    private readonly CancellationTokenSource _checksCancel = new();
+    private readonly Thread[] _checkers;
     private readonly Timer? _purgeTimer;
     private readonly object _snapshotLock = new();
     private readonly TransferRate _rate = new();
@@ -125,6 +136,11 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
         _store.Changed += OnStoreChanged;
         _worker = new Thread(Work) { IsBackground = true, Name = "library sync" };
         _worker.Start();
+        // The checks run beside the receiver, so a DONE's probe never stops the next LIB_FILE from being answered.
+        _checkers = new Thread[CheckThreads];
+        for (int i = 0; i < _checkers.Length; i++)
+            _checkers[i] = new Thread(CheckWork) { IsBackground = true, Name = $"library check {i + 1}" };
+        foreach (Thread t in _checkers) t.Start();
         // The decoders may have changed since files were stored: check again (after the store opens, off every other thread).
         _recheckThread = new Thread(RecheckStoredFiles) { IsBackground = true, Name = "library recheck" };
         _recheckThread.Start();
@@ -484,6 +500,32 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
         }
     }
 
+    /// <summary>
+    /// A checker thread: a received file's fingerprint, decode probe and completion, then its LIB_FILE_DONE. Bounded by
+    /// <see cref="MaxPendingChecks"/>, the same number the receiver may have in flight.
+    /// </summary>
+    private void CheckWork()
+    {
+        try
+        {
+            foreach (Action work in _checks.GetConsumingEnumerable(_checksCancel.Token))
+            {
+                try
+                {
+                    work();
+                }
+                catch (Exception e)
+                {
+                    _log.Error("library check: " + e.Message, e);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down: the files left are Pending and the next start's recheck takes them.
+        }
+    }
+
     private int Purge()
     {
         try
@@ -553,8 +595,10 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
                         _log.Warn($"library: {item.SongId} ({item.Form.FormId}) now decodes but couldn't be recorded: {e.Message}");
                     }
                 }
-                else
+                else if (probe.Detail is not { } detail || !detail.Contains("windows to compare"))
                 {
+                    // A lossy form with no envelope from the phone can't be placed here; that says nothing about the
+                    // file, so it isn't reported as if it were broken.
                     _log.Info($"library: {item.SongId} ({item.Form.FormId}) still doesn't play from this PC: {probe.Detail ?? probe.Status.ToString()}");
                 }
                 SetRecheck(new LibraryRecheckSnapshot(checkedCount, repaired, forms.Count, true));
@@ -700,8 +744,9 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
 
         StoredForm? existing = _store.Form(m.FormId);
         bool sameSha = existing is not null && existing.Sha256.Span.SequenceEqual(m.Sha256.Span);
-        if (existing is not null && existing.State != FormState.Partial && sameSha && File.Exists(existing.Path) &&
-            _store.FormDecodeCheck(m.FormId) is not (null or DecodeCheck.Pending))
+        // Whole on disk: done (Pending: its check is queued or running; the DONE went or will go with it, and a
+        // reconnect's LIB_FILE is answered without receiving the bytes again).
+        if (existing is not null && existing.State != FormState.Partial && sameSha && File.Exists(existing.Path))
         {
             Ack(state, m.Transfer, LibFileAckResult.StoredAlready);
             return;
@@ -716,6 +761,13 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
             return;
         }
 
+        // Backpressure: the phone waits here (no ACK) while MaxPendingChecks files are still being checked.
+        if (!AcquireCheckSlot())
+        {
+            Ack(state, m.Transfer, LibFileAckResult.Refused);
+            return;
+        }
+        bool slotHeld = true;
         StoredForm part;
         FileStream? stream = null;
         IncrementalHash? hash = null;
@@ -724,6 +776,8 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
             part = _store.BeginForm(m);
             if (part.State != FormState.Partial)
             {
+                ReleaseCheckSlot();
+                slotHeld = false;
                 Ack(state, m.Transfer, LibFileAckResult.StoredAlready);
                 return;
             }
@@ -745,6 +799,7 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
             stream.Position = (long)read;
             long now = _nowMs();
             state.Transfer = new Transfer(m.Transfer, m, stream, hash, read, now);
+            slotHeld = false; // the transfer owns the slot until it ends (finish, cancel, drop)
             if (read > 0) _log.Info($"library: {m.FormId} resumes at {read} of {m.Size} bytes");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -754,6 +809,10 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
             _log.Warn($"library: {m.FormId} can't be written: {e.Message}");
             Ack(state, m.Transfer, LibFileAckResult.Refused);
             return;
+        }
+        finally
+        {
+            if (slotHeld) ReleaseCheckSlot();
         }
         Transfer t = state.Transfer!;
         Ack(state, m.Transfer, LibFileAckResult.Send, t.Expected);
@@ -850,11 +909,16 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
         {
             _log.Warn($"library: {t.File.FormId}: {e.Message}");
         }
+        ReleaseSlot(t);
         if (done is LibFileResult result) state.Link.Send(new LibFileDoneMessage(t.Id, result, "", 0, 0, 0));
         SetReceiving(null);
     }
 
-    /// <summary>The last byte is in: SHA-256, then the file is completed, decoded at both ends, placed and fingerprinted.</summary>
+    /// <summary>
+    /// The last byte is in: the SHA-256 (hashed as the pieces came) is compared, the file is made whole on disk and the
+    /// verification (fingerprint, decode probe, placed form, LIB_FILE_DONE) goes to the check queue — so the next
+    /// LIB_FILE is answered at once.
+    /// </summary>
     private void Finish(LinkState state)
     {
         Transfer t = state.Transfer!;
@@ -876,6 +940,7 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
         {
             _log.Warn($"library: {formId}: the SHA-256 doesn't match: dropped");
             _store.DropPartial(formId);
+            ReleaseSlot(t);
             Done(state, t, LibFileResult.Sha256Mismatch);
             return;
         }
@@ -883,75 +948,142 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
         StoredForm whole;
         try
         {
-            // Whole and checked; until the decode check answers it's held by no LIB_HAVE bit (a crash here: sent again).
+            // Whole and checked by SHA; until the check answers it's held by no LIB_HAVE bit (a crash here: rechecked).
             whole = _store.CompleteForm(formId, "", 0, 0, 0, 0, FormState.Undecodable, DecodeCheck.Pending);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             _log.Warn($"library: {formId} can't be completed: {e.Message}");
+            ReleaseSlot(t);
             Done(state, t, LibFileResult.Cancelled);
             return;
         }
+        IExtensionLink link = state.Link;
+        uint id = t.Id;
+        LibFileMessage file = t.File;
+        // How long the bytes took: the checks run apart from the wire, so this says whether a slow file is the link's
+        // or the checking's.
+        long receiveMs = Math.Max(0, _nowMs() - t.StartedMs);
+        if (!EnqueueCheck(() => Check(link, id, file, whole.Path, receiveMs)))
+        {
+            ReleaseSlot(t);
+            return; // shutting down: the form stays Pending for the next start's recheck
+        }
+    }
 
-        string fingerprint;
-        DecodeProbeResult probe;
+    /// <summary>Fingerprint and decode probe (beside the receiver), the placed form, and LIB_FILE_DONE for its transfer.</summary>
+    private void Check(IExtensionLink link, uint id, LibFileMessage file, string path, long receiveMs = 0)
+    {
+        string formId = file.FormId;
+        long checkStart = _nowMs();
         try
         {
-            fingerprint = Fingerprint.Of(whole.Path) ?? "";
-        }
-        catch (IOException e)
-        {
-            _log.Warn($"library: {formId}: no fingerprint: {e.Message}");
-            fingerprint = "";
-        }
-        try
-        {
-            probe = DecodeProbe.Run(whole.Path, t.File.Energy ?? Array.Empty<float>(), _decoders);
-        }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            probe = new DecodeProbeResult(DecodeProbeStatus.CantDecode, 0, 0, 0, 0, 0, e.Message);
-        }
-
-        try
-        {
-            switch (probe.Status)
+            string fingerprint;
+            try
             {
-                case DecodeProbeStatus.Ok:
+                fingerprint = Fingerprint.Of(path) ?? "";
+            }
+            catch (IOException e)
+            {
+                _log.Warn($"library: {formId}: no fingerprint: {e.Message}");
+                fingerprint = "";
+            }
+            DecodeProbeResult probe;
+            try
+            {
+                probe = DecodeProbe.Run(path, file.Energy ?? Array.Empty<float>(), _decoders);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                probe = new DecodeProbeResult(DecodeProbeStatus.CantDecode, 0, 0, 0, 0, 0, e.Message);
+            }
+
+            try
+            {
+                switch (probe.Status)
                 {
-                    ulong frames = (ulong)Math.Max(0, probe.Frames - probe.DecoderOffset);
-                    _store.CompleteForm(formId, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames, probe.DecoderOffset,
-                        FormState.Complete, DecodeCheck.OffsetFound);
-                    _log.Info($"library: {formId} stored ({t.File.Size} bytes, {probe.SampleRate} Hz, offset {probe.DecoderOffset})");
-                    Done(state, t, LibFileResult.Stored, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames);
-                    break;
+                    case DecodeProbeStatus.Ok:
+                    {
+                        ulong frames = (ulong)Math.Max(0, probe.Frames - probe.DecoderOffset);
+                        _store.CompleteForm(formId, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames, probe.DecoderOffset,
+                            FormState.Complete, DecodeCheck.OffsetFound);
+                        _log.Info($"library: {formId} stored ({file.Size} bytes, {probe.SampleRate} Hz, offset {probe.DecoderOffset}; " +
+                                  $"received in {receiveMs} ms, checked in {_nowMs() - checkStart} ms)");
+                        Done(link, id, LibFileResult.Stored, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames);
+                        break;
+                    }
+                    case DecodeProbeStatus.OffsetNotFound:
+                    {
+                        // Held and playable on the PC on its own, but render streams send it inline (no LIB_HAVE bit 0).
+                        ulong frames = (ulong)Math.Max(0, probe.Frames);
+                        _store.CompleteForm(formId, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames, 0,
+                            FormState.Complete, DecodeCheck.NotPlaced);
+                        _log.Info($"library: {formId} stored, frame 0 not placed ({probe.Detail}): it plays inline");
+                        Done(link, id, LibFileResult.Stored, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames);
+                        break;
+                    }
+                    default:
+                        _store.CompleteForm(formId, fingerprint, 0, 0, 0, 0, FormState.Undecodable, DecodeCheck.NotPlaced);
+                        _log.Info($"library: {formId} doesn't decode here ({probe.Detail})");
+                        Done(link, id, LibFileResult.CantDecode, fingerprint);
+                        break;
                 }
-                case DecodeProbeStatus.OffsetNotFound:
-                {
-                    // Held and playable on the PC on its own, but render streams send it inline (no LIB_HAVE bit 0).
-                    ulong frames = (ulong)Math.Max(0, probe.Frames);
-                    _store.CompleteForm(formId, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames, 0,
-                        FormState.Complete, DecodeCheck.NotPlaced);
-                    _log.Info($"library: {formId} stored, frame 0 not placed ({probe.Detail}): it plays inline");
-                    Done(state, t, LibFileResult.Stored, fingerprint, (uint)probe.SampleRate, (byte)probe.Channels, frames);
-                    break;
-                }
-                default:
-                    _store.CompleteForm(formId, fingerprint, 0, 0, 0, 0, FormState.Undecodable, DecodeCheck.NotPlaced);
-                    _log.Info($"library: {formId} doesn't decode here ({probe.Detail})");
-                    Done(state, t, LibFileResult.CantDecode, fingerprint);
-                    break;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _log.Warn($"library: {formId} can't be completed: {e.Message}");
+                Done(link, id, LibFileResult.Cancelled);
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        finally
         {
-            _log.Warn($"library: {formId} can't be completed: {e.Message}");
-            Done(state, t, LibFileResult.Cancelled);
+            ReleaseCheckSlot();
         }
+    }
+
+    private bool EnqueueCheck(Action work)
+    {
+        try
+        {
+            _checks.Add(work);
+            return true;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException)
+        {
+            return false; // shutting down
+        }
+    }
+
+    private bool AcquireCheckSlot()
+    {
+        try
+        {
+            _checkSlots.Wait(_checksCancel.Token);
+            return true;
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private void ReleaseCheckSlot()
+    {
+        try { _checkSlots.Release(); } catch (Exception e) when (e is SemaphoreFullException or ObjectDisposedException) { }
+    }
+
+    private void ReleaseSlot(Transfer t)
+    {
+        if (!t.HasSlot) return;
+        t.HasSlot = false;
+        ReleaseCheckSlot();
     }
 
     private static void Done(LinkState state, Transfer t, LibFileResult result, string fingerprint = "", uint rate = 0, byte channels = 0, ulong frames = 0) =>
         state.Link.Send(new LibFileDoneMessage(t.Id, result, fingerprint, rate, channels, frames));
+
+    private static void Done(IExtensionLink link, uint id, LibFileResult result, string fingerprint = "", uint rate = 0, byte channels = 0, ulong frames = 0) =>
+        link.Send(new LibFileDoneMessage(id, result, fingerprint, rate, channels, frames));
 
     // ---- Stems (docs/pc-library-sync.md, "Protocol" 0x62–0x65)
 
@@ -1205,11 +1337,16 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
             });
         _disposed = true;
         _queue.CompleteAdding();
+        // Files still being checked are left Pending: the next start's recheck completes them.
+        _checksCancel.Cancel();
+        _checks.CompleteAdding();
         if (!_worker.Join(TimeSpan.FromSeconds(10))) _log.Warn("library sync: the worker didn't stop in time");
+        foreach (Thread t in _checkers) if (!t.Join(TimeSpan.FromSeconds(10))) _log.Warn("library check: a thread didn't stop in time");
         if (!_recheckThread.Join(TimeSpan.FromSeconds(10))) _log.Warn("library recheck: the thread didn't stop in time");
         _store.Changed -= OnStoreChanged;
         _queue.Dispose();
-        _recheckCancel.Dispose();
+        _checks.Dispose();
+        _checksCancel.Dispose();
     }
 
     // ---- State
@@ -1285,6 +1422,10 @@ public sealed class LibrarySyncServer : IBridgeExtension, IDisposable
         public readonly LibFileMessage File = file;
         public readonly FileStream Stream = stream;
         public readonly IncrementalHash Hash = hash;
+        /// <summary>Holds one of the check slots (released when the transfer ends or its check finishes).</summary>
+        public bool HasSlot = true;
+        /// <summary>When its LIB_FILE came: the receive time (the wire) is measured from it.</summary>
+        public readonly long StartedMs = nowMs;
         public ulong Expected = expected;
         public ulong Recorded = expected;
         public long RecordedMs = nowMs;

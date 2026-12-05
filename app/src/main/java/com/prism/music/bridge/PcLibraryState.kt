@@ -52,6 +52,17 @@ data class PcLibraryRecord(
 @Serializable
 data class PcFileSha(val size: Long, val sha256: String)
 
+/**
+ * What the phone knows of a PC library's forms, kept apart from the run ([PcLibraryRecord]): the hashes of files already
+ * hashed ([PcFileSha]) and the forms the PC couldn't decode. It survives a state reset or a model change — a run's shape
+ * changing starts a new run, but every file mustn't be read again for its hash.
+ */
+@Serializable
+data class PcKnownForms(
+    val shas: Map<String, PcFileSha> = emptyMap(),
+    val cantDecode: Set<String> = emptySet(),
+)
+
 @Serializable
 data class PcSentLyrics(val display: String, val field: String)
 
@@ -96,40 +107,84 @@ data class PcSyncItem(val songId: String, val formId: String, val title: String,
 @Serializable
 data class PcTransfer(val id: Int, val songId: String, val formId: String, val size: Long, val sha256: String)
 
-/** Reads and writes the state file ([dir]/state.json). Any thread; one writer at a time. */
+/** Reads and writes the state file ([dir]/state.json) and each library's known forms ([dir]/known-<id>.json). */
 class PcLibraryStore(private val dir: File) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    // Tolerant: a field added or removed (an older or newer build) must not throw the whole run away; the known forms
+    // live in their own file anyway. A wrong type still fails, and only the state goes (kept aside as state.json.bad).
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; coerceInputValues = true }
     private val file get() = File(dir, NAME)
+    private fun knownFile(libraryId: String) = File(dir, "known-${libraryId.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json")
+    private val writtenKnown = HashMap<String, PcKnownForms>()
 
-    /** The state as last saved; empty when there's none, or when it can't be read (kept aside as state.json.bad). */
+    /**
+     * The state as last saved, with each library's known forms merged in (`known-<id>.json`, which survives a state
+     * reset). Empty when there's none, or when the state can't be read (kept aside as state.json.bad).
+     */
     @Synchronized
     fun load(): PcLibraryFile {
         val f = file
-        if (!f.isFile) return PcLibraryFile()
-        return try {
+        val state = if (!f.isFile) PcLibraryFile() else try {
             json.decodeFromString(PcLibraryFile.serializer(), f.readText())
         } catch (e: Exception) {
             runCatching { Files.move(f.toPath(), File(dir, "$NAME.bad").toPath(), StandardCopyOption.REPLACE_EXISTING) }
             PcLibraryFile()
         }
+        return state.copy(libraries = state.libraries.mapValues { (id, record) ->
+            writtenKnown[id] = loadKnown(id) // what's actually on disk; save() brings it up to date with the state
+            withKnown(record)
+        })
     }
 
-    /** Writes [state] whole: to a temporary file, flushed to the disk, then moved over the old one. */
+    /** [record] with the library's known forms merged in (the known file's entries win for the same form). */
+    @Synchronized
+    fun withKnown(record: PcLibraryRecord): PcLibraryRecord {
+        val known = loadKnown(record.libraryId)
+        return record.copy(shas = record.shas + known.shas, cantDecode = record.cantDecode + known.cantDecode)
+    }
+
+    @Synchronized
+    fun loadKnown(libraryId: String): PcKnownForms {
+        val f = knownFile(libraryId)
+        if (!f.isFile) return PcKnownForms()
+        return try {
+            json.decodeFromString(PcKnownForms.serializer(), f.readText())
+        } catch (e: Exception) {
+            PcKnownForms()
+        }
+    }
+
+    /** Writes [known] for [libraryId] atomically (only when it changed since the last write of this store). */
+    @Synchronized
+    fun saveKnown(libraryId: String, known: PcKnownForms) {
+        if (writtenKnown[libraryId] == known) return
+        dir.mkdirs()
+        writeJson(knownFile(libraryId), json.encodeToString(PcKnownForms.serializer(), known))
+        writtenKnown[libraryId] = known
+    }
+
+    /** Writes [state] whole (and each library's known forms): a temporary file, flushed, then moved over the old one. */
     @Synchronized
     fun save(state: PcLibraryFile) {
         dir.mkdirs()
-        val tmp = File(dir, "$NAME.tmp")
+        writeJson(file, json.encodeToString(PcLibraryFile.serializer(), state))
+        for ((id, record) in state.libraries) saveKnown(id, record.known())
+    }
+
+    private fun writeJson(target: File, text: String) {
+        val tmp = File(dir, "${target.name}.tmp")
         java.io.FileOutputStream(tmp).use { out ->
-            out.write(json.encodeToString(PcLibraryFile.serializer(), state).toByteArray(Charsets.UTF_8))
+            out.write(text.toByteArray(Charsets.UTF_8))
             out.flush()
             runCatching { out.fd.sync() }
         }
         try {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
+
+    private fun PcLibraryRecord.known() = PcKnownForms(shas, cantDecode)
 
     companion object {
         const val NAME = "state.json"

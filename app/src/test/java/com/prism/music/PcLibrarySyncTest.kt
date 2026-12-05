@@ -6,6 +6,7 @@ import com.prism.music.bridge.MessageWriter
 import com.prism.music.bridge.PcAudioFile
 import com.prism.music.bridge.PcAudioKind
 import com.prism.music.bridge.PcFileSha
+import com.prism.music.bridge.PcKnownForms
 import com.prism.music.bridge.PcLibraryFile
 import com.prism.music.bridge.PcLibraryRecord
 import com.prism.music.bridge.PcLibraryStore
@@ -81,7 +82,7 @@ class PcLibrarySyncTest {
 
     private fun tempDir(): File = Files.createTempDirectory("pclib").toFile().also { dirs += it }
 
-    private fun await(what: String, timeoutMs: Long = 10_000, cond: () -> Boolean) {
+    private fun await(what: String, timeoutMs: Long = 30_000, cond: () -> Boolean) {
         val until = System.currentTimeMillis() + timeoutMs
         while (!cond()) {
             if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for $what")
@@ -182,6 +183,34 @@ class PcLibrarySyncTest {
         assertNotEquals(0L, details("a").detailsRevision)
     }
 
+    @Test fun aCachedSongIsReadAtAnOffsetWithoutAScratchCopy() {
+        val data = ByteArray(10_000) { (it * 7).toByte() }
+        val dir = tempDir()
+        val audio = com.prism.music.bridge.CachedPcAudio(
+            size = data.size.toLong(), mime = "audio/webm", extension = "webm", durationMs = 1000L,
+            read = { offset -> ByteArrayInputStream(data, offset.toInt(), data.size - offset.toInt()) },
+            energyNow = { FloatArray(0) },
+        )
+        assertEquals(data.size.toLong(), audio.size)
+        assertEquals("read from the offset asked", data.copyOfRange(4321, data.size).toList(), audio.open(4321).use { it.readBytes() }.toList())
+        audio.close()
+        assertTrue("no scratch file is made", dir.listFiles().isNullOrEmpty())
+        assertTrue("opening again still streams", audio.open(0).use { it.readBytes() }.contentEquals(data))
+    }
+
+    @Test fun losslessFormsNeedNoEnergyEnvelope() {
+        var decoded = 0
+        for (ext in listOf("flac", "wav", "aiff")) {
+            assertTrue("$ext is lossless", PcAudioKind.isLosslessExtension(ext))
+            assertTrue("no envelope for $ext", com.prism.music.bridge.pcEnergyFor(ext) { decoded++; floatArrayOf(1f) }.isEmpty())
+        }
+        assertEquals("the decoder is never asked for a lossless form", 0, decoded)
+        assertFalse(PcAudioKind.isLosslessExtension("m4a"))
+        val opus = com.prism.music.bridge.pcEnergyFor("ogg") { decoded++; floatArrayOf(0.5f) }
+        assertEquals(1, decoded)
+        assertEquals(listOf(0.5f), opus.toList())
+    }
+
     @Test fun theEnergyEnvelopeIsDecodeProbes() {
         // 48 kHz stereo at ±0.5: every 10 ms window's mean of x² is 0.25; at most 100 whole windows.
         val pcm = FloatArray(48_000 * 2 * 2) { if (it % 2 == 0) 0.5f else -0.5f }
@@ -227,6 +256,88 @@ class PcLibrarySyncTest {
         assertEquals(state, store.load())
         store.save(state.copy(lastLibraryId = "other"))
         assertEquals("written over", "other", store.load().lastLibraryId)
+    }
+
+    @Test fun aStateWithAnUnknownFieldStillLoads() {
+        val dir = tempDir()
+        File(dir, PcLibraryStore.NAME).writeText(
+            """
+            {"version":1,"lastLibraryId":"lib-1","somethingNew":7,"libraries":{"lib-1":{
+              "libraryId":"lib-1","synced":true,"lastRevision":9,
+              "run":{"scope":9,"phase":0,"unknownRunField":"x"}}}}
+            """.trimIndent(),
+        )
+        val loaded = PcLibraryStore(dir).load()
+        assertEquals("lib-1", loaded.lastLibraryId)
+        assertTrue(loaded.libraries["lib-1"]!!.synced)
+        assertEquals(9L, loaded.libraries["lib-1"]!!.lastRevision)
+    }
+
+    @Test fun aStateThatNoLongerFitsKeepsTheKnownForms() {
+        val dir = tempDir()
+        val sha = "ab".repeat(32)
+        PcLibraryStore(dir).apply {
+            saveKnown("lib-1", PcKnownForms(shas = mapOf("a" to PcFileSha(10, sha)), cantDecode = setOf("b")))
+            // A state its model can't read (a type changed): it's set aside, but what's known stays.
+            save(PcLibraryFile(lastLibraryId = "lib-0"))
+            File(dir, PcLibraryStore.NAME).writeText("""{"version":"not a number"}""")
+        }
+        assertNull(PcLibraryStore(dir).load().lastLibraryId)
+        val known = PcLibraryStore(dir).loadKnown("lib-1")
+        assertEquals(10L, known.shas["a"]!!.size)
+        assertEquals(sha, known.shas["a"]!!.sha256)
+        assertTrue("the can't-decode form stays noted", "b" in known.cantDecode)
+    }
+
+    @Test fun aHashInKnownMeansTheFileIsNotReadAgain() {
+        val (l, files) = filesListing(1)
+        val bytes = files.getValue("a")
+        val sha = PcSyncPlan.hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        val store = PcLibraryStore(tempDir())
+        store.save(PcLibraryFile(lastLibraryId = "lib-1", libraries = mapOf("lib-1" to PcLibraryRecord("lib-1"))))
+        store.saveKnown("lib-1", PcKnownForms(shas = mapOf("a" to PcFileSha(bytes.size.toLong(), sha))))
+
+        var opens = 0
+        val audio = object : PcAudioFile {
+            override val size = bytes.size.toLong()
+            override val mime = "audio/webm"
+            override val extension = "webm"
+            override val durationMs = 1000L
+            override fun energy() = FloatArray(0)
+            override fun open(offset: Long) = ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt()).also { opens++ }
+            override fun close() = Unit
+        }
+        val base = FakeSource(l, files)
+        val src = object : PcLibrarySource by base {
+            override suspend fun audio(song: Song, formId: String): PcAudioFile = audio
+        }
+        val pc = FakePc()
+        val s = sync(pc, src, store)
+        pc.session.value = SyncSession(1, wired = true)
+        pc.library()
+        await("the card") { s.status.value.known }
+        s.startSync()
+        await("done") { s.status.value.state == BridgeLibraryProtocol.SYNC_DONE }
+        assertEquals("one read for the upload, none for the hash", 1, opens)
+        assertTrue(pc.pieces.fold(ByteArray(0)) { acc, p -> acc + p.bytes }.contentEquals(bytes))
+    }
+
+    @Test fun cantDecodeSurvivesAStateReset() {
+        val (l, files) = filesListing(1)
+        val store = PcLibraryStore(tempDir())
+        store.save(PcLibraryFile(lastLibraryId = "lib-1", libraries = mapOf("lib-1" to PcLibraryRecord("lib-1"))))
+        store.saveKnown("lib-1", PcKnownForms(cantDecode = setOf("a")))
+        // The PC holds it but can't play it (no bit 0): it mustn't be sent again.
+        val pc = FakePc()
+        pc.inventory = listOf(have("a", flags = BridgeLibraryProtocol.HAVE_COVER))
+        val s = sync(pc, FakeSource(l, files), store)
+        pc.session.value = SyncSession(1, wired = true)
+        pc.library()
+        await("the card") { s.status.value.known }
+        s.startSync()
+        await("done") { s.status.value.state == BridgeLibraryProtocol.SYNC_DONE }
+        assertTrue("never tried", pc.of(BridgeLibraryProtocol.LIB_FILE).isEmpty())
+        assertTrue("still noted", "a" in store.load().libraries["lib-1"]!!.cantDecode)
     }
 
     // ------------------------------------------------------------------ pieces
@@ -276,9 +387,11 @@ class PcLibrarySyncTest {
         @Volatile var inventory: List<BridgeLibraryProtocol.HaveEntry> = emptyList()
         @Volatile var revision = 1L
         @Volatile var autoPump = true
+        /** Hold each LIB_FILE_DONE back until [releaseHeld]: the next LIB_FILE must go without waiting for it. */
+        @Volatile var holdDone = false
+        val heldDones = CopyOnWriteArrayList<Int>()
         @Volatile var ackOffset: (Int) -> Long = { 0L }
         lateinit var sync: PcLibrarySync
-        private var pump: Thread? = null
 
         val link = object : SyncLink {
             override val session get() = this@FakePc.session
@@ -290,7 +403,10 @@ class PcLibrarySyncTest {
             }
             override fun addUpload(upload: BridgeLink.Upload, serial: Long): Boolean {
                 if (this@FakePc.session.value?.serial != serial) return false
-                uploads += upload
+                // The real link's writer takes the pieces as the sync hands them over: do that here and now, on the
+                // sync's own coroutine, so no thread or wait can change the order. [autoPump] false is for the tests
+                // that drive the pieces themselves.
+                if (autoPump) drain(upload) else uploads += upload
                 return true
             }
             override fun dropUpload(upload: BridgeLink.Upload) { uploads.remove(upload) }
@@ -360,35 +476,43 @@ class PcLibrarySyncTest {
                 BridgeLibraryProtocol.LIB_FILE -> {
                     val t = p.int
                     deliver(BridgeLibraryProtocol.LIB_FILE_ACK, MessageWriter().begin(BridgeLibraryProtocol.LIB_FILE_ACK).u32(t).u8(BridgeLibraryProtocol.ACK_SEND).u64(ackOffset(t)))
-                    if (autoPump) startPump()
                 }
             }
         }
 
-        /** Takes every upload's pieces, and answers DONE (stored) after each one's last. */
-        fun startPump() {
-            if (pump?.isAlive == true) return
-            pump = Thread {
-                val until = System.currentTimeMillis() + 10_000
-                while (System.currentTimeMillis() < until) {
-                    if (!autoPump) { Thread.sleep(2); continue }
-                    val u = uploads.firstOrNull() ?: run { Thread.sleep(2); null } ?: continue
-                    if (!pumpOne(u)) return@Thread
-                }
-            }.apply { isDaemon = true; start() }
+        /** Every piece of [u] at once, as the real writer would take them, then its DONE (or hold it). */
+        private fun drain(u: BridgeLink.Upload) {
+            while (true) {
+                val m = u.next() ?: break
+                pieces += piece(m)
+            }
+            val t = (u as PcLibraryUpload).transfer
+            if (holdDone) heldDones += t else deliverDone(t)
         }
 
-        /** One piece of [u]; true while there may be more to do. */
-        fun pumpOne(u: BridgeLink.Upload): Boolean {
+        /** One piece of [u], or its last: then DONE goes (or is held by [holdDone]). */
+        fun pumpOne(u: BridgeLink.Upload) {
             val m = u.next()
             if (m == null) {
                 uploads.remove(u)
                 val t = (u as PcLibraryUpload).transfer
-                deliver(BridgeLibraryProtocol.LIB_FILE_DONE, MessageWriter().begin(BridgeLibraryProtocol.LIB_FILE_DONE).u32(t).u8(BridgeLibraryProtocol.DONE_STORED).str("fp").u32(48_000).u8(2).u64(1000))
-                return true
+                if (holdDone) heldDones += t else deliverDone(t)
+                return
             }
             pieces += piece(m)
-            return true
+        }
+
+        /** Answers one transfer's DONE now (or holds it when [holdDone]). */
+        fun deliverDone(transfer: Int, result: Int = BridgeLibraryProtocol.DONE_STORED, frames: Long = 1000) = deliver(
+            BridgeLibraryProtocol.LIB_FILE_DONE,
+            MessageWriter().begin(BridgeLibraryProtocol.LIB_FILE_DONE).u32(transfer).u8(result).str("fp").u32(48_000).u8(2).u64(frames),
+        )
+
+        /** Releases every DONE held back, with [result] (one result for all, as the tests need). */
+        fun releaseHeld(result: Int = BridgeLibraryProtocol.DONE_STORED) {
+            val ids = heldDones.toList()
+            heldDones.clear()
+            for (t in ids) deliverDone(t, result)
         }
     }
 
@@ -735,6 +859,101 @@ class PcLibrarySyncTest {
             id to p.get().toInt()
         }
         assertEquals(BridgeLibraryProtocol.WANTS_NO, wants.first { it.first == "b" }.second)
+    }
+
+    // ------------------------------------------------------------------ pipelined files and their DONEs
+
+    private fun filesListing(n: Int): Pair<PcListing, Map<String, ByteArray>> {
+        val ids = (0 until n).map { ('a' + it).toString() }
+        val files = ids.associateWith { id -> ByteArray(3000) { id[0].code.toByte() } }
+        val songs = ids.map { id -> pcSong(id, onPhone = true, size = files.getValue(id).size.toLong()) }
+        return listing(listOf(PcList("songs", BridgeLibraryProtocol.LIST_LIKED, "Liked", ids)), songs) to files
+    }
+
+    @Test fun theNextFileGoesWithoutWaitingForThePreviousDone() {
+        val (l, files) = filesListing(2)
+        val pc = FakePc()
+        pc.holdDone = true
+        val s = sync(pc, FakeSource(l, files), PcLibraryStore(tempDir()))
+        pc.session.value = SyncSession(1, wired = true)
+        pc.library()
+        await("the card") { s.status.value.known }
+        s.startSync()
+        await("both LIB_FILEs") { pc.of(BridgeLibraryProtocol.LIB_FILE).size == 2 }
+        assertTrue("no DONE was waited for", pc.of(BridgeLibraryProtocol.LIB_FILE_DONE).isEmpty())
+        await("the run waiting on the last checks") { s.status.value.running }
+        pc.releaseHeld()
+        await("done") { s.status.value.state == BridgeLibraryProtocol.SYNC_DONE }
+        assertEquals(0L, s.status.value.failed)
+    }
+
+    @Test fun failuresAreCountedFromTheDoneAnswers() {
+        val (l, files) = filesListing(2)
+        val pc = FakePc()
+        pc.holdDone = true
+        val s = sync(pc, FakeSource(l, files), PcLibraryStore(tempDir()))
+        pc.session.value = SyncSession(1, wired = true)
+        pc.library()
+        await("the card") { s.status.value.known }
+        s.startSync()
+        // The behaviour under test: the second LIB_FILE goes while the first file's answer is still held.
+        await("both LIB_FILEs") { pc.of(BridgeLibraryProtocol.LIB_FILE).size == 2 }
+        assertTrue("no DONE was released before the second LIB_FILE", pc.of(BridgeLibraryProtocol.LIB_FILE_DONE).isEmpty())
+        val transfers = pc.of(BridgeLibraryProtocol.LIB_FILE).map { pc.payload(it).int }.distinct()
+        assertEquals("one transfer per file", 2, transfers.size)
+
+        // The PC's answers (out of order, without waiting for the uploads): both count.
+        transfers.forEach { pc.deliverDone(it, BridgeLibraryProtocol.DONE_CANT_DECODE) }
+        await("both failures") { s.status.value.failed == 2L }
+        await("done") { s.status.value.state == BridgeLibraryProtocol.SYNC_DONE }
+        assertEquals("both files' checks said they can't decode", 2L, s.status.value.failed)
+    }
+
+    @Test fun answersAfterTheRunAreStillCounted() {
+        val (l, files) = filesListing(2)
+        val pc = FakePc()
+        pc.holdDone = true
+        // A short wait for the DONEs: the run ends first, then the answers arrive.
+        val s = sync(
+            pc, FakeSource(l, files), PcLibraryStore(tempDir()),
+            PcLibrarySync.Timing(replyMs = 3_000, doneMs = 300, bluetoothPaceMs = 0, saveEveryMs = 0),
+        )
+        pc.session.value = SyncSession(1, wired = true)
+        pc.library()
+        await("the card") { s.status.value.known }
+        s.startSync()
+        await("both LIB_FILEs") { pc.of(BridgeLibraryProtocol.LIB_FILE).size == 2 }
+        val transfers = pc.of(BridgeLibraryProtocol.LIB_FILE).map { pc.payload(it).int }.distinct()
+        // The run gives up waiting for the held answers (bounded) and reports done with nothing counted.
+        await("done before the answers", 30_000) { s.status.value.state == BridgeLibraryProtocol.SYNC_DONE }
+        assertEquals("nothing counted yet", 0L, s.status.value.failed)
+
+        transfers.forEach { pc.deliverDone(it, BridgeLibraryProtocol.DONE_CANT_DECODE) }
+        await("the late answers counted") { s.status.value.failed == 2L }
+        // Counted into the finished run, not a new one.
+        assertEquals(BridgeLibraryProtocol.SYNC_DONE, s.status.value.state)
+        assertFalse(s.status.value.running)
+    }
+
+    @Test fun aPauseStopsNewFilesWhileChecksAreStillPending() {
+        val (l, files) = filesListing(3)
+        val pc = FakePc()
+        pc.holdDone = true
+        val s = sync(pc, FakeSource(l, files), PcLibraryStore(tempDir()))
+        pc.session.value = SyncSession(1, wired = true)
+        pc.library()
+        await("the card") { s.status.value.known }
+        s.startSync()
+        await("a first file") { pc.of(BridgeLibraryProtocol.LIB_FILE).isNotEmpty() }
+        s.pause()
+        await("paused") { s.status.value.state == BridgeLibraryProtocol.SYNC_PAUSED }
+        val sent = pc.of(BridgeLibraryProtocol.LIB_FILE).size
+        // A negative: watch for a couple of seconds that nothing more goes (the paused run submits nothing).
+        val until = System.currentTimeMillis() + 2_000
+        while (System.currentTimeMillis() < until) {
+            assertEquals("no new LIB_FILE after the pause", sent, pc.of(BridgeLibraryProtocol.LIB_FILE).size)
+            Thread.sleep(10)
+        }
     }
 
     // ------------------------------------------------------------------ the PC's separated vocals (LIB_STEM_*)

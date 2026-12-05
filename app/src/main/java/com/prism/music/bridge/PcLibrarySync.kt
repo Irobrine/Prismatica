@@ -352,6 +352,13 @@ object PcAudioKind {
         }
     }
 
+    /**
+     * Whether the form is lossless (FLAC, WAV, AIFF/ALAC): the PC's decode probe places it at offset 0 without
+     * correlating, so LIB_FILE needs no energy envelope for it. An ALAC file is an MP4 (`m4a`), which the header can't
+     * tell from AAC: those keep the lossy envelope (correct, just not skipped).
+     */
+    fun isLosslessExtension(extension: String): Boolean = extension.lowercase() in setOf("flac", "wav", "aiff", "aif")
+
     /** An extension for a MIME type the file's bytes didn't tell. */
     fun extensionOf(mime: String): String = when (mime.lowercase()) {
         "audio/flac", "audio/x-flac" -> "flac"
@@ -420,6 +427,30 @@ class PcLibraryInventory : PcInventory {
  */
 fun renderable(inv: PcInventory?): Boolean =
     inv != null && inv.libraryId != null && inv is PcLibraryInventory && inv.anyHeld()
+
+/**
+ * LIB_FILE's energy envelope: empty for a lossless form (the PC places every lossless form at offset 0 without
+ * correlating, so it needs none), the decoded first second for a lossy one.
+ */
+fun pcEnergyFor(extension: String, decode: () -> FloatArray): FloatArray =
+    if (PcAudioKind.isLosslessExtension(extension)) FloatArray(0) else decode()
+
+/**
+ * A [PcAudioFile] whose bytes are read at an offset through [read] (a download or a wholly cached song, read straight
+ * from ExoPlayer's cache): no scratch copy is made, so [close] has nothing to remove.
+ */
+class CachedPcAudio(
+    override val size: Long,
+    override val mime: String,
+    override val extension: String,
+    override val durationMs: Long,
+    private val read: (Long) -> InputStream,
+    private val energyNow: () -> FloatArray,
+) : PcAudioFile {
+    override fun energy(): FloatArray = energyNow()
+    override fun open(offset: Long): InputStream = read(offset)
+    override fun close() = Unit
+}
 
 // ---------------------------------------------------------------------------- The run
 
@@ -534,6 +565,8 @@ class PcLibrarySync(
     private var step = ""
     private var lastRun: PcSyncRun? = null
     private var lastSavedAt = 0L
+    /** When the run under way started (a resume restarts the clock): the end log's MB/s. */
+    private var runStartedAt = 0L
     /** The session the light check was considered for, and the one a run finished in. */
     private var checkedSerial = -1L
     private var doneSerial = -1L
@@ -542,6 +575,19 @@ class PcLibrarySync(
     /** The file transfer under way: how far it has got, and its size (the writer's thread sets the offset). */
     private val liveOffset = AtomicLong(0)
     private val liveSize = AtomicLong(0)
+
+    // Files whose DONE hasn't come yet: the PC checks each beside its receiver, so the next LIB_FILE doesn't wait for it.
+    // Touched only on [main].
+    private var pendingDones = 0
+    private var pendingIdle: CompletableDeferred<Unit>? = null
+    /** A DONE said the PC's library is full: no more files go until the run pauses. */
+    @Volatile private var deferredDiskFull = false
+    /**
+     * Every transfer this run sent, by id, until its DONE is taken: a check can answer after the run has finished (the
+     * receiver checks beside the stream), and that answer still belongs to the run's figures ([onDoneAnswer]). Cleared
+     * when a new run starts, so an answer for an older run is never counted into the new one.
+     */
+    private val sentItems = HashMap<Int, PcSyncItem>()
 
     /** The stem coming now (one at a time), and the offers waiting behind it. Touched only on [main]. */
     private var stem: StemDownload? = null
@@ -557,7 +603,7 @@ class PcLibrarySync(
     private val started = AtomicBoolean(false)
     private val haveWaiting = ConcurrentHashMap<Long, CompletableDeferred<BridgeLibraryProtocol.LibHave>>()
     private val ackWaiting = ConcurrentHashMap<Int, CompletableDeferred<BridgeLibraryProtocol.LibFileAck>>()
-    private val doneWaiting = ConcurrentHashMap<Int, CompletableDeferred<BridgeLibraryProtocol.LibFileDone>>()
+    // DONE answers are taken by [onDoneAnswer] through [sentItems], end of run or not.
     private val requests = AtomicLong(0)
     private val transfers = AtomicInteger(0)
     private val pokes = Channel<Unit>(Channel.CONFLATED)
@@ -705,7 +751,8 @@ class PcLibrarySync(
                 }
                 BridgeLibraryProtocol.LIB_FILE_DONE -> {
                     val d = BridgeLibraryProtocol.readLibFileDone(p)
-                    doneWaiting[d.transfer]?.complete(d)
+                    // Always on [main]: it may come after the run's own end, and is still its figures' ([onDoneAnswer]).
+                    scope.launch(main) { loaded.await(); onDoneAnswer(d) }
                 }
             }
         } catch (e: Exception) {
@@ -738,7 +785,8 @@ class PcLibrarySync(
         val s = session ?: link.session.value?.also { onSession(it) } ?: return
         if (record?.libraryId != l.libraryId) {
             stopRun()
-            record = file.libraries[l.libraryId] ?: PcLibraryRecord(l.libraryId)
+            // The known forms (hashes, can't-decode) live beside the state: a reset or a model change still finds them.
+            record = store.withKnown(file.libraries[l.libraryId] ?: PcLibraryRecord(l.libraryId))
             listing = null
             lastRun = null
             stateCode = restingState()
@@ -886,6 +934,11 @@ class PcLibrarySync(
 
     private suspend fun begin(scope: Int) {
         stopRun()
+        deferredDiskFull = false
+        // A new run's transfers; an answer to an older run's won't be counted into it. The pending count restarts too.
+        sentItems.clear()
+        pendingDones = 0
+        pendingIdle = null
         val r = record ?: run {
             // No PC library known yet: nothing to sync with.
             stateCode = restingState()
@@ -928,6 +981,7 @@ class PcLibrarySync(
 
     private fun launchRun() {
         if (runJob?.isActive == true) return
+        runStartedAt = nowMs()
         runJob = scope.launch(main) { runSync() }
     }
 
@@ -990,6 +1044,10 @@ class PcLibrarySync(
             // A pause stops sendAll partway: the run is waiting, not finished (finish() would mark it done and lose
             // the Resume button).
             if (record?.run?.paused == true) return
+            // The last files' checks are still going: their DONEs count before the run is called done (a few checks,
+            // not the whole run: the earlier ones went as each file was received).
+            awaitPendingDones()
+            if (deferredDiskFull) throw Stop(Stop.DISK_FULL, "the PC's library is full")
             finish(s)
         } catch (e: Stop) {
             song = ""
@@ -1020,7 +1078,12 @@ class PcLibrarySync(
 
     private suspend fun finish(s: SyncSession) {
         val r = record ?: return
-        lastRun = r.run
+        val done = r.run
+        lastRun = done
+        // One line a run: songs, bytes and the average (listing, comparing and every check included).
+        val ms = (nowMs() - runStartedAt).coerceAtLeast(1)
+        val mb = (done?.bytesDone ?: 0) / 1e6
+        log("library sync: ${done?.songsDone ?: 0} songs, ${"%.1f".format(mb)} MB in ${"%.1f".format(ms / 1000.0)} s: ${"%.1f".format(mb * 1000.0 / ms)} MB/s")
         record = r.copy(
             run = null, synced = true, lastDoneAt = nowMs(),
             lastRevision = _library.value?.inventoryRevision ?: r.lastRevision,
@@ -1044,6 +1107,7 @@ class PcLibrarySync(
         while (i < todo.size) {
             ensureSession(s)
             if (record?.run?.paused == true) return
+            if (deferredDiskFull) throw Stop(Stop.DISK_FULL, "the PC's library is full")
             val item = todo[i]
             val ps = listed.songs[item.songId]
             if (ps == null) {
@@ -1053,6 +1117,9 @@ class PcLibrarySync(
                 continue
             }
             song = item.title
+            // This attempt is the one that counts: an earlier attempt's failure (a resumed run) goes now; a DONE that
+            // arrives while this item goes is added after and stays.
+            editRun { r -> val forms = r.failedForms - item.formId; r.copy(failedForms = forms, failed = forms.size.toLong()) }
             setState(BridgeLibraryProtocol.SYNC_SENDING, "")
             var steps = item.steps
             var failed = false
@@ -1080,9 +1147,10 @@ class PcLibrarySync(
                 steps = steps and PcSyncPlan.STEP_LYRICS.inv()
                 pace(s)
             }
-            // Only what this run tried and the PC refused counts as failed (a form it already can't take is skipped).
+            // Only what this attempt was refused for counts (a form it already can't take is skipped). A failure the
+            // PC's own answer added meanwhile stays: this attempt's start already cleared an older one.
             fun counts(r: PcSyncRun): PcSyncRun {
-                val forms = if (failed) (r.failedForms + item.formId).distinct() else r.failedForms - item.formId
+                val forms = if (failed) (r.failedForms + item.formId).distinct() else r.failedForms
                 return r.copy(failedForms = forms, failed = forms.size.toLong())
             }
             if (steps == 0) {
@@ -1098,98 +1166,166 @@ class PcLibrarySync(
         if (todo.isNotEmpty()) throw Stop(Stop.CABLE, "${todo.size} songs wait for the cable")
     }
 
-    /** One song's file: LIB_FILE → ACK → the pieces → DONE. Returns [FILE_SENT], [FILE_FAILED] or [FILE_SKIPPED]. */
+    /**
+     * One song's file: LIB_FILE → ACK → the pieces. The DONE is NOT waited for: the PC checks the file beside its
+     * receiver, so the next song's LIB_FILE goes at once ([onDoneAnswer] counts its answer by transfer id). Returns
+     * [FILE_SENT] once the bytes are in (a DONE's failure is counted later), [FILE_FAILED] or [FILE_SKIPPED].
+     */
     private suspend fun sendFile(s: SyncSession, item: PcSyncItem, ps: PcSong): Int {
         var counted = item.size
-        var attempt = 0
-        while (true) {
-            val audio = withContext(io) { source.audio(ps.song, item.formId) }
-            if (audio == null) {
-                // No longer on the phone (a download removed meanwhile): nothing to send.
-                editRun { r -> r.copy(bytesToDo = (r.bytesToDo - counted).coerceAtLeast(0)) }
-                return FILE_SKIPPED
-            }
-            try {
-                val size = audio.size
-                if (size != counted) {
-                    val was = counted
-                    editRun { r -> r.copy(bytesToDo = (r.bytesToDo - was + size).coerceAtLeast(0)) }
-                    counted = size
-                }
-                val known = record?.shas?.get(item.formId)?.takeIf { it.size == size && attempt == 0 }
-                val sha = known?.sha256 ?: withContext(io) { sha256Hex(audio) }.also { hex ->
-                    record = record?.let { it.copy(shas = it.shas + (item.formId to PcFileSha(size, hex))) }
-                }
-                val t = record?.run?.transfer?.takeIf { it.formId == item.formId && it.songId == item.songId && it.sha256 == sha && it.size == size }
-                    ?: PcTransfer(transfers.incrementAndGet() and 0x7FFF_FFFF, item.songId, item.formId, size, sha)
-                editRun { r -> r.copy(transfer = t) }
-                save(now = true)
-                val ackD = CompletableDeferred<BridgeLibraryProtocol.LibFileAck>()
-                val doneD = CompletableDeferred<BridgeLibraryProtocol.LibFileDone>()
-                ackWaiting[t.id] = ackD
-                doneWaiting[t.id] = doneD
-                try {
-                    // The first second's energy as the phone decodes it (the PC's offset check): computed off this
-                    // thread, and asked once more when the decoder failed the first time. Empty after that: the PC
-                    // then skips its offset check (the form stays unplaced, copied inline).
-                    var energy = withContext(io) { runCatching { audio.energy() }.getOrDefault(FloatArray(0)) }
-                    if (energy.isEmpty()) energy = withContext(io) { runCatching { audio.energy() }.getOrDefault(FloatArray(0)) }
-                    if (energy.isEmpty()) log("library sync: no energy envelope for ${item.formId}: the PC skips its offset check")
-                    send(s, BridgeLibraryProtocol.libFile(t.id, item.songId, item.formId, audio.mime, audio.extension, size, PcSyncPlan.unhex(sha), audio.durationMs, energy))
-                    val ack = withTimeoutOrNull(timing.replyMs) { ackD.await() } ?: throw Stop(Stop.NO_REPLY, "no LIB_FILE_ACK for ${item.songId}")
-                    when (ack.result) {
-                        BridgeLibraryProtocol.ACK_STORED_ALREADY -> { fileDone(t); return FILE_SENT }
-                        BridgeLibraryProtocol.ACK_NO_ROOM -> throw Stop(Stop.DISK_FULL, "the PC's library is full")
-                        BridgeLibraryProtocol.ACK_SEND -> Unit
-                        else -> { fileDone(t); return FILE_FAILED }
-                    }
-                    val from = ack.offset.coerceIn(0, size)
-                    liveSize.set(size)
-                    liveOffset.set(from)
-                    val upload = PcLibraryUpload(t.id, size, from, audio::open, onSent = { off, _ -> liveOffset.set(off); poke() })
-                    if (!link.addUpload(upload, s.serial)) throw Stop(Stop.LOST, "the session ended")
-                    val done = try {
-                        try {
-                            upload.finished.await()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            log("library sync: ${item.songId}'s file couldn't be read: ${e.message}")
-                            fileDone(t)
-                            return FILE_FAILED
-                        }
-                        withTimeoutOrNull(timing.doneMs) { doneD.await() } ?: throw Stop(Stop.NO_REPLY, "no LIB_FILE_DONE for ${item.songId}")
-                    } finally {
-                        link.dropUpload(upload)
-                        upload.stop()
-                    }
-                    when (done.result) {
-                        BridgeLibraryProtocol.DONE_STORED -> { fileDone(t); return FILE_SENT }
-                        BridgeLibraryProtocol.DONE_SHA_MISMATCH -> {
-                            record = record?.let { it.copy(shas = it.shas - item.formId) }
-                            editRun { r -> r.copy(transfer = null) }
-                            if (attempt++ == 0) continue
-                            fileDone(t)
-                            return FILE_FAILED
-                        }
-                        BridgeLibraryProtocol.DONE_CANT_DECODE -> {
-                            record = record?.let { it.copy(cantDecode = it.cantDecode + item.formId) }
-                            log("library sync: the PC can't decode ${item.formId} (${audio.mime})")
-                            runCatching { onCantDecode(item) }
-                            fileDone(t)
-                            return FILE_FAILED
-                        }
-                        BridgeLibraryProtocol.DONE_NO_ROOM -> throw Stop(Stop.DISK_FULL, "the PC's library is full")
-                        else -> { fileDone(t); return FILE_SKIPPED }
-                    }
-                } finally {
-                    ackWaiting.remove(t.id)
-                    doneWaiting.remove(t.id)
-                }
-            } finally {
-                withContext(NonCancellable + io) { runCatching { audio.close() } }
-            }
+        val audio = withContext(io) { source.audio(ps.song, item.formId) }
+        if (audio == null) {
+            // No longer on the phone (a download removed meanwhile): nothing to send.
+            editRun { r -> r.copy(bytesToDo = (r.bytesToDo - counted).coerceAtLeast(0)) }
+            return FILE_SKIPPED
         }
+        try {
+            val size = audio.size
+            if (size != counted) {
+                val was = counted
+                editRun { r -> r.copy(bytesToDo = (r.bytesToDo - was + size).coerceAtLeast(0)) }
+                counted = size
+            }
+            // LIB_FILE carries the hash, so a form not seen before is hashed here (one read); the kept `shas` cache
+            // spares the read on every later run.
+            val known = record?.shas?.get(item.formId)?.takeIf { it.size == size }
+            val sha = known?.sha256 ?: withContext(io) { sha256Hex(audio) }.also { hex ->
+                record = record?.let { it.copy(shas = it.shas + (item.formId to PcFileSha(size, hex))) }
+            }
+            val t = record?.run?.transfer?.takeIf { it.formId == item.formId && it.songId == item.songId && it.sha256 == sha && it.size == size }
+                ?: PcTransfer(transfers.incrementAndGet() and 0x7FFF_FFFF, item.songId, item.formId, size, sha)
+            editRun { r -> r.copy(transfer = t) }
+            save(now = true)
+            val ackD = CompletableDeferred<BridgeLibraryProtocol.LibFileAck>()
+            ackWaiting[t.id] = ackD
+            // Registered before LIB_FILE goes, so an answer can't be seen before its transfer is known (it counts
+            // even when it comes after the run's own end).
+            sentItems[t.id] = item
+            pendingDones++
+            if (pendingDones == 1) pendingIdle = CompletableDeferred()
+            try {
+                // The first second's energy as the phone decodes it (the PC's offset check): computed off this
+                // thread, and asked once more when the decoder failed the first time. Empty after that: the PC
+                // then skips its offset check (the form stays unplaced, copied inline).
+                var energy = withContext(io) { runCatching { audio.energy() }.getOrDefault(FloatArray(0)) }
+                if (energy.isEmpty()) energy = withContext(io) { runCatching { audio.energy() }.getOrDefault(FloatArray(0)) }
+                if (energy.isEmpty()) log("library sync: no energy envelope for ${item.formId}: the PC skips its offset check")
+                send(s, BridgeLibraryProtocol.libFile(t.id, item.songId, item.formId, audio.mime, audio.extension, size, PcSyncPlan.unhex(sha), audio.durationMs, energy))
+                val ack = withTimeoutOrNull(timing.replyMs) { ackD.await() } ?: throw Stop(Stop.NO_REPLY, "no LIB_FILE_ACK for ${item.songId}")
+                when (ack.result) {
+                    // No DONE comes for these: stop waiting for one.
+                    BridgeLibraryProtocol.ACK_STORED_ALREADY -> { dropPending(t.id); fileDone(t); return FILE_SENT }
+                    BridgeLibraryProtocol.ACK_NO_ROOM -> { dropPending(t.id); throw Stop(Stop.DISK_FULL, "the PC's library is full") }
+                    BridgeLibraryProtocol.ACK_SEND -> Unit
+                    else -> { dropPending(t.id); fileDone(t); return FILE_FAILED }
+                }
+                val from = ack.offset.coerceIn(0, size)
+                liveSize.set(size)
+                liveOffset.set(from)
+                val upload = PcLibraryUpload(t.id, size, from, audio::open, onSent = { off, _ -> liveOffset.set(off); poke() })
+                if (!link.addUpload(upload, s.serial)) throw Stop(Stop.LOST, "the session ended")
+                try {
+                    try {
+                        upload.finished.await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log("library sync: ${item.songId}'s file couldn't be read: ${e.message}")
+                        dropPending(t.id)
+                        fileDone(t)
+                        return FILE_FAILED
+                    }
+                    // The pieces are all in: go on with the next song; this one's DONE is taken when it comes.
+                    fileDone(t)
+                    return FILE_SENT
+                } finally {
+                    link.dropUpload(upload)
+                    upload.stop()
+                }
+            } catch (e: Throwable) {
+                // The transfer didn't get its pieces (the session went, a refuse, a pause): no answer will come.
+                dropPending(t.id)
+                throw e
+            } finally {
+                ackWaiting.remove(t.id)
+            }
+        } finally {
+            // Closed here, not off on [io]: for a cached form it is nothing, for a file it is a quick close, and the
+            // next song's LIB_FILE must not wait on another dispatcher hop.
+            runCatching { audio.close() }
+        }
+    }
+
+    /**
+     * Every LIB_FILE_DONE this run's transfer is answered with (on [main], one path only): stored is nothing more to
+     * say; the others are counted into the figures the card shows, with the cache/plan updated as before. It may come
+     * long after the run has finished — [sentItems] keeps the transfer that long.
+     */
+    private fun onDoneAnswer(done: BridgeLibraryProtocol.LibFileDone) {
+        val item = sentItems.remove(done.transfer) ?: return // not this run's (an older run, whose figures are settled)
+        pendingDones = (pendingDones - 1).coerceAtLeast(0)
+        if (pendingDones == 0) pendingIdle?.complete(Unit)
+        onDone(done, item)
+    }
+
+    /** The transfer will get no DONE (stored already, refused, or its pieces never went): stop waiting for one. */
+    private fun dropPending(id: Int) {
+        if (sentItems.remove(id) == null) return
+        pendingDones = (pendingDones - 1).coerceAtLeast(0)
+        if (pendingDones == 0) pendingIdle?.complete(Unit)
+    }
+
+    private fun onDone(done: BridgeLibraryProtocol.LibFileDone, item: PcSyncItem) {
+        when (done.result) {
+            BridgeLibraryProtocol.DONE_STORED -> Unit
+            BridgeLibraryProtocol.DONE_SHA_MISMATCH -> {
+                record = record?.let { it.copy(shas = it.shas - item.formId) }
+                countFailure(item)
+            }
+            BridgeLibraryProtocol.DONE_CANT_DECODE -> {
+                record = record?.let { it.copy(cantDecode = it.cantDecode + item.formId) }
+                log("library sync: the PC can't decode ${item.formId}")
+                runCatching { onCantDecode(item) }
+                countFailure(item)
+            }
+            BridgeLibraryProtocol.DONE_NO_ROOM -> {
+                deferredDiskFull = true
+                countFailure(item)
+            }
+            else -> countFailure(item)
+        }
+    }
+
+    /**
+     * One more failed form for the figures the card shows: the run under way (running, or paused) or, once it has
+     * finished, [lastRun] (so the count the listener sees is not short). A cancelled run is gone with its figures: an
+     * answer that late never brings it back.
+     */
+    private fun countFailure(item: PcSyncItem) {
+        val r = record ?: return
+        val run = r.run
+        if (run != null) {
+            val forms = (run.failedForms + item.formId).distinct()
+            record = r.copy(run = run.copy(failedForms = forms, failed = forms.size.toLong()))
+            publish()
+            return
+        }
+        val finished = lastRun
+        if (finished != null && stateCode == BridgeLibraryProtocol.SYNC_DONE) {
+            val forms = (finished.failedForms + item.formId).distinct()
+            lastRun = finished.copy(failedForms = forms, failed = forms.size.toLong())
+            publish()
+        }
+    }
+
+    /**
+     * The last files' checks finish before the run is called done (bounded: a lost reply must not hang it). Anything
+     * later is still counted by [onDoneAnswer] into the finished run's figures.
+     */
+    private suspend fun awaitPendingDones() {
+        if (pendingDones <= 0) return
+        val idle = pendingIdle ?: return
+        withTimeoutOrNull(timing.doneMs + 5_000) { idle.await() }
     }
 
     /**
@@ -1197,7 +1333,8 @@ class PcLibrarySync(
      * the PC may have stored the file unplaced, so only its next LIB_HAVE pages say what it can copy.
      */
     private fun fileDone(t: PcTransfer) {
-        editRun { r -> r.copy(transfer = null, bytesDone = r.bytesDone + t.size) }
+        // The next file may already be the run's transfer (its LIB_FILE goes before this one's DONE): keep that one.
+        editRun { r -> r.copy(transfer = r.transfer?.takeIf { it.id != t.id }, bytesDone = r.bytesDone + t.size) }
         liveOffset.set(0)
         liveSize.set(0)
     }
@@ -1333,7 +1470,6 @@ class PcLibrarySync(
         val gone = IOException("the session ended")
         haveWaiting.values.forEach { it.completeExceptionally(gone) }
         ackWaiting.values.forEach { it.completeExceptionally(gone) }
-        doneWaiting.values.forEach { it.completeExceptionally(gone) }
     }
 
     private fun editRun(f: (PcSyncRun) -> PcSyncRun) {
@@ -1598,49 +1734,107 @@ internal class AppPcLibrarySource(private val c: AppContainer) : PcLibrarySource
     }
 
     override suspend fun audio(song: Song, formId: String): PcAudioFile? = withContext(Dispatchers.IO) {
-        val dir = File(c.app.cacheDir, "pc-library").apply { mkdirs() }
-        val scratch = File(dir, "sending.bin")
-        scratch.delete()
-        val uri = c.audioOnPhone(formId, song.id, scratch) ?: return@withContext null
+        val loc = c.pcAudioLocation(formId, song.id) ?: return@withContext null
         val durationMs = song.durationSec.coerceAtLeast(0) * 1000L
+        when (loc) {
+            is com.prism.music.PcAudioLocation.File -> fileAudio(formId, loc.uri, durationMs)
+            is com.prism.music.PcAudioLocation.Cached -> cachedAudio(loc, durationMs) ?: fallbackAudio(loc, durationMs)
+        }
+    }
+
+    /** A file or content URI's bytes (a local file, a picked version, a matched lossless file): read as it is. */
+    private fun fileAudio(formId: String, uri: android.net.Uri, durationMs: Long, scratch: File? = null): PcAudioFile? {
         if (uri.scheme == "file") {
-            val f = File(uri.path ?: return@withContext null)
-            if (!f.isFile || f.length() <= 0) return@withContext null
+            val f = File(uri.path ?: return null)
+            if (!f.isFile || f.length() <= 0) return null
             val head = f.inputStream().use { headOf(it) }
             val (mime, ext) = PcAudioKind.sniff(head) ?: ("application/octet-stream" to "bin")
-            return@withContext object : PcAudioFile {
+            return object : PcAudioFile {
                 override val size = f.length()
                 override val mime = mime
                 override val extension = ext
                 override val durationMs = durationMs
-                override fun energy(): FloatArray = firstSecondEnergy(android.net.Uri.fromFile(f))
+                override fun energy(): FloatArray = pcEnergyFor(ext) { firstSecondEnergy(android.net.Uri.fromFile(f)) }
                 override fun open(offset: Long): InputStream = java.io.FileInputStream(f).also { it.channel.position(offset) }
-                override fun close() { if (f == scratch) f.delete() }
+                override fun close() { scratch?.delete() }
             }
         }
         val resolver = c.app.contentResolver
         val size = c.localMusic.track(formId)?.size?.takeIf { it > 0 }
             ?: runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
-        if (size <= 0) return@withContext null
-        val head = runCatching { resolver.openInputStream(uri)?.use { headOf(it) } }.getOrNull() ?: return@withContext null
+        if (size <= 0) return null
+        val head = runCatching { resolver.openInputStream(uri)?.use { headOf(it) } }.getOrNull() ?: return null
         val trackMime = c.localMusic.track(formId)?.mime
         val (mime, ext) = PcAudioKind.sniff(head) ?: trackMime?.let { it to PcAudioKind.extensionOf(it) } ?: ("application/octet-stream" to "bin")
-        object : PcAudioFile {
+        return object : PcAudioFile {
             override val size = size
             override val mime = mime
             override val extension = ext
             override val durationMs = durationMs
-            override fun energy(): FloatArray = firstSecondEnergy(uri)
-            override fun open(offset: Long): InputStream {
-                val input = resolver.openInputStream(uri) ?: throw IOException("can't open $uri")
-                var left = offset
-                while (left > 0) {
-                    val n = input.skip(left)
-                    if (n <= 0) { if (input.read() < 0) throw IOException("the file ended before $offset"); left-- } else left -= n
-                }
-                return input
-            }
+            override fun energy(): FloatArray = pcEnergyFor(ext) { firstSecondEnergy(uri) }
+            override fun open(offset: Long): InputStream =
+                (resolver.openInputStream(uri) ?: throw IOException("can't open $uri")).seek(offset)
             override fun close() = Unit
+        }
+    }
+
+    private fun InputStream.seek(offset: Long): InputStream = apply {
+        var left = offset
+        while (left > 0) {
+            val n = skip(left)
+            if (n <= 0) { if (read() < 0) throw IOException("the file ended before $offset"); left-- } else left -= n
+        }
+    }
+
+    /**
+     * A downloaded or wholly cached form, read straight from ExoPlayer's cache at an offset: no scratch copy, so the
+     * sync reads each byte once (where it used to write a whole copy and then read it twice).
+     */
+    private fun cachedAudio(loc: com.prism.music.PcAudioLocation.Cached, durationMs: Long): PcAudioFile? {
+        // The head tells the kind; a lossless form needs no envelope (the PC places it at offset 0).
+        val head = runCatching { cacheStream(loc, 0).use { headOf(it) } }.getOrNull() ?: return null
+        val (mime, ext) = PcAudioKind.sniff(head) ?: ("application/octet-stream" to "bin")
+        return CachedPcAudio(
+            size = loc.length,
+            mime = mime,
+            extension = ext,
+            durationMs = durationMs,
+            read = { offset -> cacheStream(loc, offset) },
+            energyNow = { pcEnergyFor(ext) { cacheEnergy(loc) } },
+        )
+    }
+
+    /** The last resort: a cache that can't be read as a stream, copied into the scratch file as it always was. */
+    private fun fallbackAudio(loc: com.prism.music.PcAudioLocation.Cached, durationMs: Long): PcAudioFile? {
+        val dir = File(c.app.cacheDir, "pc-library").apply { mkdirs() }
+        val scratch = File(dir, "sending.bin").apply { delete() }
+        val uri = c.pcAudioFallback(loc, scratch) ?: return null
+        com.prism.music.playback.AudioDiagnostics.log("pclibrary", "library sync: ${loc.key} read from a scratch copy (the cache couldn't be streamed)")
+        return fileAudio(loc.key, uri, durationMs, scratch)
+    }
+
+    /** The cache's bytes from [offset] as a stream (an ExoPlayer [CacheDataSource] at that position). */
+    private fun cacheStream(loc: com.prism.music.PcAudioLocation.Cached, offset: Long): InputStream {
+        val source = androidx.media3.datasource.cache.CacheDataSource(loc.cache, null)
+        source.open(
+            androidx.media3.datasource.DataSpec.Builder()
+                .setUri("prism://audio/${loc.key}").setKey(loc.key).setPosition(offset).build(),
+        )
+        return DataSourceInputStream(source)
+    }
+
+    /** The first second decoded from a cached form, for a lossy one's offset check. */
+    private fun cacheEnergy(loc: com.prism.music.PcAudioLocation.Cached): FloatArray {
+        val src = CacheMediaDataSource(loc.cache, loc.key, loc.length)
+        val ex = android.media.MediaExtractor()
+        return try {
+            ex.setDataSource(src)
+            decodeFirstSecond(ex)
+        } catch (e: Exception) {
+            FloatArray(0)
+        } finally {
+            runCatching { ex.release() }
+            src.close()
         }
     }
 
@@ -1697,9 +1891,20 @@ internal class AppPcLibrarySource(private val c: AppContainer) : PcLibrarySource
      */
     private fun firstSecondEnergy(uri: android.net.Uri): FloatArray {
         val ex = android.media.MediaExtractor()
-        var codec: android.media.MediaCodec? = null
         return try {
             ex.setDataSource(c.app, uri, null)
+            decodeFirstSecond(ex)
+        } catch (e: Exception) {
+            FloatArray(0)
+        } finally {
+            runCatching { ex.release() }
+        }
+    }
+
+    /** The decode loop shared by a URI's extractor and a cached form's. */
+    private fun decodeFirstSecond(ex: android.media.MediaExtractor): FloatArray {
+        var codec: android.media.MediaCodec? = null
+        return try {
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
                 ?: return FloatArray(0)
             ex.selectTrack(track)
@@ -1767,7 +1972,60 @@ internal class AppPcLibrarySource(private val c: AppContainer) : PcLibrarySource
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
-            runCatching { ex.release() }
+        }
+    }
+
+    /** A [androidx.media3.datasource.DataSource] as an [InputStream] (from where its spec started). */
+    private class DataSourceInputStream(private val source: androidx.media3.datasource.DataSource) : InputStream() {
+        private val one = ByteArray(1)
+        override fun read(): Int = if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xFF
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            val n = source.read(b, off, len)
+            return if (n < 0) -1 else n
+        }
+        override fun close() { runCatching { source.close() } }
+    }
+
+    /** MediaExtractor's view of a cached form: a read at a position is a cache read from there (the first second only). */
+    private class CacheMediaDataSource(
+        private val cache: androidx.media3.datasource.cache.Cache,
+        private val key: String,
+        private val length: Long,
+    ) : android.media.MediaDataSource() {
+        private var source: androidx.media3.datasource.DataSource? = null
+        private var at = -1L
+
+        override fun getSize(): Long = length
+
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (position < 0 || position >= length) return -1
+            val want = minOf(size.toLong(), length - position).toInt()
+            if (want <= 0) return -1
+            if (source == null || at != position) {
+                runCatching { source?.close() }
+                val opened = androidx.media3.datasource.cache.CacheDataSource(cache, null)
+                opened.open(
+                    androidx.media3.datasource.DataSpec.Builder()
+                        .setUri("prism://audio/$key").setKey(key).setPosition(position).build(),
+                )
+                source = opened
+                at = position
+            }
+            var got = 0
+            while (got < want) {
+                val n = source!!.read(buffer, offset + got, want - got)
+                if (n < 0) break
+                got += n
+            }
+            at += got
+            return if (got == 0) -1 else got
+        }
+
+        override fun close() {
+            runCatching { source?.close() }
+            source = null
+            at = -1
         }
     }
 

@@ -74,17 +74,18 @@ public static class DecodeProbe
             if (got < Math.Min(edge, frames)) return new(DecodeProbeStatus.CantDecode, rate, channels, frames, 0, 0, $"the start decodes {got} of {Math.Min(edge, frames)} frames");
             if (got < edge) Array.Resize(ref head, got * channels);
 
+            // A lossless decode is the phone's samples exactly (FLAC, WAV, AIFF, ALAC), so both decoders' frame 0 is
+            // the same sample: no correlation is needed, and a silent or flat start can't hide the placement. The head
+            // decoding is enough: the tail is never read (it's the expensive part for a whole library of FLACs).
+            if (IsLossless(d))
+                return new(DecodeProbeStatus.Ok, rate, channels, frames, 0, 1, null);
+
             long tailFrom = Math.Max(0, frames - edge);
             d.Seek(tailFrom);
             var tail = new float[edge * channels];
             long want = frames - tailFrom;
             int tailGot = ReadFully(d, tail, (int)want);
             if (tailGot < want) return new(DecodeProbeStatus.CantDecode, rate, channels, frames, 0, 0, $"the end decodes {tailGot} of {want} frames");
-
-            // A lossless decode is the phone's samples exactly (FLAC, WAV, AIFF, ALAC), so both decoders' frame 0 is
-            // the same sample: no correlation is needed, and a silent or flat start can't hide the placement.
-            if (IsLossless(d))
-                return new(DecodeProbeStatus.Ok, rate, channels, frames, 0, 1, null);
         }
         catch (Exception e) when (e is InvalidDataException or IOException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException)
         {

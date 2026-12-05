@@ -539,6 +539,45 @@ class AppContainer(val app: Application) {
     }
 
     /**
+     * The form [formId]'s audio as the PC's library sync sends it (called off the main thread): a file, a finished
+     * download, or a song cached whole. Unlike [audioOnPhone], a download or cache is **not** copied into a scratch
+     * file: the sync opens the cache directly at the offset it needs (one read instead of a write and two reads).
+     * Null when the form isn't all here.
+     */
+    internal fun pcAudioLocation(formId: String, songId: String): PcAudioLocation? {
+        cachedLocation(formId)?.let { return it }
+        if (formId == songId || versions.streamedOf(songId) != formId) return null
+        return cachedLocation(songId)
+    }
+
+    private fun cachedLocation(id: String): PcAudioLocation? {
+        if (id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX))
+            return localMusic.uriFor(id)?.let { PcAudioLocation.File(it) }
+        versions.fileOf(id)?.let(localMusic::uriFor)?.let { return PcAudioLocation.File(it) }
+        localLossless.matched[id]?.takeIf { it.uri !in localLossless.unplayable }?.let { return PcAudioLocation.File(it.uri) }
+        if (downloads.isDownloaded(id)) cachedIn(downloadCache, id)?.let { return it }
+        if (!playerCache.fullyCached(songCacheKey(id), 0, C.LENGTH_UNSET.toLong())) return null
+        return cachedIn(playerCache, songCacheKey(id))
+    }
+
+    private fun cachedIn(cache: Cache, key: String): PcAudioLocation? {
+        // A cache's content length is what the sync sends as the form's size; a cache without that metadata (a
+        // DownloadManager download may record none) still knows how many bytes it holds.
+        val meta = runCatching { ContentMetadata.getContentLength(cache.getContentMetadata(key)) }.getOrDefault(C.LENGTH_UNSET.toLong())
+        val length = meta.takeIf { it > 0 } ?: runCatching { cache.getCachedBytes(key, 0, Long.MAX_VALUE) }.getOrDefault(0)
+        return if (length > 0) PcAudioLocation.Cached(cache, key, length) else null
+    }
+
+    /**
+     * [loc]'s bytes copied into [scratch] — the sync's last resort when the cache can't be read as a stream — or its
+     * URI when it's a file already.
+     */
+    internal fun pcAudioFallback(loc: PcAudioLocation, scratch: File): android.net.Uri? = when (loc) {
+        is PcAudioLocation.File -> loc.uri
+        is PcAudioLocation.Cached -> copyCached(loc.cache, loc.key, scratch)
+    }
+
+    /**
      * The file on the phone matched to song [id] ([com.prism.music.data.local.LocalLossless.matched]): the player reads
      * that file for it ([PlaybackService.losslessFileFor]), so its own id ([formId]) is the recording heard — the id the
      * file is measured under. Null when none is matched, or the phone can't decode it (the stream plays that one).
@@ -1634,4 +1673,13 @@ class AppContainer(val app: Application) {
     fun clearSongCache() {
         runCatching { playerCache.keys.toList().forEach { playerCache.removeResource(it) } }
     }
+}
+
+/** How the PC's library sync reads a form on the phone (see [AppContainer.pcAudioLocation]). */
+internal sealed interface PcAudioLocation {
+    /** A file or a content URI (a local file, a picked version, a matched lossless file). */
+    class File(val uri: android.net.Uri) : PcAudioLocation
+
+    /** A finished download or a wholly cached song, read straight from [cache] at any offset (no scratch copy). */
+    class Cached(val cache: Cache, val key: String, val length: Long) : PcAudioLocation
 }

@@ -85,6 +85,26 @@ public sealed class LibrarySyncServerTests : IDisposable
 
     private static byte[] Random(int n) => RandomNumberGenerator.GetBytes(n);
 
+    /// <summary>The checks run beside the receiver: a DONE comes once its check is done, not at the last piece.</summary>
+    private static LibFileDoneMessage WaitDone(FakeLink link, uint transfer, LibFileResult? result = null)
+    {
+        Eventually(() => link.All<LibFileDoneMessage>().Any(d => d.Transfer == transfer && (result is null || d.Result == result)),
+            $"LIB_FILE_DONE for transfer {transfer}");
+        LibFileDoneMessage done = link.All<LibFileDoneMessage>().Last(d => d.Transfer == transfer);
+        if (result is LibFileResult expected) Assert.Equal(expected, done.Result);
+        return done;
+    }
+
+    private static void Eventually(Func<bool> condition, string what, int timeoutMs = 10_000)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (sw.ElapsedMilliseconds > timeoutMs) Assert.Fail("timed out waiting for " + what);
+            Thread.Sleep(10);
+        }
+    }
+
     /// <summary>Stores a file as a whole form without the sync's decode check (as an older build left it).</summary>
     private void StoreHeld(string songId, string formId, byte[] data, string ext,
         FormState state = FormState.Undecodable, DecodeCheck check = DecodeCheck.NotPlaced)
@@ -111,10 +131,10 @@ public sealed class LibrarySyncServerTests : IDisposable
         Assert.Equal(new LibFileAckMessage(7, LibFileAckResult.Send, 0), link.Last<LibFileAckMessage>());
         await Send(link, 7, data, 0, data.Length);
 
+        LibFileDoneMessage done = WaitDone(link, 7, LibFileResult.Stored);
         StoredForm form = _store.Form("f1")!;
         Assert.Equal(FormState.Complete, form.State);
         Assert.Equal(data, File.ReadAllBytes(form.Path));
-        var done = link.Last<LibFileDoneMessage>();
         Assert.Equal(new LibFileDoneMessage(7, LibFileResult.Stored, Fingerprint.Of(form.Path)!, 48000, 1, (ulong)SyntheticDecoders.Frames), done);
         Assert.Equal(64, done.Fingerprint.Length);
         Assert.Equal(DecodeCheck.OffsetFound, _store.FormDecodeCheck("f1"));
@@ -145,7 +165,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         await Deliver(again, FileMsg(1, data));
         Assert.Equal(new LibFileAckMessage(1, LibFileAckResult.Send, 1_200_004), again.Last<LibFileAckMessage>());
         await Send(again, 1, data, 1_200_004, data.Length, 1_000_000);
-        Assert.Equal(LibFileResult.Stored, again.Last<LibFileDoneMessage>().Result);
+        WaitDone(again, 1, LibFileResult.Stored);
         Assert.Equal(data, File.ReadAllBytes(_store.Form("f1")!.Path));
     }
 
@@ -162,7 +182,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         await Deliver(again, FileMsg(4, data));
         Assert.Equal(new LibFileAckMessage(4, LibFileAckResult.Send, 333_333), again.Last<LibFileAckMessage>());
         await Send(again, 4, data, 333_333, data.Length);
-        Assert.Equal(LibFileResult.Stored, again.Last<LibFileDoneMessage>().Result);
+        WaitDone(again, 4, LibFileResult.Stored);
         Assert.Equal(data, File.ReadAllBytes(_store.Form("f1")!.Path));
     }
 
@@ -238,7 +258,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         await Deliver(link, FileMsg(7, data, form: "f2"));
         Assert.Equal(new LibFileAckMessage(7, LibFileAckResult.Send, 0), link.Last<LibFileAckMessage>());
         await Send(link, 7, data, 0, data.Length);
-        Assert.Equal(LibFileResult.Stored, link.Last<LibFileDoneMessage>().Result);
+        WaitDone(link, 7, LibFileResult.Stored);
     }
 
     [Fact]
@@ -266,7 +286,7 @@ public sealed class LibrarySyncServerTests : IDisposable
 
         await Deliver(link, FileMsg(1, data));
         await Send(link, 1, data, 1000, data.Length);
-        Assert.Equal(LibFileResult.Stored, link.Last<LibFileDoneMessage>().Result);
+        WaitDone(link, 1, LibFileResult.Stored);
         Assert.Equal(data, File.ReadAllBytes(_store.Form("f1")!.Path));
     }
 
@@ -278,8 +298,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         byte[] data = Random(4000);
         await Deliver(link, SongMsg("s1"), FileMsg(1, data, ext: "webm"));
         await Send(link, 1, data, 0, data.Length);
-        LibFileDoneMessage done = link.Last<LibFileDoneMessage>();
-        Assert.Equal(LibFileResult.CantDecode, done.Result);
+        LibFileDoneMessage done = WaitDone(link, 1, LibFileResult.CantDecode);
         Assert.Equal(FormState.Undecodable, _store.Form("f1")!.State);
         Assert.False(_store.IsCopyable("f1"));
         LibHaveEntry entry = Entry("s1");
@@ -297,8 +316,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         byte[] data = Random(4000);
         await Deliver(link, SongMsg("s1"), FileMsg(1, data, energy: Enumerable.Repeat(0.1f, 100).ToArray()));
         await Send(link, 1, data, 0, data.Length);
-        LibFileDoneMessage done = link.Last<LibFileDoneMessage>();
-        Assert.Equal(LibFileResult.Stored, done.Result);
+        LibFileDoneMessage done = WaitDone(link, 1, LibFileResult.Stored);
         Assert.Equal((ulong)SyntheticDecoders.Frames, done.Frames);
         Assert.Equal(FormState.Complete, _store.Form("f1")!.State);
         Assert.Equal(DecodeCheck.NotPlaced, _store.FormDecodeCheck("f1"));
@@ -325,8 +343,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         FakeLink link = Connect();
         await Deliver(link, SongMsg("s1"), FileMsg(1, data, ext: ext, energy: energy));
         await Send(link, 1, data, 0, data.Length, 100_000);
-        LibFileDoneMessage done = link.Last<LibFileDoneMessage>();
-        Assert.Equal(LibFileResult.Stored, done.Result);
+        LibFileDoneMessage done = WaitDone(link, 1, LibFileResult.Stored);
         Assert.Equal(Fingerprint.Of(MediaFixtures.Media(file)), done.Fingerprint);
         Assert.Equal(48000u, done.Rate);
         Assert.Equal(2, done.Channels);
@@ -345,7 +362,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         FakeLink link = Connect();
         await Deliver(link, SongMsg("s1"), FileMsg(1, data, ext: "webm"));
         await Send(link, 1, data, 0, data.Length);
-        Assert.Equal(LibFileResult.CantDecode, link.Last<LibFileDoneMessage>().Result);
+        WaitDone(link, 1, LibFileResult.CantDecode);
         Assert.False(Entry("s1").Flags.HasFlag(LibHaveFlags.AudioComplete));
         Assert.True(Entry("s1").Flags.HasFlag(LibraryInventoryFlags.HeldNotPlayable));
     }
@@ -619,6 +636,90 @@ public sealed class LibrarySyncServerTests : IDisposable
         Assert.Equal(new LibFileAckMessage(2, LibFileAckResult.Send, 2000), link.Last<LibFileAckMessage>());
     }
 
+    // ---- Pipelined checks
+
+    [Fact]
+    public async Task TwoFilesAreCheckedOutOfOrderAndEachGetsItsDone()
+    {
+        // The big file's check takes about 15× the small one's: the small DONE comes first.
+        _decoders.DelayPerByteMs = 0.0005;
+        FakeLink link = Connect();
+        byte[] big = Random(1_500_000), small = Random(100_000);
+        await Deliver(link, FileMsg(1, big, form: "f1"));
+        await Send(link, 1, big, 0, big.Length, 1_000_000);
+        await Deliver(link, FileMsg(2, small, form: "f2"));
+        await Send(link, 2, small, 0, small.Length);
+
+        Eventually(() => link.All<LibFileDoneMessage>().Count == 2, "both DONEs");
+        LibFileDoneMessage[] dones = link.All<LibFileDoneMessage>().ToArray();
+        Assert.All(dones, d => Assert.Equal(LibFileResult.Stored, d.Result));
+        Assert.Equal(new uint[] { 1, 2 }, dones.Select(d => d.Transfer).OrderBy(t => t));
+        Assert.Equal(2u, dones[0].Transfer); // the small one, though it came second
+        Assert.Equal(FormState.Complete, _store.Form("f1")!.State);
+        Assert.Equal(FormState.Complete, _store.Form("f2")!.State);
+    }
+
+    [Fact]
+    public async Task TheReceiverWaitsWhileTheCheckQueueIsFull()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        _decoders.BeforeOpen = _ => gate.Wait(TimeSpan.FromSeconds(20));
+        FakeLink link = Connect();
+        for (int i = 0; i < LibrarySyncServer.MaxPendingChecks; i++)
+        {
+            byte[] data = Random(1000);
+            await Deliver(link, FileMsg((uint)(i + 1), data, form: $"f{i}"));
+            await Send(link, (uint)(i + 1), data, 0, data.Length);
+        }
+        Assert.Equal(LibrarySyncServer.MaxPendingChecks, link.All<LibFileAckMessage>().Count);
+
+        // One more than the queue holds: the receiver holds its LIB_FILE (no ACK) until a check frees a slot.
+        byte[] ninth = Random(1000);
+        Assert.True(_server.OnMessage(link, FileMsg(99, ninth, form: "f9")));
+        await Task.Delay(200);
+        Assert.DoesNotContain(link.All<LibFileAckMessage>(), a => a.Transfer == 99);
+
+        gate.Set();
+        Eventually(() => link.All<LibFileAckMessage>().Any(a => a.Transfer == 99), "the held ACK");
+        Assert.Equal(LibFileAckResult.Send, link.All<LibFileAckMessage>().Last(a => a.Transfer == 99).Result);
+        Eventually(() => link.All<LibFileDoneMessage>().Count >= LibrarySyncServer.MaxPendingChecks, "the checks finishing");
+    }
+
+    [Fact]
+    public async Task ADisconnectWhileCheckingStillCompletesTheForm()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        _decoders.BeforeOpen = _ => gate.Wait(TimeSpan.FromSeconds(10));
+        FakeLink link = Connect();
+        byte[] data = Random(5000);
+        await Deliver(link, FileMsg(1, data));
+        await Send(link, 1, data, 0, data.Length);
+        _server.OnClosed(link);
+        await _server.FlushAsync();
+        gate.Set();
+
+        Eventually(() => _store.Form("f1")?.State == FormState.Complete, "the form completed after the drop");
+        Assert.Equal(DecodeCheck.OffsetFound, _store.FormDecodeCheck("f1"));
+        Assert.True(_store.IsCopyable("f1"));
+    }
+
+    [Fact]
+    public async Task CancellingDuringTheChecksLeavesWholeFilesAlone()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        _decoders.BeforeOpen = _ => gate.Wait(TimeSpan.FromSeconds(10));
+        FakeLink link = Connect();
+        byte[] data = Random(5000);
+        await Deliver(link, FileMsg(1, data));
+        await Send(link, 1, data, 0, data.Length);
+        Assert.True(_server.Cancel());
+        await _server.FlushAsync();
+        // The bytes were all in before the cancel: its check goes on and the file is kept.
+        gate.Set();
+        Eventually(() => _store.Form("f1")?.State == FormState.Complete, "the completed file");
+        Assert.Equal(data, File.ReadAllBytes(_store.Form("f1")!.Path));
+    }
+
     // ---- Stems (LIB_STEM_*)
 
     /// <summary>A form stored whole (so it has a rate), with files of separated vocals written for it, then offered.</summary>
@@ -629,6 +730,7 @@ public sealed class LibrarySyncServerTests : IDisposable
         byte[] audio = Random(2000);
         await Deliver(link, SongMsg("s1", "f1"), FileMsg(1, audio, form: "f1"));
         await Send(link, 1, audio, 0, audio.Length);
+        WaitDone(link, 1, LibFileResult.Stored); // its rate comes from the finished check
         Directory.CreateDirectory(Path.GetDirectoryName(_store.StemsPath("f1", vocals: true))!);
         File.WriteAllBytes(_store.StemsPath("f1", vocals: true), stem);
         _store.SetStems("f1", (ulong)stem.Length, T0);
@@ -939,6 +1041,10 @@ public sealed class LibrarySyncServerTests : IDisposable
         public static readonly float[] Energy = DecodeProbe.Envelope(Pcm, 1, Rate);
 
         public volatile bool Fail;
+        /// <summary>Called on the checking thread before a file is decoded (a test blocks or counts here).</summary>
+        public Action<string>? BeforeOpen;
+        /// <summary>Each file's check takes this long per byte of its size (out-of-order tests).</summary>
+        public double DelayPerByteMs;
 
         private static float[] MakePcm()
         {
@@ -949,8 +1055,16 @@ public sealed class LibrarySyncServerTests : IDisposable
             return pcm;
         }
 
-        public IAudioFileDecoder Open(string path, long decoderOffset) =>
-            Fail ? throw new InvalidDataException("not audio") : new Decoder(decoderOffset);
+        public IAudioFileDecoder Open(string path, long decoderOffset)
+        {
+            BeforeOpen?.Invoke(path);
+            if (DelayPerByteMs > 0)
+            {
+                int ms = (int)Math.Min(15_000, new FileInfo(path).Length * DelayPerByteMs);
+                if (ms > 0) Thread.Sleep(ms);
+            }
+            return Fail ? throw new InvalidDataException("not audio") : new Decoder(decoderOffset);
+        }
 
         private sealed class Decoder(long offset) : IAudioFileDecoder
         {

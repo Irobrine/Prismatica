@@ -102,7 +102,10 @@ go only on the wired link, in the Upload lane after audio (one piece every 50 ms
 separated vocals the PC sends back (`LIB_STEM_*`), one set at a time, after audio; everything else may go on either
 link, after audio. One file at a time. A LIB_FILE_DATA anywhere but the next expected offset (or past the
 size) ends the transfer with LIB_FILE_DONE 4; the PC keeps the `.part` up to the last piece in order, so the next
-LIB_FILE resumes from there. Pieces of a transfer that has ended are dropped.
+LIB_FILE resumes from there. Pieces of a transfer that has ended are dropped. The PC checks a file (SHA-256, decode
+probe, fingerprint) beside its receiver: once its last piece is in, the file is whole on disk and the *next* LIB_FILE is
+answered at once, while LIB_FILE_DONE for earlier transfers goes out when their checks finish — in any order, by
+transfer id (at most 8 checks are in flight; a ninth LIB_FILE waits for a slot before its ACK).
 
 | Type | Name | Direction | Payload |
 | --- | --- | --- | --- |
@@ -225,20 +228,25 @@ ask), and **separated vocals** as soon as a wired phone connects (and whenever s
 
 ## The sync
 
-- **Phone (`PcLibrarySync`, its state kept per PC library id):** listing (liked, downloads, local files, every
+- **Phone (`PcLibrarySync`, its state kept per PC library id; the forms' hashes and can't-decode ones in their own
+  `known-<id>.json`, so a run's state reset never makes every file be hashed again):** listing (liked, downloads, local files, every
   playlist, episodes and videos in them) into a manifest (song id → form, details revision, lyrics hash); comparing with
   the PC's inventory (LIB_HAVE pages): details where they changed, the file where the form is missing or different and
   the audio is on the phone, lyrics where the hash changed, LIB_REMOVE for songs in no list; lists always. Sending one
-  song at a time: `audioOnPhone` (never a download), SHA-256, LIB_FILE → ACK (resume offset) → DATA → DONE, then cover and
-  lyrics; downloads and local files first.
+  song at a time (never a new download): its bytes read where they are — a file as it is, a finished download or a
+  wholly cached song read straight from ExoPlayer's cache at an offset (no scratch copy), one read per byte — SHA-256,
+  LIB_FILE → ACK (resume offset) → DATA, then cover and lyrics; downloads and local files first. Lossless forms send no
+  energy envelope (the PC places them at offset 0); a run ends with one log line: songs, MB and the average MB/s.
 - **Pause** finishes the current piece and stops; **losing the cable** waits ("waiting for the cable"), cursor kept; **an
   app restart** resumes from the kept cursor and the PC's `.part` offsets; **cancel** drops the plan (complete files
   stay, `.part` files go). The bridge's buttons send LIB_CONTROL; the phone has a card in Settings → PC audio.
 - **Incremental:** later runs only send differences. A light check runs on each wired connection (inventory revision).
 - **Progress** on both sides (songs and bytes). **Disk:** an estimate before starting; the cap (state 2 pauses the run);
   stems capped separately (10 GB). **Removed songs:** hidden at once, files deleted after 30 days unless they come back.
-- **Decode check** on the PC before DONE: the first and last 2 s decoded; the phone's first-second energy envelope
-  cross-correlated (±50 ms) for `decoder_offset`; a file that won't decode or whose offset can't be found plays inline.
+- **Decode check** on the PC before DONE, beside the receiver (pipelined): the first 2 s decoded (and for lossy formats
+  the last 2 s too); the phone's first-second energy envelope cross-correlated (±50 ms) for `decoder_offset`; a file that
+  won't decode or whose offset can't be found plays inline. Lossless formats (FLAC, WAV, AIFF, ALAC) are placed at
+  offset 0 after the head decodes: the tail is never read.
 
 ## Work packages
 
