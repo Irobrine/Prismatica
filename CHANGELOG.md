@@ -2,6 +2,43 @@
 
 What changed in each release. Older releases are described on the [Releases page](https://github.com/Yigder/Prism/releases).
 
+## 1.6.0
+
+Prismatica Bridge for Windows, playing the phone's audio on a PC, comments, auto snooze, scan and backup controls, and battery changes.
+
+### Prismatica Bridge (Windows)
+
+- **A Windows app in this release**: PrismaticaBridge.exe, one file, Windows 10 version 1903 or later, or Windows 11 (x64). It is not code-signed, so Windows may show a SmartScreen warning: More info → Run anyway. PrismaticaBridge-1.6.0-win-x64.zip also holds the FFmpeg files the PC's own library needs.
+- The phone keeps the queue and all processing; the PC plays the finished audio losslessly as FLAC. Pair the phone and the PC in Bluetooth once. With USB debugging on and the cable connected, the phone uses USB instead; USB is always lossless.
+- PC window and tray: play/pause, previous/next, seek, volume, shuffle, repeat, like, not for me and more; queue with drag, select and clear; Home and Library tabs with the phone's lists; search; lyrics and Sing (source, offset, key); PC-local library; Sync lyrics on the PC; lyrics engine on the GPU; the phone's color schemes; tray click actions; start with Windows.
+- Keys: Space play/pause, arrows seek and volume, Ctrl+arrows previous/next, Ctrl+Tab tabs, Ctrl+` pills.
+
+### Play on a PC (phone)
+
+- **Play on a PC** (Settings → Speakers, TVs & browser → PC audio → Play on a PC): pick a paired PC under PC, choose Quality (Lossless (FLAC) or Opus kbit/s), and use Connect now when needed. The output picker (player → Play on) shows the PC once it is picked; tapping its row disconnects.
+- **PC button**: add it in Settings → Player → Buttons in the row. A tap disconnects or reconnects; a hold opens the PC audio group.
+- **Library on the PC** (Settings → Speakers, TVs & browser → PC audio → Library on the PC): sync the phone's library to the PC with Sync now, Pause sync, Resume sync and Cancel sync, with progress.
+- With the cable connected, lyrics enhancement and Sync lyrics run on the PC; the sheet says so.
+
+### Player, comments and snooze
+
+- **Comments** (add the button in Settings → Player → Buttons in the row; then player row → Comments): the playing video's YouTube comments, with Show more and replies. Disabled for local files and podcasts.
+- **Auto snooze** (Snoozed tracks: hold Snooze in the player row, or the gear beside Buttons in the row → Snoozed tracks → Auto snooze after): snooze a track after N plays (1–999) for the sheet's default days. Off by default.
+
+### Scans, downloads and backup
+
+- **Keep sets scanned** (Settings → Your music → Scans → One after another → Keep sets scanned, off): songs that join a finished set are scanned soon after, only the new ones. Its notifications use the Keep sets scanned category.
+- **Also download each music video's song** (Settings → Scans → Music videos, off): downloads the matched song with the video. Deleting the video keeps the song.
+- **Backup and restore run in the background** (Settings → Backup & about → Back up or Restore from a backup): progress on the row and in a notification with Stop. A failed backup says Backup errored; a finished restore says Restore ready. A restore reuses the phone's unchanged files and says when there is not enough space.
+
+### Battery
+
+- The screen stays on only while music plays or buffers and only where it matters; it is released 10 seconds after playback stops. The visualizer runs only when drawn, the playhead only while playing, animated covers pause under sheets, device/TV/car searches stop in the background, a video's picture is not fetched when it cannot be seen, Wi-Fi is held only while needed, scan wake locks expire after 10 minutes without progress, and Discord disconnects after 5 idle minutes.
+
+### Under the hood
+
+- The Bridge's 958 tests pass, with 1 skipped. The exe in this release is built from this tag.
+
 ## 1.5.0
 
 Sound analysis and sleep scores, a Scans settings page, lyrics search, music video matching, menu editing, and backup changes.
