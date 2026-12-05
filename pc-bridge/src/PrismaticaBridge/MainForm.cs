@@ -58,6 +58,7 @@ internal sealed partial class MainForm : Form
     private readonly ToolStripMenuItem _trayPrevious;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
     private readonly MiddleDragScroll _middleDrag;
+    private readonly TabShortcutFilter _tabShortcut;
     private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 600 };
     private Palette _palette = Theme.Current;
     private NowPlayingSnapshot? _nowPlaying;
@@ -101,6 +102,10 @@ internal sealed partial class MainForm : Form
         // Windows' middle-button drag scrolling, over the lists and the page alike.
         _middleDrag = new MiddleDragScroll();
         Application.AddMessageFilter(_middleDrag);
+        // Ctrl+Tab switches tabs whatever has the focus: a focused button or a popup would otherwise take the Tab for
+        // focus navigation and move on to the next control instead.
+        _tabShortcut = new TabShortcutFilter(this);
+        Application.AddMessageFilter(_tabShortcut);
 
         _card = BuildNowPlayingCard();
         var column = _column;
@@ -700,6 +705,36 @@ internal sealed partial class MainForm : Form
             Notify(PhoneReconnector.FailedText);
     }
 
+    /// <summary>Ctrl+Tab / Ctrl+Shift+Tab from anywhere: the tabs' own step (<see cref="LibrarySection.SelectRelative"/>).</summary>
+    internal void SelectTabRelative(int direction) => _library.SelectRelative(direction);
+
+    /// <summary>
+    /// Takes Ctrl+Tab and Ctrl+Shift+Tab before the control with the focus sees them, and switches tabs. Without this a
+    /// focused button (or a list's popup) takes the Tab as focus navigation and the next control gets picked instead.
+    /// </summary>
+    private sealed class TabShortcutFilter : IMessageFilter
+    {
+        private const int WmKeyDown = 0x0100, WmSysKeyDown = 0x0104, VkTab = 0x09, VkControl = 0x11, VkShift = 0x10;
+        private readonly MainForm _form;
+
+        public TabShortcutFilter(MainForm form) => _form = form;
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg is not (WmKeyDown or WmSysKeyDown) || (int)m.WParam != VkTab) return false;
+            if ((NativeMethods.GetKeyState(VkControl) & 0x8000) == 0) return false;
+            bool back = (NativeMethods.GetKeyState(VkShift) & 0x8000) != 0;
+            _form.BeginInvokeSafe(() => _form.SelectTabRelative(back ? -1 : 1));
+            return true;
+        }
+
+        private static class NativeMethods
+        {
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            internal static extern short GetKeyState(int key);
+        }
+    }
+
     /// <summary>The control that has the focus, down through nested containers.</summary>
     private Control? ActiveControlDeep()
     {
@@ -920,6 +955,7 @@ internal sealed partial class MainForm : Form
         {
             Application.RemoveMessageFilter(_middleDrag);
             _middleDrag.Dispose();
+            Application.RemoveMessageFilter(_tabShortcut);
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _timer.Dispose();
             _saveTimer.Dispose();
