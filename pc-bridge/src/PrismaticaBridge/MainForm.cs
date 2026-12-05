@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using PrismaticaBridge.Core;
 using PrismaticaBridge.Core.Protocol;
@@ -60,6 +61,8 @@ internal sealed partial class MainForm : Form
     private readonly MiddleDragScroll _middleDrag;
     private readonly TabShortcutFilter _tabShortcut;
     private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 600 };
+    /// <summary>Runs after the last WM_DPICHANGED of a burst (dragging the window across monitors): one layout then.</summary>
+    private readonly System.Windows.Forms.Timer _dpiSettle = new() { Interval = 150 };
     private Palette _palette = Theme.Current;
     private NowPlayingSnapshot? _nowPlaying;
     private bool _connected;
@@ -90,6 +93,8 @@ internal sealed partial class MainForm : Form
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
+        // The window is repainted as a whole when it is resized by a DPI change (dragged to another monitor).
+        DoubleBuffered = true;
         Text = "Prismatica Bridge";
         // Resizable and maximizable. The content is one column that wraps to the window's width (and scrolls when the
         // window is shorter than it); the now-playing card grows with a wider window. See ResponsiveLayout.cs.
@@ -186,6 +191,14 @@ internal sealed partial class MainForm : Form
         UpdateVolumeText();
         _volume.ValueChanging += v => SetVolumeFromUser((int)Math.Round(v));
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); _app.SaveSettings(); };
+        // After a DPI change has settled: lay the column out once. Laying it out while the window is being dragged
+        // across monitors meant re-fitting every wrapped label (about a millisecond of text measuring each) for each
+        // intermediate size, inside Windows' move loop.
+        _dpiSettle.Tick += (_, _) =>
+        {
+            _dpiSettle.Stop();
+            FlushLayout();
+        };
         _tips.SetToolTip(_speaker, "The PC's own volume for the bridge (also in the Volume Mixer); the phone's volume keys " +
                                    $"don't change it. {Core.Shortcuts.Label(Core.ShortcutAction.VolumeUp)}/" +
                                    $"{Core.Shortcuts.Label(Core.ShortcutAction.VolumeDown)} or the mouse wheel change it too.");
@@ -887,6 +900,165 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    private const int WmEnterSizeMove = 0x0231, WmExitSizeMove = 0x0232, WmDpiChanged = 0x02E0;
+
+    /// <summary>Inside Windows' move/size loop (a title-bar drag or a resize).</summary>
+    private bool _moving;
+    /// <summary>A WM_DPICHANGED swallowed during the drag, to be replayed once it has ended.</summary>
+    private bool _dpiPending;
+    private IntPtr _pendingDpiWParam;
+    private DpiRect _pendingDpiRect;
+    /// <summary>Where the window was when that change was swallowed (the replay shifts the suggestion by the drag).</summary>
+    private DpiRect _pendingWindowRect;
+    /// <summary>The unmanaged copy of the replayed message's RECT (the pointer must outlive the post). Kept, not leaked.</summary>
+    private IntPtr _dpiRectBuffer;
+
+    /// <summary>
+    /// Windows' own move/size loop and a monitor's DPI change. A crossing is the expensive part: WinForms rescales the
+    /// whole control tree synchronously, inside the loop, so the window stops following the cursor for a frame or more.
+    /// So while the drag runs the change is swallowed (the window keeps its pixel size, which is what dragging should
+    /// feel like) and replayed once the drag has ended, outside the loop. The 250 ms refresh also stops for the drag,
+    /// and the replayed change's layout waits for <see cref="_dpiSettle"/>.
+    /// </summary>
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WmDpiChanged && _moving && m.LParam != IntPtr.Zero)
+        {
+            // Not passed on: WinForms would scale the tree right here. The DPI and the suggested rectangle are
+            // copied (the RECT belongs to the caller and is only valid for this call).
+            _dpiPending = true;
+            _pendingDpiWParam = m.WParam;
+            _pendingDpiRect = Marshal.PtrToStructure<DpiRect>(m.LParam);
+            GetWindowRect(Handle, out _pendingWindowRect);
+            // The frame gets thicker/thinner at the crossing and that resizes the client area: laying the column out
+            // for it now would measure every label in the middle of the drag for a few pixels.
+            _column.DeferLayout = true;
+            return;
+        }
+
+        base.WndProc(ref m);
+        switch (m.Msg)
+        {
+            case WmEnterSizeMove:
+                _moving = true;
+                _timer.Stop();
+                _dpiSettle.Stop(); // no layout of a change that happened just before the drag, mid-drag
+                // Nothing repaints while the window is dragged: Windows moves the frame and what is in it, so the
+                // window follows the pointer with no drawing at all; the one repaint comes when it is let go. This is
+                // what took the last of the lag at a monitor's edge, where a thicker frame repaints the whole client.
+                SetRedraw(false);
+                break;
+            case WmExitSizeMove:
+                _moving = false;
+                SetRedraw(true);
+                _timer.Start();
+                // The replayed change lays itself out when it settles; without one, the column is laid out now.
+                if (!ReplayDpiChange()) FlushLayout();
+                RefreshStatus();
+                break;
+            case WmDpiChanged:
+                _dpiPending = false; // a real change supersedes one swallowed earlier
+                _column.DeferLayout = true;
+                _dpiSettle.Stop();
+                _dpiSettle.Start();
+                break;
+        }
+    }
+
+    /// <summary>Windows' redrawing of this window on or off (during a drag), without touching the frame.</summary>
+    private void SetRedraw(bool on)
+    {
+        SendMessage(Handle, 0x000B /* WM_SETREDRAW */, on ? 1 : 0, IntPtr.Zero);
+        if (on)
+        {
+            Invalidate(true);
+            Update();
+        }
+    }
+
+    /// <summary>Lays the window out once (deferred by a DPI change) and repaints it.</summary>
+    private void FlushLayout()
+    {
+        _column.DeferLayout = false;
+        _column.PerformLayout();
+        _root.PerformLayout();
+        Invalidate(true);
+    }
+
+    /// <summary>
+    /// Posts the WM_DPICHANGED swallowed during the drag back to the window, so WinForms scales and the app lays out
+    /// once, after the drag. False when there is nothing to replay (the drag ended on the monitor it started from).
+    /// </summary>
+    private bool ReplayDpiChange()
+    {
+        if (!_dpiPending) return false;
+        _dpiPending = false;
+
+        int pendingDpi = (int)((long)_pendingDpiWParam & 0xFFFF); // the X DPI (the Y one in the high word is the same)
+        int nowDpi = (int)GetDpiForWindow(Handle);
+        if (nowDpi == 0 || nowDpi == DeviceDpi) return false; // back where it came from: nothing to scale
+
+        IntPtr wParam = _pendingDpiWParam;
+        var rect = _pendingDpiRect;
+        // What the drag did since the crossing, in the old DPI's pixels: the window is where the mouse left it (and
+        // as big as it was left), while the suggestion's size is the same size at the new DPI.
+        double k = DeviceDpi > 0 ? (double)nowDpi / DeviceDpi : 1;
+        bool hasNow = GetWindowRect(Handle, out var now);
+        if (nowDpi != pendingDpi || !hasNow)
+        {
+            // The drag ended on a monitor no later crossing reported: the message for where the window is now, its
+            // rectangle grown as the new DPI would size it.
+            wParam = (IntPtr)(((long)nowDpi << 16) | (uint)nowDpi);
+            if (hasNow)
+            {
+                int w = (int)Math.Round((now.Right - now.Left) * k), h = (int)Math.Round((now.Bottom - now.Top) * k);
+                rect = new DpiRect { Left = now.Left, Top = now.Top, Right = now.Left + w, Bottom = now.Top + h };
+            }
+        }
+        else
+        {
+            // The crossing's suggestion, moved with the rest of the drag (and grown by any resizing since).
+            int dx = now.Left - _pendingWindowRect.Left, dy = now.Top - _pendingWindowRect.Top;
+            int dw = (now.Right - now.Left) - (_pendingWindowRect.Right - _pendingWindowRect.Left);
+            int dh = (now.Bottom - now.Top) - (_pendingWindowRect.Bottom - _pendingWindowRect.Top);
+            rect = new DpiRect
+            {
+                Left = _pendingDpiRect.Left + dx,
+                Top = _pendingDpiRect.Top + dy,
+                Right = _pendingDpiRect.Right + dx + (int)Math.Round(dw * k),
+                Bottom = _pendingDpiRect.Bottom + dy + (int)Math.Round(dh * k),
+            };
+        }
+
+        if (_dpiRectBuffer == IntPtr.Zero) _dpiRectBuffer = Marshal.AllocHGlobal(Marshal.SizeOf<DpiRect>());
+        Marshal.StructureToPtr(rect, _dpiRectBuffer, false);
+        if (PostMessage(Handle, WmDpiChanged, wParam, _dpiRectBuffer)) return true;
+        Marshal.FreeHGlobal(_dpiRectBuffer); // the message never went out
+        _dpiRectBuffer = IntPtr.Zero;
+        return false;
+    }
+
+    /// <summary>A Win32 RECT (the lParam of WM_DPICHANGED: the window rectangle Windows suggests for the new DPI).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DpiRect
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out DpiRect rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -960,6 +1132,8 @@ internal sealed partial class MainForm : Form
             _timer.Dispose();
             _saveTimer.Dispose();
             _seekByTimer.Dispose();
+            _dpiSettle.Dispose();
+            if (_dpiRectBuffer != IntPtr.Zero) Marshal.FreeHGlobal(_dpiRectBuffer);
             _trayClickTimer.Dispose();
             _tips.Dispose();
             _tray.Dispose();

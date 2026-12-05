@@ -261,6 +261,14 @@ internal sealed class ColumnPanel : Panel
 
     private int Px(float logical) => (int)Math.Round(logical * DeviceDpi / 96f);
 
+    /// <summary>
+    /// Set while the window is crossing to a monitor with another DPI (MainForm clears it when the change settles):
+    /// arranging now would measure every item at each intermediate size, and each wrapped label's fit is about a
+    /// millisecond of text measuring. The framework has already scaled the children's bounds by then, so the column
+    /// only needs the one arrangement that follows.
+    /// </summary>
+    public bool DeferLayout { get; set; }
+
     /// <summary>The content's height at a client width (without a scrollbar), for the window's opening size.</summary>
     public int MeasureHeight(int clientWidth) => Arrange(clientWidth, apply: false);
 
@@ -326,6 +334,7 @@ internal sealed class ColumnPanel : Panel
     protected override void OnLayout(LayoutEventArgs levent)
     {
         if (_arranging) return;
+        if (DeferLayout) return; // one layout follows when the DPI change settles (MainForm)
         _arranging = true;
         try
         {
