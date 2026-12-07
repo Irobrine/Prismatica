@@ -214,8 +214,13 @@ class LyricsOverlayPlayer(
         }
         val order = shown
         val real = if (order != null && mediaItemIndex in order.indices) order[mediaItemIndex] else mediaItemIndex
+        // 1.8.8 "Blend when I skip": Next, Previous and a jump in the queue may be taken over (the song heard carries on).
+        if (skipHook?.invoke(real, seekCommand) == true) return com.google.common.util.concurrent.Futures.immediateVoidFuture()
         return super.handleSeek(real, positionMs, seekCommand)
     }
+
+    /** A skip to a place in the queue ([Player] command [seekCommand]); true when it was taken over ([SkipFade.press]). */
+    var skipHook: ((index: Int, seekCommand: Int) -> Boolean)? = null
 
     override fun getState(): State {
         var s = super.getState()

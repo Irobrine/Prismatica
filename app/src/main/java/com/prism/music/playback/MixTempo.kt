@@ -475,6 +475,8 @@ class MixTempo(
         val features: com.prism.music.analysis.SongFeatures? = null,
         /** The tagger's 16 kHz windows ([com.prism.music.analysis.TaggerTap]), when its model is on the phone. */
         val tagWindows: List<FloatArray> = emptyList(),
+        /** Energy and bass a second at a time, for Automix (1.8.8), kept beside the waveform outline. */
+        val shape: SongShape? = null,
     )
 
     // ---------------------------------------------------------------- DJ mode's quick scan
@@ -911,6 +913,8 @@ class MixTempo(
     private fun keepSamples(id: String, pcm: FloatArray, count: Int, rate: Int) {
         // The waveform progress bar's outline, from the same audio (1.7.4).
         waves?.let { w -> runCatching { w.put(id, com.prism.music.data.SongWaves.outline(pcm, count)) } }
+        // Automix's shape of the song (energy and bass a second at a time), beside its outline (1.8.8).
+        waves?.let { w -> runCatching { SongShape.of(pcm, count, rate)?.let { w.putShape(id, it) } } }
         // Debug builds keep the decoded audio when asked (adb shell touch …/files/mix_dump), for tuning [Tempo.analyze].
         if (com.prism.music.BuildConfig.DEBUG) context.getExternalFilesDir(null)?.let { dir ->
             if (File(dir, "mix_dump").exists()) runCatching {
@@ -1176,13 +1180,13 @@ class MixTempo(
             step()
             // Energy's brightness from the same bands as the tempo (1.8.3; no extra pass).
             val brightness = runCatching { Energy.brightness(heard.bands) }.getOrNull()
-            return Scan(heard.tempo, heard.lufs, heard.key, heard.peakDb, brightness, heard.features, heard.tagWindows)
+            return Scan(heard.tempo, heard.lufs, heard.key, heard.peakDb, brightness, heard.features, heard.tagWindows, heard.shape)
         }
 
         /** What a scan reads straight from the samples, and none of the samples themselves. */
         private class Heard(
             val lufs: Float?, val bands: Array<FloatArray>, val frameMs: Double, val offsetMs: Double, val key: MusicKey?, val peakDb: Float?,
-            val tempo: Tempo?, val features: com.prism.music.analysis.SongFeatures?, val tagWindows: List<FloatArray>,
+            val tempo: Tempo?, val features: com.prism.music.analysis.SongFeatures?, val tagWindows: List<FloatArray>, val shape: SongShape?,
         )
 
         /** The only frame that holds the decoded samples: they go when it returns. */
@@ -1222,7 +1226,9 @@ class MixTempo(
                     step,
                 )
             }.onFailure { if (it is ScansAbandoned) throw it; Log.w(TAG, "descriptors failed: $it") }.getOrNull()
-            return Heard(lufs, bands, frameMs, offsetMs, key, peakDb, tempo, features, decoded.tagWindows)
+            // Automix's shape: one pass of two low-passes over the samples, about half a kilobyte kept (1.8.8).
+            val shape = runCatching { SongShape.of(pcm, count, rate) }.getOrNull()
+            return Heard(lufs, bands, frameMs, offsetMs, key, peakDb, tempo, features, decoded.tagWindows, shape)
         }
 
         /**

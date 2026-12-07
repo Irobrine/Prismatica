@@ -145,6 +145,11 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private val headphoneEq = ParametricEqProcessor()
     /** Skip silence for songs: their start and end only (#210); episodes keep Media3's skipper. */
     private val edges = EdgeSilenceProcessor()
+    /**
+     * Automix's effects on the song playing (1.8.8, plan-mix §3.3.2): after the silence trimmer (its song time counts
+     * what that left out) and before the EQ. With no transition under way it copies the sound through untouched.
+     */
+    private val transitionFx = TransitionFx(shiftMs = { edges.skippedMs })
     private val spatial = SpatialAudioProcessor()
     /** "Pause when muted" (#157). */
     private val muteWatch by lazy { MuteWatch(this, player, { c.settings.current.behavior.pauseOnMute && !c.pcBridge.routing }, onPausedByMute = { c.player.onPausedByMute() }) }
@@ -311,7 +316,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                     .setAudioProcessorChain(
                         com.prism.music.bridge.BridgeRenderTap.Chain(
                             EdgeSilenceProcessor.Chain(
-                                edges, arrayOf(vocals, edges, headphoneEq, spatial, normalizer, bridgeFx, androidx.media3.exoplayer.audio.TeeAudioProcessor(VisualizerTap), renderTap),
+                                edges, arrayOf(vocals, edges, transitionFx, headphoneEq, spatial, normalizer, bridgeFx, androidx.media3.exoplayer.audio.TeeAudioProcessor(VisualizerTap), renderTap),
                             ),
                             renderTrace,
                         )
@@ -635,6 +640,24 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 .collect { downloadsActive = it; applyWakeMode() }
         }
         scope.launch { c.together.state.map { it !is com.prism.music.playback.together.TogetherState.Idle }.distinctUntilChanged().collect { applyWakeMode() } }
+        // 1.8.8 "Blend when I skip" (#481): every skip comes through here, the session player's and Prism's own buttons'.
+        skipFade = SkipFade(
+            main = player,
+            buildHead = { item -> buildTailPlayer(ShiftProcessor(), startingGain(item, player.currentTimeline) ?: normalizeGainDb) },
+            firstSoundMs = { id -> c.mixTempo.cached(id)?.firstSoundMs ?: 0L },
+            on = { c.settings.current.sound.skipBlend },
+            light = { c.settings.current.performanceMode || (getSystemService(POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true },
+            allowed = ::maySkipBlend,
+            warm = { item, isNext -> isNext || item.mediaId.startsWith(Song.LOCAL_PREFIX) || c.availableOffline(item.mediaId) },
+            held = { c.cast.casting || togetherNow() },
+            speed = { musicSpeed },
+            pitch = ::pitchNow,
+            curve = { c.settings.current.sound.crossfadeCurve },
+            state = c.mixState,
+            onSettled = ::restoreMusicSpeed,
+        )
+        sessionPlayer.skipHook = { index, command -> sessionSkipKind(command)?.let { skipFade.press(it, index) } == true }
+        if (com.prism.music.BuildConfig.DEBUG) PlaybackServices.skipFadeForTest = skipFade
         mix = MixEngine(
             main = player,
             scope = scope,
@@ -662,7 +685,19 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             pitch = ::pitchNow,
             curve = { c.settings.current.sound.crossfadeCurve },
             state = c.mixState,
+            skip = skipFade,
+            // 1.8.8 Mix it yourself: a playlist's own transitions, from memory (the store follows the queue's playlist).
+            playlist = { c.queue.source.value.takeIf { it.kind == QueueKind.PLAYLIST }?.originId },
+            custom = { playlist, from, to -> c.transitions.cached(playlist, from, to) },
+            customPlayed = { playlist, from, to -> c.transitions.used(playlist, from, to) },
+            // 1.8.8 Automix: its effects on both players, the move picked by the songs' scans, keys and shapes.
+            // Crossfade's fourth choice (Settings → Playback → Crossfade → Automix).
+            automix = { c.settings.current.let { it.mix && it.mixAutomix } },
+            mainFx = transitionFx,
+            buildFxTail = { shift, fx -> buildTailPlayer(shift, normalizeGainDb, fx) },
+            shapeOf = { id -> c.waves.shape(id) },
         ).also { it.start() }
+        if (com.prism.music.BuildConfig.DEBUG) PlaybackServices.mixForTest = mix
         // Crossfade waits asleep while it's off or nothing plays: what turns it on (the setting, DJ mode, casting
         // ending) wakes it. Casting also changes whether Wi-Fi is kept awake ([applyWakeMode]).
         scope.launch {
@@ -722,6 +757,36 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     }
 
     private lateinit var mix: MixEngine
+    private lateinit var skipFade: SkipFade
+
+    /** How a skip asked through the session player goes ([LyricsOverlayPlayer.skipHook]); null for a move inside the song. */
+    private fun sessionSkipKind(command: Int): SkipKind? = when (command) {
+        Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> SkipKind.NEXT
+        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> SkipKind.PREVIOUS
+        Player.COMMAND_SEEK_TO_MEDIA_ITEM, Player.COMMAND_SEEK_TO_DEFAULT_POSITION -> SkipKind.JUMP
+        else -> null
+    }
+
+    /**
+     * 1.8.8 (plan-mix §2.3a item 1): Prism's own Next, Previous and queue taps ([PlayerConnection]), which drive the player
+     * directly, go through the same skip path as the session player's. [index] for a place given (a queue tap, the song
+     * before); otherwise worked out as the player's own Next and Previous would. True when it was taken over.
+     */
+    internal fun skipBlend(kind: SkipKind, index: Int = C.INDEX_UNSET): Boolean {
+        if (!::skipFade.isInitialized) return false
+        val target = if (index != C.INDEX_UNSET || kind == SkipKind.JUMP) index else when (kind) {
+            SkipKind.NEXT -> player.nextMediaItemIndex
+            // As seekToPrevious: the song before only near this one's start, else this one again (which isn't blended).
+            SkipKind.PREVIOUS -> if (player.hasPreviousMediaItem() && player.currentPosition <= player.maxSeekToPreviousPosition) player.previousMediaItemIndex else player.currentMediaItemIndex
+            SkipKind.JUMP -> index
+        }
+        return skipFade.press(kind, target)
+    }
+
+    /** A new queue replaces what plays ([action]): with "Blend when I skip" on, the song fades out over 200 ms first. */
+    internal fun newQueueFade(action: () -> Unit) {
+        if (::skipFade.isInitialized) skipFade.fadeOutThen(action) else action()
+    }
     /** The equalizer in use now (as set, or the output's own preset). Read on the playback threads too ([bridgeFx]). */
     @Volatile private var eqNow = com.prism.music.data.prefs.EqSettings()
 
@@ -735,6 +800,19 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
      * keeps everyone on the same song).
      */
     private fun mayBlend(from: MediaItem, to: MediaItem): Boolean {
+        if (!maySkipBlend(from, to)) return false
+        val a = from.toSong() ?: return false
+        val b = to.toSong() ?: return false
+        // Only while an album plays through (a radio or playlist that puts two of an album's songs side by side blends).
+        // An album played as a DJ set is a set: it blends.
+        return blendsAcrossAlbum(a.album?.id, b.album?.id, c.queue.source.value.kind == QueueKind.ALBUM, c.settings.current.mixKeepAlbums, c.dj.onNow)
+    }
+
+    /**
+     * Whether a skip between [from] and [to] may blend (1.8.8 "Blend when I skip"): same rules as [mayBlend] except an
+     * album's own tracks DO blend when skipped (only playing through keeps an album whole).
+     */
+    private fun maySkipBlend(from: MediaItem, to: MediaItem): Boolean {
         val a = from.toSong() ?: return false
         val b = to.toSong() ?: return false
         if (a.isLive || b.isLive || from.videoModeId != null || to.videoModeId != null) return false
@@ -744,9 +822,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         if (c.sing.onNow) return false
         if (c.cast.casting) return false
         if (togetherNow()) return false
-        // Only while an album plays through (a radio or playlist that puts two of an album's songs side by side blends).
-        // An album played as a DJ set is a set: it blends.
-        return blendsAcrossAlbum(a.album?.id, b.album?.id, c.queue.source.value.kind == QueueKind.ALBUM, c.settings.current.mixKeepAlbums, c.dj.onNow)
+        return true
     }
 
     /**
@@ -754,10 +830,20 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
      * effects (spatial audio, the ending song's normalization, and the equalizer through the shared audio
      * session), on the same output, and no audio focus of its own.
      */
-    private fun buildTailPlayer(shift: ShiftProcessor): ExoPlayer {
+    private fun buildTailPlayer(shift: ShiftProcessor): ExoPlayer = buildTailPlayer(shift, normalizeGainDb)
+
+    /**
+     * 1.8.8 Mix it yourself: one of the transition editor's two small players ([MixPreview]) for [item]: the queue's
+     * second player's sources and sound at the song's own normalization, with [fx] (Automix's effects) after the shift.
+     */
+    internal fun buildPreviewPlayer(item: MediaItem, fx: TransitionFx): ExoPlayer =
+        buildTailPlayer(ShiftProcessor(), startingGain(item, player.currentTimeline) ?: normalizeGainDb, fx)
+
+    /** [buildTailPlayer] at [gainDb]: a skip-blend's head plays the chosen song at its own normalization (1.8.8). */
+    private fun buildTailPlayer(shift: ShiftProcessor, gainDb: Float, fx: TransitionFx? = null): ExoPlayer {
         val s = c.settings.current
         val tailSpatial = SpatialAudioProcessor().apply { configure(s.spatial, s.spatialAmount) }
-        val tailNormalizer = NormalizerProcessor().apply { setGainDb(normalizeGainDb) }
+        val tailNormalizer = NormalizerProcessor().apply { setGainDb(gainDb) }
         // The same headphone correction as the main player, so a blend doesn't change the sound.
         val tailEq = ParametricEqProcessor().apply { c.headphoneEq.active.value.let { configure(it?.profile, it?.strength ?: 1f) } }
         // Render mode for the tail too: its shift places the frames, its normalizer has its gain (a stream of its own).
@@ -776,7 +862,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                     .setAudioProcessorChain(
                         com.prism.music.bridge.BridgeRenderTap.Chain(
                             DefaultAudioSink.DefaultAudioProcessorChain(
-                                shift, tailEq, tailSpatial, tailNormalizer, com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow }), tailTap,
+                                *listOfNotNull(shift, fx, tailEq, tailSpatial, tailNormalizer, com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow }), tailTap).toTypedArray(),
                             ),
                             tailTrace,
                         )
@@ -929,6 +1015,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         PlaybackServices.failForTest = null
         PlaybackServices.taskRemovedForTest = null
         if (PlaybackServices.playerForTest === player) PlaybackServices.playerForTest = null
+        if (::skipFade.isInitialized && PlaybackServices.skipFadeForTest === skipFade) PlaybackServices.skipFadeForTest = null
+        if (::mix.isInitialized && PlaybackServices.mixForTest === mix) PlaybackServices.mixForTest = null
         flushPlayTime()
         saveEpisodePosition()
         saveQueue(now = true)

@@ -505,7 +505,18 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         runCatching { context.startService(android.content.Intent(context, PlaybackServices.target(context))) }
     }
 
+    /**
+     * 1.8.8 review: commands asked while a new queue waits on its fade-out ([startQueue]), run in order once it has
+     * started; null when none is waiting. (A seek asked right after a new queue went to the song fading out.)
+     */
+    private var heldForQueue: MutableList<(ExoPlayer) -> Unit>? = null
+
+    /** Tests only: what a new queue waits on before it starts (the service's [PlaybackService.newQueueFade]). */
+    @androidx.annotation.VisibleForTesting
+    internal var testQueueFade: ((() -> Unit) -> Unit)? = null
+
     private fun withPlayer(block: (ExoPlayer) -> Unit) {
+        heldForQueue?.let { it += block; return }
         val p = player
         if (p != null) block(p) else {
             pending += block
@@ -1001,7 +1012,9 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         c.queue.autoplayStart.value = -1
         c.queue.userQueued.value = emptySet()
         ensureStarted()
-        withPlayer { p ->
+        // 1.8.8: with "Blend when I skip" on, the song playing fades out over 200 ms before the new queue takes over.
+        // Whatever is asked after this (a seek into the new queue, say) waits for it to start, and then runs in order.
+        startOrHold { p ->
             // Whatever Autoplay was still finding was for the queue going now: this one asks for its own, below.
             service?.dropAutoplay()
             val start = startIndex.coerceIn(0, songs.lastIndex)
@@ -1040,7 +1053,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 c.queue.source.value = previousSource
                 c.queue.filling = false
                 c.player.reportError(tr(R.string.you_re_offline_and_this_song))
-                return@withPlayer
+                return@startOrHold
             }
             // It starts on another song because the one asked for isn't on the phone: say so, rather than quietly
             // starting something else.
@@ -1454,17 +1467,60 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         if (service?.gentle(play) != true) { if (play) p.play() else p.pause() }
     }
 
-    fun next() = withPlayer { it.seekToNext() }
+    /** [start] on the player, after the service's fade-out when it makes one; later commands are held until it has run. */
+    private fun startOrHold(start: (ExoPlayer) -> Unit) {
+        val p = player
+        val fade = testQueueFade ?: service?.let { s -> { action: () -> Unit -> s.newQueueFade(action) } }
+        if (p == null || fade == null) { withPlayer(start); return }
+        // A new queue overtaking one still waiting (its fade-out cut short): what was asked after that one runs now,
+        // on the player as it is (as it always did), before this queue starts.
+        heldForQueue?.let { release(it, p) }
+        val held = mutableListOf<(ExoPlayer) -> Unit>()
+        heldForQueue = held
+        var started = false
+        try {
+            fade {
+                started = true
+                try { start(player ?: p) } finally { release(held, p) }
+            }
+        } catch (e: Throwable) {
+            // The fade failed without starting the queue: nothing stays held behind it.
+            if (!started) release(held, p)
+            throw e
+        }
+    }
+
+    /** Runs what [held] kept, in order, once (and no longer holds what comes next behind it). */
+    private fun release(held: MutableList<(ExoPlayer) -> Unit>, p: ExoPlayer) {
+        if (heldForQueue === held) heldForQueue = null
+        while (held.isNotEmpty()) {
+            val block = held.removeAt(0)
+            runCatching { block(player ?: p) }.onFailure { e -> AudioDiagnostics.log("queue", "a command after a new queue failed: $e") }
+        }
+    }
+
+    // 1.8.8 (plan-mix §2.3a item 1): Prism's own skips go through the service's skip path first ("Blend when I skip"),
+    // as the notification's, the car's and the headset's do; with it off (or not taken over) they are today's.
+    fun next() = withPlayer { p -> if (service?.skipBlend(SkipKind.NEXT) != true) p.seekToNext() }
     /**
      * Previous: the song before near the start of this one, or this one's start again once past it. Settings → Gestures
      * & buttons → "Previous always goes back" goes to the song before wherever the playhead is (and starts this one
      * over only when there's nothing before it).
      */
     fun previous() = withPlayer { p ->
-        if (c.settings.current.behavior.previousAlwaysBack) previousToSongBefore(p) else p.seekToPrevious()
+        if (c.settings.current.behavior.previousAlwaysBack) {
+            val before = p.previousMediaItemIndex
+            if (before != C.INDEX_UNSET && service?.skipBlend(SkipKind.PREVIOUS, before) == true) return@withPlayer
+            previousToSongBefore(p)
+        } else if (service?.skipBlend(SkipKind.PREVIOUS) != true) {
+            p.seekToPrevious()
+        }
     }
     /** The song before, wherever this one is (#481: Previous held): the player's own previous item, so shuffle's order. */
-    fun previousSong() = withPlayer { it.seekToPreviousMediaItem() }
+    fun previousSong() = withPlayer { p ->
+        val before = p.previousMediaItemIndex
+        if (before == C.INDEX_UNSET || service?.skipBlend(SkipKind.PREVIOUS, before) != true) p.seekToPreviousMediaItem()
+    }
     /** The song before if there is one (the player's own, so shuffle's order), else this one from its start. */
     private fun previousToSongBefore(p: Player) {
         if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem() else p.seekToDefaultPosition()
@@ -1481,6 +1537,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     fun skipTo(index: Int) = withPlayer { p ->
         // Shuffled, the song picked plays next in the order, so Previous comes back to the one playing now.
         if (p.shuffleModeEnabled) (p.shuffleOrder as? HistoryShuffleOrder)?.let { p.setShuffleOrder(it.playingNext(p.currentMediaItemIndex, index)) }
+        // 1.8.8: blended into, while it plays ("Blend when I skip").
+        if (service?.skipBlend(SkipKind.JUMP, index) == true) return@withPlayer
         p.seekToDefaultPosition(index)
         if (p.playbackState == Player.STATE_IDLE) p.prepare()
         p.play()
@@ -1740,6 +1798,10 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     fun refreshCovers(shows: (Song) -> Boolean) = withPlayer { service?.refreshCovers(shows) }
 
     suspend fun videoIdFor(song: Song): String? = service?.videoIdFor(song)?.id ?: if (song.isVideo) song.id else null
+
+    /** 1.8.8 Mix it yourself: a small player for the transition editor's Listen ([MixPreview]); null with no service. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun previewPlayer(item: androidx.media3.common.MediaItem, fx: TransitionFx): ExoPlayer? = service?.buildPreviewPlayer(item, fx)
 
     // ------------------------------------------------------------ Sleep timer
 

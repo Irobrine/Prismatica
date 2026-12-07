@@ -171,6 +171,10 @@ class Backup(private val c: AppContainer) {
                 val bytes = c.tags.exportJson(tags).toByteArray()
                 putEntry(zip, TAGS_ENTRY, bytes)
                 sums[TAGS_ENTRY] = sha256(bytes)
+                // So do the playlists' own transitions (1.8.8, Mix it yourself).
+                val transBytes = TransitionStore.exportJson(c.transitions.export()).toByteArray()
+                putEntry(zip, TRANSITIONS_ENTRY, transBytes)
+                sums[TRANSITIONS_ENTRY] = sha256(transBytes)
                 // Which song each music video is of (1.8.5): the library's too, so a restore without the history keeps
                 // the matches (and a video's own sound, for one of none) rather than looking them all up again. Written
                 // a row at a time: a library's worth built as one string is a single huge allocation, and a backup then
@@ -282,8 +286,8 @@ class Backup(private val c: AppContainer) {
         ctx.filesDir.walkTopDown()
             .onEnter { dir -> dir == ctx.filesDir || filePart(dir.relativeTo(ctx.filesDir).invariantSeparatorsPath.substringBefore('/')) in parts }
             .filter { it.isFile && (it.parentFile != ctx.filesDir || filePart(it.name) in parts) }
-            // A restore's tags not read in yet: the database's are written above instead.
-            .filter { "files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath != TAGS_ENTRY }
+            // A restore's tags and transitions not read in yet: the database's are written above instead.
+            .filter { ("files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath).let { p -> p != TAGS_ENTRY && p != TRANSITIONS_ENTRY } }
             // The restored video matches (read into the database at the next start): written above, not as they are here.
             .filter { "files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath != VIDEO_SONGS_ENTRY }
             // A restore's list of files not checked yet: the backup gets this phone's own list (written in export).
@@ -646,6 +650,8 @@ class Backup(private val c: AppContainer) {
         private const val BRING_LOOK = "bring/look.txt"
         /** The library's tags (1.8.3), read in at the next start ([TagStore.readPending]). */
         private const val TAGS_ENTRY = "files/library/" + TagStore.PENDING
+        /** The playlists' transitions (1.8.8), read in at the next start ([TransitionStore.readPending]). */
+        private const val TRANSITIONS_ENTRY = "files/library/" + TransitionStore.PENDING
         /**
          * The songs music videos were found to be of (1.8.5), a library entry read into the database at the next start
          * ([readPendingVideoSongs]): so a restore that brings the library without the history keeps the matches.
@@ -834,6 +840,7 @@ class Backup(private val c: AppContainer) {
         private fun entryLimit(name: String): Long = when (name) {
             SETTINGS_ENTRY -> MAX_SETTINGS
             TAGS_ENTRY -> MAX_TAGS
+            TRANSITIONS_ENTRY -> MAX_TAGS
             VIDEO_SONGS_ENTRY -> MAX_VIDEO_MATCHES
             else -> MAX_ENTRY
         }
@@ -940,6 +947,7 @@ class Backup(private val c: AppContainer) {
         private fun entryPart(name: String, split: Boolean = true): BackupPart? = when {
             name == SETTINGS_ENTRY -> BackupPart.SETTINGS
             name == TAGS_ENTRY -> BackupPart.LIBRARY
+            name == TRANSITIONS_ENTRY -> BackupPart.LIBRARY
             name == VIDEO_SONGS_ENTRY -> BackupPart.LIBRARY
             name.startsWith("databases/") -> {
                 val f = name.removePrefix("databases/")
@@ -981,6 +989,7 @@ class Backup(private val c: AppContainer) {
         private fun entryAllowed(name: String, whole: Boolean, parts: Set<BackupPart>, split: Boolean): Boolean {
             if (name == SETTINGS_ENTRY) return whole || BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts
             if (name == TAGS_ENTRY) return whole || BackupPart.LIBRARY in parts
+            if (name == TRANSITIONS_ENTRY) return whole || BackupPart.LIBRARY in parts
             if (name == VIDEO_SONGS_ENTRY) return whole || BackupPart.LIBRARY in parts
             // A store's own file (an old backup) also holds the sign-in: only a whole old backup may bring it.
             if (name.startsWith("datastore/") || name == "files/datastore" || name.startsWith("files/datastore/")) return whole
@@ -999,7 +1008,7 @@ class Backup(private val c: AppContainer) {
 
         /** An entry whose name is one a restore might take (its part is checked once the manifest is read). */
         private fun entryCouldBeRestored(name: String): Boolean =
-            name == SETTINGS_ENTRY || name == TAGS_ENTRY || name == VIDEO_SONGS_ENTRY || ALLOWED.any { name.startsWith(it) }
+            name == SETTINGS_ENTRY || name == TAGS_ENTRY || name == TRANSITIONS_ENTRY || name == VIDEO_SONGS_ENTRY || ALLOWED.any { name.startsWith(it) }
 
         /** No climbing out, no absolute paths, no odd separators or control characters, and no ".." anywhere. */
         private fun safeEntryName(name: String): Boolean =
@@ -1092,6 +1101,11 @@ class Backup(private val c: AppContainer) {
                 if (BackupPart.HISTORY in parts && BackupPart.LIBRARY !in parts) TagStore.readFrom(File(data, "databases/$DB"))?.let { mine ->
                     File(files, "library").mkdirs()
                     File(files, "library/" + TagStore.PENDING).writeText(InnerTube.json.encodeToString(TagsFile.serializer(), mine))
+                }
+                // So are the playlists' transitions (1.8.8): the same, so this phone's stay with its playlists.
+                if (BackupPart.HISTORY in parts && BackupPart.LIBRARY !in parts) TransitionStore.readFrom(File(data, "databases/$DB"))?.let { mine ->
+                    File(files, "library").mkdirs()
+                    File(files, "library/" + TransitionStore.PENDING).writeText(TransitionStore.exportJson(mine))
                 }
                 // The settings wait for the store to open ([applyRestoredSettings]); "Settings" or "Accounts" without
                 // any values still clears what they replace.

@@ -832,7 +832,18 @@ class AppContainer(val app: Application) {
     }
     val taste = com.prism.music.data.TasteRepository(this)
     /** Playlists and saved albums kept on the phone (no account needed). */
-    val prismLibrary = com.prism.music.data.PrismLibrary(java.io.File(app.filesDir, "library"))
+    val prismLibrary = com.prism.music.data.PrismLibrary(java.io.File(app.filesDir, "library")).also { lib ->
+        lib.onDeleted = { id -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { transitions.forgetPlaylist(id) } } }
+    }
+    /**
+     * The listener's own transitions between two songs of a playlist (1.8.8, Mix it yourself): read when the queue's
+     * playlist is asked about, never at start. Made once, it clears out rows unused for a year.
+     */
+    val transitions by lazy {
+        com.prism.music.data.TransitionStore(db.transitions(), scope).also { s ->
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { s.prune() } }
+        }
+    }
     /** The listener's own tags on songs (1.8.3). */
     val tags by lazy { com.prism.music.data.TagStore(db, scope, java.io.File(app.filesDir, "library")) }
     /** Smart playlists' songs (1.8.3): asked for when one opens, never at start. */
@@ -1030,6 +1041,11 @@ class AppContainer(val app: Application) {
         // 1.8.3: a restored backup's tags, read in once (a file check otherwise).
         scope.launch(Dispatchers.IO) {
             if (java.io.File(app.filesDir, "library/" + com.prism.music.data.TagStore.PENDING).isFile) tags.readPending()
+        }
+        // 1.8.8: a restored backup's transitions (they go with the Library), read in once (a file check otherwise).
+        scope.launch(Dispatchers.IO) {
+            val f = java.io.File(app.filesDir, "library/" + com.prism.music.data.TransitionStore.PENDING)
+            if (f.isFile) transitions.readPending(f)
         }
         // GitHub #182: bringing the library over had starred every library song's artist; those come off once, unless the
         // account follows them. Retried on a later launch when the account's follows couldn't be asked for.

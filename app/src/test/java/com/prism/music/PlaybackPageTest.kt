@@ -80,7 +80,7 @@ class PlaybackPageTest : ListeningPageHarness(SettingsPageId.PLAYBACK) {
             listOf(t(R.string.what_plays_next), t(R.string.shuffle), t(R.string.playback_song_to_song), t(R.string.playback_speed_and_pitch), t(R.string.stopping_and_pausing), t(R.string.headphones)),
             groupTitles(),
         )
-        assertEquals(listOf(7, 3, 2, 2, 7, 1), groupSizes())
+        assertEquals(listOf(7, 3, 3, 2, 7, 1), groupSizes())
         assertEquals("nothing differs from how Prism comes", 0, changedRows())
         // No group is named as the page, and none as one of its own rows (§2.7: "Crossfade" was both).
         assertTrue(groupTitles().none { it == SettingsPageId.PLAYBACK.title })
@@ -92,7 +92,7 @@ class PlaybackPageTest : ListeningPageHarness(SettingsPageId.PLAYBACK) {
         assertEquals(QueueEnd.MIXED.label, valueOf(queueEnds))
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(noRepeats))
         assertEquals(SettingsTags.ROW_SLIDER, typeOf(longest))
-        assertEquals(SettingsTags.ROW_CHOICE, typeOf(crossfade))
+        assertEquals(SettingsTags.ROW_PICK, typeOf(crossfade))
         assertEquals(SettingsTags.ROW_PICK, typeOf(curve))
         assertEquals(CrossfadeCurve.EQUAL_POWER.label, valueOf(curve))
         assertEquals(SettingsTags.ROW_SLIDER, typeOf(speed))
@@ -107,7 +107,7 @@ class PlaybackPageTest : ListeningPageHarness(SettingsPageId.PLAYBACK) {
         until("crossfade on") { it.mix && !it.mixAuto }
         show()
         assertBudgets("crossfade on, fixed length")
-        assertEquals(listOf(7, 3, 5, 2, 7, 1), groupSizes())
+        assertEquals(listOf(7, 3, 6, 2, 7, 1), groupSizes())
         assertEquals("6 s", valueOf(length))
     }
 
@@ -152,10 +152,10 @@ class PlaybackPageTest : ListeningPageHarness(SettingsPageId.PLAYBACK) {
 
         // mix, mix_auto: "Crossfade"; its three rows only show with it on (the length with a fixed one).
         assertFalse(hasRow(length) || hasRow(beatMatch) || hasRow(keepAlbums))
-        choose(crossfade, Crossfade.AUTO.label)
+        pick(crossfade, Crossfade.AUTO.label)
         until("mix") { it.mix && it.mixAuto }
         assertFalse(hasRow(length))
-        choose(crossfade, Crossfade.FIXED.label)
+        pick(crossfade, Crossfade.FIXED.label)
         until("mix_auto") { it.mix && !it.mixAuto }
         // mix_seconds
         slide(length, 9f)
@@ -204,7 +204,7 @@ class PlaybackPageTest : ListeningPageHarness(SettingsPageId.PLAYBACK) {
 
         // Every row now differs from how Prism comes, says so, and the page still fits.
         assertBudgets("everything changed")
-        assertEquals(listOf(7, 3, 5, 2, 7, 1), groupSizes())
+        assertEquals(listOf(7, 3, 6, 2, 7, 1), groupSizes())
         assertEquals(25, changedRows())
         // The root's line is live.
         val line = SettingsPageId.PLAYBACK.value(stored)
@@ -222,7 +222,7 @@ class PlaybackPageTest : ListeningPageHarness(SettingsPageId.PLAYBACK) {
                 it.mixBeatMatch == d.mixBeatMatch && it.mixKeepAlbums == d.mixKeepAlbums && it.stopOnSwipeAway == d.stopOnSwipeAway
         }
         assertEquals(0, changedRows())
-        assertEquals(listOf(7, 3, 2, 2, 7, 1), groupSizes())
+        assertEquals(listOf(7, 3, 3, 2, 7, 1), groupSizes())
     }
 
     /** D57 and #416: the two new rows, off (as Prism was) until picked. */

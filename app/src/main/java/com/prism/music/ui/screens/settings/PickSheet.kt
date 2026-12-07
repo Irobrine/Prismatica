@@ -95,6 +95,7 @@ fun <T> PickSheet(
     columns: Int = 2,
     exampleScale: Float = 0.8f,
     onRepick: (() -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
     example: @Composable (T) -> Unit,
 ) {
     SettingsSheet(onDismiss) { close ->
@@ -102,6 +103,7 @@ fun <T> PickSheet(
             if (picked != selected) onPick(picked) else onRepick?.invoke()
             close {}
         }
+        footer?.invoke()
     }
 }
 
@@ -153,13 +155,14 @@ fun <T> PickCardsRow(
     thumbnail: (@Composable (T) -> Unit)? = null,
     value: String? = null,
     onRepick: (() -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
     onPick: (T) -> Unit,
     example: @Composable (T) -> Unit,
 ) {
     var open by rememberSaveable(title, "pick-cards") { mutableStateOf(false) }
     val thumb: (@Composable () -> Unit)? = if (thumbnail != null) ({ thumbnail(selected) }) else null
     PickRow(title, value ?: label(selected), modifier, info, changed, enabled, thumb) { open = true }
-    if (open) PickSheet(title, options, selected, label, onPick, { open = false }, info, columns, exampleScale, onRepick, example)
+    if (open) PickSheet(title, options, selected, label, onPick, { open = false }, info, columns, exampleScale, onRepick, footer, example)
 }
 
 /** A [PickRow] that opens its own [PickListSheet]. [value]: what the row says (the picked option's [label] by default). */

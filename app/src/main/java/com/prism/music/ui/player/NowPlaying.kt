@@ -331,7 +331,13 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     // one for its slide away, instead of going blank on that frame and cutting out as the player closes.
     val lastSong = remember { mutableStateOf<Song?>(null) }
     LaunchedEffect(playingSong) { if (playingSong != null) lastSong.value = playingSong }
-    val song = playingSong ?: lastSong.value ?: return
+    val playing = playingSong ?: lastSong.value ?: return
+    // 1.8.8 "Blend when I skip": the chosen song is shown at once (its cover, title and loop) while the one heard fades out;
+    // the main player, and with it the lyrics, moves to it as the fade ends. Read through derivedStateOf: the blend's
+    // progress changes every few ms and the screen isn't recomposed for that.
+    val blendState = c.mixState.blend.collectAsState()
+    val skippingTo by remember(playing.id) { derivedStateOf { skipShownId(playing.id, blendState.value) } }
+    val song = remember(playing, skippingTo) { skippingTo?.let { id -> pc.queue.value.firstOrNull { it.song.id == id }?.song } ?: playing }
     val isPlaying by pc.isPlaying.collectAsState()
     val buffering by pc.buffering.collectAsState()
     val videoMode by pc.videoMode.collectAsState()
@@ -346,7 +352,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     // remembered one for this open; then, as before, the page kept from last time. A page asked for by a gesture morphs
     // in with the player (the panel starts at the cover's end); a remembered one is simply there, as before.
     val askedOnOpen = remember { PlayerMorph.takeRequestedPage() }
-    val opensOn = remember { askedOnOpen ?: pageMemory?.opensOn(song.isEpisode) ?: PlayerPage.COVER }
+    val opensOn = remember { askedOnOpen ?: pageMemory?.opensOn(playing.isEpisode) ?: PlayerPage.COVER }
     // Opened on a page, its controls start as opening that page would start them ("Full screen" hides them).
     val openPanelControls = opensOn == PlayerPage.COVER || settings.view.panelPlayer != com.prism.music.data.prefs.PanelPlayer.HIDDEN
     var lyricsOpen by rememberSaveable { mutableStateOf(opensOn == PlayerPage.LYRICS) }
@@ -384,9 +390,9 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     // Settings → Player → Layout (1.7.4); a wide player (tablet, landscape) keeps its own.
     val wideNow = com.prism.music.ui.theme.LocalWindowLayout.current.let { it.twoPanePlayer || it.shortLandscape || it.tabletop }
     val layout = if (wideNow) com.prism.music.data.prefs.PlayerLayout.STANDARD else settings.playerLayout
-    val lyricsState = rememberLyricsState(song, opened = lyricsOpen || settings.immersivePlayer || showProviders || layout == com.prism.music.data.prefs.PlayerLayout.LYRICS)
+    val lyricsState = rememberLyricsState(playing, opened = lyricsOpen || settings.immersivePlayer || showProviders || layout == com.prism.music.data.prefs.PlayerLayout.LYRICS)
     // With the lyrics in, the best part can start where a line does (or come from the chorus, without a heat curve).
-    LaunchedEffect(song.id, lyricsState.lyrics) { if (lyricsState.lyrics?.synced == true) c.bestParts.refine(song) }
+    LaunchedEffect(playing.id, lyricsState.lyrics) { if (lyricsState.lyrics?.synced == true) c.bestParts.refine(playing) }
     // The playhead is read only where it's shown (the scrubber), so the player isn't recomposed as the song plays.
     val position = rememberPositionState(fast = false, hold = covered)
     val pastStart by remember { derivedStateOf { position.value > 3000 } }
@@ -451,8 +457,8 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         panelShift.animateTo(scope, 0f, settings.reduceMotion)
     }
     // #215: a recognized song played opens on its lyrics (taken once, by that song).
-    LaunchedEffect(PlayerAsks.lyricsFor, song.id) {
-        if (PlayerAsks.lyricsFor == song.id) { PlayerAsks.lyricsFor = null; openLyrics() }
+    LaunchedEffect(PlayerAsks.lyricsFor, playing.id) {
+        if (PlayerAsks.lyricsFor == playing.id) { PlayerAsks.lyricsFor = null; openLyrics() }
     }
     val toggleQueue = {
         val opening = !queueOpen
@@ -489,7 +495,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     LaunchedEffect(videoChips) { if (videoChips) { delay(5000); videoChips = false } }
     // Lyrics layout: each song opens on its lyrics once they're in (a song without any stays on the cover).
     val hasLyrics = lyricsState.lyrics != null
-    LaunchedEffect(song.id, hasLyrics, layout) {
+    LaunchedEffect(playing.id, hasLyrics, layout) {
         if (layout == com.prism.music.data.prefs.PlayerLayout.LYRICS && hasLyrics && !queueOpen && !statsOpen && !lyricsOpen) openLyrics()
     }
 
@@ -557,7 +563,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         onDispose { activity?.setPipEligible(false) }
     }
     if (videoMode && (fullscreenVideo || sidewaysFull || inPip)) {
-        FullscreenVideo(song, forceLandscape = fullscreenVideo && !inPip, pip = inPip, onExit = { leaveFullscreenVideo() })
+        FullscreenVideo(playing, forceLandscape = fullscreenVideo && !inPip, pip = inPip, onExit = { leaveFullscreenVideo() })
         return
     }
 
@@ -956,7 +962,8 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         if (canvasBehind) canvas?.takeIf { !collapsePastHalf }?.let { clip ->
             CanvasPlayer(
                 clip, canvasSaved, isPlaying, Modifier.fillMaxSize(), hold = covered,
-                presentationAlpha = { (1f - 2f * p()).coerceIn(0f, 1f) },
+                // 1.8.8 (plan-mix §2.4): with a blend under way, the loop comes and goes with the sound.
+                presentationAlpha = { (1f - 2f * p()).coerceIn(0f, 1f) * canvasBlendAlpha(blendState.value, song.id) },
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.25f), 0.5f to Color.Black.copy(alpha = 0.45f), 1f to Color.Black.copy(alpha = 0.75f))))
         }
@@ -1008,7 +1015,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                     clip, canvasSaved, isPlaying,
                     Modifier.fillMaxWidth().height(heroHeight),
                     bottomFade = heroFade,
-                    presentationAlpha = { heroT.value * (1f - 2f * p()).coerceIn(0f, 1f) },
+                    presentationAlpha = { heroT.value * (1f - 2f * p()).coerceIn(0f, 1f) * canvasBlendAlpha(blendState.value, song.id) },
                     onCoverChanged = { canvasCover = it },
                     // Under a sheet it holds its frame, as the clip behind the whole player does.
                     hold = covered,
@@ -1494,7 +1501,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                             if (!videoMode && !coverAway) BlendingCover(song.id, Modifier.fillMaxSize())
                             }
                             if (!heroMode && !videoMode && !canvasBehind && !vinyl && !cassette && !coverAway) canvas?.takeIf { !collapsePastHalf }?.let { clip ->
-                                CanvasPlayer(clip, canvasSaved, isPlaying, Modifier.fillMaxSize(), onCoverChanged = { canvasCover = it }, hold = covered)
+                                CanvasPlayer(clip, canvasSaved, isPlaying, Modifier.fillMaxSize(), presentationAlpha = { canvasBlendAlpha(blendState.value, song.id) }, onCoverChanged = { canvasCover = it }, hold = covered)
                             }
                         }
                         SeekFlashLabel(seekFlash, lastSeek.value, !collapsePastHalf) { f ->
@@ -1542,15 +1549,22 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                             layout != com.prism.music.data.prefs.PlayerLayout.MINIMAL && layout != com.prism.music.data.prefs.PlayerLayout.COVER &&
                             !lyricsOpen && !queueOpen && !statsOpen
                         if (centred) Spacer(Modifier.width(if (heartBelow) TITLE_BUTTONS_WIDTH - LIKE_GLYPH_ROOM else TITLE_BUTTONS_WIDTH))
-                        Column(
+                        val scrolls = panelAtStart && !covered && settings.playerTitleScroll
+                        // "Cover and title blend too" (1.8.8): the song before's title and artist fade out over the new ones.
+                        val titleFrom = blendingFrom(song.id)
+                        TitleBlend(
+                            titleFrom?.second, centred,
                             Modifier.weight(1f).graphicsLayer {
                                 val s = 1f - 0.2f * p()
                                 scaleX = s; scaleY = s
                                 transformOrigin = TransformOrigin(if (centred) 0.5f else 0f, 0.5f)
                             },
-                            horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
+                            old = {
+                                val before = com.prism.music.data.SongVersions.shownOf(titleFrom!!.first)
+                                if (inHeader(PlayerPart.TITLE)) PlayerMarquee(before.title, titleStyle, Color.White, false)
+                                if (inHeader(PlayerPart.ARTIST)) PlayerMarquee(before.artistText, artistStyle, Color.White.copy(alpha = 0.6f), false)
+                            },
                         ) {
-                            val scrolls = panelAtStart && !covered && settings.playerTitleScroll
                             // With the ⋯ button hidden (1.8.0), a long press on the title or the artist opens the menu.
                             val menuHeld: (() -> Unit)? = if (settings.shows(PlayerPart.MENU)) null else ({ showActions = true })
                             // #328: the title, artists and album of the version picked to play in its place, if any.
@@ -1832,7 +1846,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                             exit = shrinkVertically(tween(320, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Bottom) +
                                 fadeOut(tween(180)),
                         ) {
-                            LyricsButtonsRow(song, lyricsState, onChangeSource = { showProviders = true }, onNeedsDownload = { showSing = true }, onEnhance = { showEnhance = true }, modifier = Modifier.padding(bottom = 6.dp))
+                            LyricsButtonsRow(playing, lyricsState, onChangeSource = { showProviders = true }, onNeedsDownload = { showSing = true }, onEnhance = { showEnhance = true }, modifier = Modifier.padding(bottom = 6.dp))
                         }
                         // Minimal: play, and gestures for the rest (the lyrics and queue still have the whole deck).
                         if (layout == com.prism.music.data.prefs.PlayerLayout.MINIMAL && !panelsUp) {
@@ -2160,19 +2174,11 @@ internal fun SeekLabel(f: SeekFlash, modifier: Modifier) {
  */
 @Composable
 private fun BlendingCover(songId: String, modifier: Modifier) {
-    val c = LocalContainer.current
-    val settings = com.prism.music.ui.theme.LocalAppSettings.current
-    if (!settings.view.blendCovers) return
-    val blend by c.mixState.blend.collectAsState()
-    val now = blend?.takeIf { it.toId == songId } ?: return
-    val queue by c.player.queue.collectAsState()
-    val from = remember(now.fromId) { queue.firstOrNull { it.song.id == now.fromId }?.song } ?: return
-    val alpha = if (settings.reduceMotion) (if (now.progress < 0.5f) 1f else 0f) else 1f - now.progress
-    if (alpha <= 0f) return
-    coil3.compose.AsyncImage(
-        hiRes(from.thumbnail, 1200), null, contentScale = ContentScale.Crop,
-        modifier = modifier.graphicsLayer { this.alpha = alpha },
-    )
+    // 1.8.8: on skip-blends too ([blendingFrom]); its alpha read in the layer, not on every step of the blend.
+    val (from, over) = blendingFrom(songId) ?: return
+    BlendOver(over, modifier) {
+        coil3.compose.AsyncImage(hiRes(from.thumbnail, 1200), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+    }
 }
 
 /**
