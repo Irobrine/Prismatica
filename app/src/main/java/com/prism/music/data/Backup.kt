@@ -753,7 +753,11 @@ class Backup(private val c: AppContainer) {
                 "download_removed_by_you",
                 // 1.9: which instrumental each song's Sing plays (the original backing, made here, or the listener's).
                 "sing_instrumental",
+                // 1.8.7 (#408): downloads coming down as their music video's sound.
+                com.prism.music.AppContainer.DOWNLOAD_SOUNDS,
             ).forEach { put(it, BackupPart.DOWNLOADS) }
+            // 1.8.7 (#408): which way gets links on each of this phone's networks, by an id only this phone knows.
+            put(com.prism.music.data.stream.WayMemory.PREFS, null)
             // 1.4.2: what the scans found, a part of its own (before, these went with History, Settings and Downloads:
             // [BackupScans.PREFS_LEGACY] reads older backups that way).
             BackupScans.PREFS_LEGACY.keys.forEach { put(it, BackupPart.SCANS) }
