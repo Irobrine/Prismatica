@@ -1096,6 +1096,8 @@ fun PlayerParts.menuLayout(available: Collection<MenuAction>, folds: Set<MenuAct
 data class SoundPrefs(
     /** How the two songs' volumes cross in a crossfade (A1). */
     val crossfadeCurve: CrossfadeCurve = CrossfadeCurve.EQUAL_POWER,
+    /** 1.8.8 (plan-mix §3.2): "Automix", the fourth Crossfade choice. */
+    val mixAutomix: Boolean = false,
     /** Normalize volume's level, in LUFS (A2). */
     val normalizeTarget: Int = -14,
     /** An album playing through keeps its own song-to-song levels: one level for the whole album (A2). */
@@ -1954,12 +1956,6 @@ data class AppSettings(
     val mixKeepAlbums: Boolean = false,
     /** Tempo analysis (a 1–4 MB download per song) may use mobile data, not only Wi-Fi. */
     val mixTempoOnCellular: Boolean = false,
-    /**
-     * 1.8.8 (plan-mix §3.2): "Automix", the fourth Crossfade choice. With [mixOn], Prism picks a DJ-style move for each pair
-     * of songs (bass swap, filter out, echo out, cut on the beat, or a blend); it implies [mixAuto] and beat matching. Off by
-     * default; Crossfade's Off keeps it, for when Crossfade comes back.
-     */
-    val mixAutomix: Boolean = false,
     val videoMaxHeight: Int = 1080,
     /**
      * The country YouTube Music is asked as (ISO code, e.g. "US"); blank follows the phone. Where YouTube Music
@@ -2261,6 +2257,8 @@ data class AppSettings(
         homeHeader = if (homeHeader == HomeHeader.PICTURE || homeHeader == HomeHeader.NOW_PLAYING) HomeHeader.GREETING else homeHeader,
         view = view.copy(crossfadeShape = false, glass = GlassLook()),
     )
+
+    val mixAutomix: Boolean get() = sound.mixAutomix
 
     /**
      * #326: the glass look on cards, chips and round buttons. Asked for here too, not only through [effective], because the
@@ -3104,7 +3102,6 @@ class SettingsRepository(
             mixBeatMatch = p[K.mixBeatMatch] ?: d.mixBeatMatch,
             mixKeepAlbums = p[K.mixKeepAlbums] ?: d.mixKeepAlbums,
             mixTempoOnCellular = p[K.mixTempoOnCellular] ?: d.mixTempoOnCellular,
-            mixAutomix = p[K.mixAutomix] ?: d.mixAutomix,
             contentCountry = p[K.contentCountry] ?: d.contentCountry,
             skipSilence = p[K.skipSilence] ?: d.skipSilence,
             videoMaxHeight = p[K.videoMaxHeight] ?: d.videoMaxHeight,
@@ -3219,6 +3216,7 @@ class SettingsRepository(
             ),
             sound = SoundPrefs(
                 crossfadeCurve = p.enum(K.crossfadeCurve, d.sound.crossfadeCurve),
+                mixAutomix = p[K.mixAutomix] ?: d.sound.mixAutomix,
                 normalizeTarget = (p[K.normalizeTarget] ?: d.sound.normalizeTarget).coerceIn(-30, -5),
                 normalizeAlbums = p[K.normalizeAlbums] ?: d.sound.normalizeAlbums,
                 musicSpeed = (p[K.musicSpeedDefault] ?: d.sound.musicSpeed).coerceIn(0.5f, 2f),

@@ -680,6 +680,14 @@ val playerIndex: List<SettingEntry> by lazy {
                 tr(R.string.cover_flies_into_place) + " " + tr(R.string.cover_flies_back_too) + " " + tr(R.string.animation_transition_open_player_cover_mini),
             ),
             SettingEntry(page, g.cover, tr(R.string.animated_covers), tr(R.string.canvas_motion_video_cover) + " " + tr(R.string.fill_the_player) + " " + tr(R.string.canvas_background_full_screen_behind)),
+            SettingEntry(page, g.cover, tr(R.string.canvas), tr(R.string.canvas_motion_video_cover)),
+            SettingEntry(page, g.cover, tr(R.string.spot_canvas_first), tr(R.string.canvas)),
+            SettingEntry(page, g.cover, tr(R.string.use_mobile_data), tr(R.string.canvas)),
+            SettingEntry(page, g.cover, tr(R.string.canvas_both), tr(R.string.canvas)),
+            SettingEntry(page, g.cover, tr(R.string.canvas_lighter), tr(R.string.canvas)),
+            SettingEntry(page, g.cover, tr(R.string.canvas_where), tr(R.string.canvas)),
+            SettingEntry(page, g.cover, tr(R.string.canvas_keep_controls), tr(R.string.canvas)),
+            SettingEntry(page, g.cover, tr(R.string.canvas_lyrics), tr(R.string.canvas)),
             // On it: one editor for what's on the player (found by each part's name too).
             SettingEntry(
                 page, g.onIt, tr(R.string.what_s_on_the_player),

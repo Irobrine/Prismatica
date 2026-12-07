@@ -199,11 +199,11 @@ class SpotifySessionTest {
     @Test fun nothingButTheFourReadsCanBeAsked() = runBlocking {
         tokens.begin()
         net.routes[SpotifyWeb.URL] = { 200 to liked }
-        for (op in listOf("addToLibrary", "removeFromLibrary", "addToPlaylist", "removeFromPlaylist", "moveItemsInPlaylist", "editPlaylistAttributes", "searchDesktop", "")) {
+        for (op in listOf("addToLibrary", "removeFromLibrary", "addToPlaylist", "removeFromPlaylist", "moveItemsInPlaylist", "editPlaylistAttributes", "")) {
             try { web.read(op); fail(op) } catch (e: SpotifyError.Forbidden) { }
         }
         assertEquals("nothing was sent", 0, net.requests.size)
-        assertEquals(setOf("profileAttributes", "libraryV3", "fetchLibraryTracks", "fetchPlaylist"), SpotifyWeb.READS)
+        assertEquals(setOf("profileAttributes", "libraryV3", "fetchLibraryTracks", "fetchPlaylist", "searchDesktop", "canvas"), SpotifyWeb.READS)
         assertEquals(SpotifyWeb.READS, SpotifyCodeBook.BUILT_IN.keys)
     }
 

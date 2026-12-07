@@ -96,7 +96,7 @@ class SoundChoicesTest {
         assertEquals(Crossfade.FIXED, SoundChoices.crossfade(base.copy(mix = true, mixAuto = false)))
         for (x in Crossfade.entries) {
             val v = SoundChoices.crossfadeValues(x)
-            assertEquals(x, SoundChoices.crossfade(base.copy(mix = v.on, mixAuto = v.auto ?: base.mixAuto, mixAutomix = v.automix ?: base.mixAutomix)))
+            assertEquals(x, SoundChoices.crossfade(base.copy(mix = v.on, mixAuto = v.auto ?: base.mixAuto, sound = base.sound.copy(mixAutomix = v.automix ?: base.mixAutomix))))
         }
         // Off keeps automatic/fixed, so turning crossfade back on gives the old way.
         assertEquals(null, SoundChoices.crossfadeValues(Crossfade.OFF).auto)
@@ -112,7 +112,7 @@ class SoundChoicesTest {
         assertEquals(listOf(Crossfade.OFF, Crossfade.AUTO, Crossfade.FIXED, Crossfade.AUTOMIX), Crossfade.entries)
         assertEquals(false, base.mixAutomix)
         assertEquals(Crossfade.OFF, SoundChoices.crossfade(base))
-        fun mix(on: Boolean, auto: Boolean, automix: Boolean) = base.copy(mix = on, mixAuto = auto, mixAutomix = automix)
+        fun mix(on: Boolean, auto: Boolean, automix: Boolean) = base.copy(mix = on, mixAuto = auto, sound = base.sound.copy(mixAutomix = automix))
         // Read.
         assertEquals(Crossfade.AUTOMIX, SoundChoices.crossfade(mix(on = true, auto = true, automix = true)))
         assertEquals(Crossfade.AUTOMIX, SoundChoices.crossfade(mix(on = true, auto = false, automix = true)))
@@ -129,7 +129,7 @@ class SoundChoicesTest {
             var s = base
             fun apply(x: Crossfade) {
                 val v = SoundChoices.crossfadeValues(x)
-                s = s.copy(mix = v.on, mixAuto = v.auto ?: s.mixAuto, mixAutomix = v.automix ?: s.mixAutomix)
+                s = s.copy(mix = v.on, mixAuto = v.auto ?: s.mixAuto, sound = s.sound.copy(mixAutomix = v.automix ?: s.mixAutomix))
             }
             apply(was); apply(Crossfade.OFF)
             assertEquals(Crossfade.OFF, SoundChoices.crossfade(s))
@@ -140,7 +140,7 @@ class SoundChoicesTest {
 
     /** "Hear it on the next song": 12 s before the coming transition of the song playing; nothing when none is coming. */
     @Test fun hearItSeeksTwelveSecondsBeforeTheComingTransition() {
-        val on = base.copy(mix = true, mixAutomix = true)
+        val on = base.copy(mix = true, sound = base.sound.copy(mixAutomix = true))
         val mark = com.prism.music.playback.BlendMark("a", 200_000L)
         assertEquals(188_000L, SoundChoices.hearItAt(on, mark, "a"))
         assertEquals("never before the song's start", 0L, SoundChoices.hearItAt(on, mark.copy(startMs = 5_000L), "a"))
