@@ -4939,6 +4939,51 @@
     <string name="spot_refreshed">Done</string>
     <string name="spot_hide_from_library">Hide from Library</string>
     <string name="spot_keywords">spotify connect sign in web api developer app client id redirect playlists liked songs likes recently played top</string>
+    <!-- 1.8.7.5: Sign in to Spotify (the screen before it, and the sign-in page) -->
+    <string name="spot_signin_before_title">Before you sign in</string>
+    <string name="spot_signin_terms">Spotify doesn\'t offer this way in. It is against Spotify\'s terms.</string>
+    <string name="spot_signin_risk">Spotify could stop it working at any time, or act on your account.</string>
+    <string name="spot_signin_reads_only">Prism only reads your liked songs and playlists. It never changes anything on Spotify.</string>
+    <string name="spot_signin_on_phone">Your sign-in stays on this phone.</string>
+    <string name="spot_signin_other_buttons">Sign in to Spotify with Google, Facebook or Apple? Those buttons don\'t work inside apps. Use the code Spotify emails you, or a password.</string>
+    <string name="spot_signin_title">Sign in to Spotify</string>
+    <string name="spot_signin_connecting">Connecting to Spotify…</string>
+    <string name="spot_signin_failed">Couldn\'t finish signing in</string>
+    <string name="spot_signin_failed_why">Spotify didn\'t let Prism in this time.</string>
+    <string name="spot_signin_unreachable">Couldn\'t reach Spotify</string>
+    <string name="spot_signin_unreachable_why">Check your connection. Some networks, like work or school ones, block Spotify.</string>
+    <string name="spot_signin_http">Spotify answered %1$d</string>
+    <!-- 1.8.7.5: Spotify's Connect sheet with its two ways, and the card while connected by the sign-in (read only) -->
+    <string name="spot_session_choose_title">Connect Spotify</string>
+    <string name="spot_session_choose_info">Sign in to Spotify: you sign in once on Spotify\'s own page, inside Prism. Prism then reads your liked songs and playlists and never changes anything on your Spotify. It works with free accounts. Spotify doesn\'t offer this way to other apps, so it may stop working if Spotify changes its page.\n\nYour own developer app: Spotify\'s official API, through an app you make for yourself in Spotify\'s dashboard (about three minutes, and its owner needs Spotify Premium). It also likes songs on Spotify when you like them here, and brings Recent plays and Top songs and artists.</string>
+    <string name="spot_session_sign_in">Sign in to Spotify</string>
+    <string name="spot_session_sign_in_1">One sign-in, no setup</string>
+    <string name="spot_session_sign_in_2">Works with free accounts</string>
+    <string name="spot_session_sign_in_3">Reads your liked songs and playlists</string>
+    <string name="spot_session_own_app">Use your own developer app</string>
+    <string name="spot_session_own_app_1">Also likes songs on Spotify</string>
+    <string name="spot_session_own_app_2">Recent plays and Top songs</string>
+    <string name="spot_session_own_app_3">Needs Spotify Premium</string>
+    <string name="spot_session_about">You signed in on Spotify\'s own page, inside Prism. The sign-in stays on this phone only, sealed, never in backups. Prism only reads: your liked songs and your playlists. Nothing is ever changed on Spotify. Recent plays and Top songs and artists need your own developer app: Spotify doesn\'t give them to this sign-in.</string>
+    <string name="spot_session_likes">Liked Songs</string>
+    <string name="spot_session_likes_info">Songs you like in Spotify are brought into Prism and liked here once matched. Nothing is written to Spotify: a like in Prism stays in Prism, and Prism never takes a like away. Likes you brought from a Spotify data download stay out of it. Read daily, on Wi-Fi.</string>
+    <string name="spot_session_sign_in_again">Sign in again</string>
+    <string name="spot_session_signed_out">Spotify ended the sign-in</string>
+    <string name="spot_session_signed_out_info">Spotify no longer accepts this sign-in (you signed out there, or your password changed). Sign in again to carry on: your switches stay as they were.</string>
+    <string name="spot_session_keywords">spotify sign in login log in account free no setup</string>
+    <string name="spot_session_followed_subtitle">%1$s · Tap to bring in</string>
+    <string name="spot_session_followed_bringing">%1$s · Bringing it in…</string>
+    <string name="spot_playlist_syncing">Spotify · Syncing %1$d of %2$d songs</string>
+    <string name="spot_session_followed_why">Bring this playlist into Prism. Its songs are found on YouTube Music, and it stays in step with Spotify.</string>
+    <string name="spot_session_bring">Bring it in</string>
+    <string name="spot_session_bringing">Bringing it in…</string>
+    <string name="spot_session_bring_failed">Couldn\'t read it. Try again.</string>
+    <string name="spot_session_followed_all">Followed playlists too</string>
+    <string name="spot_session_followed_all_info">On: the playlists you follow on Spotify come into Library by themselves, the first 50 of them, and stay in step. Off: each one waits in Library, a tap away. Ones you hid from Library are left out.</string>
+    <string name="francesco_grazioso" translatable="false">Francesco Grazioso</string>
+    <string name="meld_spotify_reads">Meld (how Spotify\'s web player is read)</string>
+    <string name="spot_session_playlists_info">Your Spotify playlists show in Library marked Spotify, and play through their YouTube Music matches, in Spotify\'s order. Songs are matched once and remembered. Playlists you follow wait in Library, a tap away, or come in by themselves with Followed playlists too. Turning this off takes them out of Library.</string>
+    <string name="spot_session_keep_in_step_info">When you open one of them, Prism looks at whether its songs changed on Spotify and reads it again if they did. All of them are checked once a day on Wi-Fi either way. Changes you make to them in Prism are replaced by Spotify\'s.</string>
     <!-- 1.8.1: repeat imports and the fresh-download reminder -->
     <plurals name="imp_new_plays_since">
         <item quantity="one">%1$s new play since your last import (%2$s)</item>

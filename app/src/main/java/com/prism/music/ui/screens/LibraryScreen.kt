@@ -371,9 +371,17 @@ fun LibraryScreen(bottomPadding: Dp) {
         ?: if (playlistOrder.isEmpty()) PlaylistSort.LIBRARY else PlaylistSort.CUSTOM
     // Signed out, YouTube playlists saved on the phone (H7) sit with Prism's own.
     val savedPlaylists by c.prismLibrary.playlists.collectAsState()
-    val myPlaylists = remember(playlists, prismLists, savedPlaylists, settings.isLoggedIn) {
-        // A Spotify playlist (1.8.1) says so where Prism's own say "Prism playlist".
-        prismLists.map { l -> l.item().let { if (c.spotify.isSpotifyPlaylist(l.id)) it.copy(subtitle = tr(R.string.spot_playlist_subtitle, com.prism.music.data.model.songCount(l.songs.size))) else it } } + (if (settings.isLoggedIn) emptyList() else savedPlaylists.map { it.item() }) + playlists.filter { com.prism.music.download.PlaylistDownloads.canKeep(it.id) }
+    // Which playlists are Spotify's and which are still being matched: Library follows both by itself (no refresh).
+    val spotifyMirrored by c.spotify.mirroredPlaylists.collectAsState()
+    val spotifyFilling by c.spotify.playlistFilling.collectAsState()
+    val spotifyBringing by c.spotify.followedBringing.collectAsState()
+    val myPlaylists = remember(playlists, prismLists, savedPlaylists, settings.isLoggedIn, spotifyMirrored, spotifyFilling) {
+        // A Spotify playlist (1.8.1) says so where Prism's own say "Prism playlist"; one still being matched says how far.
+        prismLists.map { l -> l.item().let {
+            if (!c.spotify.isSpotifyPlaylist(l.id)) it
+            else it.copy(subtitle = spotifyFilling[l.id]?.let { f -> tr(R.string.spot_playlist_syncing, f.done, f.total) }
+                ?: tr(R.string.spot_playlist_subtitle, com.prism.music.data.model.songCount(l.songs.size)))
+        } } + (if (settings.isLoggedIn) emptyList() else savedPlaylists.map { it.item() }) + playlists.filter { com.prism.music.download.PlaylistDownloads.canKeep(it.id) }
     }
     if (choosingFrom) SongsFromSheet(songsFrom, myPlaylists, { choosingFrom = false }) { chosen ->
         // Opened again: a YouTube playlist picked anew is read afresh.
@@ -383,6 +391,8 @@ fun LibraryScreen(bottomPadding: Dp) {
     }
     // Spotify playlists the listener follows or saved (1.8.1): named after the playlists, greyed, their songs not shared.
     val spotifyFollowed by c.spotify.followedShown.collectAsState()
+    // Songs matched since the last look are in their Spotify playlists (and liked) by the time Library shows.
+    androidx.compose.runtime.LaunchedEffect(Unit) { c.spotify.placeMatched() }
     var followedOpen by remember { mutableStateOf<com.prism.music.data.spotify.SpotifyPlaylist?>(null) }
     followedOpen?.let { p -> SpotifyFollowedSheet(p) { followedOpen = null } }
     var openingLink by remember { mutableStateOf(false) }
@@ -828,8 +838,13 @@ fun LibraryScreen(bottomPadding: Dp) {
                                 LibraryItem(shown(p), asList, onLongClick = { menuFor = p }) { nav.open(p, onSong) }
                             }
                             items(foundFollowed, key = { "sf" + it.id }) { p ->
-                                val item = com.prism.music.data.model.PlaylistItem("spotify-followed:${p.id}", p.name, tr(R.string.spot_followed_subtitle, p.ownerName.ifBlank { tr(R.string.spotify) }), p.image)
-                                Box(Modifier.alpha(0.6f)) { LibraryItem(item, asList) { followedOpen = p } }
+                                // With the sign-in a followed playlist can be brought in (a tap away), so it isn't dimmed.
+                                val bring = c.spotify.canBringFollowed
+                                val item = com.prism.music.data.model.PlaylistItem(
+                                    "spotify-followed:${p.id}", p.name,
+                                    tr(when { !bring -> R.string.spot_followed_subtitle; p.id in spotifyBringing -> R.string.spot_session_followed_bringing; else -> R.string.spot_session_followed_subtitle }, p.ownerName.ifBlank { tr(R.string.spotify) }), p.image,
+                                )
+                                Box(Modifier.alpha(if (bring) 1f else 0.6f)) { LibraryItem(item, asList) { followedOpen = p } }
                             }
                       }
                       val playlistsPart: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit = {

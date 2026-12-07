@@ -654,7 +654,8 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         // The artist picker right after the welcome screen is part of setting up too: no tab bar or rail over it (its
         // Done button sat under the tab bar on phones, which it measures itself against when it's opened from Settings).
         val onboardingPicker = (route?.startsWith(Routes.PICK_ARTISTS) == true || route?.startsWith(Routes.ACCOUNT) == true) && onboardingArg
-        val showChrome = route != Routes.LOGIN && route != Routes.LOGIN_ADD && route != Routes.DISCORD_LOGIN && route != Routes.WELCOME && !onboardingPicker
+        val showChrome = route != Routes.LOGIN && route != Routes.LOGIN_ADD && route != Routes.DISCORD_LOGIN &&
+            route != Routes.SPOTIFY_BEFORE && route != Routes.SPOTIFY_LOGIN && route != Routes.WELCOME && !onboardingPicker
         // Stable identity: the tab list feeds TabBar, NavRail, swipeBetweenTabs and the NavHost transition specs. A fresh
         // list every root recomposition would restart the pointer input and rebuild all of those.
         val tabs = remember(settings.navTabs, settings.tabNames) { settings.navTabs.map { it.tab(settings.tabNames[it]) } }
@@ -1060,6 +1061,19 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         }
                         composable(Routes.DISCORD_LOGIN) {
                             com.prism.music.ui.screens.DiscordLoginScreen(onBack = { navController.popBackStack() })
+                        }
+                        composable(Routes.SPOTIFY_BEFORE) {
+                            com.prism.music.ui.screens.SpotifyBeforeScreen(
+                                onSignIn = { navController.navigate(Routes.SPOTIFY_LOGIN) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                        composable(Routes.SPOTIFY_LOGIN) {
+                            com.prism.music.ui.screens.SpotifyLoginScreen(
+                                // Signed in: back past "Before you sign in" to where the listener came from.
+                                onDone = { if (!navController.popBackStack(Routes.SPOTIFY_BEFORE, inclusive = true)) navController.popBackStack() },
+                                onBack = { navController.popBackStack() },
+                            )
                         }
                         composable(Routes.LOGIN_ADD) {
                             LoginScreen(
