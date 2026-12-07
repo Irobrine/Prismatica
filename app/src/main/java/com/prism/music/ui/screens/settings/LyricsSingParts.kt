@@ -613,6 +613,10 @@ internal fun LsSingRows(d: AppSettings) {
         info = tr(R.string.enhance_on_device), action = true,
     ) { showEnhance = true }
     if (showEnhance) com.prism.music.ui.player.EnhanceSettingsSheet { showEnhance = false }
+    // Reddit (1.8.8): the microphone under the open lyrics can go; Sing stays in the player's menu.
+    SwitchRow(
+        tr(R.string.ls_sing_button), s.behavior.lyricsSingButton, info = tr(R.string.ls_sing_button_info), changed = s.behavior.lyricsSingButton != d.behavior.lyricsSingButton,
+    ) { prefs.setLyricsSingButton(it) }
     if (runtime == null) {
         // Sing's full separation doesn't run on this phone's processor: the row says so, the why behind its ⓘ.
         LinkRow(tr(R.string.sing_s_voice_separation), value = tr(R.string.ls_sing_quick_way), info = tr(R.string.sing_doesn_t_run_on_this), enabled = false) {}

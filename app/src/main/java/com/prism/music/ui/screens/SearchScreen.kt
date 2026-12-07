@@ -244,7 +244,7 @@ fun SearchScreen(bottomPadding: Dp) {
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
     }
 
-    val moods = rememberLoad("moods") { c.taste.rank(runCatching { c.ytm.moodsAndGenres() }.getOrDefault(emptyList())) }
+    val moods = rememberLoad(c.ytm.moodsLoadKey()) { c.taste.rank(runCatching { c.ytm.moodsAndGenres() }.getOrDefault(emptyList())) }
     val onSong: (SongItem) -> Unit = { c.player.playSingle(it.song) }
     val open: (BrowseItem) -> Unit = { item ->
         saveQuery(live); focus.clearFocus()

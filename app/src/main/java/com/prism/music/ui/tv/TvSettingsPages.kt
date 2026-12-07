@@ -134,6 +134,11 @@ fun TvSettingsPlace(nav: TvNav) {
     val pickBackup = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { restore(it) }
     }
+    // #535: what the caches hold, read off the main thread (again after a clear).
+    var cacheVersion by remember { mutableIntStateOf(0) }
+    val cacheBytes by androidx.compose.runtime.produceState<Long?>(null, cacheVersion) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.caches.bytes() }
+    }
 
     val groups: List<Pair<TvSettingGroup, List<TvSettingRow>>> = listOf(
         TvSettingGroup(tr(R.string.account), PrismIcons.Person, emptyList()) to buildList {
@@ -326,6 +331,27 @@ fun TvSettingsPlace(nav: TvNav) {
                     }
                 },
             ),
+        ),
+        // #535: TV boxes have little room (8 GB); the caches can be emptied here, with OK on a confirmation.
+        TvSettingGroup(tr(R.string.tv_storage), PrismIcons.Delete, emptyList()) to listOf(
+            TvSettingRow(
+                TvSetting(tr(R.string.clear_cache), cacheBytes?.let { tr(R.string.using, com.prism.music.data.AppCaches.size(it)) }, info = tr(R.string.clear_cache_info)),
+                TvSettingAction.Choose(
+                    listOf(
+                        tr(R.string.clear_cache) to {
+                            c.scope.launch {
+                                val freed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.caches.clear() }
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    sayLater(tr(R.string.cache_cleared, com.prism.music.data.AppCaches.size(freed)))
+                                    cacheVersion++
+                                }
+                            }
+                        },
+                    ),
+                ),
+            ),
+        ),
+        TvSettingGroup(tr(R.string.about_3), PrismIcons.Info, emptyList()) to listOf(
             TvSettingRow(TvSetting(tr(R.string.tv_version, BuildConfig.VERSION_NAME)), TvSettingAction.Run {}),
             TvSettingRow(TvSetting(tr(R.string.check_for_updates)), TvSettingAction.Run { scope.launch { say(runCatching { c.updates.checkNow()?.let { tr(R.string.tv_update_ready, it) } ?: tr(R.string.you_re_up_to_date) }.getOrElse { it.message ?: tr(R.string.you_re_up_to_date) }) } }),
         ),

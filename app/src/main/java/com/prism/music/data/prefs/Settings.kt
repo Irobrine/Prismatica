@@ -529,6 +529,13 @@ data class BehaviorPrefs(
     val resumeOnReturn: Boolean = false,
     /** #464 (1.8.5): with the lyrics open, a tap on the small cover plays or pauses and a long press closes them; off, a tap closes them. */
     val lyricsCoverPlays: Boolean = false,
+    /**
+     * #336 (1.8.7): "Smoother scrolling", the phone's activity asks the screen for its fastest refresh rate at the current
+     * resolution ([com.prism.music.ui.FastDisplayMode]). Off by default (it costs battery); Performance mode reads it as off.
+     */
+    val smoothScrolling: Boolean = false,
+    /** 1.8.8: show the Sing microphone button under the open lyrics (on by default). */
+    val lyricsSingButton: Boolean = true,
     /** Configurable duplicate-song hiding: the global default, per-page overrides and the scan's data choice. Nested here so AppSettings' constructor stays under the JVM's slot limit. */
     val dedup: DedupPrefs = DedupPrefs(),
     /** The sound analysis (sleep score, tags, audio-aware autoplay; docs/audio-analysis.md). */
@@ -2144,6 +2151,8 @@ data class AppSettings(
         backdrops = backdrops.filterValues { it.substringBefore('|').let { word -> word == "PHOTO" || word == "COLOR" } },
         backdropMotion = false,
         reduceMotion = true,
+        // 1.8.7 (#336): no fast refresh rate asked of the screen either.
+        behavior = behavior.copy(smoothScrolling = false),
         canvasEnabled = false,
         canvasFillsBackground = false,
         visualizer = VisualizerStyle.OFF,
@@ -2639,6 +2648,8 @@ class SettingsRepository(
         val faceDownPause = booleanPreferencesKey("face_down_pause")
         val resumeOnReturn = booleanPreferencesKey("resume_on_return")
         val lyricsCoverPlays = booleanPreferencesKey("lyrics_cover_plays")
+        val smoothScrolling = booleanPreferencesKey("smooth_scrolling")
+        val lyricsSingButton = booleanPreferencesKey("lyrics_sing_button")
         val lockScreenPlayerLook = booleanPreferencesKey("lock_screen_player_look")
         val albumHeroCover = booleanPreferencesKey("album_hero_cover")
         // 1.8.0 player editor ([PlayerParts]): the hidden parts are part of a Look, the menu's choices aren't.
@@ -2802,6 +2813,7 @@ class SettingsRepository(
                 // 1.8.5: Replay's notices and game, pausing face down, the resume when Bluetooth comes back, and the small
                 // cover's tap over the lyrics (#464).
                 "recap_notify", "milestone_notify", "finish_lyric", "face_down_pause", "resume_on_return", "lyrics_cover_plays",
+                "smooth_scrolling", "lyrics_sing_button",
                 // Playback that waits until it can be heard (volume 0, no output, headphones unplugged).
                 "play_only_when_audible",
                 // The headphones whose pause is their 2.4 GHz switch.
@@ -3182,6 +3194,8 @@ class SettingsRepository(
                 faceDownPause = p[K.faceDownPause] ?: d.behavior.faceDownPause,
                 resumeOnReturn = p[K.resumeOnReturn] ?: d.behavior.resumeOnReturn,
                 lyricsCoverPlays = p[K.lyricsCoverPlays] ?: d.behavior.lyricsCoverPlays,
+                smoothScrolling = p[K.smoothScrolling] ?: d.behavior.smoothScrolling,
+                lyricsSingButton = p[K.lyricsSingButton] ?: d.behavior.lyricsSingButton,
                 dedup = DedupPrefs(
                     enabled = p[K.dedupEnabled] ?: d.behavior.dedup.enabled,
                     overrides = p[K.dedupOverrides] ?: d.behavior.dedup.overrides,
@@ -4008,6 +4022,8 @@ class SettingsRepository(
     fun setFaceDownPause(v: Boolean) = edit { it[K.faceDownPause] = v }
     fun setResumeOnReturn(v: Boolean) = edit { it[K.resumeOnReturn] = v }
     fun setLyricsCoverPlays(v: Boolean) = edit { it[K.lyricsCoverPlays] = v }
+    fun setSmoothScrolling(v: Boolean) = edit { it[K.smoothScrolling] = v }
+    fun setLyricsSingButton(v: Boolean) = edit { it[K.lyricsSingButton] = v }
     fun setShuffleButton(v: ShuffleButton) = edit { it[K.shuffleButton] = v.name }
     fun setCarLyricsLines(v: CarLyricsLines) = edit { it[K.carLyricsLines] = v.name }
     fun setLocatePlaying(v: Boolean) = edit { it[K.locatePlaying] = v }

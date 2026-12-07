@@ -239,7 +239,7 @@ fun PlayerOptionsSheet(
     put(MenuAction.TAGS, ActionItem(PrismIcons.Tag, tr(R.string.add_a_tag), value = com.prism.music.ui.components.tagsValue(songTags), active = songTags.isNotEmpty(), keepOpen = true) { tagging = true })
     // A YouTube song shows its edits on this phone just as a file does (the file and YouTube Music stay as they are).
     put(MenuAction.EDIT_METADATA, ActionItem(PrismIcons.Edit, tr(R.string.edit_metadata), active = c.metadata.of(song.id) != null, keepOpen = true) { editingMetadata = true })
-    put(MenuAction.RADIO, ActionItem(PrismIcons.Radio, tr(R.string.start_radio)) { c.player.playRadio(song) })
+    put(MenuAction.RADIO, ActionItem(PrismIcons.Radio, tr(R.string.start_radio)) { c.player.playRadio(song, announce = true) })
     if (!local) put(MenuAction.DOWNLOAD, downloadItem)
     // A file's album and artist are the phone's: their pages are in Local files.
     val localTrack = if (local && shown.isLocal) c.localMusic.track(shown.id) else null

@@ -822,7 +822,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onDismiss
     )
     // A radio of a podcast episode is music radio: not offered for episodes. A file's radio is Prism's own, made from
     // the listener's music on this phone.
-    val radioItem = if (song.isEpisode) null else ActionItem(PrismIcons.Radio, tr(R.string.radio_2)) { c.player.playRadio(song) }
+    val radioItem = if (song.isEpisode) null else ActionItem(PrismIcons.Radio, tr(R.string.radio_2)) { c.player.playRadio(song, announce = true) }
     // #471: named for what a tap does once it's downloaded (it read "Downloaded", and nobody found how to remove one).
     val downloadItem = if (local || rss) null else ActionItem(
         if (downloaded) PrismIcons.DownloadDone else PrismIcons.Download, if (downloaded) tr(R.string.remove_download) else tr(R.string.download),

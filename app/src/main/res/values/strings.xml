@@ -1447,6 +1447,9 @@
     <string name="profile_name_picture_photo_local_on">profile name picture photo local on this phone copy library youtube playlists</string>
     <string name="performance">Performance</string>
     <string name="performance_mode">Performance mode</string>
+    <string name="smooth_scrolling">Smoother scrolling</string>
+    <string name="smooth_scrolling_info">Asks the screen for its fastest refresh rate while Prism is open. Scrolling looks smoother on screens that can do 90 or 120 Hz, and uses more battery. Nothing changes on a 60 Hz screen.</string>
+    <string name="smooth_scrolling_keywords">120 hz 90 hz refresh rate smooth scrolling fps screen display fast high frame rate</string>
     <string name="slow_lag_laggy_stutter_battery_old">slow lag laggy stutter battery old phone fast faster lighter simple plain 1.6 effects blur animations smooth</string>
     <string name="performance_mode_is_on">Performance mode is on</string>
     <string name="paused_effects_turn_off">paused effects turn off</string>
@@ -2960,6 +2963,10 @@
     <string name="no_songs">No %1$s songs</string>
     <string name="nothing_here_yet">Nothing here yet</string>
     <string name="start_radio">Start radio</string>
+    <string name="radio_started">Radio started</string>
+    <string name="ls_sing_button">Show the Sing button</string>
+    <string name="ls_sing_button_info">The microphone under the open lyrics. Off, Sing is still in the player\'s ⋯ menu.</string>
+    <string name="ls_sing_button_keywords">karaoke microphone mic hide lyrics button</string>
     <string name="remove_downloads">Remove downloads</string>
     <string name="remove_download">Remove download</string>
     <string name="download_all">Download all</string>
@@ -3438,6 +3445,7 @@
     <string name="mono_type_neon_light_sharp_corners">Mono type, neon light, sharp corners</string>
     <string name="rounded_type_extra_round_corners_pastels">Rounded type, extra-round corners, pastels</string>
     <string name="studio">Studio</string>
+    <string name="black_and_white_nothing_extra">Black and white, a plain player, no colour but the music\'s</string>
     <string name="white_light_no_accent_compact_classic">White light, no accent, compact, classic controls</string>
     <string name="a_record_on_the_player_warm">A record on the player, warm amber, serif titles</string>
     <string name="prism_1_6_s_look_its">Prism 1.6\'s look: its icons, bold type, plain controls, no glass</string>
@@ -4655,6 +4663,10 @@
     <string name="tv_phone_as_remote">Use your phone as a remote</string>
     <string name="tv_signed_in_as">Signed in as %1$s</string>
     <string name="tv_percent">%1$d%%</string>
+    <string name="tv_storage">Storage</string>
+    <string name="clear_cache">Clear cache</string>
+    <string name="clear_cache_info">Removes the songs, pictures and animated covers Prism kept from streaming, to free up space. They load again when they play. Your downloads, likes, history, settings and sign-in stay.</string>
+    <string name="cache_cleared">Cache cleared: %1$s freed</string>
     <string name="tv_not_signed_in">Not signed in</string>
     <string name="tv_language_tv">The TV\'s language</string>
     <string name="tv_sound_quality">Sound quality</string>

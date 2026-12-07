@@ -35,7 +35,8 @@ private val page = SettingsPageId.LYRICS_SING
  * themselves are in `LyricsSingParts.kt`.
  *
  * Six groups: Style · Text · Color and effects · Language and translations · Sources and timing · Sing and music
- * files, under a pinned lyrics sample. Three of them sit at seven rows: the next setting here needs a sheet.
+ * files, under a pinned lyrics sample. Four of them sit at seven rows (Sing's since 1.8.8's "Show the Sing button"):
+ * the next setting here needs a sheet.
  */
 @Composable
 fun LyricsSingPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = true, onSearch: (() -> Unit)? = null) {
@@ -166,6 +167,7 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
             SettingEntry(page, g.sing, tr(R.string.enhance_align_with_vocals), tr(R.string.enhance_align_with_vocals_info)),
             SettingEntry(page, g.sing, tr(R.string.enhance_keep_all_audio), tr(R.string.enhance_keep_all_audio_info)),
             SettingEntry(page, g.sing, tr(R.string.enhance_room_for_generated_audio), tr(R.string.enhance_clear_generated_audio)),
+            SettingEntry(page, g.sing, tr(R.string.ls_sing_button), tr(R.string.ls_sing_button_keywords)),
             SettingEntry(page, g.sing, tr(R.string.sing_s_voice_separation), tr(R.string.karaoke_vocals_remove_instrumental_download_mode)),
             SettingEntry(page, g.sing, tr(R.string.get_songs_ready_while_sing_is), tr(R.string.karaoke_prepare_ahead_background_preload_vocals)),
             SettingEntry(page, g.sing, tr(R.string.room_for_sung_songs), tr(R.string.karaoke_storage_space)),
@@ -359,6 +361,7 @@ internal fun lyricsSingChanges(s: AppSettings, d: AppSettings): List<String> = b
     line(R.string.lyrics_source_button, lsOnOff(s.lyricsSourceButton), lsOnOff(d.lyricsSourceButton))
     line(R.string.ls_offset, lyricsOffsetText(s.behavior.lyricsOffsetMs), lyricsOffsetText(d.behavior.lyricsOffsetMs))
     // Sing and music files
+    line(R.string.ls_sing_button, lsOnOff(s.behavior.lyricsSingButton), lsOnOff(d.behavior.lyricsSingButton))
     line(R.string.get_songs_ready_while_sing_is, lsOnOff(s.singAlwaysReady), lsOnOff(d.singAlwaysReady))
     line(R.string.room_for_sung_songs, lsSingRoomText(s.singCacheMb.toFloat().coerceAtMost(LS_SING_ROOM_TOP)), lsSingRoomText(d.singCacheMb.toFloat().coerceAtMost(LS_SING_ROOM_TOP)))
     line(R.string.ls_when_saving, saved(s), saved(d))
@@ -383,6 +386,7 @@ internal fun resetLyricsSing(prefs: SettingsRepository, d: AppSettings) {
     prefs.setEmbeddedLyrics(d.behavior.embeddedLyrics)
     prefs.setLyricsSourceButton(d.lyricsSourceButton)
     prefs.setLyricsOffsetMs(d.behavior.lyricsOffsetMs)
+    prefs.setLyricsSingButton(d.behavior.lyricsSingButton)
     prefs.setSingAlwaysReady(d.singAlwaysReady)
     prefs.setSingCacheMb(d.singCacheMb)
     prefs.setLyricsFileWords(d.lyricsFileWords)

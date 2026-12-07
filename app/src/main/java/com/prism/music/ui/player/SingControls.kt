@@ -102,10 +102,11 @@ fun toggleSing(c: com.prism.music.AppContainer, onNeedsDownload: () -> Unit) {
 
 /**
  * #501: whether the open lyrics show their own Sing button: for what can be sung, unless Sing is already one of the
- * player's row buttons ([row], as [com.prism.music.data.prefs.rowButtons] gives them), where it showed twice.
+ * player's row buttons ([row], as [com.prism.music.data.prefs.rowButtons] gives them), where it showed twice, or the
+ * listener hid it (Settings → Lyrics & Sing → "Show the Sing button", [shown]; Reddit, 1.8.8).
  */
-internal fun lyricsShowSing(singable: Boolean, row: List<com.prism.music.data.prefs.PlayerButton>): Boolean =
-    singable && com.prism.music.data.prefs.PlayerButton.SING !in row
+internal fun lyricsShowSing(singable: Boolean, row: List<com.prism.music.data.prefs.PlayerButton>, shown: Boolean = true): Boolean =
+    shown && singable && com.prism.music.data.prefs.PlayerButton.SING !in row
 
 /**
  * The buttons under the open lyrics: Sing's at the lower right (nothing for what can't be sung: live streams, podcasts),
@@ -124,7 +125,7 @@ fun LyricsButtonsRow(
     val c = LocalContainer.current
     val settings = LocalAppSettings.current
     // Every phone sings (1.8.x): one Sing's engine doesn't run on uses the quick way.
-    val singable = lyricsShowSing(c.sing.canSing(song), settings.rowButtons())
+    val singable = lyricsShowSing(c.sing.canSing(song), settings.rowButtons(), settings.behavior.lyricsSingButton)
     val source = settings.lyricsSourceButton
     // A live stream or a podcast has no file to time words against or to separate.
     val enhance = !song.isLive && !song.isEpisode
