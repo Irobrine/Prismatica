@@ -289,11 +289,49 @@ internal fun PlayerCoverRows() {
         info = words(tr(R.string.opening_the_player_the_mini_player), tr(R.string.instead_of_the_whole_player_sliding), tr(R.string.cover_flies_back_too_info)),
         changed = ch("cover_flight"),
     ) { v -> v.toStored(flight).let { (open, back) -> prefs.setCoverFlight(open); prefs.setCoverFlightBack(back) } }
-    val canvas = s.canvasEnabled to s.canvasFillsBackground
-    ChoiceRow(
-        tr(R.string.animated_covers), AnimatedCovers.entries, AnimatedCovers.toMerged(canvas), { it.label },
-        info = words(tr(R.string.motion_artwork_and_video_covers_turn), tr(R.string.the_moving_artwork_fills_the_whole)), changed = ch("canvas_enabled"),
-    ) { v -> v.toStored(canvas).let { (on, fills) -> prefs.setCanvasEnabled(on); prefs.setCanvasFillsBackground(fills) } }
+    val kinds = com.prism.music.data.prefs.CanvasKinds.shown(s)
+    SwitchRow(
+        tr(R.string.animated_covers), kinds.covers, info = tr(R.string.motion_artwork_and_video_covers_turn), changed = ch("canvas_covers"),
+    ) { prefs.setCanvasKinds(covers = it, videos = kinds.videos) }
+    SheetRow(
+        tr(R.string.canvas), canvasWords(s),
+        changed = listOf("canvas_use_videos", "canvas_videos_cellular", "canvas_video_first", "canvas_lighter", "canvas_fills_background", "canvas_keep_controls", "canvas_lyrics", "canvas_spotify_first").any { ch(it) },
+    ) { CanvasOptions() }
+}
+
+@Composable
+private fun CanvasOptions() {
+    val s = LocalAppSettings.current
+    val prefs = LocalContainer.current.settings
+    val c = s.behavior.canvas
+    val kinds = com.prism.music.data.prefs.CanvasKinds.shown(s)
+    SwitchRow(
+        tr(R.string.canvas), kinds.videos, info = tr(R.string.canvas_use_videos_info), changed = ch("canvas_use_videos"),
+    ) { prefs.setCanvasKinds(covers = kinds.covers, videos = it) }
+    val spotifySession by com.prism.music.data.spotify.SpotifySessionNow.on.collectAsState()
+    val spotifyShown = spotifySession
+    if (spotifyShown) SwitchRow(
+        tr(R.string.spot_canvas_first), c.spotifyFirst, info = tr(R.string.spot_canvas_first_info), changed = ch("canvas_spotify_first"),
+    ) { prefs.setCanvasSpotifyFirst(it) }
+    if (kinds.videos || (spotifyShown && c.spotifyFirst)) SwitchRow(
+        tr(R.string.use_mobile_data), c.videosOnCellular, info = tr(R.string.canvas_from_videos_info), changed = ch("canvas_videos_cellular"),
+    ) { prefs.setCanvasVideosOnCellular(it) }
+    if (kinds.covers && kinds.videos) ChoiceRow(
+        tr(R.string.canvas_both), listOf(false, true), c.videoFirst, ::canvasBothWords, info = tr(R.string.canvas_both_info), changed = ch("canvas_video_first"),
+    ) { prefs.setCanvasVideoFirst(it) }
+    if (kinds.videos) SwitchRow(
+        tr(R.string.canvas_lighter), c.lighter, info = tr(R.string.canvas_lighter_info), changed = ch("canvas_lighter"),
+    ) { prefs.setCanvasLighter(it) }
+    if (kinds.videos) ChoiceRow(
+        tr(R.string.canvas_where), listOf(false, true), s.behavior.canvas.fillsBackground, ::canvasPlaceWords,
+        info = tr(R.string.the_moving_artwork_fills_the_whole), changed = ch("canvas_fills_background"),
+    ) { prefs.setCanvasFillsBackground(it) }
+    if (kinds.videos && s.behavior.canvas.fillsBackground) SwitchRow(
+        tr(R.string.canvas_keep_controls), c.keepControls, info = tr(R.string.canvas_keep_controls_info), changed = ch("canvas_keep_controls"),
+    ) { prefs.setCanvasKeepControls(it) }
+    if (kinds.videos && s.behavior.canvas.fillsBackground) SwitchRow(
+        tr(R.string.canvas_lyrics), c.lyrics, info = tr(R.string.canvas_lyrics_info), changed = ch("canvas_lyrics"),
+    ) { prefs.setCanvasLyrics(it) }
 }
 
 // ---------------------------------------------------------------------------- On it

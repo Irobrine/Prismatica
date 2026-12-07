@@ -1,5 +1,9 @@
 package com.prism.music.ui.components
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+
 import com.prism.music.ui.theme.PrismIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,8 +64,17 @@ class ActionItem(
     val onLongClick: (() -> Unit)? = null,
     /** What a hold does, for talkback ("How many songs?"); null reads the item's own label. */
     val longClickLabel: String? = null,
+    val toggle: Boolean? = null,
     val onClick: () -> Unit,
 )
+
+/** A tap on [a]: a switch ([ActionItem.toggle]) says its state to a screen reader; anything else is a plain button. */
+private fun Modifier.actionTap(a: ActionItem, onClick: () -> Unit): Modifier {
+    val on = a.toggle ?: return clickable(onClickLabel = a.label, onClick = onClick)
+    val state = com.prism.music.tr(if (on) com.prism.music.R.string.on_2 else com.prism.music.R.string.off)
+    return toggleable(on, role = androidx.compose.ui.semantics.Role.Switch) { onClick() }
+        .semantics { stateDescription = state }
+}
 
 fun SheetItem.toAction() = ActionItem(icon, label, danger = danger, onClick = onClick)
 
@@ -188,7 +201,7 @@ fun QuickActionTile(a: ActionItem, hueStep: Int, modifier: Modifier = Modifier, 
         modifier.clip(LocalUi.current.tile)
             .then(
                 if (hold != null) Modifier.combinedClickable(onLongClickLabel = a.longClickLabel ?: a.label, onLongClick = hold) { onPick() }
-                else Modifier.clickable(onClickLabel = a.label) { onPick() },
+                else Modifier.actionTap(a) { onPick() },
             )
             .padding(horizontal = 4.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -241,7 +254,7 @@ private fun ActionRow(a: ActionItem, onClick: () -> Unit) {
         Modifier.fillMaxWidth()
             .then(
                 if (hold != null) Modifier.combinedClickable(onLongClickLabel = a.longClickLabel ?: a.label, onLongClick = hold, onClick = onClick)
-                else Modifier.clickable(onClick = onClick),
+                else Modifier.actionTap(a, onClick),
             )
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

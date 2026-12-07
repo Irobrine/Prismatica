@@ -866,6 +866,30 @@ class YouTubeMusic(
         return picked
     }
 
+    /**
+     * Another music video for [song] when [findMusicVideo]'s answer was a still image or lyrics (not in [not]; when
+     * YouTube's own pairing is the lyric video or an audio upload, the music video is usually the next result).
+     */
+    suspend fun otherMusicVideos(song: Song, not: Set<String>, refused: (String) -> Boolean): List<String> {
+        if (song.artists.isEmpty() || song.title.isBlank()) return emptyList()
+        val found = search("${song.title} ${song.primaryArtist} official video", SearchFilter.VIDEOS).items
+            .filterIsInstance<SongItem>().map { it.song }.filter { it.id !in not && !refused(it.title) }
+        val picked = MusicVideoMatch.pick(song, found)
+        log("another video for ${song.id} \"${song.title}\": " + (picked ?: "none of") + " " + found.take(6).joinToString("; ") { "\"${it.title}\" ${it.id}" })
+        return listOfNotNull(picked)
+    }
+
+    /**
+     * The videos a listener may pick from for a song's canvas ("Pick another video"): YouTube's own pairing first, then
+     * what a video search for the song finds, as it finds them (nothing is judged here: the listener is choosing).
+     */
+    suspend fun musicVideoChoices(song: Song): List<Song> {
+        val own = runCatching { pairing(song.id)?.counterparts?.get(song.id) }.getOrNull()
+        if (song.title.isBlank()) return emptyList()
+        val found = search("${song.title} ${song.primaryArtist}".trim(), SearchFilter.VIDEOS).items.filterIsInstance<SongItem>().map { it.song }
+        return (found.filter { it.id == own } + found.filter { it.id != own }).distinctBy { it.id }.take(10)
+    }
+
     private fun log(message: String) { runCatching { android.util.Log.i("PrismVideo", message) } }
 
     suspend fun lyrics(browseId: String): String? {

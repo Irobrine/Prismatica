@@ -540,10 +540,76 @@ data class BehaviorPrefs(
     val dedup: DedupPrefs = DedupPrefs(),
     /** The sound analysis (sleep score, tags, audio-aware autoplay; docs/audio-analysis.md). */
     val analysis: AnalysisPrefs = AnalysisPrefs(),
+    /** 1.8.6: Canvas's choices beyond Off / On the cover / Full screen ([CanvasPrefs.enabled], [CanvasPrefs.fillsBackground]). */
+    val canvas: CanvasPrefs = CanvasPrefs(),
 ) {
     companion object {
         /** #404: how far [lyricsOffsetMs] goes either way. */
         val LYRICS_OFFSET_MS = -500..500
+    }
+}
+
+/**
+ * 1.8.6 Canvas (plan-canvas §3.1, §3.6, §3.7, §11a R1): how a song's canvas is chosen and shown. Nested in
+ * [BehaviorPrefs] (`behavior.canvas`); all off by default, and none of it is part of a Look. Whether Canvas is on, and on
+ * the cover or full screen, is [enabled] and [fillsBackground] here.
+ */
+data class CanvasPrefs(
+    /**
+     * A song's animated cover (Apple/Tidal motion art) plays. On by default, as before; apart from [useVideos], so Canvas
+     * can be the animated covers alone, the loops from videos alone, or both.
+     */
+    val covers: Boolean = true,
+    /** A song without an animated cover may show a short silent loop cut from its music video. */
+    val useVideos: Boolean = false,
+    /** When a song has both: false, the animated cover first (as before); true, the music video's loop first. */
+    val videoFirst: Boolean = false,
+    /** Full screen only: the controls stay up (by default they fade after a few seconds and come back on a tap). */
+    val keepControls: Boolean = false,
+    /** 1.8.7, Full screen only: the line being sung stays over the picture while the controls are away. */
+    val lyrics: Boolean = false,
+    /** Loops from videos at 480p, in place of 1080p full screen and 720p on the cover. */
+    val lighter: Boolean = false,
+    /** Loops from videos may be fetched over mobile data ("Use mobile data for" → "Canvas from videos"). */
+    val videosOnCellular: Boolean = false,
+    /** Animated cover art (motion artwork / video covers) over the sleeve; Canvas's Off / On the cover / Full screen are this and [fillsBackground]. */
+    val enabled: Boolean = true,
+    /** An animated cover fills the whole player behind everything, not only the cover. */
+    val fillsBackground: Boolean = false,
+    val onCellular: Boolean = true,
+    /** Downloaded songs save their animated cover too. */
+    val withDownloads: Boolean = true,
+    /** ...on mobile data as well (off: they're saved once on Wi-Fi). */
+    val withDownloadsCellular: Boolean = false,
+    /**
+     * 1.8.7.6, "Spotify's canvas first": signed in to Spotify with the web-player session, a song's canvas is asked of
+     * Spotify before Prism's animated covers ([com.prism.music.data.canvas.SpotifyCanvasSource]). Off by default, not
+     * part of a Look; unofficial.
+     */
+    val spotifyFirst: Boolean = false,
+    /** The one-time offer of [spotifyFirst] (after a session sign-in) was answered, or the switch was set by hand. */
+    val spotifyOffered: Boolean = false,
+)
+
+/** The three stored flags behind Settings' two Canvas switches ([CanvasKinds]), as they are stored. */
+data class CanvasStored(val enabled: Boolean, val covers: Boolean, val videos: Boolean)
+
+/**
+ * Settings → Player's two switches ("keep these options separate"): "Animated covers" and "Canvas"
+ * (the loops from music videos), over the three flags stored as always: [CanvasPrefs.enabled] (what the rest of
+ * Prism reads), [CanvasPrefs.covers] and [CanvasPrefs.useVideos]. The rule: enabled == (covers || videos), so nobody's
+ * stored choice changes meaning. Written in one go by `SettingsRepository.setCanvasKinds`.
+ */
+data class CanvasKinds(val covers: Boolean, val videos: Boolean) {
+    val any: Boolean get() = covers || videos
+
+    /** What is stored for this pair, from what is stored now ([was]). Both off: Canvas off, the two flags kept as they are. */
+    fun toStored(was: CanvasStored): CanvasStored = if (any) CanvasStored(true, covers, videos) else was.copy(enabled = false)
+
+    companion object {
+        /** What the two switches show for what is stored: each is on only while Canvas as a whole is on. */
+        fun shown(stored: CanvasStored): CanvasKinds = CanvasKinds(stored.enabled && stored.covers, stored.enabled && stored.videos)
+        fun shown(s: AppSettings): CanvasKinds = shown(CanvasStored(s.behavior.canvas.enabled, s.behavior.canvas.covers, s.behavior.canvas.useVideos))
     }
 }
 
@@ -858,7 +924,17 @@ enum class MenuAction(val group: MenuGroup, val fromPlayer: Boolean = false, val
     PREVIOUS(MenuGroup.PLAYING, true), NEXT(MenuGroup.PLAYING, true), DJ(MenuGroup.PLAYING, true), EQUALIZER(MenuGroup.PLAYING, true),
     SLEEP(MenuGroup.PLAYING), SPEED_PITCH(MenuGroup.PLAYING), OUTPUT(MenuGroup.PLAYING), IMMERSIVE(MenuGroup.PLAYING),
     VIDEO_DOWNLOAD(MenuGroup.PLAYING), LISTEN_TOGETHER(MenuGroup.PLAYING), BEST_PART(MenuGroup.PLAYING),
-    ANIMATED_COVER(MenuGroup.PLAYING), SAVE_ANIMATED_COVER(MenuGroup.PLAYING),
+    /** 1.8.7.6: "Spotify canvas" for this song, on or off: Spotify's own loop, apart from the animated cover and Prism Canvas. */
+    SPOTIFY_CANVAS(MenuGroup.PLAYING),
+    ANIMATED_COVER(MenuGroup.PLAYING),
+    /** 1.8.6: "Canvas" for this song, on or off: its loop from the music video, apart from its animated cover. */
+    CANVAS(MenuGroup.PLAYING),
+    /** 1.8.6 Canvas, for one song: another part of its video's loop, which source it uses, and "Not this video". */
+    CANVAS_PART(MenuGroup.PLAYING),
+    /** Which video the song's loop is cut from, picked by the listener. */
+    CANVAS_VIDEO(MenuGroup.PLAYING),
+    CANVAS_USE(MenuGroup.PLAYING), CANVAS_NOT_THIS_VIDEO(MenuGroup.PLAYING),
+    SAVE_ANIMATED_COVER(MenuGroup.PLAYING),
     STATS(MenuGroup.HELP), MARK_STUTTER(MenuGroup.HELP);
 
     companion object {
@@ -2151,8 +2227,13 @@ data class AppSettings(
         backdrops = backdrops.filterValues { it.substringBefore('|').let { word -> word == "PHOTO" || word == "COLOR" } },
         backdropMotion = false,
         reduceMotion = true,
+        // 1.8.6: no loops cut from music videos either (Canvas is off here; this keeps a reader of the nested value honest).
         // 1.8.7 (#336): no fast refresh rate asked of the screen either.
-        behavior = behavior.copy(smoothScrolling = false),
+        // 1.8.7.6: Spotify's canvas first pauses too (it no longer hangs on Canvas being on).
+        behavior = behavior.copy(
+            canvas = behavior.canvas.copy(enabled = false, fillsBackground = false, useVideos = false, spotifyFirst = false),
+            smoothScrolling = false,
+        ),
         canvasEnabled = false,
         canvasFillsBackground = false,
         visualizer = VisualizerStyle.OFF,
@@ -2650,6 +2731,17 @@ class SettingsRepository(
         val lyricsCoverPlays = booleanPreferencesKey("lyrics_cover_plays")
         val smoothScrolling = booleanPreferencesKey("smooth_scrolling")
         val lyricsSingButton = booleanPreferencesKey("lyrics_sing_button")
+        // 1.8.6 ([CanvasPrefs], in [BehaviorPrefs]).
+        val canvasCovers = booleanPreferencesKey("canvas_covers")
+        val canvasUseVideos = booleanPreferencesKey("canvas_use_videos")
+        val canvasVideoFirst = booleanPreferencesKey("canvas_video_first")
+        val canvasKeepControls = booleanPreferencesKey("canvas_keep_controls")
+        val canvasLyrics = booleanPreferencesKey("canvas_lyrics")
+        val canvasLighter = booleanPreferencesKey("canvas_lighter")
+        val canvasVideosCellular = booleanPreferencesKey("canvas_videos_cellular")
+        /** 1.8.7.6 ([CanvasPrefs.spotifyFirst], [CanvasPrefs.spotifyOffered]). */
+        val canvasSpotifyFirst = booleanPreferencesKey("canvas_spotify_first")
+        val canvasSpotifyOffered = booleanPreferencesKey("canvas_spotify_offered")
         val lockScreenPlayerLook = booleanPreferencesKey("lock_screen_player_look")
         val albumHeroCover = booleanPreferencesKey("album_hero_cover")
         // 1.8.0 player editor ([PlayerParts]): the hidden parts are part of a Look, the menu's choices aren't.
@@ -2822,6 +2914,11 @@ class SettingsRepository(
                 "enhance_align_with_vocals", "enhance_audio_mb",
                 // The sound analysis: what the phone does in the background, not how Prism looks.
                 "analysis_background", "analysis_charging", "analysis_tagger", "sleep_vocals_count",
+                // 1.8.6 ([CanvasPrefs]): where a canvas comes from, its controls, its quality and its data: behaviour, not a look.
+                "canvas_use_videos", "canvas_video_first", "canvas_keep_controls", "canvas_lighter", "canvas_videos_cellular",
+                "canvas_covers", "canvas_lyrics",
+                // 1.8.7.6: where a canvas comes from (Spotify, with the listener's own sign-in), and its one-time offer.
+                "canvas_spotify_first", "canvas_spotify_offered",
             )
         }
     }
@@ -3201,6 +3298,22 @@ class SettingsRepository(
                     overrides = p[K.dedupOverrides] ?: d.behavior.dedup.overrides,
                     cellular = p[K.dedupScanCellular] ?: d.behavior.dedup.cellular,
                 ),
+                canvas = CanvasPrefs(
+                    covers = p[K.canvasCovers] ?: d.behavior.canvas.covers,
+                    useVideos = p[K.canvasUseVideos] ?: d.behavior.canvas.useVideos,
+                    videoFirst = p[K.canvasVideoFirst] ?: d.behavior.canvas.videoFirst,
+                    keepControls = p[K.canvasKeepControls] ?: d.behavior.canvas.keepControls,
+                    lyrics = p[K.canvasLyrics] ?: d.behavior.canvas.lyrics,
+                    lighter = p[K.canvasLighter] ?: d.behavior.canvas.lighter,
+                    videosOnCellular = p[K.canvasVideosCellular] ?: d.behavior.canvas.videosOnCellular,
+                    enabled = p[K.canvasEnabled] ?: d.behavior.canvas.enabled,
+                    fillsBackground = p[K.canvasFillsBackground] ?: d.behavior.canvas.fillsBackground,
+                    onCellular = p[K.canvasOnCellular] ?: d.behavior.canvas.onCellular,
+                    withDownloads = p[K.canvasWithDownloads] ?: d.behavior.canvas.withDownloads,
+                    withDownloadsCellular = p[K.canvasWithDownloadsCellular] ?: d.behavior.canvas.withDownloadsCellular,
+                    spotifyFirst = p[K.canvasSpotifyFirst] ?: d.behavior.canvas.spotifyFirst,
+                    spotifyOffered = p[K.canvasSpotifyOffered] ?: d.behavior.canvas.spotifyOffered,
+                ),
                 analysis = AnalysisPrefs(
                     background = p[K.analysisBackground] ?: d.behavior.analysis.background,
                     charging = p[K.analysisCharging] ?: d.behavior.analysis.charging,
@@ -3498,7 +3611,11 @@ class SettingsRepository(
         }
     }
 
-    fun setOnboarded(v: Boolean) = edit { it[K.onboarded] = v }
+    fun setOnboarded(v: Boolean) = edit {
+        val firstRun = v && it[K.onboarded] != true
+        it[K.onboarded] = v
+        if (firstRun && it[K.canvasUseVideos] == null) it[K.canvasUseVideos] = true
+    }
 
     /** Once (1.7): Home layouts saved before "Made for you" and "New releases" existed get them, after Quick picks. */
     fun addNewHomeSections() = edit { p ->
@@ -3872,6 +3989,42 @@ class SettingsRepository(
     fun setMeshIntensity(v: Float) = edit { it[K.meshIntensity] = v }
     fun setPlayerBlur(v: Float) = edit { it[K.playerBlur] = v }
     fun setCanvasFillsBackground(v: Boolean) = edit { it[K.canvasFillsBackground] = v }
+    fun setCanvasCovers(v: Boolean) = edit { it[K.canvasCovers] = v }
+    fun setCanvasUseVideos(v: Boolean) = edit { it[K.canvasUseVideos] = v }
+    /** Whether "Use music videos" was ever decided on this phone (by the first run, the question, or the switch). */
+    val canvasVideosAnswered: Boolean get() = raw[K.canvasUseVideos] != null
+
+    /**
+     * Settings' "Animated covers" and "Canvas" switches ([CanvasKinds]), in one write: Canvas on while either is on, and
+     * off when both are off without forgetting which one was on before.
+     */
+    fun setCanvasKinds(covers: Boolean? = null, videos: Boolean? = null) = edit { p ->
+        val d = AppSettings()
+        val was = CanvasStored(p[K.canvasEnabled] ?: d.behavior.canvas.enabled, p[K.canvasCovers] ?: d.behavior.canvas.covers, p[K.canvasUseVideos] ?: d.behavior.canvas.useVideos)
+        val now = CanvasKinds.shown(was)
+        val want = CanvasKinds(covers ?: now.covers, videos ?: now.videos)
+        val to = want.toStored(was)
+        p[K.canvasEnabled] = to.enabled
+        if (want.any) {
+            p[K.canvasCovers] = to.covers
+            p[K.canvasUseVideos] = to.videos
+        }
+    }
+    fun setCanvasVideoFirst(v: Boolean) = edit { it[K.canvasVideoFirst] = v }
+    fun setCanvasKeepControls(v: Boolean) = edit { it[K.canvasKeepControls] = v }
+    fun setCanvasLyrics(v: Boolean) = edit { it[K.canvasLyrics] = v }
+    fun setCanvasLighter(v: Boolean) = edit { it[K.canvasLighter] = v }
+    fun setCanvasVideosOnCellular(v: Boolean) = edit { it[K.canvasVideosCellular] = v }
+    /** 1.8.7.6, the switch in Canvas's sheet: set by hand, the one-time offer is never shown again. */
+    fun setCanvasSpotifyFirst(v: Boolean) = edit { it[K.canvasSpotifyFirst] = v; it[K.canvasSpotifyOffered] = true }
+    /**
+     * 1.8.7.6, the one-time offer after a Spotify sign-in: "Turn on" ([turnOn]) sets the switch; either answer means it
+     * is never offered again. (Not a setter: the switch's one home is Canvas's sheet on Player.)
+     */
+    fun answerSpotifyCanvasOffer(turnOn: Boolean) = edit {
+        if (turnOn) it[K.canvasSpotifyFirst] = true
+        it[K.canvasSpotifyOffered] = true
+    }
     fun setScrubberThickness(v: Float) = edit { it[K.scrubberThickness] = v.coerceIn(0.6f, 2f) }
     fun setScrubberThumb(v: ScrubberThumb) = edit { it[K.scrubberThumb] = v.name }
     fun setVolumeMatchesProgress(v: Boolean) = edit { it[K.volumeMatchesProgress] = v }

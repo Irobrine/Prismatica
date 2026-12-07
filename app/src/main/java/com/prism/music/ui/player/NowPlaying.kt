@@ -633,17 +633,59 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     val metered = remember { context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true }
     val savedCanvases by c.canvas.saved.collectAsState()
     val canvasSaved = savedCanvases.has(song.id, com.prism.music.data.canvas.CanvasRepository.albumKey(song))
-    val songCanvas by produceState<CanvasArtwork?>(c.canvas.cached(song), song.id, song.album?.title, settings.canvasEnabled) {
-        // Saved clips play from the phone, so mobile data doesn't matter for them.
-        if (!settings.canvasEnabled || (metered && (!settings.canvasOnCellular || settings.dataSaver) && !c.canvas.isSaved(song))) { value = null; return@produceState }
-        val known = c.canvas.cached(song)
-        value = known
-        if (known == null) delay(500)
-        value = c.canvas.canvasFor(song)
+    val canvasPrefs = settings.behavior.canvas
+    // The song's two switches in the ⋯ menu: its animated cover off, its loop from the video off. One leaves the other.
+    val coverHidden = song.id in c.canvas.hidden.collectAsState().value
+    val loopHidden = song.id in c.canvas.hiddenLoops.collectAsState().value
+    // 1.8.7.6, "Spotify's canvas first": Spotify's loop takes the animated cover's place.
+    val spotifyCanvas = c.canvas.spotifyAsked()
+    val spotifyNet = com.prism.music.data.canvas.canvasNetworkAllowed(settings, metered)
+    val spotifyHidden = song.id in c.canvas.hiddenSpotify.collectAsState().value
+    val coverWanted = com.prism.music.data.canvas.canvasCoverWanted(settings, coverHidden, spotify = spotifyCanvas, spotifyHidden = spotifyHidden)
+    val songCanvas by produceState<CanvasArtwork?>(
+        if (coverWanted) c.canvas.cached(song, spotifyOk = spotifyNet && !spotifyHidden, prismOk = !coverHidden) else null,
+        song.id, song.album?.title, settings.behavior.canvas.enabled,
+        canvasPrefs.covers, canvasPrefs.useVideos, canvasPrefs.videoFirst, canvasPrefs.lighter, settings.behavior.canvas.fillsBackground,
+        spotifyCanvas,
+        c.canvasClips.changes.collectAsState().value,
+        coverHidden, loopHidden, spotifyHidden,
+    ) {
+        if (!settings.behavior.canvas.enabled && !spotifyCanvas) { value = null; return@produceState }
+        val useVideos = settings.behavior.canvas.enabled && canvasPrefs.useVideos
+        val loopWait = if (useVideos && !loopHidden && com.prism.music.data.canvas.ClipGate.isSong(song)) c.canvasClips.times.asked(song.id) else null
+        if (useVideos && !loopHidden && com.prism.music.data.canvas.ClipGate.isSong(song)) launch {
+            runCatching {
+                c.canvasClips.findAhead(song, com.prism.music.data.canvas.canvasHeight(settings), allowed = {
+                    com.prism.music.data.canvas.canvasNetworkAllowed(settings, context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true)
+                }, run = loopWait)
+            }
+        }
+        val coverAllowed = !(metered && (!settings.behavior.canvas.onCellular || settings.dataSaver)) || c.canvas.isSaved(song)
+        val isSong = com.prism.music.data.canvas.ClipGate.isSong(song)
+        val choice = if (useVideos) c.canvasClips.choice(song.id) else null
+        val loopFirst = useVideos && com.prism.music.data.canvas.playerLoopFirst(settings, metered, choice, loopHidden, isSong, spotifyTried = spotifyCanvas && spotifyNet && !spotifyHidden)
+        com.prism.music.data.canvas.playerCanvas(
+            settings, song, c.canvas, coverHidden = coverHidden, metered = metered, coverAllowed = coverAllowed, loopFirst = loopFirst,
+            loop = { hasCover, spotifys ->
+                if (!useVideos) null else {
+                    val want = com.prism.music.data.canvas.canvasWant(
+                        if (spotifys) com.prism.music.data.canvas.spotifyBeforeVideo(settings) else settings,
+                        metered, hasCover = hasCover, songChoice = choice, hidden = loopHidden, isSong = isSong,
+                    )
+                    if (want.video) c.canvasClips.artworkFor(song, want.height, saved = c.canvas.isSaved(song), allowed = {
+                        val onData = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+                        com.prism.music.data.canvas.canvasNetworkAllowed(settings, onData)
+                    }, run = loopWait)
+                    else { loopWait?.endNotAsked(want.notAsked?.text); null }
+                }
+            },
+            shown = { value },
+            show = { value = it },
+            spotifyHidden = spotifyHidden,
+        )
     }
-    // Animated artwork can be switched off per song from the song options.
-    val canvasHidden by c.canvas.hidden.collectAsState()
-    val canvas = songCanvas.takeIf { !videoMode && song.id !in canvasHidden }
+    // What a song switched off from the ⋯ menu may show is decided above (its cover, its loop, each on its own).
+    val canvas = songCanvas.takeIf { !videoMode }
     var canvasCover by remember(canvas) { mutableFloatStateOf(0f) }
 
     // ---------------------------------------------------------------- Artwork
@@ -659,9 +701,18 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     // Cassette (1.7.4): the cover on a tape, its reels turning.
     val cassette = layout == com.prism.music.data.prefs.PlayerLayout.CASSETTE && !videoMode
     val heroMode = settings.fullBleedArtwork && !videoMode && !wide && !vinyl && !cassette
-    // The animated cover plays behind the whole player instead of in the cover (not with full-bleed artwork, which
-    // already shows it edge to edge).
-    val canvasBehind = settings.canvasFillsBackground && !heroMode && !videoMode && !wide
+    // Canvas, Full screen: the loop plays behind the whole player instead of in the cover.
+    val canvasBehind = canvasFullScreen(settings.behavior.canvas.fillsBackground, videoMode, wide, loop = canvasFillsPlayer(canvas, settings.behavior.canvas.enabled))
+    // Canvas was on before 1.8.6 and music videos were never decided: asked once, here (either answer is kept).
+    if (canvasAsksOnce(settings.behavior.canvas.enabled, remember(settings) { c.settings.canvasVideosAnswered }, playerOpen = !lyricsOpen && !queueOpen && !statsOpen)) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { c.settings.setCanvasUseVideos(false) },
+            title = { Text(tr(R.string.canvas_ask_title)) },
+            text = { Text(tr(R.string.canvas_ask_text)) },
+            confirmButton = { com.prism.music.ui.components.PrismTextButton(onClick = { c.settings.setCanvasUseVideos(true) }) { Text(tr(R.string.canvas_use_videos)) } },
+            dismissButton = { com.prism.music.ui.components.PrismTextButton(onClick = { c.settings.setCanvasUseVideos(false) }) { Text(tr(R.string.not_now)) } },
+        )
+    }
     // Full-bleed video (#120): the video runs edge to edge from the top of the screen and fades into the background,
     // in the full-bleed cover's place; the box it would sit in keeps only its buttons.
     val videoBehind = settings.videoFullBleed && videoMode && !wide
@@ -804,6 +855,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
             onSing = { showSing = true },
             // ⋯ → Lyrics enhancement: word timings, separated vocals, generated instrumentals, one at a time.
             onEnhance = { showEnhance = true },
+            shownClip = canvas?.clip,
         ) { showActions = false }
         if (showSleep) SleepTimerSheet { showSleep = false }
         if (showTiming) LyricsTimingSheet { showTiming = false }

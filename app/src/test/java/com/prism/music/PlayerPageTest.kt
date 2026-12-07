@@ -136,9 +136,9 @@ class PlayerPageTest {
         val groups = tagged(SettingsTags.GROUP)
         assertTrue("1 to 6 groups, found ${groups.size}", groups.size in 1..6)
         val counts = groups.map { rowsIn(it).size }
-        assertTrue("at most 7 rows a group, and no group without kit rows: $counts", counts.all { it in 1..7 })
+        assertTrue("at most 8 rows a group, and no group without kit rows: $counts", counts.all { it in 1..8 })
         assertEquals(listOf("Layout", "Progress bar and times", "Title", "Cover", "On it", "Modes"), groups.map { firstText(it) })
-        assertEquals("the ledger's fit: 7 · 7 · 5 · 7 · 7 · 4", listOf(7, 7, 5, 7, 7, 4), counts)
+        assertEquals("the ledger's fit: 7 · 7 · 5 · 8 · 7 · 4", listOf(7, 7, 5, 8, 7, 4), counts)
         assertTrue("no group is named after the page", groups.none { firstText(it) == SettingsPageId.PLAYER.title })
         // Only the five row types, each saying its value (a switch or a link may do without a value line).
         val all = groups.flatMap { rowsIn(it) }
@@ -217,6 +217,12 @@ class PlayerPageTest {
         "lock_screen_paused", "lock_screen_hide_song", "desk_mode",
         // 1.8.4 (D53): new with this release, on the lock screen's sheet.
         "lock_screen_player_look",
+        // 1.8.6: Canvas's sheet.
+        "canvas_use_videos", "canvas_videos_cellular", "canvas_video_first", "canvas_keep_controls", "canvas_lyrics", "canvas_lighter",
+        // Owner, 2026-11-13: animated covers on their own.
+        "canvas_covers",
+        // 1.8.7.6: Spotify's canvas first, in Canvas's sheet (set by hand, its one-time offer counts as answered).
+        "canvas_spotify_first", "canvas_spotify_offered",
     )
 
     @Test fun everyLedgerKeyHasItsSetting() {
@@ -249,7 +255,13 @@ class PlayerPageTest {
         // an edge-to-edge cover, the volume bar, Vinyl.
         prefs.setMix(true); prefs.setLockScreen(true); prefs.setImmersivePlayer(true); prefs.setVisualizer(VisualizerStyle.BARS)
         prefs.setFullBleedArtwork(true); prefs.setPartShown(PlayerPart.VOLUME, true); prefs.setPlayerLayout(PlayerLayout.VINYL)
-        until("the conditions are stored") { it.mix && it.behavior.lockScreen && it.immersivePlayer && it.fullBleedArtwork && it.shows(PlayerPart.VOLUME) && it.playerLayout == PlayerLayout.VINYL }
+        prefs.setCanvasFillsBackground(true); prefs.setCanvasKinds(covers = true, videos = true)
+        RuntimeEnvironment.getApplication().getSharedPreferences(com.prism.music.data.spotify.SpotifyStore.AUTH_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().clear().putBoolean("session_on", true).commit()
+        com.prism.music.data.spotify.SpotifySessionNow.watch(
+            RuntimeEnvironment.getApplication().getSharedPreferences(com.prism.music.data.spotify.SpotifyStore.AUTH_PREFS, android.content.Context.MODE_PRIVATE),
+        )
+        until("the conditions are stored") { it.mix && it.behavior.lockScreen && it.immersivePlayer && it.fullBleedArtwork && it.shows(PlayerPart.VOLUME) && it.playerLayout == PlayerLayout.VINYL && it.behavior.canvas.fillsBackground && it.behavior.canvas.useVideos }
         showPage()
         val onPage = HashSet<String>()
         // What the picked background is tuned by takes one place: each background in turn.
@@ -266,7 +278,7 @@ class PlayerPageTest {
             inSheet[sheet] = rowsIn(compose.onNodeWithTag(SettingsTags.SHEET, useUnmergedTree = true).fetchSemanticsNode()).mapNotNull { firstText(it) }.toSet()
             closeSheet()
         }
-        assertEquals(setOf("Immersive options", "Lock screen options"), inSheet.keys)
+        assertEquals(setOf("Immersive options", "Lock screen options", "Canvas"), inSheet.keys)
         val missing = playerSettings.filter { p -> if (p.sheet == null) p.row !in onPage else p.row !in inSheet.getValue(p.sheet!!) }
         assertTrue("no row for: ${missing.map { it.keys to it.row }}", missing.isEmpty())
         assertTrue("the sheet's rows open from a row of the page", inSheet.keys.all { it in onPage })
@@ -308,11 +320,6 @@ class PlayerPageTest {
         chip("Cover animation", "Opening")
         until("Cover animation: opening only") { it.view.coverFlight && !it.view.coverFlightBack }
         assertEquals("Opening", rows().getValue("Cover animation").config[SettingsRowValue])
-
-        chip("Animated covers", "Fill the player")
-        until("Animated covers: fill") { it.canvasEnabled && it.canvasFillsBackground }
-        chip("Animated covers", "On the cover")
-        until("Animated covers: on the cover") { it.canvasEnabled && !it.canvasFillsBackground }
 
         // Edge to edge: Both shows the fit and "More room for the picture" under it; Video keeps only the latter.
         assertFalse("How the cover fits" in rows())
@@ -391,7 +398,7 @@ class PlayerPageTest {
         compose.onNodeWithTag(SettingsTags.RESET_ITEM).performClick()
         val listed = compose.onAllNodes(hasTestTag(SettingsTags.RESET_CHANGE)).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].joinToString { t -> t.text } }
         assertEquals(5, listed.size)
-        assertTrue("$listed", "Desk mode: On → Off" in listed && "Animated covers: Off → On the cover" in listed && "Right-hand time: Song length → Time left" in listed)
+        assertTrue("$listed", "Desk mode: On → Off" in listed && "Animated covers: Off → On" in listed && "Right-hand time: Song length → Time left" in listed)
         compose.onNodeWithTag(SettingsTags.RESET_CONFIRM).performClick()
         until("all back") { s -> playerSettings.none { it.changed(s) } }
     }

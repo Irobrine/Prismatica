@@ -121,6 +121,15 @@ enum class EdgeToEdge(val cover: Boolean, val video: Boolean) {
 }
 
 /** Animated covers + Fill the player. Stored: (enabled, fills). "Fills" without "enabled" does nothing: Off, kept. */
+internal fun canvasPlaceWords(fills: Boolean): String = if (fills) tr(R.string.full_screen) else tr(R.string.settings_player_on_the_cover)
+
+/** "When a song has both": the animated cover first (as before), or the music video's loop. */
+internal fun canvasBothWords(videoFirst: Boolean): String = if (videoFirst) tr(R.string.music_video_3) else tr(R.string.animated_cover)
+
+/** The Canvas row's line: Off while its switch is off, else where it shows. */
+internal fun canvasWords(s: com.prism.music.data.prefs.AppSettings): String =
+    if (com.prism.music.data.prefs.CanvasKinds.shown(s).videos) canvasPlaceWords(s.behavior.canvas.fillsBackground) else tr(R.string.off)
+
 enum class AnimatedCovers {
     OFF, ON_THE_COVER, FILL_THE_PLAYER;
 
@@ -312,6 +321,7 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
         PlayerSetting(keys, group, tr(row), sheet, get, words, set)
     fun flag(keys: List<String>, group: String, row: Int, get: (AppSettings) -> Boolean, sheet: String? = null, set: (SettingsRepository, Boolean) -> Unit) =
         ps(keys, group, row, get, ::onOff, sheet, set)
+    val canvasSheet = tr(R.string.canvas)
     listOf(
         // Layout
         ps(listOf("player_layout"), g.layout, R.string.layout, { it.playerLayout }, { it.label }) { p, v -> p.setPlayerLayout(v) },
@@ -358,10 +368,15 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
             listOf("cover_flight", "cover_flight_back"), g.cover, R.string.settings_player_cover_animation,
             { it.view.coverFlight to it.view.coverFlightBack }, { CoverAnimation.toMerged(it).label },
         ) { p, v -> p.setCoverFlight(v.first); p.setCoverFlightBack(v.second) },
-        ps(
-            listOf("canvas_enabled", "canvas_fills_background"), g.cover, R.string.animated_covers,
-            { it.canvasEnabled to it.canvasFillsBackground }, { AnimatedCovers.toMerged(it).label },
-        ) { p, v -> p.setCanvasEnabled(v.first); p.setCanvasFillsBackground(v.second) },
+        flag(listOf("canvas_enabled", "canvas_covers"), g.cover, R.string.animated_covers, { com.prism.music.data.prefs.CanvasKinds.shown(it).covers }) { p, v -> p.setCanvasKinds(covers = v) },
+        flag(listOf("canvas_use_videos"), g.cover, R.string.canvas, { com.prism.music.data.prefs.CanvasKinds.shown(it).videos }, canvasSheet) { p, v -> p.setCanvasKinds(videos = v) },
+        flag(listOf("canvas_spotify_first", "canvas_spotify_offered"), g.cover, R.string.spot_canvas_first, { it.behavior.canvas.spotifyFirst }, canvasSheet) { p, v -> p.setCanvasSpotifyFirst(v) },
+        flag(listOf("canvas_videos_cellular"), g.cover, R.string.use_mobile_data, { it.behavior.canvas.videosOnCellular }, canvasSheet) { p, v -> p.setCanvasVideosOnCellular(v) },
+        ps(listOf("canvas_video_first"), g.cover, R.string.canvas_both, { it.behavior.canvas.videoFirst }, ::canvasBothWords, canvasSheet) { p, v -> p.setCanvasVideoFirst(v) },
+        flag(listOf("canvas_lighter"), g.cover, R.string.canvas_lighter, { it.behavior.canvas.lighter }, canvasSheet) { p, v -> p.setCanvasLighter(v) },
+        ps(listOf("canvas_fills_background"), g.cover, R.string.canvas_where, { it.behavior.canvas.fillsBackground }, ::canvasPlaceWords, canvasSheet) { p, v -> p.setCanvasFillsBackground(v) },
+        flag(listOf("canvas_keep_controls"), g.cover, R.string.canvas_keep_controls, { it.behavior.canvas.keepControls }, canvasSheet) { p, v -> p.setCanvasKeepControls(v) },
+        flag(listOf("canvas_lyrics"), g.cover, R.string.canvas_lyrics, { it.behavior.canvas.lyrics }, canvasSheet) { p, v -> p.setCanvasLyrics(v) },
         // On it
         ps(
             listOf("player_hidden_parts", "player_handle", "show_playing_from", "lyrics_on_player", "show_quality", "best_part_button", "player_shuffle_repeat", "hide_volume_bar", "show_output_device", "player_nav_band", "crossfade_mark", "blend_covers"),

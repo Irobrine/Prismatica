@@ -156,6 +156,47 @@ data class HeatmapEntity(
     val fetchedAt: Long,
 )
 
+/**
+ * A song's Canvas loop cut from its music video (1.8.6, [com.prism.music.data.canvas.VideoClip]), and the listener's
+ * own choices for the song. One row a song that was looked at: [videoId] null means no loop, [why] says which rule said
+ * so (shown in diagnostics); a row is asked again once it is old ([checkedAt]) unless the listener chose something.
+ */
+@Entity(tableName = "canvas_clips")
+data class CanvasClipEntity(
+    @PrimaryKey val songId: String,
+    val videoId: String?,
+    /** "" when there is a loop, else the reason there is none ([com.prism.music.data.canvas.NoClip]'s name). */
+    val why: String,
+    /** YouTube Music's own word for the video ("OMV"…), kept for diagnostics. */
+    val videoType: String?,
+    /** The stream the loop is cut from: its height in pixels and its itag (0 until fetched). */
+    val height: Int,
+    val itag: Int,
+    /** The loop, in the video's time. [startMs] is on a key frame once [refined]. */
+    val startMs: Long,
+    val endMs: Long,
+    /** Where the upright crop sits across the picture inside the bars: 0 = left edge, 0.5 = centre, 1 = right edge. */
+    val cropX: Float,
+    /** Black bars baked into the video, as shares of its width and height. */
+    val barLeft: Float,
+    val barTop: Float,
+    val barRight: Float,
+    val barBottom: Float,
+    /** The other good parts' starts (ms, comma-separated), best first: "Pick another part". */
+    val windows: String,
+    /** False while the loop is the storyboard's guess; true once its cuts and crop were set on the real frames. */
+    val refined: Boolean,
+    /** The listener picked this part: never replaced by a new guess. */
+    val picked: Boolean,
+    /** Videos the listener said "Not this video" to (ids, comma-separated): never offered for this song again. */
+    val rejectedVideos: String,
+    /** The listener's "Use:" for this song: "cover", "video", or null for the setting's order. */
+    val prefer: String?,
+    val checkedAt: Long,
+    /** Where the crop sits scene by scene, once the loop was looked at on its real frames ("ms:x,ms:x", the video's time); empty: [cropX] throughout. */
+    val crops: String = "",
+)
+
 /** A song's lyrics in Latin letters ([com.prism.music.data.lyrics.Romanizer]), keyed by song, lyrics and engine. */
 @Entity(tableName = "romanized")
 data class RomanizedEntity(
@@ -800,13 +841,33 @@ interface VideoSongDao {
     suspend fun putAll(rows: List<VideoSongEntity>)
 }
 
+@Dao
+interface CanvasClipDao {
+    @Query("SELECT * FROM canvas_clips WHERE songId = :songId")
+    suspend fun get(songId: String): CanvasClipEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(e: CanvasClipEntity)
+
+    @Query("DELETE FROM canvas_clips WHERE songId = :songId")
+    suspend fun delete(songId: String)
+
+    /** Guesses only: what the listener chose (a part, a source, a rejected video) stays. */
+    @Query("DELETE FROM canvas_clips WHERE picked = 0 AND prefer IS NULL AND rejectedVideos = ''")
+    suspend fun clearGuesses()
+
+    @Query("SELECT COUNT(*) FROM canvas_clips WHERE videoId IS NOT NULL")
+    suspend fun count(): Int
+}
+
 @Database(
     entities = [SongEntity::class, PlayEventEntity::class, LyricsEntity::class, GenreEntity::class, MotionArtEntity::class, HeatmapEntity::class,
         RomanizedEntity::class, ReleaseEntity::class, MixEntity::class, BlendEntity::class, RecognitionEntity::class,
         ImportedPlayEntity::class, ImportMatchEntity::class, SongTraitsEntity::class, SongTagEntity::class, VideoSongEntity::class,
-        SongAnalysisEntity::class, SongAutoTagEntity::class, SleepVoteEntity::class, SongSignalEntity::class],
+        SongAnalysisEntity::class, SongAutoTagEntity::class, SleepVoteEntity::class, SongSignalEntity::class,
+        CanvasClipEntity::class, TransitionEntity::class],
     views = [CountedPlay::class],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class PrismDatabase : RoomDatabase() {
@@ -816,6 +877,7 @@ abstract class PrismDatabase : RoomDatabase() {
     abstract fun lyricsSearch(): LyricsSearchDao
     abstract fun meta(): MetaDao
     abstract fun heatmaps(): HeatmapDao
+    abstract fun canvasClips(): CanvasClipDao
     abstract fun romanized(): RomanizedDao
     abstract fun releases(): ReleaseDao
     abstract fun mixes(): MixDao
@@ -836,6 +898,8 @@ abstract class PrismDatabase : RoomDatabase() {
     abstract fun videoSongs(): VideoSongDao
     /** The sound analysis: descriptors, machine tags, sleep votes and listening signals (docs/audio-analysis.md). */
     abstract fun analysis(): AnalysisDao
+    /** The listener's own transitions between two songs of a playlist (1.8.8, Mix it yourself). */
+    abstract fun transitions(): TransitionDao
 
     companion object {
         /**
@@ -947,6 +1011,13 @@ abstract class PrismDatabase : RoomDatabase() {
             object : Migration(13, 14) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     MIGRATION_14_SQL.forEach(db::execSQL)
+                }
+            },
+            // 1.8.6 + 1.8.8: Canvas loops from music videos (canvas_clips) and playlist transitions (transitions).
+            object : Migration(14, 15) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `canvas_clips` (`songId` TEXT NOT NULL, `videoId` TEXT, `why` TEXT NOT NULL, `videoType` TEXT, `height` INTEGER NOT NULL, `itag` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `cropX` REAL NOT NULL, `barLeft` REAL NOT NULL, `barTop` REAL NOT NULL, `barRight` REAL NOT NULL, `barBottom` REAL NOT NULL, `windows` TEXT NOT NULL, `refined` INTEGER NOT NULL, `picked` INTEGER NOT NULL, `rejectedVideos` TEXT NOT NULL, `prefer` TEXT, `checkedAt` INTEGER NOT NULL, `crops` TEXT NOT NULL, PRIMARY KEY(`songId`))")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `transitions` (`playlistId` TEXT NOT NULL, `fromId` TEXT NOT NULL, `toId` TEXT NOT NULL, `outMs` INTEGER NOT NULL, `inMs` INTEGER NOT NULL, `lengthMs` INTEGER NOT NULL, `style` TEXT NOT NULL, `snap` INTEGER NOT NULL, `changedAt` INTEGER NOT NULL, `usedAt` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `fromId`, `toId`))")
                 }
             },
         )

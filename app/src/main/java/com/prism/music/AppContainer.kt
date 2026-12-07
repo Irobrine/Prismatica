@@ -507,10 +507,31 @@ class AppContainer(val app: Application) {
     /** The listener's own artist, album and genre on songs (1.8.3), shown everywhere without changing the file. */
     val metadata = com.prism.music.data.SongMetadata(app)
     val meta = MetaRepository(http, db.meta(), metadata::genreOf)
+    private val spotifyAuthPrefs by lazy {
+        app.getSharedPreferences(com.prism.music.data.spotify.SpotifyStore.AUTH_PREFS, android.content.Context.MODE_PRIVATE).also {
+            com.prism.music.data.spotify.SpotifySessionNow.watch(it)
+        }
+    }
+    /** Spotify's canvas through the session's reads; built on the first ask. */
+    private val spotifyCanvasFinder by lazy { com.prism.music.data.spotify.SpotifyCanvas { op, vars -> spotify.web.read(op, vars) } }
     val canvas = com.prism.music.data.canvas.CanvasRepository(http).apply {
         hiddenPrefs = app.getSharedPreferences("canvas_hidden", android.content.Context.MODE_PRIVATE)
         savedPrefs = app.getSharedPreferences("canvas_saved", android.content.Context.MODE_PRIVATE)
         useIndex(File(app.filesDir, "canvas_index.json"))
+        // 1.8.7.6, "Spotify's canvas first": asked only with its switch on and the Spotify connection the web-player
+        // session (read from its file alone: nothing is built or unsealed for it), whatever Prism's own two Canvas
+        // switches say; Performance mode pauses it (the settings used read it as off).
+        prismCovers = { com.prism.music.data.canvas.prismCoversOn(settings.current) }
+        spotify = com.prism.music.data.canvas.SpotifyCanvasSource(
+            CoroutineScope(scope.coroutineContext + Dispatchers.IO),
+            enabled = {
+                com.prism.music.data.canvas.spotifyCanvasOn(settings.current, com.prism.music.data.spotify.SpotifyStore.sessionIn(spotifyAuthPrefs))
+            },
+            finder = { spotifyCanvasFinder },
+            quietUntil = { this@AppContainer.spotify.web.quietUntil },
+            file = File(app.filesDir, "spotify_canvas.json"),
+            log = { com.prism.music.playback.AudioDiagnostics.log("spotify", it) },
+        )
     }
     val videoSync by lazy { com.prism.music.playback.VideoSync(app, streamHttp, streams, scope) }
     /** Songs' tempo and edges, for Mix, and their loudness, for normalization. */
@@ -1763,6 +1784,44 @@ class AppContainer(val app: Application) {
 
     /** Animated-cover clips on the phone: recently played, and saved (from the player, by album, or with downloads). */
     val canvasStore by lazy { com.prism.music.data.canvas.CanvasStore(app, http, canvas, ytm, databaseProvider, scope, recentMaxBytes = canvasRecentBytes) }
+    /** 1.8.6: Canvas loops cut from music videos, kept as small files (recent ones in the cache, downloads' for good). */
+    val clipFiles by lazy {
+        com.prism.music.data.canvas.ClipFiles(File(app.cacheDir, "canvas_clips"), File(app.filesDir, "canvas_clips")) {
+            // One 400 MB for everything recent that Canvas keeps (the settings say so): loops get what the animated covers leave,
+            // never under 100 MB. #535: on a TV, one 128 MB, never under 32 MB.
+            (canvasRecentBytes - canvasStore.recentBytes).coerceAtLeast(canvasRecentBytes / 4)
+        }
+    }
+    val canvasClips by lazy {
+        // 1.8.7: the player answer the finder had for a video is the one the fetch right after it uses.
+        val answers = com.prism.music.data.canvas.PlayerAnswers()
+        com.prism.music.data.canvas.ClipRepository(
+            db.canvasClips(),
+            com.prism.music.data.canvas.ClipFinder.create(ytm, innerTube, http, answers = answers),
+            com.prism.music.data.canvas.ClipFetcher(streamHttp, { id -> kotlinx.coroutines.withContext(Dispatchers.IO) { innerTube.visionOsPlayer(id) } }, clipFiles, answers = answers),
+        ).apply { files = clipFiles; refiner = com.prism.music.data.canvas.ClipDecode }
+    }
+    /** 1.8.6: the next two songs' loops got ready on Wi-Fi, and downloads' kept with them (plan-canvas 4.8). */
+    val canvasAhead by lazy {
+        com.prism.music.data.canvas.CanvasAhead(scope, object : com.prism.music.data.canvas.CanvasAhead.Facts {
+            override fun settings() = settings.current
+            override fun metered() = app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+            // The song's loop switched off (its animated cover's own switch is read in hasCover).
+            override fun hidden(songId: String) = songId in canvas.hiddenLoops.value
+            override fun saved(song: com.prism.music.data.model.Song) = canvas.isSaved(song)
+            override fun savedById(songId: String) = canvas.saved.value.has(songId, null)
+            override suspend fun choice(songId: String) = canvasClips.choice(songId)
+            // Only an animated cover that may play counts ([canvasCoverWanted]): one that may not leaves room for the loop.
+            // 1.8.7.6: Spotify's canvas is not counted (nor asked) here: it is never kept with a download (plan D5), so a
+            // downloaded song keeps its loop from the video for when Spotify can't be asked.
+            override suspend fun hasCover(song: com.prism.music.data.model.Song) =
+                com.prism.music.data.canvas.canvasCoverWanted(settings.current, song.id in canvas.hidden.value) && canvas.canvasFor(song, spotifyOk = false) != null
+            override suspend fun prepare(song: com.prism.music.data.model.Song, height: Int, saved: Boolean, allowed: () -> Boolean) =
+                canvasClips.prepare(song, height, saved, allowed)
+            override suspend fun videoOf(songId: String) = canvasClips.row(songId)?.videoId
+            override fun unsave(videoId: String) = clipFiles.unsave(videoId)
+        })
+    }
     fun songCacheBytes(): Long = runCatching { playerCache.cacheSpace }.getOrDefault(0)
 
     fun clearSongCache() {
@@ -1781,12 +1840,7 @@ class AppContainer(val app: Application) {
                 com.prism.music.data.AppCaches.Part("songs", ::songCacheBytes, ::clearSongCache),
                 com.prism.music.data.AppCaches.Part("pictures", { images()?.size ?: 0L }, { images()?.clear() }),
                 com.prism.music.data.AppCaches.Part("animated covers", { canvasStore.recentBytes }, { canvasStore.clearRecent() }),
-                // Phase 5 (Canvas) will wire clipFiles here; count/clear its cache dir directly until then.
-                com.prism.music.data.AppCaches.Part(
-                    "loops",
-                    { File(app.cacheDir, "canvas_clips").walkTopDown().filter { it.isFile }.sumOf { it.length() } },
-                    { File(app.cacheDir, "canvas_clips").deleteRecursively() },
-                ),
+                com.prism.music.data.AppCaches.Part("loops", { clipFiles.recentBytes }, { clipFiles.clearRecent() }),
                 com.prism.music.data.AppCaches.Part("shared pictures", { com.prism.music.data.AppCaches.dirBytes(share) }, { com.prism.music.data.AppCaches.emptyDir(share) }),
             ),
         )

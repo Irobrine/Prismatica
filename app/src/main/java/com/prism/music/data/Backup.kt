@@ -806,8 +806,9 @@ class Backup(private val c: AppContainer) {
             // this file, or a "Looks only" backup would carry the YouTube session. Android's backup may bring it, and
             // RestoredInstall signs a restored copy out.
             put("datastore", null)
-            // Diagnostics and crash logs are this phone's, and have no place in a file shared with anyone.
-            listOf("crashes", "diagnostics", "lyrics-tags").forEach { put(it, null) }
+            // Diagnostics and crash logs are this phone's, and have no place in a file shared with anyone;
+            // Canvas clips and their index are a cache of videos, fetched again.
+            listOf("crashes", "diagnostics", "lyrics-tags", "canvas_clips", "canvas_index.json").forEach { put(it, null) }
             // Which one-time moves into the database this install has done: another phone's database hasn't had them.
             put("migrations", null)
             // Lyric translations (1.7.8) are a cache of Google's answers, asked for again when missing.

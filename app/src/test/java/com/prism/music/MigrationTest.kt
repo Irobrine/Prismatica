@@ -183,6 +183,41 @@ class MigrationTest {
         db.close()
     }
 
+    /** v15: Canvas loops from music videos (canvas_clips) and playlist transitions (transitions). */
+    @Test
+    fun v15AddsCanvasClipsAndTransitions() {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "migrate-v15-canvas.db"
+        context.deleteDatabase(name)
+        createAt(context.getDatabasePath(name), 14)
+        val db = Room.databaseBuilder(context, PrismDatabase::class.java, name)
+            .addMigrations(*PrismDatabase.MIGRATIONS).allowMainThreadQueries().build()
+        runBlocking {
+            assertEquals(0, db.canvasClips().count())
+            db.canvasClips().put(
+                com.prism.music.data.db.CanvasClipEntity(
+                    songId = "song1", videoId = "vid1", why = "", videoType = "OMV",
+                    height = 720, itag = 136, startMs = 10_000L, endMs = 18_000L,
+                    cropX = 0.5f, barLeft = 0f, barTop = 0f, barRight = 0f, barBottom = 0f,
+                    windows = "10000", refined = true, picked = false, rejectedVideos = "",
+                    prefer = null, checkedAt = 1L, crops = "",
+                )
+            )
+            assertEquals(1, db.canvasClips().count())
+            assertEquals("vid1", db.canvasClips().get("song1")?.videoId)
+            db.transitions().put(
+                com.prism.music.data.db.TransitionEntity(
+                    playlistId = "pl1", fromId = "song1", toId = "song2",
+                    outMs = 180_000L, inMs = 0L, lengthMs = 8_000L,
+                    style = "blend", snap = true, changedAt = 1L, usedAt = 0L,
+                )
+            )
+            assertEquals(8_000L, db.transitions().get("pl1", "song1", "song2")?.lengthMs)
+            assertEquals("history kept", 2, db.plays().count(0, Long.MAX_VALUE))
+        }
+        db.close()
+    }
+
     @Test
     fun currentSchemaIsExported() {
         // A version bump without its exported schema would leave the next migration untestable.
