@@ -2,6 +2,50 @@
 
 What changed in each release. Older releases are described on the [Releases page](https://github.com/Yigder/Prism/releases).
 
+## 1.7.0
+
+Mix (Automix, Blend when I skip, Transition Editor), Prism Canvas and Spotify Canvas, Spotify sign-in, gapless audio and playback diagnostics, lyrics match verification, and backup, scan, battery and player improvements.
+
+### Mix
+
+- **Automix** (Settings → Playback → Crossfade): a fourth choice under Crossfade that mixes like a DJ, picking a move for each pair of songs — a bass swap, a filter out, an echo out, a cut on the beat, or a blend — where tempos line up. Crossfade choices are now cards with an example each, and "Hear it on the next song" jumps to just before the coming transition. Off until you pick it.
+- **Blend when I skip** (Settings → Playback → Crossfade): Next, Previous and a tap in the queue blend into the picked song instead of cutting, including from the notification, lock screen, headset and car, and even with Crossfade off. Off until you turn it on.
+- **Transition Editor** (playlist song ⋯ menu → Transition to the next song): drag where the outgoing song leaves and the incoming song enters on their waveforms, pick overlap length and curve or an Automix move, snap to the beat, and preview before saving.
+
+### Canvas
+
+- **Prism Canvas and Spotify Canvas** (Settings → Player → Canvas): turn on "Spotify's canvas first" when signed in to Spotify to show Spotify's short looping video for a song, falling back to Prism Canvas where Spotify has none. Off by default.
+- **Independent loop switches** (player ⋯ menu): Spotify canvas, Animated cover and Prism Canvas are each toggled on their own for songs that have them.
+- **Keep lyrics showing** (Settings → Player → Canvas): keeps the active lyric line visible over a full-screen Canvas while controls fade away. Canvas loops also restart without stalling.
+
+### Sign in to Spotify
+
+- **Sign in to Spotify inside Prism**: one sign-in on Spotify's web-player page (read-only, unofficial, works with free accounts) to import and sync your liked songs and playlists with YouTube Music.
+- **Followed playlists too**: bring in playlists you follow individually from Library, or switch on "Followed playlists too" to sync them automatically, with live progress as songs are matched.
+
+### Playback, gapless audio and diagnostics
+
+- **Gapless audio**: spatial audio, headphone correction and the volume leveller's limiter carry across track boundaries without clicks or restarts.
+- **Playback resilience**: mid-song timeouts retry from the same position and wait when offline; network-specific failures also try IPv4-only and remember what worked per network; cached files are kept distinct; playback resumes after a background kill; songs marked as made for kids play without signing in.
+- **Is playback working?** (Settings → Backup & about → Diagnostics): a self-test that checks what works on your phone and network in plain words, kept local unless shared.
+- **Core 1.8.6–1.8.8 fixes**: equalizer session leak fix, custom ROM playback fix, Select many bar overflow, backdrop pausing under sheets, car portrait lock, and more.
+
+### Lyrics
+
+- **Song-match verification**: every source's lyrics are checked against the song's title, artist and length, refusing mismatched lyrics and word-by-word lines that don't match.
+- **Faster recovery and Japanese kanji**: transient network errors are no longer cached as "no lyrics" for a day, slow sources don't block faster ones, empty states offer "Try again", and kanji-only Japanese songs are detected as Japanese.
+
+### Backup, scans, battery and player
+
+- **Backup and restore**: improved part classification, blends support, snooze split handling, and safer rollback on failure.
+- **Scans**: Keep sets scanned is throttled during playback, and mobile-data snapshotting is fixed.
+- **Battery**: compatibility silence now uses a single-shot 500 ms pulse (released on screen-off while preserving AudioFocus) instead of a continuous silent AudioTrack, persistent card reactivation waits for screen-on, and idle polling loops in PcBridge, BridgeLink and PersistentKeepAliveService are removed.
+- **Player morph**: player background, handle and album caption expand and collapse smoothly during the morph.
+
+### Under the hood
+
+- Room database schema migration 14 → 15, merged translations for all newly ported 1.8.6–1.8.8 strings, and updated unit tests.
+
 ## 1.6.0
 
 Prismatica Bridge for Windows, playing the phone's audio on a PC, comments, auto snooze, scan and backup controls, and battery changes.
