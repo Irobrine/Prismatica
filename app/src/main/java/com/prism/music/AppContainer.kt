@@ -59,8 +59,6 @@ import java.util.concurrent.TimeUnit
 /** About 10 seconds of a song's stream (Opus ~160 kbps, AAC up to 256 kbps), saved ahead by [AppContainer.warmUp]. */
 private const val PREBUFFER_BYTES = 320L * 1024
 private const val YIELD_MS = 8_000L
-/** How often a keep-up's walk waiting for the music to stop looks again ([AppContainer.whileMusicPlays]). */
-private const val KEEP_UP_PLAYING_POLL_MS = 5_000L
 /** How long startup work waits for the first screen before going ahead anyway. */
 private const val FIRST_FRAME_WAIT_MS = 5_000L
 /** A moment after the screen is up, so its first frame has been drawn before the work starts. */
@@ -466,7 +464,9 @@ class AppContainer(val app: Application) {
     /** The music videos lists show as their song ("Update music videos"), kept here so covers don't change while scrolling. */
     val videoListSongs = com.prism.music.data.VideoListSongs(app)
     /** Configurable duplicate-song hiding: cached fingerprints, pairwise decisions and the manual scan. Lazy so nothing is read before it is needed. */
-    val dedup by lazy { com.prism.music.data.dedup.DedupManager(this, settings, scope) }
+    private val dedupLazy = lazy { com.prism.music.data.dedup.DedupManager(this, settings, scope) }
+    val dedup get() = dedupLazy.value
+    internal fun checkpointDedup() { if (dedupLazy.isInitialized()) dedupLazy.value.checkpoint() }
     /** 1.8.5: the tracks snoozed out of automatic queues, and until when. */
     val snoozes by lazy { com.prism.music.data.SnoozeStore(app) }
     val streams by lazy { StreamResolver(app, http, settings, innerTube).apply { versionOf = versions::streamedOf; resolverMade = this } }
@@ -923,7 +923,7 @@ class AppContainer(val app: Application) {
             unskipAll = { mixTempo.unskipAll() },
             checkpoints = scanCheckpoints,
             checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.MEASURE,
-            quiet = { whileMusicPlays() },
+            playing = musicPlaying,
         )
     }
     /**
@@ -962,7 +962,7 @@ class AppContainer(val app: Application) {
             unskipAll = { mixTempo.unskipAll() },
             checkpoints = scanCheckpoints,
             checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.ANALYSE,
-            quiet = { whileMusicPlays() },
+            playing = musicPlaying,
         )
     }
     /** The listener's Prism Account: a name and picture kept on this phone ([com.prism.music.data.PrismAccount]). */
@@ -1047,6 +1047,11 @@ class AppContainer(val app: Application) {
             val f = java.io.File(app.filesDir, "library/" + com.prism.music.data.TransitionStore.PENDING)
             if (f.isFile) transitions.readPending(f)
         }
+        // Restored backup's Blends (they go with the Library), read in once (a file check otherwise).
+        scope.launch(Dispatchers.IO) {
+            val f = java.io.File(app.filesDir, "library/" + com.prism.music.data.blend.Blends.PENDING)
+            if (f.isFile) blends.readPending(f)
+        }
         // GitHub #182: bringing the library over had starred every library song's artist; those come off once, unless the
         // account follows them. Retried on a later launch when the account's follows couldn't be asked for.
         whenOnScreen {
@@ -1102,7 +1107,6 @@ class AppContainer(val app: Application) {
         checkpointKind = com.prism.music.data.scan.ScanCheckpointStore.VIDEOS,
         // Keep sets scanned: the song found, its sound left until it plays.
         match = { video -> matchVideo(video) },
-        quiet = { whileMusicPlays() },
     )
 
     /** One music video's song found and kept for the lists (and its download, where that's on): [videoWalk]'s first half. */
@@ -1118,11 +1122,11 @@ class AppContainer(val app: Application) {
     }
 
     /**
-     * Returns once no music is playing or loading, or once [stop] says so: where a keep-up's walk (Settings → Scans →
-     * Keep sets scanned) waits before each song, as the listener didn't ask for it and is likely listening.
+     * Whether music is currently playing or loading: a keep-up's analyse/measure walks (Settings → Scans → Keep sets
+     * scanned) run 1 song at a time while true, expanding back to full width once playback stops.
      */
-    suspend fun whileMusicPlays(stop: () -> Boolean = { false }) {
-        while (!stop() && (player.isPlaying.value || player.buffering.value)) delay(KEEP_UP_PLAYING_POLL_MS)
+    private val musicPlaying: kotlinx.coroutines.flow.Flow<Boolean> by lazy {
+        kotlinx.coroutines.flow.combine(player.isPlaying, player.buffering) { p, b -> p || b }.distinctUntilChanged()
     }
 
     /** Settings → Downloads & storage → "Scan a set of songs": every scan above in turn over one catalogue. */

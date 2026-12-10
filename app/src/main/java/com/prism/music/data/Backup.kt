@@ -134,6 +134,7 @@ class Backup(private val c: AppContainer) {
         progress(0, total)
         // Fold Room's write-ahead log into the main file so the copy is complete.
         runCatching { c.db.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA wal_checkpoint(FULL)")).close() }
+        c.checkpointDedup()
         val withDownloads = BackupPart.DOWNLOADS in parts
         val manifest = BackupManifest(
             format = FORMAT, app = ctx.packageName, versionCode = BuildConfig.VERSION_CODE, versionName = BuildConfig.VERSION_NAME,
@@ -175,6 +176,10 @@ class Backup(private val c: AppContainer) {
                 val transBytes = TransitionStore.exportJson(c.transitions.export()).toByteArray()
                 putEntry(zip, TRANSITIONS_ENTRY, transBytes)
                 sums[TRANSITIONS_ENTRY] = sha256(transBytes)
+                // So do Blends (their covers and identity live in Library, while the rows live in the database).
+                val blendsBytes = com.prism.music.data.blend.Blends.exportJson(c.blends.export()).toByteArray()
+                putEntry(zip, BLENDS_ENTRY, blendsBytes)
+                sums[BLENDS_ENTRY] = sha256(blendsBytes)
                 // Which song each music video is of (1.8.5): the library's too, so a restore without the history keeps
                 // the matches (and a video's own sound, for one of none) rather than looking them all up again. Written
                 // a row at a time: a library's worth built as one string is a single huge allocation, and a backup then
@@ -286,8 +291,8 @@ class Backup(private val c: AppContainer) {
         ctx.filesDir.walkTopDown()
             .onEnter { dir -> dir == ctx.filesDir || filePart(dir.relativeTo(ctx.filesDir).invariantSeparatorsPath.substringBefore('/')) in parts }
             .filter { it.isFile && (it.parentFile != ctx.filesDir || filePart(it.name) in parts) }
-            // A restore's tags and transitions not read in yet: the database's are written above instead.
-            .filter { ("files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath).let { p -> p != TAGS_ENTRY && p != TRANSITIONS_ENTRY } }
+            // A restore's tags, transitions and blends not read in yet: the database's are written above instead.
+            .filter { ("files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath).let { p -> p != TAGS_ENTRY && p != TRANSITIONS_ENTRY && p != BLENDS_ENTRY && p !in ENHANCE_JOBS } }
             // The restored video matches (read into the database at the next start): written above, not as they are here.
             .filter { "files/" + it.relativeTo(ctx.filesDir).invariantSeparatorsPath != VIDEO_SONGS_ENTRY }
             // A restore's list of files not checked yet: the backup gets this phone's own list (written in export).
@@ -441,14 +446,6 @@ class Backup(private val c: AppContainer) {
             val parts = m.partSet()
             // A backup from before Scan results was a part of its own is read with the parts it was written with.
             val split = m.scans >= BackupScans.VERSION
-            hashes.keys.toList().forEach { name ->
-                // The settings store's own file (which also holds the sign-in) only from a whole backup before 1.7.8.
-                if (!entryAllowed(name, whole, parts, split)) {
-                    File(staging, name).delete()
-                    hashes.remove(name)
-                    reused.remove(name)
-                }
-            }
             if (m.integrity > 1) error(tr(R.string.that_file_isn_t_a_prism_2))
             if (m.integrity == 1) {
                 // The whole list, and every hash, has to match: a cut-short or altered backup is refused here.
@@ -457,7 +454,19 @@ class Backup(private val c: AppContainer) {
                     error(tr(R.string.that_file_isn_t_a_prism_2))
                 }
                 for ((name, hash) in i.entries) if (!hash.equals(hashes[name], true)) error(tr(R.string.that_file_isn_t_a_prism_2))
-                File(staging, INTEGRITY).writeText(InnerTube.json.encodeToString(BackupIntegrity.serializer(), i))
+            }
+            hashes.keys.toList().forEach { name ->
+                // The settings store's own file (which also holds the sign-in) only from a whole backup before 1.7.8.
+                if (!entryAllowed(name, whole, parts, split)) {
+                    File(staging, name).delete()
+                    hashes.remove(name)
+                    reused.remove(name)
+                }
+            }
+            if (m.integrity == 1) {
+                val i = integrity!!
+                val kept = i.copy(entries = i.entries.filterKeys { it in hashes })
+                File(staging, INTEGRITY).writeText(InnerTube.json.encodeToString(BackupIntegrity.serializer(), kept))
             }
             File(staging, MANIFEST).writeText(InnerTube.json.encodeToString(BackupManifest.serializer(), m))
             if (reused.isNotEmpty()) File(staging, REUSED).writeText(InnerTube.json.encodeToString(REUSED_MAP, reused))
@@ -652,6 +661,10 @@ class Backup(private val c: AppContainer) {
         private const val TAGS_ENTRY = "files/library/" + TagStore.PENDING
         /** The playlists' transitions (1.8.8), read in at the next start ([TransitionStore.readPending]). */
         private const val TRANSITIONS_ENTRY = "files/library/" + TransitionStore.PENDING
+        /** The library's Blends, read in at the next start ([com.prism.music.data.blend.Blends.readPending]). */
+        private const val BLENDS_ENTRY = "files/library/" + com.prism.music.data.blend.Blends.PENDING
+        /** In-progress enhancement job queue (never travels; completed word timings in lyrics-enhance/ do). */
+        private val ENHANCE_JOBS = setOf("files/lyrics-enhance/jobs.json", "files/lyrics-enhance/jobs.json.tmp")
         /**
          * The songs music videos were found to be of (1.8.5), a library entry read into the database at the next start
          * ([readPendingVideoSongs]): so a restore that brings the library without the history keeps the matches.
@@ -749,6 +762,10 @@ class Backup(private val c: AppContainer) {
                 "imports",
                 // 1.8.1: YouTube Music (live): its switch, its kill switch and the History page as last read.
                 com.prism.music.data.imports.YouTubeLive.PREFS,
+                // Snoozed tracks and their play counts (auto-snooze settings live in snooze_settings under Settings).
+                "snoozed_tracks", "snooze_play_counts",
+                // Replay milestones, monthly recap / yearly Rewind notices, and dismissed recap home cards.
+                "milestones", "recap", "rewind", "home_cards",
             ).forEach { put(it, BackupPart.HISTORY) }
             listOf(
                 "canvas_saved", "download_failures", "download_auto_retry", "download_formats", "smart_downloads", "download_standins",
@@ -788,6 +805,14 @@ class Backup(private val c: AppContainer) {
             put(RestoredInstall.PREFS, null)
             // ...and the crash log keeps its last details in a prefs file too (1.8.5): this phone's, never a backup's.
             put("crashlog", null)
+            // One-time database/app migrations done on this install: another phone's database hasn't had them.
+            put("migrations", null)
+            // Device/session/cache prefs: transient playback/Bluetooth state, update checks, Sing runtime/speed,
+            // lock-screen gate, Android widget IDs/state, Home shelf ID cache, and cached account flags.
+            listOf(
+                "playback_service", "updates", "sing_engine", "sing_pace", "lock_screen_gate",
+                "widget_state", "widget_options", "replay_widget", "home_shelf_ids", "premium_quality", "uploads",
+            ).forEach { put(it, null) }
         }
 
         /** Folders (and files) right under files/ by part; anything else counts as Settings. */
@@ -796,7 +821,7 @@ class Backup(private val c: AppContainer) {
             // 1.9: generated word timings and the metadata that ties them to a song and lyrics version.
             put("lyrics-enhance", BackupPart.LIBRARY)
             // 1.8.1: imports/ holds the library a data download is still bringing over (its plays are in the database).
-            listOf("rewind", "waves", "queue.json", "imports").forEach { put(it, BackupPart.HISTORY) }
+            listOf("rewind", "waves", "queue.json", "queue-place.json", "imports").forEach { put(it, BackupPart.HISTORY) }
             put("account", BackupPart.ACCOUNTS)
             // What the Spotify connection read (which Prism playlists show which Spotify ones, the likes' sync state).
             put(com.prism.music.data.spotify.Spotify.DIR, BackupPart.ACCOUNTS)
@@ -821,6 +846,8 @@ class Backup(private val c: AppContainer) {
             put("translations", null)
             // Songs' "From" whole playlists (1.8.4, #473): read again from YouTube when missing, nothing to carry over.
             put("songs_from", null)
+            // Scratch/checkpoint/pairing/cache folders and files that belong to this device or are re-fetched on demand.
+            listOf("dedup", "scan_checkpoints", "pc-library", "home", "seasonal", "autoeq", "spotify_canvas.json", "Prism").forEach { put(it, null) }
         }
 
         /**
@@ -841,6 +868,7 @@ class Backup(private val c: AppContainer) {
             SETTINGS_ENTRY -> MAX_SETTINGS
             TAGS_ENTRY -> MAX_TAGS
             TRANSITIONS_ENTRY -> MAX_TAGS
+            BLENDS_ENTRY -> MAX_TAGS
             VIDEO_SONGS_ENTRY -> MAX_VIDEO_MATCHES
             else -> MAX_ENTRY
         }
@@ -948,6 +976,7 @@ class Backup(private val c: AppContainer) {
             name == SETTINGS_ENTRY -> BackupPart.SETTINGS
             name == TAGS_ENTRY -> BackupPart.LIBRARY
             name == TRANSITIONS_ENTRY -> BackupPart.LIBRARY
+            name == BLENDS_ENTRY -> BackupPart.LIBRARY
             name == VIDEO_SONGS_ENTRY -> BackupPart.LIBRARY
             name.startsWith("databases/") -> {
                 val f = name.removePrefix("databases/")
@@ -972,6 +1001,7 @@ class Backup(private val c: AppContainer) {
 
         /** An entry this version deliberately never restores: this phone's logs, caches, store or install marks. */
         private fun entryNeverTravels(name: String): Boolean = when {
+            name in ENHANCE_JOBS -> true
             name == "datastore" || name.startsWith("datastore/") -> true
             name.startsWith("files/") -> {
                 val top = name.removePrefix("files/").substringBefore('/')
@@ -990,7 +1020,9 @@ class Backup(private val c: AppContainer) {
             if (name == SETTINGS_ENTRY) return whole || BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts
             if (name == TAGS_ENTRY) return whole || BackupPart.LIBRARY in parts
             if (name == TRANSITIONS_ENTRY) return whole || BackupPart.LIBRARY in parts
+            if (name == BLENDS_ENTRY) return whole || BackupPart.LIBRARY in parts
             if (name == VIDEO_SONGS_ENTRY) return whole || BackupPart.LIBRARY in parts
+            if (name in ENHANCE_JOBS) return false
             // A store's own file (an old backup) also holds the sign-in: only a whole old backup may bring it.
             if (name.startsWith("datastore/") || name == "files/datastore" || name.startsWith("files/datastore/")) return whole
             // The databases hold both History and Scan results: a backup of either brings them (one part's rows).
@@ -1008,7 +1040,7 @@ class Backup(private val c: AppContainer) {
 
         /** An entry whose name is one a restore might take (its part is checked once the manifest is read). */
         private fun entryCouldBeRestored(name: String): Boolean =
-            name == SETTINGS_ENTRY || name == TAGS_ENTRY || name == TRANSITIONS_ENTRY || name == VIDEO_SONGS_ENTRY || ALLOWED.any { name.startsWith(it) }
+            name == SETTINGS_ENTRY || name == TAGS_ENTRY || name == TRANSITIONS_ENTRY || name == BLENDS_ENTRY || name == VIDEO_SONGS_ENTRY || ALLOWED.any { name.startsWith(it) }
 
         /** No climbing out, no absolute paths, no odd separators or control characters, and no ".." anywhere. */
         private fun safeEntryName(name: String): Boolean =
@@ -1107,6 +1139,11 @@ class Backup(private val c: AppContainer) {
                     File(files, "library").mkdirs()
                     File(files, "library/" + TransitionStore.PENDING).writeText(TransitionStore.exportJson(mine))
                 }
+                // So are Blends: their covers and identity are in Library, so this phone's rows stay with them.
+                if (BackupPart.HISTORY in parts && BackupPart.LIBRARY !in parts) com.prism.music.data.blend.Blends.readFrom(File(data, "databases/$DB"))?.let { mine ->
+                    File(files, "library").mkdirs()
+                    File(files, "library/" + com.prism.music.data.blend.Blends.PENDING).writeText(com.prism.music.data.blend.Blends.exportJson(mine))
+                }
                 // The settings wait for the store to open ([applyRestoredSettings]); "Settings" or "Accounts" without
                 // any values still clears what they replace.
                 val settingsFile = File(staging, SETTINGS_ENTRY)
@@ -1123,8 +1160,8 @@ class Backup(private val c: AppContainer) {
 
                 val old = oldPaths(data, files, m, whole, parts, staged, split)
                 val new = staged.toMutableList().apply {
-                    if (settingsText != null) add(RESTORED_SETTINGS)
-                    if (redownload) add(REDOWNLOAD)
+                    if (settingsText != null) add("files/$RESTORED_SETTINGS")
+                    if (redownload) add("files/$REDOWNLOAD")
                     if (dataOffer.isNotEmpty()) add("files/$RESTORE_DATA_DOWNLOADS")
                 }
                 val journal = File(data, JOURNAL)

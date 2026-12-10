@@ -83,6 +83,9 @@ object AutoSnooze {
  */
 class SnoozeStore(context: Context, private val now: () -> Long = System::currentTimeMillis) {
     private val prefs: SharedPreferences = context.getSharedPreferences("snoozed_tracks", Context.MODE_PRIVATE)
+    private val settingsPrefs: SharedPreferences = context.getSharedPreferences("snooze_settings", Context.MODE_PRIVATE)
+
+    init { migrateSettings() }
 
     private val _tracks = MutableStateFlow(read())
 
@@ -98,16 +101,34 @@ class SnoozeStore(context: Context, private val now: () -> Long = System::curren
      * was let back in. 0: off. Plays are counted only while it's on, kept by song id beside the records.
      */
     private val playCounts: SharedPreferences = context.getSharedPreferences("snooze_play_counts", Context.MODE_PRIVATE)
-    private val _autoAfterPlays = MutableStateFlow(prefs.getInt(KEY_AUTO_AFTER_PLAYS, AutoSnooze.OFF).coerceIn(0, AutoSnooze.MAX_PLAYS))
+    private val _autoAfterPlays = MutableStateFlow(settingsPrefs.getInt(KEY_AUTO_AFTER_PLAYS, AutoSnooze.OFF).coerceIn(0, AutoSnooze.MAX_PLAYS))
     val autoAfterPlays: StateFlow<Int> = _autoAfterPlays
 
     init { prune() }
+
+    private fun migrateSettings() {
+        val hasDays = prefs.contains(KEY_DEFAULT_DAYS)
+        val hasAuto = prefs.contains(KEY_AUTO_AFTER_PLAYS)
+        if (!hasDays && !hasAuto) return
+        val dst = settingsPrefs.edit()
+        val src = prefs.edit()
+        if (hasDays) {
+            if (!settingsPrefs.contains(KEY_DEFAULT_DAYS)) dst.putInt(KEY_DEFAULT_DAYS, prefs.getInt(KEY_DEFAULT_DAYS, SnoozeDuration.DEFAULT_DAYS))
+            src.remove(KEY_DEFAULT_DAYS)
+        }
+        if (hasAuto) {
+            if (!settingsPrefs.contains(KEY_AUTO_AFTER_PLAYS)) dst.putInt(KEY_AUTO_AFTER_PLAYS, prefs.getInt(KEY_AUTO_AFTER_PLAYS, AutoSnooze.OFF))
+            src.remove(KEY_AUTO_AFTER_PLAYS)
+        }
+        dst.apply()
+        src.apply()
+    }
 
     /** How many plays snooze a track by itself (0: off). Turning it off forgets the plays counted so far. */
     @Synchronized
     fun setAutoAfterPlays(plays: Int) {
         val n = plays.coerceIn(0, AutoSnooze.MAX_PLAYS)
-        prefs.edit().putInt(KEY_AUTO_AFTER_PLAYS, n).apply()
+        settingsPrefs.edit().putInt(KEY_AUTO_AFTER_PLAYS, n).apply()
         if (n == AutoSnooze.OFF) playCounts.edit().clear().apply()
         _autoAfterPlays.value = n
     }
@@ -137,7 +158,7 @@ class SnoozeStore(context: Context, private val now: () -> Long = System::curren
     @Synchronized
     fun setDefaultDays(days: Int) {
         val d = days.coerceIn(SnoozeDuration.RANGE)
-        prefs.edit().putInt(KEY_DEFAULT_DAYS, d).apply()
+        settingsPrefs.edit().putInt(KEY_DEFAULT_DAYS, d).apply()
         _defaultDays.value = d
     }
 
@@ -223,7 +244,7 @@ class SnoozeStore(context: Context, private val now: () -> Long = System::curren
     }
 
     private fun readDefaultDays(): Int =
-        prefs.getInt(KEY_DEFAULT_DAYS, SnoozeDuration.DEFAULT_DAYS).coerceIn(SnoozeDuration.RANGE)
+        settingsPrefs.getInt(KEY_DEFAULT_DAYS, SnoozeDuration.DEFAULT_DAYS).coerceIn(SnoozeDuration.RANGE)
 
     private fun encode(t: SnoozedTrack): String =
         listOf(t.until.toString(), t.snoozedAt.toString(), InnerTube.json.encodeToString(Song.serializer(), t.song)).joinToString("\t")

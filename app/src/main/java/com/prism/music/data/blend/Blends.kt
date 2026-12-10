@@ -152,8 +152,49 @@ class Blends(private val c: AppContainer) {
         thumbnail = "https://i.ytimg.com/vi/${s.id}/hqdefault.jpg",
     )
 
-    private companion object {
-        const val WHO = "who"
-        const val NAME = "name"
+    /** Every saved Blend, for a backup's Library (they belong to the library, though they live in the database). */
+    suspend fun export(): BlendsFile = BlendsFile(c.db.blends().all())
+
+    /** After a restore: the Blends waiting in [file] ([PENDING]) put in place of these, once. Nothing to do otherwise. */
+    suspend fun readPending(file: File) {
+        if (!file.isFile) return
+        runCatching {
+            val rows = com.prism.music.data.innertube.InnerTube.json.decodeFromString(BlendsFile.serializer(), file.readText()).rows
+            c.db.blends().replaceAll(rows)
+        }.onFailure { android.util.Log.w("PrismBlends", "the restored blends didn't read", it) }
+        file.delete()
+    }
+
+    companion object {
+        private const val WHO = "who"
+        private const val NAME = "name"
+
+        /** A backup's Blends, among the library's files (`files/library/`); read in and removed after a restore. */
+        const val PENDING = "blends.json"
+
+        fun exportJson(file: BlendsFile): String =
+            com.prism.music.data.innertube.InnerTube.json.encodeToString(BlendsFile.serializer(), file)
+
+        /**
+         * The Blends in a database file Room hasn't opened (a restore, before the app starts), read straight from it;
+         * null when it has none to read.
+         */
+        fun readFrom(dbFile: File): BlendsFile? = runCatching {
+            if (!dbFile.isFile) return@runCatching null
+            android.database.sqlite.SQLiteDatabase.openDatabase(dbFile.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { sql ->
+                sql.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'blends'", null).use { if (!it.moveToFirst()) return@runCatching null }
+                val rows = mutableListOf<BlendEntity>()
+                sql.rawQuery("SELECT friendWho, friendName, friendCode, myCode, createdAt, updatedAt FROM blends", null).use { c ->
+                    while (c.moveToNext()) rows += BlendEntity(
+                        c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4), c.getLong(5),
+                    )
+                }
+                BlendsFile(rows)
+            }
+        }.getOrNull()
     }
 }
+
+/** The listener's Blends as a backup carries them (`files/library/blends.json`), with the Library. */
+@kotlinx.serialization.Serializable
+data class BlendsFile(val rows: List<BlendEntity> = emptyList())

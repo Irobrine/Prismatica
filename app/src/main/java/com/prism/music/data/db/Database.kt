@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -248,6 +249,7 @@ data class MixEntity(
  * A Blend with a friend: their taste code as they sent it, and ours as it was then (what "Send yours back" sends, so
  * both phones work the Blend out from the same two codes). Keyed by the friend's random Blend id.
  */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "blends")
 data class BlendEntity(
     @PrimaryKey val friendWho: String,
@@ -665,14 +667,29 @@ interface BlendDao {
     @Query("SELECT * FROM blends ORDER BY updatedAt DESC")
     fun allFlow(): Flow<List<BlendEntity>>
 
+    @Query("SELECT * FROM blends ORDER BY updatedAt DESC")
+    suspend fun all(): List<BlendEntity>
+
     @Query("SELECT * FROM blends WHERE friendWho = :who")
     suspend fun get(who: String): BlendEntity?
 
     @Upsert
     suspend fun put(b: BlendEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(rows: List<BlendEntity>)
+
     @Query("DELETE FROM blends WHERE friendWho = :who")
     suspend fun delete(who: String)
+
+    @Query("DELETE FROM blends")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(rows: List<BlendEntity>) {
+        deleteAll()
+        if (rows.isNotEmpty()) insertAll(rows)
+    }
 }
 
 @Dao

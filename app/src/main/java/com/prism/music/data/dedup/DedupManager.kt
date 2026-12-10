@@ -32,6 +32,11 @@ class DedupManager(
     val store = DedupStore(db.dao())
     private val scratch = File(container.app.filesDir, "dedup")
 
+    /** Folds the dedup database's write-ahead log into its main file (for backups). */
+    internal fun checkpoint() {
+        runCatching { db.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA wal_checkpoint(FULL)")).close() }
+    }
+
     val relations: StateFlow<List<Relation>> get() = _relations
     private val _relations = MutableStateFlow<List<Relation>>(emptyList())
     val groups: StateFlow<List<Grouping.Group>> get() = _groups

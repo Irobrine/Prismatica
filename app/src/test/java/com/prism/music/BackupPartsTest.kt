@@ -310,6 +310,117 @@ class BackupPartsTest {
         assertFalse(File(data, "restore_old").exists())
     }
 
+    @Test fun classifiedPrefsAndFilesMatchExpectedParts() {
+        for (p in listOf("snoozed_tracks", "snooze_play_counts", "milestones", "recap", "rewind", "home_cards")) {
+            assertEquals(p, BackupPart.HISTORY, Backup.prefsPart(p))
+        }
+        for (p in listOf(
+            "migrations", "playback_service", "updates", "sing_engine", "sing_pace", "lock_screen_gate",
+            "widget_state", "widget_options", "replay_widget", "home_shelf_ids", "premium_quality", "uploads",
+        )) {
+            assertEquals(p, null, Backup.prefsPart(p))
+        }
+        for (p in listOf("prompts", "tour", "snooze_settings")) {
+            assertEquals(p, BackupPart.SETTINGS, Backup.prefsPart(p))
+        }
+        assertEquals(BackupPart.HISTORY, Backup.filePart("queue-place.json"))
+        for (f in listOf("dedup", "scan_checkpoints", "pc-library", "home", "seasonal", "autoeq", "spotify_canvas.json", "Prism")) {
+            assertEquals(f, null, Backup.filePart(f))
+        }
+    }
+
+    @Test fun historyAloneKeepsThisPhonesBlends() {
+        app.deleteDatabase("prism.db")
+        val db = androidx.room.Room.databaseBuilder(app, com.prism.music.data.db.PrismDatabase::class.java, "prism.db").allowMainThreadQueries().build()
+        kotlinx.coroutines.runBlocking {
+            db.blends().put(com.prism.music.data.db.BlendEntity("friend-1", "Sam", "fc", "mc", 10L, 20L))
+        }
+        db.close()
+        File(files, "library/blends.json").delete()
+
+        stage("""{"format":2,"app":"${app.packageName}","parts":["HISTORY"]}""", "databases/prism.db" to "new history")
+        Backup.applyPending(app)
+        assertEquals("new history", read("databases/prism.db"))
+        val kept = read("files/library/blends.json")!!
+        assertTrue(kept, kept.contains("friend-1") && kept.contains("Sam"))
+        app.deleteDatabase("prism.db")
+    }
+
+    @Test fun snoozeStoreMigratesSettingsOutOfSnoozedTracks() {
+        app.getSharedPreferences("snoozed_tracks", android.content.Context.MODE_PRIVATE).edit().clear()
+            .putInt("default_days", 14)
+            .putInt("auto_after_plays", 5)
+            .commit()
+        app.getSharedPreferences("snooze_settings", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+
+        val store = com.prism.music.data.SnoozeStore(app)
+        assertEquals(14, store.defaultDays.value)
+        assertEquals(5, store.autoAfterPlays.value)
+        val tracksPrefs = app.getSharedPreferences("snoozed_tracks", android.content.Context.MODE_PRIVATE)
+        val settingsPrefs = app.getSharedPreferences("snooze_settings", android.content.Context.MODE_PRIVATE)
+        assertFalse(tracksPrefs.contains("default_days"))
+        assertFalse(tracksPrefs.contains("auto_after_plays"))
+        assertEquals(14, settingsPrefs.getInt("default_days", -1))
+        assertEquals(5, settingsPrefs.getInt("auto_after_plays", -1))
+    }
+
+    @Test fun integrityBackupWithNewlyExcludedEntriesStillRestoresCleanly(): Unit = kotlinx.coroutines.runBlocking {
+        phone()
+        write("files/home/feed.json", "my home")
+        write("shared_prefs/updates.xml", "my updates")
+        write("files/lyrics-enhance/jobs.json", "my jobs")
+
+        val manifest = """{"format":2,"app":"${app.packageName}","parts":["SETTINGS","LIBRARY"],"integrity":1}"""
+        val entries = mapOf(
+            "shared_prefs/icon_style.xml" to "new settings",
+            "files/lyrics-enhance/song1.json" to "word timings",
+            "files/lyrics-enhance/jobs.json" to "backup jobs",
+            "files/home/feed.json" to "backup home",
+            "shared_prefs/updates.xml" to "backup updates",
+        )
+        val sums = entries.entries.joinToString(",") { (k, v) -> "\"$k\":\"${sha(v)}\"" }
+        val integrity = """{"version":1,"entries":{$sums},"manifest":"${sha(manifest)}"}"""
+        val zipFile = File(app.cacheDir, "compat-integrity.zip").apply { delete() }
+        java.util.zip.ZipOutputStream(zipFile.outputStream().buffered()).use { z ->
+            fun put(name: String, text: String) {
+                z.putNextEntry(java.util.zip.ZipEntry(name))
+                z.write(text.toByteArray())
+                z.closeEntry()
+            }
+            put("prism-backup.json", manifest)
+            entries.forEach { (k, v) -> put(k, v) }
+            put("prism-integrity.json", integrity)
+        }
+
+        val c = AppContainer(app)
+        try {
+            c.backup.stage(android.net.Uri.fromFile(zipFile))
+        } finally {
+            lazyOf(c).closeAfterTest()
+        }
+        Backup.applyPending(app)
+        assertEquals("new settings", read("shared_prefs/icon_style.xml"))
+        assertEquals("word timings", read("files/lyrics-enhance/song1.json"))
+        // Excluded entries from the older backup must not be restored.
+        assertEquals("my home", read("files/home/feed.json"))
+        assertEquals("my updates", read("shared_prefs/updates.xml"))
+        assertEquals(null, read("files/lyrics-enhance/jobs.json"))
+        zipFile.delete()
+    }
+
+    @Test fun rollbackCleansUpRestoreSettingsAndDownloadsInFilesDir() {
+        phone()
+        write("files/restore_settings.json", """{"parts":["SETTINGS"],"values":{}}""")
+        write("files/restore_downloads.json", """{"downloads":[]}""")
+        write(
+            "restore_journal.json",
+            """{"old":[],"new":["files/restore_settings.json","files/restore_downloads.json"]}""",
+        )
+        Backup.applyPending(app)
+        assertFalse(File(files, "restore_settings.json").exists())
+        assertFalse(File(files, "restore_downloads.json").exists())
+    }
+
     private fun sha(text: String) =
         java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 }
