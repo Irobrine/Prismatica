@@ -152,6 +152,7 @@ fun MiniPlayer(
             .fillMaxWidth()
             .height(height)
             .testTag("miniPlayer")
+            .miniCardAnchor()
             .offset { IntOffset(drag.value.roundToInt(), pull.value.roundToInt()) }
             .graphicsLayer { alpha = 1f - (pull.value / (height.toPx() * 1.6f)).coerceIn(0f, 0.85f) }
             .pointerInput(morphSpan) {

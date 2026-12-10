@@ -20,9 +20,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -36,7 +42,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.lerp as lerpStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import com.prism.music.data.prefs.MiniPlayerStyle
@@ -311,6 +319,7 @@ object PlayerMorph {
     // ---------------------------------------------------------------- the two ends of the morph, in the window
 
     /** The mini player's cover (kept by [CoverFlight.mini] as well, since that is where the cover started). */
+    var miniBounds by mutableStateOf<Rect?>(null)
     var miniTitle by mutableStateOf<Rect?>(null)
     var miniArtist by mutableStateOf<Rect?>(null)
     var miniPlay by mutableStateOf<Rect?>(null)
@@ -336,6 +345,7 @@ object PlayerMorph {
             7 -> if (progress <= 0.001f) miniNext = if (near(miniNext, r)) miniNext else r
             8 -> if (progress > 0.001f) playerPrev = if (near(playerPrev, r)) playerPrev else r
             9 -> if (progress > 0.001f) playerNext = if (near(playerNext, r)) playerNext else r
+            10 -> if (progress <= 0.001f) miniBounds = if (near(miniBounds, r)) miniBounds else r
         }
     }
 
@@ -348,6 +358,8 @@ object PlayerMorph {
 }
 
 /** The mini player reports its parts only at rest: while it fades they don't move, and chasing them would fight it. */
+fun Modifier.miniCardAnchor(): Modifier = onGloballyPositioned { PlayerMorph.note(10, it.boundsInRoot()) }
+
 fun Modifier.miniTitleAnchor(): Modifier = onGloballyPositioned { PlayerMorph.note(0, it.boundsInRoot()) }
 
 fun Modifier.miniArtistAnchor(): Modifier = onGloballyPositioned { PlayerMorph.note(1, it.boundsInRoot()) }
@@ -373,6 +385,74 @@ fun Modifier.playerNextAnchor(): Modifier = onGloballyPositioned { PlayerMorph.n
 fun Modifier.playerMorphMini(): Modifier = graphicsLayer {
     // Gone a little past half-way: the player is all but opaque by then, and the copies carry the rest.
     alpha = 1f - (PlayerMorph.progress * 2.6f).coerceIn(0f, 1f)
+}
+
+/**
+ * The player card's visible bounds at morph progress [t]: linearly interpolated between the mini player's resting
+ * [mini] bounds (or a sensible bottom-card fallback if the mini player hasn't laid out yet) and the full window.
+ */
+internal fun morphCardRect(mini: Rect?, rootWidth: Float, rootHeight: Float, t: Float): Rect {
+    val f = t.sanely(1f)
+    val full = Rect(0f, 0f, rootWidth.coerceAtLeast(1f), rootHeight.coerceAtLeast(1f))
+    val from = mini?.takeIf { it.width > 1f && it.height > 1f }
+        ?: Rect(
+            left = full.width * 0.04f,
+            top = (full.height * 0.82f).coerceAtMost(full.height - 1f),
+            right = full.width * 0.96f,
+            bottom = (full.height * 0.90f).coerceAtMost(full.height),
+        )
+    return lerpRect(from, full, f)
+}
+
+/**
+ * Vertical translation for the player's top handle + caption strip so it rides with the top edge of the expanding /
+ * collapsing card: 0 at rest (`t = 1`), and `miniTop - statusTopPx` at `t = 0` so it sits right at `card.top`.
+ */
+internal fun morphHeaderOffsetY(cardTop: Float, statusTopPx: Float, t: Float): Float =
+    cardTop - statusTopPx * (1f - t.sanely(1f))
+
+/** Hardware-accelerated rounded-rect clip outline for the morphing player card. */
+internal class MorphCardShape(
+    private val rect: Rect,
+    private val cornerPx: Float,
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val left = rect.left.coerceIn(0f, size.width)
+        val top = rect.top.coerceIn(0f, size.height)
+        val right = rect.right.coerceIn(left, size.width)
+        val bottom = rect.bottom.coerceIn(top, size.height)
+        val maxR = (minOf(right - left, bottom - top) / 2f).coerceAtLeast(0f)
+        val r = if (cornerPx.isFinite()) cornerPx.coerceIn(0f, maxR) else 0f
+        return Outline.Rounded(RoundRect(left, top, right, bottom, CornerRadius(r, r)))
+    }
+}
+
+/**
+ * Moves and scales the player's top handle and "From the album ..." caption with the expanding/collapsing player card
+ * in the draw phase (zero per-frame recomposition).
+ */
+internal fun Modifier.playerMorphHeader(
+    statusTopPx: Float,
+    fallbackHeightPx: Float,
+    centerHorizontally: Boolean = true,
+): Modifier = graphicsLayer {
+    val t = PlayerMorph.progress.sanely(1f)
+    if (PlayerMorph.animationsOff || t >= 1f) {
+        translationX = 0f
+        translationY = 0f
+        scaleX = 1f
+        scaleY = 1f
+        alpha = 1f
+    } else {
+        val card = morphCardRect(PlayerMorph.miniBounds, size.width, fallbackHeightPx, t)
+        translationX = if (centerHorizontally) card.center.x - size.width / 2f else 0f
+        translationY = morphHeaderOffsetY(card.top, statusTopPx, t)
+        transformOrigin = TransformOrigin(0.5f, 0f)
+        val s = 0.55f + 0.45f * t
+        scaleX = s
+        scaleY = s
+        alpha = ((t - 0.08f) / 0.22f).coerceIn(0f, 1f)
+    }
 }
 
 /**

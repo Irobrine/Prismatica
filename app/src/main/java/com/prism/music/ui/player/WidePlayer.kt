@@ -184,12 +184,18 @@ internal fun WidePlayerContent(
         return
     }
 
+    val wideDensity = androidx.compose.ui.platform.LocalDensity.current
+    val wideStatusTopPx = WindowInsets.safeDrawing.getTop(wideDensity).toFloat()
+    val wideScreenPx = with(wideDensity) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
     Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         // ---------------- The cover and the controls
         BoxWithConstraints(Modifier.weight(if (window.shortLandscape) 0.5f else 0.46f).fillMaxHeight().padding(horizontal = 24.dp)) {
             val short = maxHeight < 520.dp
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().height(if (short) 18.dp else 28.dp).then(dismissGesture)) {
+                Box(
+                    Modifier.fillMaxWidth().height(if (short) 18.dp else 28.dp).then(dismissGesture)
+                        .playerMorphHeader(wideStatusTopPx, wideScreenPx, centerHorizontally = false),
+                ) {
                     if (com.prism.music.ui.theme.LocalAppSettings.current.playerHandle) Box(
                         Modifier.align(Alignment.Center).size(38.dp, 5.dp).clip(RoundedCornerShape(3.dp))
                             .background(Color.White.copy(alpha = 0.6f)),

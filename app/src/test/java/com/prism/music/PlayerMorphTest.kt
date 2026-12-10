@@ -24,6 +24,7 @@ class PlayerMorphTest {
         PlayerMorph.snap(0f)
         PlayerMorph.request(null)
         PlayerMorph.animationsOff = false
+        PlayerMorph.miniBounds = null
         PlayerMorph.miniTitle = null
         PlayerMorph.miniArtist = null
         PlayerMorph.miniPlay = null
@@ -319,5 +320,53 @@ class PlayerMorphTest {
         shift.follow(Float.NaN)
         assertEquals("a panel's follow of NaN changes nothing", 0.4f, shift.value, 0.0001f)
         shift.end()
+    }
+
+    /** The player card's clip rect expands from the mini player's exact bounds to the full window, with a safe fallback. */
+    @Test fun theCardRectExpandsFromTheMiniPlayerToFullScreen() {
+        val mini = androidx.compose.ui.geometry.Rect(24f, 1400f, 696f, 1528f)
+        val atMini = com.prism.music.ui.player.morphCardRect(mini, 720f, 1600f, 0f)
+        val atHalf = com.prism.music.ui.player.morphCardRect(mini, 720f, 1600f, 0.5f)
+        val atFull = com.prism.music.ui.player.morphCardRect(mini, 720f, 1600f, 1f)
+        assertEquals(mini, atMini)
+        assertEquals(androidx.compose.ui.geometry.Rect(0f, 0f, 720f, 1600f), atFull)
+        assertEquals(12f, atHalf.left, 0.001f)
+        assertEquals(700f, atHalf.top, 0.001f)
+        assertEquals(708f, atHalf.right, 0.001f)
+        assertEquals(1564f, atHalf.bottom, 0.001f)
+        // Without miniBounds (cold deep link), still expands from a sensible bottom card rect.
+        val fallback = com.prism.music.ui.player.morphCardRect(null, 720f, 1600f, 0f)
+        assertTrue(fallback.top > 1000f && fallback.height > 1f && fallback.width > 1f)
+    }
+
+    /** MorphCardShape clamps bounds and corner radius so NaN, negative corners, or one ULP past 1 never throw. */
+    @Test fun theCardShapeOutlineIsAlwaysValid() {
+        val density = androidx.compose.ui.unit.Density(2f)
+        val size = androidx.compose.ui.geometry.Size(720f, 1600f)
+        val mini = androidx.compose.ui.geometry.Rect(24f, 1400f, 696f, 1528f)
+        for (t in listOf(0f, 0.5f, 1f, Math.nextUp(1f), Float.NaN)) {
+            val rect = com.prism.music.ui.player.morphCardRect(mini, size.width, size.height, t)
+            for (corner in listOf(-10f, 0f, 40f, 500f, Float.NaN)) {
+                val outline = com.prism.music.ui.player.MorphCardShape(rect, corner)
+                    .createOutline(size, androidx.compose.ui.unit.LayoutDirection.Ltr, density)
+                assertTrue(outline is androidx.compose.ui.graphics.Outline.Rounded)
+                val rr = (outline as androidx.compose.ui.graphics.Outline.Rounded).roundRect
+                assertTrue(rr.left >= 0f && rr.right <= size.width && rr.left <= rr.right)
+                assertTrue(rr.top >= 0f && rr.bottom <= size.height && rr.top <= rr.bottom)
+                assertTrue(rr.topLeftCornerRadius.x >= 0f)
+            }
+        }
+    }
+
+    /** The top handle and "From the album ..." strip ride with the top edge of the expanding/collapsing card. */
+    @Test fun theHeaderRidesWithTheCardTop() {
+        val miniTop = 1400f
+        val statusTop = 64f
+        // At t = 0: drawn at statusTop + offset = miniTop.
+        assertEquals(miniTop - statusTop, com.prism.music.ui.player.morphHeaderOffsetY(miniTop, statusTop, 0f), 0.001f)
+        // At t = 1: resting at statusTop (offset 0).
+        assertEquals(0f, com.prism.music.ui.player.morphHeaderOffsetY(0f, statusTop, 1f), 0.001f)
+        // At t = 0.5: halfway between miniTop and statusTop.
+        assertEquals((miniTop - statusTop) * 0.5f, com.prism.music.ui.player.morphHeaderOffsetY(miniTop * 0.5f, statusTop, 0.5f), 0.001f)
     }
 }

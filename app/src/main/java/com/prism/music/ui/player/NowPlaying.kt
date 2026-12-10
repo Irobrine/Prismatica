@@ -771,6 +771,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         }
     }
     val statusTop = statusBarRoom().asPaddingValues().calculateTopPadding()
+    val statusTopPx = with(LocalDensity.current) { statusTop.toPx() }
     // Collapsed into the header thumbnail, the sleeve keeps gentle corners whatever the setting.
     // A Full width cover meets the screen's edges, so it has square corners until it shrinks into the header.
     val artCorners = if (settings.coverSize == com.prism.music.data.prefs.CoverSize.FULL) 0.dp else settings.playerArtCorners.dp
@@ -1023,7 +1024,18 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
             }
         }
         // Status-bar scrim (none on the White background, whose status bar has dark icons)
-        if (!inkLight) Box(Modifier.fillMaxWidth().height(statusTop + DISMISS_STRIP).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent))))
+        if (!inkLight) Box(
+            Modifier.fillMaxWidth().height(statusTop + DISMISS_STRIP)
+                .graphicsLayer {
+                    if (!PlayerMorph.animationsOff) {
+                        val t = PlayerMorph.progress.sanely(1f)
+                        translationY = if (t < 1f) morphCardRect(PlayerMorph.miniBounds, size.width, screenPx, t).top else 0f
+                    } else {
+                        translationY = 0f
+                    }
+                }
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent))),
+        )
 
         // A panel opened or closed by a gesture, with the morph following the hand. The same 10%-of-the-window rule
         // decides whether it stays open (or closed) when the finger lifts, so a pull that turns back unwinds itself.
@@ -1300,7 +1312,11 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         ) else
         Column(Modifier.fillMaxSize().windowInsetsPadding(statusBarRoom()).navigationBarsPadding().then(skipGesture), horizontalAlignment = Alignment.CenterHorizontally) {
             // ------------------------------------------------ Handle + caption
-            Box(Modifier.fillMaxWidth().height(DISMISS_STRIP).then(dismissGesture).inked()) {
+            Box(
+                Modifier.fillMaxWidth().height(DISMISS_STRIP).then(dismissGesture)
+                    .playerMorphHeader(statusTopPx, screenPx, centerHorizontally = true)
+                    .inked(),
+            ) {
                 // Settings → Player → Show on the player → Handle at the top (Reddit, 1.7.9.1): off, the strip still
                 // takes the swipe down.
                 if (settings.playerHandle) Box(

@@ -1271,24 +1271,30 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                             // reading it as a fraction come what may keeps this layer safe whatever feeds it.
                             val t = PlayerMorph.progress.sanely(1f)
                             if (!settings.reduceMotion) {
-                                // A card growing into the screen from where the mini player was, not a second screen
-                                // sliding over the first.
-                                translationY = (1f - t) * 56.dp.toPx()
-                                val s = 0.94f + 0.06f * t
-                                scaleX = s
-                                scaleY = s
-                                // The clip stays on until the very end: turning it off a hair early changed the layer
-                                // while the last frames were still moving.
+                                // Clip the full-screen player to a rounded card expanding from / collapsing into the
+                                // mini player's exact bounds. Keeping scale/translation at identity preserves exact
+                                // boundsInRoot() for the flying cover, title, artist, and transport anchors from frame 1.
                                 clip = t < 1f
-                                shape = RoundedCornerShape(((1f - t) * 28f).dp)
-                                // No fade over the whole morph: an alpha under 1 on this full-screen layer draws the whole
-                                // player into an offscreen buffer and composites it again, on every frame — and measured
-                                // from the display's own present times, this animation never once reached 120 Hz (60,
-                                // with 33 ms stretches). The card is opaque; the page behind still shows around its
-                                // growing edge. Only the last hair of the close fades, so it hands over to the mini
-                                // player without a pop: a couple of frames, not the whole move.
+                                if (t < 1f) {
+                                    val card = com.prism.music.ui.player.morphCardRect(
+                                        PlayerMorph.miniBounds, size.width, size.height, t,
+                                    )
+                                    val cornerDp = when (settings.miniPlayerStyle) {
+                                        MiniPlayerStyle.PILL -> 28f
+                                        MiniPlayerStyle.SLIM -> 16f
+                                        MiniPlayerStyle.CARD -> 20f
+                                    }
+                                    shape = com.prism.music.ui.player.MorphCardShape(card, ((1f - t) * cornerDp).dp.toPx())
+                                } else {
+                                    shape = androidx.compose.ui.graphics.RectangleShape
+                                }
+                                // Keep 100% opaque for almost the entire travel so HWUI never allocates an offscreen
+                                // buffer during the 120 Hz expand/collapse; only the last sliver at the mini player
+                                // cross-fades cleanly into the mini card.
                                 alpha = (t / 0.15f).coerceIn(0f, 1f)
                             } else {
+                                clip = false
+                                shape = androidx.compose.ui.graphics.RectangleShape
                                 alpha = t
                             }
                         },
