@@ -10,7 +10,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -69,8 +73,8 @@ class MeasureSongs(
     /** Durable process-death record; absent for callers that don't need one. */
     private val checkpoints: ScanCheckpointStore? = null,
     private val checkpointKind: String? = null,
-    /** A gentle walk's wait before each song: returns once no music is playing or loading (Keep sets scanned). */
-    private val quiet: suspend () -> Unit = {},
+    /** Whether music is currently playing or loading: a gentle walk (Keep sets scanned) runs 1 song at a time while true. */
+    private val playing: Flow<Boolean> = flowOf(false),
 ) {
     val progress = MutableStateFlow<Pair<Int, Int>?>(null)
 
@@ -103,8 +107,8 @@ class MeasureSongs(
     /** Identity of the current walk: a delayed Stop may cancel only the walk whose id it captured. */
     private var runId: String? = null
     /**
-     * A keep-up's walk (Settings → Scans → Keep sets scanned): as many songs at once as the listener's own walk, but
-     * none started while music plays ([quiet]), as the listener didn't ask for it and is likely listening.
+     * A keep-up's walk (Settings → Scans → Keep sets scanned): 1 song at a time while music plays ([playing]), expanding
+     * back to full [width] when music stops.
      */
     private var gentle = false
 
@@ -166,7 +170,7 @@ class MeasureSongs(
      * a time (or two, where [width] says the phone can spare them): the count the page shows must be of one walk.
      *
      * A walk already running is stopped first, so two taps never leave two walks interleaving their counts — and a set
-     * started this way sets aside whatever a stopped one was part-way through. [gentle]: a keep-up's walk ([quiet]).
+     * started this way sets aside whatever a stopped one was part-way through. [gentle]: a keep-up's walk ([playing]).
      */
     fun start(
         pairs: List<Pair<String, String>>,
@@ -279,19 +283,26 @@ class MeasureSongs(
                 val counted = java.util.concurrent.atomic.AtomicInteger()
                 val next = java.util.concurrent.atomic.AtomicInteger()
                 val workers = width().coerceIn(1, items.size.coerceAtLeast(1))
+                val exhausted = MutableStateFlow(false)
                 coroutineScope {
-                    repeat(workers) {
+                    repeat(workers) { workerIndex ->
                         launch {
                             while (true) {
+                                // A keep-up's walk runs 1 song at a time while music plays, and expands back to full
+                                // width once it stops. Wait before claiming an index so paused workers never hold one.
+                                if (easy && workerIndex > 0) {
+                                    combine(playing, exhausted) { p, e -> !p || e }.first { it }
+                                }
                                 // Stopped (or taken over) part-way: nothing more is measured.
                                 val i = synchronized(lifecycle) {
                                     if (mine != walk || !isActive) return@launch
                                     next.getAndIncrement()
                                 }
-                                if (i >= items.size) return@launch
+                                if (i >= items.size) {
+                                    exhausted.value = true
+                                    return@launch
+                                }
                                 val (form, song) = items[i]
-                                // A keep-up's song waits while music plays: the song in hand is never cut short.
-                                if (easy) quiet()
                                 underWay.update { it + 1 }
                                 try {
                                     runCatching { measure(form, song.takeIf { it != form }, useNetwork) }

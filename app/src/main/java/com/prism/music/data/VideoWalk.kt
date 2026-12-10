@@ -45,8 +45,6 @@ class VideoWalk(
      * a stream address expires within hours, and a keep-up runs whether or not the video is played soon.
      */
     private val match: suspend (Song) -> Unit = look,
-    /** A gentle walk's wait before each video: returns once no music is playing or loading. */
-    private val quiet: suspend () -> Unit = {},
 ) {
     companion object {
         /** How many videos a walk the listener started looks at at once (the daily preparation's looks at one). */
@@ -77,7 +75,7 @@ class VideoWalk(
     private var runId: String? = null
     /** Listener walks and FullScan's own walk survive the process; the player's and daily walk do not. */
     private var listener = false
-    /** A keep-up's walk: only matched ([match]), none started while music plays ([quiet]). */
+    /** A keep-up's walk: only matched ([match]). */
     private var gentle = false
 
     /**
@@ -239,7 +237,6 @@ class VideoWalk(
                                 val video = left[i]
                                 try {
                                     if (easy) {
-                                        quiet()
                                         match(video)
                                     } else {
                                         look(video)

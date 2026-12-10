@@ -5705,7 +5705,7 @@
     <string name="full_scan_counting" translatable="false">counting what\'s left…</string>
     <string name="full_scan_stopped_at" translatable="false">Stopped at step %1$d of %2$d, tap to carry on</string>
     <string name="keep_sets_scanned" translatable="false">Keep sets scanned</string>
-    <string name="keep_sets_scanned_info" translatable="false">Once a set of songs has reached Nothing left to scan, songs that join it later are scanned soon after, as many at once as Scan a set of songs and pausing while music plays. Only the new songs are scanned.</string>
+    <string name="keep_sets_scanned_info" translatable="false">Once a set of songs has reached Nothing left to scan, songs that join it later are scanned soon after, one at a time while music plays and as many at once as Scan a set of songs when it isn\'t. Only the new songs are scanned.</string>
     <string name="keep_sets_scanned_keywords" translatable="false">keep scanned automatic new songs added later scan set library downloaded phone liked up to date</string>
     <string name="keep_sets_scanned_kept" translatable="false">Kept scanned</string>
     <string name="keep_sets_scanned_running" translatable="false">Keeping %1$s scanned: %2$s</string>

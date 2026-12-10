@@ -46,9 +46,10 @@ import kotlinx.coroutines.launch
  * from that step.
  *
  * A keep-up ([keepUp], Settings → Scans → Keep sets scanned) is the same chain over only the songs that joined a set
- * since it was scanned through ([KeptScans]), gently: as many songs at once as the listener's, but none started while music plays, and music
- * videos only matched to their songs. It is Prism's own doing, so the listener's scans win: it never starts beside
- * one, it gives up when one starts, and a stop forgets it rather than leaving it to carry on (it's tried again later).
+ * since it was scanned through ([KeptScans]), gently: one song at a time while music plays (expanding back to full
+ * width when it isn't), and music videos only matched to their songs. It is Prism's own doing, so the listener's scans
+ * win: it never starts beside one, it gives up when one starts, and a stop forgets it rather than leaving it to carry
+ * on (it's tried again later).
  */
 class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
     enum class Step {
@@ -243,6 +244,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         only = emptyList()
         startIds = null
         overtaken = false
+        incomplete = false
         _running.value = false
         clearCheckpoint()
     }
@@ -302,6 +304,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         only = snapshot.only
         startIds = snapshot.ids
         overtaken = false
+        incomplete = false
         // Old records predate run identities. Give the parent one now, before even a terminal-child skip can finish it.
         if (checkpoint.runId == null) saveCheckpoint(ScanState.RUNNING)
         // A child may have finished just before the process died, while the parent still named that step. Skip every
@@ -538,6 +541,7 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
                             keepUp = false
                             only = emptyList()
                             startIds = null
+                            incomplete = false
                             finishCheckpoint()
                         } else if (keeping && overtaken) {
                             forget()
@@ -661,18 +665,23 @@ class FullScan(private val c: AppContainer, private val scope: CoroutineScope) {
         val restored = mayResume && work.restoreInterrupted(
             expectedOwner = ScanCheckpointStore.OWNER_FULL_SCAN, expectedRunId = parentRunId,
         )
+        var usedNetwork = work.network(cellular)
         if (!restored && !(mayResume && ownsRunningChild(step, parentRunId))) {
-            // A keep-up's: only the new songs, as many at once as the listener's, none started while music plays.
+            // A keep-up's: only the new songs, one at a time while music plays and full width when it isn't.
             val pairs = work.pending(if (keepUp) only else set.ids(c))
             if (pairs.isEmpty()) return
+            usedNetwork = work.network(cellular)
             work.start(
-                pairs, work.network(cellular), cellular = cellular, owner = ScanCheckpointStore.OWNER_FULL_SCAN,
+                pairs, usedNetwork, cellular = cellular, owner = ScanCheckpointStore.OWNER_FULL_SCAN,
                 runId = parentRunId, gentle = keepUp,
             )
         }
         // With the songs under way: several long ones at once can be a minute before the first is counted.
         combine(work.running, work.progress, work.underWay) { r, p, u -> Triple(r, p, u) }
             .takeWhile { it.first && !lostToListener(step, parentRunId) }.collect { (_, p, u) -> show(p, u) }
+        // On mobile data without cellular scanning allowed, streams not on the phone couldn't be fetched: leave the
+        // run incomplete so neither a whole scan marks the set nor a keep-up snapshots unscanned songs.
+        if (!usedNetwork && !work.couldnt.value.isNullOrEmpty()) incomplete = true
     }
 
     /**

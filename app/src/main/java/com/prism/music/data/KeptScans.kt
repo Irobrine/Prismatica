@@ -98,8 +98,9 @@ class KeptScans(private val prefs: SharedPreferences) {
  * none runs nothing.
  *
  * A keep-up starts only when nothing stands in the way, and waits otherwise: Prism on screen (its foreground service
- * can't be started from the background), online (its network steps would be skipped), no music playing or loading, and
- * no scan of the listener's under way or stopped part-way (theirs come first). One set at a time.
+ * can't be started from the background), online (its network steps would be skipped), and no scan of the listener's
+ * under way or stopped part-way (theirs come first). Sets with non-downloaded streams (Library, Liked) wait for an
+ * unmetered network unless mobile-data scanning is allowed. One set at a time.
  */
 class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineScope) {
     @OptIn(FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -120,7 +121,7 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
         }
     }
 
-    /** Every signal that a set's songs may have changed. */
+    /** Every signal that a set's songs may have changed, or that the network/setting now allows scanning streams. */
     private fun changes() = merge(
         c.downloads.downloads.map { all -> all.filterValues { it.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED }.keys }
             .distinctUntilChanged().drop(1).map { },
@@ -129,18 +130,30 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
         // A play makes a song part of the Library; the latest played song changes with it.
         c.db.songs().recentFlow(1).map { it.firstOrNull()?.id }.distinctUntilChanged().drop(1).map { },
         c.visible.drop(1).filter { it }.map { },
+        c.network.metered.drop(1).filter { !it }.map { },
+        c.settings.flow.map { it.mixTempoOnCellular }.distinctUntilChanged().drop(1).filter { it }.map { },
     )
+
+    /**
+     * Local sets (Downloaded, On this phone) can always be analysed/measured without fetching streams; Library and
+     * Liked songs wait for Wi-Fi unless mobile-data scanning is enabled.
+     */
+    private fun canScanOnCurrentNetwork(set: MeasureScope): Boolean =
+        set == MeasureScope.DOWNLOADED || set == MeasureScope.PHONE ||
+            c.analyseSongs.network(c.settings.current.mixTempoOnCellular)
 
     /** Each marked set's new songs, each through a keep-up of its own once nothing stands in the way. */
     private suspend fun keepUp() {
-        for (set in MeasureScope.entries) {
+        sets@ for (set in MeasureScope.entries) {
             if (!c.settings.current.behavior.keepSetsScanned) return
             if (!c.keptScans.isMarked(set)) continue
+            if (!canScanOnCurrentNetwork(set)) continue
             // Waited for before the set is read, not after: each change used to read every marked set (the whole
-            // library's songs, every download) out of sight or while music played, only to wait for the moment anyway,
-            // by when a later change had started it over.
-            waitForQuiet()
+            // library's songs, every download) out of sight, only to wait for the moment anyway, by when a later
+            // change had started it over.
+            waitForReady()
             if (!c.settings.current.behavior.keepSetsScanned) return
+            if (!canScanOnCurrentNetwork(set)) continue
             val new = newSongsOf(set) ?: continue
             if (new.isEmpty()) continue
             // Started once nothing stands in the way; refused when something slipped in between, then tried again.
@@ -150,8 +163,9 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
                     break
                 }
                 delay(RETRY_MS)
-                waitForQuiet()
+                waitForReady()
                 if (!c.settings.current.behavior.keepSetsScanned) return
+                if (!canScanOnCurrentNetwork(set)) continue@sets
             }
             // One set at a time: the next waits for this one's end (finished, stopped or given up).
             c.fullScan.running.first { !it }
@@ -168,13 +182,13 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
         return KeptScans.newSongs(ids, c.keptScans.snapshot(set))
     }
 
-    /** Returns once Prism is on screen and online, no music plays and no scan is under way or stopped part-way. */
-    private suspend fun waitForQuiet() {
+    /** Returns once Prism is on screen and online, and no scan is under way or stopped part-way. */
+    private suspend fun waitForReady() {
         while (true) {
             c.visible.first { it }
             c.network.online.first { it }
-            if (!c.player.isPlaying.value && !c.player.buffering.value && c.fullScan.state.value == null &&
-                !c.fullScan.running.value && !c.fullScan.listenerBusy() && c.visible.value && c.network.isOnline()
+            if (c.fullScan.state.value == null && !c.fullScan.running.value && !c.fullScan.listenerBusy() &&
+                c.visible.value && c.network.isOnline()
             ) return
             delay(RETRY_MS)
         }

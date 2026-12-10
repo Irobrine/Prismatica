@@ -11,15 +11,18 @@ import com.prism.music.data.scan.ScanState
 import com.prism.music.data.scan.SongsScanSnapshot
 import com.prism.music.data.scan.scanJson
 import com.prism.music.ui.screens.settings.MeasureScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -200,6 +203,106 @@ class KeptScansTest {
         // Free for the next keep-up.
         assertFalse(scan.listenerBusy())
     }
+
+    @Test
+    fun gentleWalkThrottlesToOneWhilePlayingAndExpandsWhenPaused() = runBlocking {
+        val playing = MutableStateFlow(true)
+        val started = Channel<String>(Channel.UNLIMITED)
+        val gates = listOf("a", "b", "c", "d", "e").associateWith { CompletableDeferred<Unit>() }
+        val work = MeasureSongs(
+            scope,
+            measure = { form, _, _ ->
+                started.send(form)
+                gates.getValue(form).await()
+            },
+            measured = { _, _ -> false },
+            formOf = { it },
+            width = { 3 },
+            unmetered = { true },
+            playing = playing,
+        )
+        work.start(gates.keys.map { it to it }, network = false, gentle = true)
+
+        // While playing, only 1 song starts at a time.
+        assertEquals("a", withTimeout(5_000) { started.receive() })
+        assertNull("extra workers wait while music plays", withTimeoutOrNull(150) { started.receive() })
+        assertEquals(1, work.underWay.value)
+
+        // Finishing the first song starts the next, still 1 at a time.
+        gates.getValue("a").complete(Unit)
+        assertEquals("b", withTimeout(5_000) { started.receive() })
+        assertNull("still 1 at a time while playing", withTimeoutOrNull(150) { started.receive() })
+
+        // Pausing music dynamically expands concurrency back to full width (3).
+        playing.value = false
+        val expanded = setOf(
+            withTimeout(5_000) { started.receive() },
+            withTimeout(5_000) { started.receive() },
+        )
+        assertEquals(setOf("c", "d"), expanded)
+        withTimeout(5_000) { work.underWay.first { it == 3 } }
+
+        // Resuming music throttles back down and the walk still finishes cleanly while playing.
+        playing.value = true
+        gates.getValue("b").complete(Unit)
+        gates.getValue("c").complete(Unit)
+        gates.getValue("d").complete(Unit)
+        assertEquals("e", withTimeout(5_000) { started.receive() })
+        gates.getValue("e").complete(Unit)
+        withTimeout(5_000) { work.running.first { !it } }
+        assertFalse(work.running.value)
+    }
+
+    @Test
+    fun wholeScanOnMobileDataWithUnscannedStreamsDoesNotMarkSet() = runBlocking {
+        c.db.songs().upsert(
+            com.prism.music.data.db.SongEntity(
+                id = "a", title = "A", artistName = "Artist", artistId = null,
+                albumTitle = null, albumId = null, durationSec = 180, thumbnail = null, liked = true,
+            ),
+        )
+        withTimeout(5_000) { c.library.likedIds.first { "a" in it } }
+        setLazy(c, "analyseSongs", failingWork(unmetered = false))
+        saveFullScan(FullScanSnapshot(MeasureScope.LIKED.name, listOf(FullScan.Step.ANALYSE.name), 0, cellular = false, ids = listOf("a")))
+        assertTrue(scan.restoreInterrupted())
+        withTimeout(5_000) { scan.running.first { !it } }
+        assertFalse("metered scan with unscanned streams must not mark set", c.keptScans.isMarked(MeasureScope.LIKED))
+
+        // On Wi-Fi, a broken stream in couldnt still marks the set so Keep sets scanned won't loop forever.
+        setLazy(c, "analyseSongs", failingWork(unmetered = true))
+        saveFullScan(FullScanSnapshot(MeasureScope.LIKED.name, listOf(FullScan.Step.ANALYSE.name), 0, cellular = false, ids = listOf("a")))
+        assertTrue(scan.restoreInterrupted())
+        withTimeout(5_000) { scan.running.first { !it } }
+        assertTrue(c.keptScans.isMarked(MeasureScope.LIKED))
+    }
+
+    @Test
+    fun keepUpOnMobileDataWithUnscannedStreamsDoesNotSnapshotThem() = runBlocking {
+        c.keptScans.mark(MeasureScope.LIKED, listOf("old"))
+        setLazy(c, "analyseSongs", failingWork(unmetered = false))
+        saveFullScan(FullScanSnapshot(MeasureScope.LIKED.name, listOf(FullScan.Step.ANALYSE.name), 0, cellular = false, keepUp = true, only = listOf("new")))
+        assertTrue(scan.restoreInterrupted())
+        withTimeout(5_000) { scan.running.first { !it } }
+        assertEquals("unscanned stream on mobile data stays out of snapshot", setOf("old"), c.keptScans.snapshot(MeasureScope.LIKED))
+
+        // Once on Wi-Fi, the keep-up advances the snapshot.
+        setLazy(c, "analyseSongs", failingWork(unmetered = true))
+        saveFullScan(FullScanSnapshot(MeasureScope.LIKED.name, listOf(FullScan.Step.ANALYSE.name), 0, cellular = false, keepUp = true, only = listOf("new")))
+        assertTrue(scan.restoreInterrupted())
+        withTimeout(5_000) { scan.running.first { !it } }
+        assertEquals(setOf("old", "new"), c.keptScans.snapshot(MeasureScope.LIKED))
+    }
+
+    /** An analysis where every song fails to measure (leaves [MeasureSongs.couldnt] non-empty). */
+    private fun failingWork(unmetered: Boolean) = MeasureSongs(
+        scope,
+        measure = { _, _, _ -> },
+        measured = { _, _ -> false },
+        formOf = { it },
+        unmetered = { unmetered },
+        checkpoints = c.scanCheckpoints,
+        checkpointKind = ScanCheckpointStore.ANALYSE,
+    )
 
     /** An analysis with nothing left to do: every song counts as analysed. */
     private fun doneWork() = MeasureSongs(
