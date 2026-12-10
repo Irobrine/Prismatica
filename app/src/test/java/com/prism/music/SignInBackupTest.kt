@@ -64,4 +64,9 @@ class SignInBackupTest {
         assertNull(Backup.prefsPart(RestoredInstall.PREFS))
         assertNull(Backup.prefsPart("discord"))
     }
+
+    @Test fun singStemsAreLeftOutOfPrismsBackups() {
+        assertNull(Backup.filePart("stems"))
+        assertNull(Backup.filePart("stems-quick"))
+    }
 }

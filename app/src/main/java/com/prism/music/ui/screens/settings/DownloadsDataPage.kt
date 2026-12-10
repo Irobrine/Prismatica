@@ -413,22 +413,35 @@ private fun DdCanvasStorage() {
     val saved by c.canvas.saved.collectAsState()
     var version by remember { mutableIntStateOf(0) }
     val sizes by produceState(0L to 0L, version, saved) {
-        value = withContext(Dispatchers.IO) { c.canvasStore.savedBytes to c.canvasStore.recentBytes }
+        value = withContext(Dispatchers.IO) {
+            (c.canvasStore.savedBytes + c.clipFiles.savedBytes) to (c.canvasStore.recentBytes + c.clipFiles.recentBytes)
+        }
     }
     fun mb(bytes: Long) = tr(R.string.t_0f_mb).format(bytes / 1_048_576f)
+    val hasSaved = saved.count > 0 || sizes.first > 0L
     LinkRow(
         tr(R.string.saved_animated_covers),
-        value = if (saved.count == 0) tr(R.string.none_yet) else tr(R.string.tap_to_remove_all, saved.count, mb(sizes.first)),
+        value = when {
+            !hasSaved -> tr(R.string.none_yet)
+            saved.count > 0 -> tr(R.string.tap_to_remove_all, saved.count, mb(sizes.first))
+            else -> tr(R.string.tap_to_clear, mb(sizes.first))
+        },
         info = tr(R.string.save_one_from_the_player_s), action = true,
     ) {
-        if (saved.count > 0) scope.launch {
-            withContext(Dispatchers.IO) { c.canvasStore.clearSaved() }
+        if (hasSaved) scope.launch {
+            withContext(Dispatchers.IO) {
+                c.canvasStore.clearSaved()
+                c.clipFiles.clearSaved()
+            }
             version++
         }
     }
     LinkRow(tr(R.string.recently_played_covers), value = tr(R.string.tap_to_clear, mb(sizes.second)), info = tr(R.string.kept_up_to_400_mb_so), action = true) {
         scope.launch {
-            withContext(Dispatchers.IO) { c.canvasStore.clearRecent() }
+            withContext(Dispatchers.IO) {
+                c.canvasStore.clearRecent()
+                c.clipFiles.clearRecent()
+            }
             version++
         }
     }

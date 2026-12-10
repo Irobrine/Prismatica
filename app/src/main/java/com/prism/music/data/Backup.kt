@@ -832,7 +832,7 @@ class Backup(private val c: AppContainer) {
             // they are audio made from the song, and the metadata beside them names the song, lyrics and model.
             listOf("enhance-vocals", "enhance-instrumentals", "enhance-external").forEach { put(it, BackupPart.DOWNLOADS) }
             // Downloaded data files (models/) can always be downloaded again; stems are made again; staging is a restore's.
-            listOf(STAGING, "models", "stems", "enhance-models", REDOWNLOAD, RESTORED_SETTINGS, RESTORE_DATA_DOWNLOADS).forEach { put(it, null) }
+            listOf(STAGING, "models", "stems", "stems-quick", "enhance-models", REDOWNLOAD, RESTORED_SETTINGS, RESTORE_DATA_DOWNLOADS).forEach { put(it, null) }
             // The settings store's own file holds the sign-in too: settings travel as values (settings.json), never as
             // this file, or a "Looks only" backup would carry the YouTube session. Android's backup may bring it, and
             // RestoredInstall signs a restored copy out.
