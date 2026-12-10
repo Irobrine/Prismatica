@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import com.prism.music.ui.theme.AppIcon
 import com.prism.music.ui.theme.AppIcons
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 // Android Auto shows a media app with its media service's own icon, not the launcher's, and services have no aliases:
 // so there's one playback service per app icon, each declared with that icon in the manifest, and only the one for
@@ -23,8 +26,16 @@ class PlaybackServiceLine : PlaybackService()
 class PlaybackServiceGold : PlaybackService()
 
 object PlaybackServices {
+    private val _running = MutableStateFlow<Class<out PlaybackService>?>(null)
+    /** Emits whenever the in-process playback service starts or stops. */
+    val runningFlow: StateFlow<Class<out PlaybackService>?> = _running.asStateFlow()
+
     /** The playback service class running in this process, if one is. */
     @Volatile var running: Class<out PlaybackService>? = null
+        internal set(value) {
+            field = value
+            _running.value = value
+        }
     /** Debug builds only, for the in-app tests: hands the running service a player error, as if the player had one. */
     @Volatile var failForTest: ((androidx.media3.common.PlaybackException) -> Unit)? = null
     /** Debug builds only, for the in-app tests: Prism swiped away from Recents (#274). */

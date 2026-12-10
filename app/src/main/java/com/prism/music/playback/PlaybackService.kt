@@ -255,6 +255,10 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private var pausedForControls = false
     /** The persistent card's reactivation (see [reactivatePersistentCard]). */
     private var reactivatingCard = false
+    /** Set when a card dismissal arrives while the screen is off, so reactivation waits until it turns back on. */
+    private var pendingCardReactivation = false
+    /** When Prism's own player last stopped playing ([SystemClock.elapsedRealtime]), so the silent pulse doesn't yield to our own draining audio. */
+    private var lastOwnPlaybackAt = 0L
     /** Which placeholder item the card shows: a new one on each reactivation (see [placeholderItem]). */
     private var placeholderPulse = 0
 
@@ -964,6 +968,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             flushPlayTime()
             saveEpisodePosition()
             if (c.settings.current.stopOnSwipeAway) {
+                if (player.isPlaying) lastOwnPlaybackAt = SystemClock.elapsedRealtime()
                 player.pause()
                 player.stop()
             }
@@ -1009,7 +1014,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenReceiver) }
-        silentKeepAlive.stop()
+        silentKeepAlive.shutdown()
         lockScreen.stop()
         if (PlaybackServices.running == this::class.java) PlaybackServices.running = null
         PlaybackServices.failForTest = null
@@ -1357,7 +1362,18 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private val screenIsOn = kotlinx.coroutines.flow.MutableStateFlow(true)
     private val screenReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            screenIsOn.value = intent.action != Intent.ACTION_SCREEN_OFF
+            val on = intent.action != Intent.ACTION_SCREEN_OFF
+            screenIsOn.value = on
+            if (!on) {
+                silentKeepAlive.onScreenOff()
+            } else if (::sessionPlayer.isInitialized && sessionPlayer.placeholder && c.settings.current.persistent.controls) {
+                if (pendingCardReactivation) {
+                    pendingCardReactivation = false
+                    reactivatePersistentCard()
+                } else if (c.settings.current.persistent.compatibility) {
+                    silentKeepAlive.onScreenOn(cardMissing = !cardPosted())
+                }
+            }
         }
     }
 
@@ -1465,6 +1481,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             }
             // Dismissing a song's card leaves the persistent controls (rather than keeping the paused song).
             android.util.Log.i("PrismControl", "the card was dismissed: showing the persistent controls")
+            if (player.isPlaying) lastOwnPlaybackAt = SystemClock.elapsedRealtime()
             player.pause()
             if (guardAttached) playbackGuard.stopped()
             showPersistentControls()
@@ -1524,6 +1541,11 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private fun reactivatePersistentCard() {
         if (!c.settings.current.persistent.controls) return
         if (!::sessionPlayer.isInitialized || !sessionPlayer.placeholder) return
+        if (!screenOn()) {
+            pendingCardReactivation = true
+            return
+        }
+        pendingCardReactivation = false
         if (reactivatingCard) return
         reactivatingCard = true
         android.util.Log.i("PrismControl", "the persistent card was dismissed: bringing it back")
@@ -1536,6 +1558,9 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             sessionPlayer.setPlaceholderItem(placeholderItem())
             sessionPlayer.placeholderPulsing = false
             syncPlaceholder()
+            if (c.settings.current.persistent.controls && c.settings.current.persistent.compatibility && placeholderWanted() && screenOn()) {
+                silentKeepAlive.repulse(screenOn = true, respectOtherAudio = true)
+            }
             triggerNotificationUpdate()
             delay(500)
             reactivatingCard = false
@@ -1551,7 +1576,10 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             if (id == player.currentMediaItem?.mediaId) android.util.Log.i("PrismStream", "$id playing ${now - at} ms after it came up (${c.streamDetails[id]?.first ?: "?"})")
             startedLoading = null
         }
-        if (!isPlaying) saveEpisodePosition()
+        if (!isPlaying) {
+            lastOwnPlaybackAt = now
+            saveEpisodePosition()
+        }
         pushWidgets()
         // #388: the place in the song is kept every 10 s while playing, for a restart after a crash.
         placeJob?.cancel()
@@ -3587,12 +3615,16 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         if (!::sessionPlayer.isInitialized || !::player.isInitialized) return
         sessionPlayer.setPlaceholderAsPlaying(c.settings.current.persistent.compatibility)
         if (::notificationProvider.isInitialized) notificationProvider.hidePlayPause = sessionPlayer.placeholderAsPlaying
-        // Compatibility mode also keeps a silent audio track playing, so the phone sees a real playing app and keeps
-        // the card on the lock screen and after the app is dismissed.
-        if (c.settings.current.persistent.controls && c.settings.current.persistent.compatibility && placeholderWanted()) {
-            silentKeepAlive.start()
-        } else silentKeepAlive.stop()
         val on = placeholderWanted()
+        val justStoppedOwn = lastOwnPlaybackAt > 0L && SystemClock.elapsedRealtime() - lastOwnPlaybackAt < 1_500L
+        // Compatibility mode pulses a brief silent track on a lit screen so the phone sees a playing media session
+        // without holding an AudioTrack or AudioMix wakelock while asleep.
+        if (c.settings.current.persistent.controls && c.settings.current.persistent.compatibility && on) {
+            silentKeepAlive.start(screenOn = screenOn(), respectOtherAudio = !justStoppedOwn)
+        } else {
+            silentKeepAlive.stop()
+        }
+        if (!on) pendingCardReactivation = false
         if (sessionPlayer.placeholder == on) return
         sessionPlayer.setPlaceholder(on)
         android.util.Log.i("PrismControl", if (on) "persistent card on (${if (pausedForControls) "paused out of sight" else "idle or empty"})" else "persistent card off: ${player.mediaItemCount} songs, playWhenReady ${player.playWhenReady}")

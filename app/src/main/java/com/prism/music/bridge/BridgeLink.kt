@@ -423,7 +423,12 @@ class BridgeLink(
             var line = StatsLine(lastStats, 0, 0, 0, 0, emptyMap())
             lock.withLock {
                 while (alive) {
-                    ended.awaitNanos(1_000_000_000)
+                    val waitNs = if (streams.isEmpty()) {
+                        (TIMEOUT_NS - (System.nanoTime() - lastReceived)).coerceIn(1_000_000_000L, 5_000_000_000L)
+                    } else {
+                        1_000_000_000L
+                    }
+                    ended.awaitNanos(waitNs)
                     val now = System.nanoTime()
                     if (now - lastReceived > TIMEOUT_NS) {
                         fail("nothing from the PC for ${TIMEOUT_NS / 1_000_000_000} s")
@@ -433,7 +438,11 @@ class BridgeLink(
                         val kbps = ((sentBytes - lastSent) * 8_000_000L / (now - lastStats).coerceAtLeast(1)).toInt()
                         lastSent = sentBytes
                         lastStats = now
-                        _stats.value = if (streams.isEmpty()) null else statsLocked(kbps)
+                        if (streams.isEmpty()) {
+                            if (_stats.value != null) _stats.value = null
+                        } else {
+                            _stats.value = statsLocked(kbps)
+                        }
                     }
                     if (greeted && now - line.at >= STATS_LINE_NS) line = statsLine(line, now)
                 }
@@ -555,6 +564,7 @@ class BridgeLink(
                     .u8(channels).u8(wireBits).u32(waveMask).u32(startThresholdMs).f32(gain).also { e.openExtra(it) }.finish().toArray(),
             )
             wake.signalAll()
+            ended.signalAll()
             log(if (e.codec == BridgeProtocol.CODEC_OPUS) "stream $id: Opus $opusKbps kbit/s from $sampleRate Hz, $channels ch" else "stream $id: FLAC $bits-bit $sampleRate Hz, $channels ch")
             return s
         }
@@ -566,6 +576,7 @@ class BridgeLink(
             streams[id] = s
             controls.add(BridgeLibraryProtocol.rstreamOpen(id, sampleRate, channels, waveMask, startThresholdMs, gain, fx))
             wake.signalAll()
+            ended.signalAll()
             log("stream $id: render, $sampleRate Hz, $channels ch (inline as FLAC $bits-bit)")
             return s
         }

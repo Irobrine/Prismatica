@@ -5,7 +5,10 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -14,8 +17,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.prism.music.AppContainer
 import com.prism.music.playback.AudioDiagnostics
 import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -227,10 +236,16 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
             scope.launch { pc.lyricShift.collect { lists.shiftChanged() } },
             // And every 10 s while playing on the PC, so its clock never drifts from what's heard.
             scope.launch {
-                while (true) {
-                    kotlinx.coroutines.delay(NOW_PLAYING_EVERY_MS)
-                    if (routing && pc.isPlaying.value) publishNowPlaying()
-                }
+                combine(link.ready, pc.isPlaying) { ready, playing -> ready && playing }
+                    .distinctUntilChanged()
+                    .collectLatest { active ->
+                        if (active) {
+                            while (true) {
+                                delay(NOW_PLAYING_EVERY_MS)
+                                if (routing && pc.isPlaying.value) publishNowPlaying()
+                            }
+                        }
+                    }
             },
             scope.launch {
                 c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect {
@@ -242,12 +257,16 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
                 }
             },
             scope.launch { link.ready.collect { reconcile() } },
-            // And every few seconds: whatever was missed (a change of the link seen out of order), the sound goes where
-            // the link says. Only a comparison of two flags when nothing's wrong.
+            // And every few seconds while connected: whatever was missed (a change of the link seen out of order), the
+            // sound goes where the link says. Only a comparison of two flags when nothing's wrong.
             scope.launch {
-                while (true) {
-                    kotlinx.coroutines.delay(RECONCILE_EVERY_MS)
-                    reconcile()
+                link.ready.collectLatest { ready ->
+                    if (ready) {
+                        while (true) {
+                            delay(RECONCILE_EVERY_MS)
+                            reconcile()
+                        }
+                    }
                 }
             },
             scope.launch {
@@ -557,6 +576,7 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         val (address, name) = picked ?: return
         if (!wanted) return
         userStopped = false
+        wire?.nudge()
         when (link.state.value) {
             is BridgeLink.State.Connected -> Unit
             is BridgeLink.State.Connecting -> link.retryNow()
@@ -572,47 +592,149 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
     /**
      * The USB cable (docs/pc-bridge.md, "Wired"): while USB debugging is on and the phone is plugged in, the PC's port
-     * forwarded by `adb reverse` is tried every few seconds; when it answers, the whole session moves to it, and back
-     * to Bluetooth when it goes. Both are the same PC, so the old connection ends with BYE 0 (not "disconnected").
+     * forwarded by `adb reverse` is tried; when it answers, the whole session moves to it, and back to Bluetooth when it
+     * goes. Both are the same PC, so the old connection ends with BYE 0 (not "disconnected").
+     *
+     * Parks completely while unplugged on battery and wakes on [Intent.ACTION_POWER_CONNECTED] / [reconnect], with
+     * backoff when plugged into a charger with no PC listening.
      */
     private inner class WireWatch {
         @Volatile private var running = true
+        private val lock = ReentrantLock()
+        private val wake = lock.newCondition()
+        @Volatile private var probeMisses = 0
+        @Volatile private var powerJustConnected = false
+        private var registered = false
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
-        private val thread = Thread({ loop() }, "PrismBridgeWire").apply { isDaemon = true; start() }
+        private val powerReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_POWER_CONNECTED) {
+                    probeMisses = 0
+                    powerJustConnected = true
+                } else if (intent.action == Intent.ACTION_POWER_DISCONNECTED) {
+                    powerJustConnected = false
+                }
+                nudge()
+            }
+        }
+        private val thread = Thread({ loop() }, "PrismBridgeWire").apply { isDaemon = true }
+
+        init {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    app,
+                    powerReceiver,
+                    IntentFilter().apply {
+                        addAction(Intent.ACTION_POWER_CONNECTED)
+                        addAction(Intent.ACTION_POWER_DISCONNECTED)
+                    },
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                registered = true
+            }
+            thread.start()
+        }
+
+        fun nudge() {
+            probeMisses = 0
+            lock.withLock { wake.signalAll() }
+        }
 
         private fun loop() {
             while (running) {
-                try { Thread.sleep(WIRE_CHECK_MS) } catch (_: InterruptedException) { return }
-                val pc = picked ?: continue
-                if (userStopped) continue
-                val can = canWire()
+                val plugged = isPlugged()
+                if (!plugged) {
+                    probeMisses = 0
+                    if (link.onWire) {
+                        main.post {
+                            if (!link.onWire) return@post
+                            AudioDiagnostics.log("bridge", "the USB cable went: back to Bluetooth")
+                            val (address, name) = picked ?: return@post
+                            link.start(BluetoothPc(address, name), BridgeProtocol.BYE_NORMAL)
+                        }
+                    }
+                    lock.withLock {
+                        while (running && !isPlugged() && !powerJustConnected) {
+                            try {
+                                wake.await()
+                            } catch (_: InterruptedException) {
+                                return
+                            }
+                        }
+                        powerJustConnected = false
+                    }
+                    continue
+                }
+                powerJustConnected = false
+                if (picked == null || userStopped) {
+                    if (!waitFor(WIRE_IDLE_CHECK_MS)) return
+                    continue
+                }
                 val onWire = link.onWire
+                if (!adbEnabled()) {
+                    if (onWire) {
+                        main.post {
+                            if (!link.onWire) return@post
+                            AudioDiagnostics.log("bridge", "the USB cable went: back to Bluetooth")
+                            val (address, name) = picked ?: return@post
+                            link.start(BluetoothPc(address, name), BridgeProtocol.BYE_NORMAL)
+                        }
+                    }
+                    if (!waitFor(WIRE_IDLE_CHECK_MS)) return
+                    continue
+                }
                 val wireFailing = onWire && (link.state.value as? BridgeLink.State.Connecting)?.let { it.attempt >= 2 } == true
                 when {
-                    !onWire && can && reachable() -> main.post {
-                        if (picked == null || userStopped || link.onWire) return@post
-                        AudioDiagnostics.log("bridge", "the USB cable answers: the bridge moves to it")
-                        link.remoteLog("moving to the USB cable")
-                        link.start(TcpConnector(LOOPBACK, BridgeProtocol.TCP_PORT, wired = true, name = "USB"), BridgeProtocol.BYE_NORMAL)
+                    onWire && !wireFailing -> {
+                        if (!waitFor(WIRE_CONNECTED_CHECK_MS)) return
                     }
-                    onWire && (!can || wireFailing) -> main.post {
-                        if (!link.onWire) return@post
-                        AudioDiagnostics.log("bridge", "the USB cable went: back to Bluetooth")
-                        val (address, name) = picked ?: return@post
-                        link.start(BluetoothPc(address, name), BridgeProtocol.BYE_NORMAL)
+                    onWire && wireFailing -> {
+                        main.post {
+                            if (!link.onWire) return@post
+                            AudioDiagnostics.log("bridge", "the USB cable went: back to Bluetooth")
+                            val (address, name) = picked ?: return@post
+                            link.start(BluetoothPc(address, name), BridgeProtocol.BYE_NORMAL)
+                        }
+                        if (!waitFor(WIRE_CHECK_MS)) return
+                    }
+                    !onWire && reachable() -> {
+                        probeMisses = 0
+                        main.post {
+                            if (picked == null || userStopped || link.onWire) return@post
+                            AudioDiagnostics.log("bridge", "the USB cable answers: the bridge moves to it")
+                            link.remoteLog("moving to the USB cable")
+                            link.start(TcpConnector(LOOPBACK, BridgeProtocol.TCP_PORT, wired = true, name = "USB"), BridgeProtocol.BYE_NORMAL)
+                        }
+                        if (!waitFor(WIRE_CONNECTED_CHECK_MS)) return
+                    }
+                    else -> {
+                        val misses = ++probeMisses
+                        val waitMs = if (misses <= 5) WIRE_CHECK_MS else WIRE_CHARGER_CHECK_MS
+                        if (!waitFor(waitMs)) return
                     }
                 }
             }
         }
 
-        /** USB debugging on, and plugged in (to a PC, as far as the phone can tell: it draws power over USB). */
-        private fun canWire(): Boolean {
-            val adb = runCatching { android.provider.Settings.Global.getInt(app.contentResolver, android.provider.Settings.Global.ADB_ENABLED, 0) == 1 }.getOrDefault(false)
-            if (!adb) return false
-            val battery = runCatching { app.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        private fun waitFor(ms: Long): Boolean = lock.withLock {
+            if (!running) return@withLock false
+            try {
+                wake.await(ms, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                return@withLock false
+            }
+            running
+        }
+
+        /** Plugged in (to a PC or charger: draws power over USB/AC/wireless). */
+        private fun isPlugged(): Boolean {
+            val battery = runCatching { app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
             val plugged = battery?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
             return plugged != 0
         }
+
+        private fun adbEnabled(): Boolean =
+            runCatching { android.provider.Settings.Global.getInt(app.contentResolver, android.provider.Settings.Global.ADB_ENABLED, 0) == 1 }.getOrDefault(false)
 
         /** The PC's port at the phone's end of the cable answers (adb reverse is set up and the PC app listens). */
         private fun reachable(): Boolean = runCatching {
@@ -622,6 +744,11 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
 
         fun stop() {
             running = false
+            if (registered) {
+                runCatching { app.unregisterReceiver(powerReceiver) }
+                registered = false
+            }
+            lock.withLock { wake.signalAll() }
             thread.interrupt()
         }
     }
@@ -790,6 +917,9 @@ class PcBridge(private val app: Context, private val c: AppContainer) {
         const val MAX_LYRIC_OFFSET_MS = 120_000L
         const val LOOPBACK = "127.0.0.1"
         const val WIRE_CHECK_MS = 3_000L
+        const val WIRE_CONNECTED_CHECK_MS = 10_000L
+        const val WIRE_CHARGER_CHECK_MS = 15_000L
+        const val WIRE_IDLE_CHECK_MS = 30_000L
         const val WIRE_PROBE_MS = 400
         const val DOORBELL_RETRY_MS = 10_000L
         const val NOW_PLAYING_EVERY_MS = 10_000L
