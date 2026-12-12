@@ -21,6 +21,7 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
     sealed interface Source {
         data object Liked : Source
         data object Downloads : Source
+        data object SmartDownloads : Source
         data object Local : Source
         data class Playlist(val id: String) : Source
     }
@@ -33,6 +34,7 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
 
     val liked get() = Source.Liked in sources
     val downloads get() = Source.Downloads in sources
+    val smartDownloads get() = Source.SmartDownloads in sources
     val local get() = Source.Local in sources
     val playlists get() = sources.filterIsInstance<Source.Playlist>().map { it.id }
 
@@ -43,6 +45,7 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
         when (source) {
             Source.Liked -> LIKED
             Source.Downloads -> DOWNLOADS
+            Source.SmartDownloads -> SMART_DOWNLOADS
             Source.Local -> LOCAL
             is Source.Playlist -> PLAYLIST_PREFIX + source.id
         }
@@ -52,6 +55,7 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
         private const val VERSION = "v2"
         private const val LIKED = "liked"
         private const val DOWNLOADS = "downloads"
+        private const val SMART_DOWNLOADS = "smart_downloads"
         private const val LOCAL = "local"
         private const val PLAYLIST_PREFIX = "p:"
         const val KEY = "library:songs:from"
@@ -65,6 +69,7 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
                     when {
                         trimmed == LIKED -> Source.Liked
                         trimmed == DOWNLOADS -> Source.Downloads
+                        trimmed == SMART_DOWNLOADS -> Source.SmartDownloads
                         trimmed == LOCAL -> Source.Local
                         trimmed.startsWith(PLAYLIST_PREFIX) -> trimmed.removePrefix(PLAYLIST_PREFIX).trim()
                             .takeIf { it.isNotEmpty() }?.let { Source.Playlist(it) }
@@ -88,6 +93,7 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
             lists: List<List<Song>>,
             from: SongsFrom,
             downloads: List<Song> = emptyList(),
+            smartDownloads: List<Song> = emptyList(),
             local: List<Song> = emptyList(),
         ): List<Song> {
             val byId = from.playlists.zip(lists).toMap()
@@ -97,6 +103,7 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
                 val songs = when (source) {
                     Source.Liked -> liked
                     Source.Downloads -> downloads
+                    Source.SmartDownloads -> smartDownloads
                     Source.Local -> local
                     is Source.Playlist -> byId[source.id].orEmpty()
                 }

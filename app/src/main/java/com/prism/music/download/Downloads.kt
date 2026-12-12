@@ -1447,6 +1447,18 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     fun completedSongs(): List<Song> = _downloads.value.values
         .filter { it.state == Download.STATE_COMPLETED }.sortedByDescending { it.addedAt }.mapNotNull { it.song }
 
+    /** Completed songs excluding Smart Downloads' picks (i.e. manual/kept downloads). */
+    fun completedManualSongs(): List<Song> {
+        val smart = _smartIds.value
+        return completedSongs().filter { it.id !in smart }
+    }
+
+    /** Completed songs picked by Smart Downloads. */
+    fun completedSmartSongs(): List<Song> {
+        val smart = _smartIds.value
+        return completedSongs().filter { it.id in smart }
+    }
+
     val totalBytes: Long get() = _downloads.value.values.sumOf { it.bytes } + _videos.value.values.sumOf { it.bytes }
 }
 

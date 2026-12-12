@@ -351,23 +351,28 @@ fun LibraryScreen(bottomPadding: Dp) {
         }
     }
     val localTracks by c.localMusic.tracks.collectAsState()
+    val smartDownloadIds by c.downloads.smartIds.collectAsState()
     LaunchedEffect(songsFrom.local) {
         if (songsFrom.local && c.localMusic.hasPermission() && !c.localMusic.scanned.value) c.localMusic.start()
     }
-    val downloadedSongs = remember(dls, songsFrom.downloads) {
-        if (songsFrom.downloads) c.downloads.completedSongs() else emptyList()
+    val downloadedSongs = remember(dls, smartDownloadIds, songsFrom.downloads) {
+        if (songsFrom.downloads) c.downloads.completedManualSongs() else emptyList()
+    }
+    val smartDownloadedSongs = remember(dls, smartDownloadIds, songsFrom.smartDownloads) {
+        if (songsFrom.smartDownloads) c.downloads.completedSmartSongs() else emptyList()
     }
     val localSongs = remember(localTracks, songsFrom.local) {
         if (songsFrom.local) localTracks.map { it.song } else emptyList()
     }
     val fromLoading = songsFrom.playlists.any { !com.prism.music.data.PrismLibrary.isPrismList(it) && it !in fromLoaded }
-    val songsBase = remember(liked, songsFrom, prismLists, fromLoaded, downloadedSongs, localSongs) {
+    val songsBase = remember(liked, songsFrom, prismLists, fromLoaded, downloadedSongs, smartDownloadedSongs, localSongs) {
         if (songsFrom.isDefault) liked
         else com.prism.music.data.SongsFrom.merge(
             liked,
             songsFrom.playlists.map { id -> prismLists.firstOrNull { it.id == id }?.songs ?: fromLoaded[id].orEmpty() },
             songsFrom,
             downloads = downloadedSongs,
+            smartDownloads = smartDownloadedSongs,
             local = localSongs,
         )
     }
@@ -1432,6 +1437,7 @@ private fun OpenPlaylistLinkDialog(onDismiss: () -> Unit, onOpen: (String) -> Un
 internal fun songsFromLabel(from: com.prism.music.data.SongsFrom): String = listOfNotNull(
     tr(R.string.liked_songs).takeIf { from.liked },
     tr(R.string.downloads).takeIf { from.downloads },
+    tr(R.string.smart_downloads).takeIf { from.smartDownloads },
     tr(R.string.local_songs).takeIf { from.local },
     from.playlists.size.takeIf { it > 0 }?.let { trp(R.plurals.n_playlists, it) },
 ).joinToString(" + ")
@@ -1450,6 +1456,7 @@ private fun SongsFromSheet(
     val offered = buildList {
         add(com.prism.music.data.SongsFrom.Source.Liked)
         add(com.prism.music.data.SongsFrom.Source.Downloads)
+        add(com.prism.music.data.SongsFrom.Source.SmartDownloads)
         add(com.prism.music.data.SongsFrom.Source.Local)
         playlists.forEach { add(com.prism.music.data.SongsFrom.Source.Playlist(it.id)) }
     }.distinct()
@@ -1460,6 +1467,7 @@ private fun SongsFromSheet(
         val label = when (source) {
             com.prism.music.data.SongsFrom.Source.Liked -> tr(R.string.liked_songs)
             com.prism.music.data.SongsFrom.Source.Downloads -> tr(R.string.downloads)
+            com.prism.music.data.SongsFrom.Source.SmartDownloads -> tr(R.string.smart_downloads)
             com.prism.music.data.SongsFrom.Source.Local -> tr(R.string.local_songs)
             is com.prism.music.data.SongsFrom.Source.Playlist -> playlist?.title ?: source.id
         }
@@ -1467,8 +1475,9 @@ private fun SongsFromSheet(
         val tag = when (source) {
             com.prism.music.data.SongsFrom.Source.Liked -> "from:liked"
             com.prism.music.data.SongsFrom.Source.Downloads -> "from:downloads"
+            com.prism.music.data.SongsFrom.Source.SmartDownloads -> "from:smart_downloads"
             com.prism.music.data.SongsFrom.Source.Local -> "from:local"
-            is com.prism.music.data.SongsFrom.Source.Playlist -> "from:${if (source.id in setOf("liked", "downloads", "local")) "p:${source.id}" else source.id}"
+            is com.prism.music.data.SongsFrom.Source.Playlist -> "from:${if (source.id in setOf("liked", "downloads", "smart_downloads", "local")) "p:${source.id}" else source.id}"
         }
         Row(
             modifier.fillMaxWidth().clickable { if (on) selected.remove(source) else selected.add(source) }
@@ -1506,6 +1515,7 @@ private fun SongsFromSheet(
                     when (source) {
                         com.prism.music.data.SongsFrom.Source.Liked -> "liked"
                         com.prism.music.data.SongsFrom.Source.Downloads -> "downloads"
+                        com.prism.music.data.SongsFrom.Source.SmartDownloads -> "smart_downloads"
                         com.prism.music.data.SongsFrom.Source.Local -> "local"
                         is com.prism.music.data.SongsFrom.Source.Playlist -> "playlist:${source.id}"
                     }

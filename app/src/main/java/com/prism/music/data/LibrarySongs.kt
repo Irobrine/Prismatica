@@ -21,7 +21,8 @@ suspend fun AppContainer.librarySongs(from: SongsFrom): List<Song> {
             library.likedShown.value,
             lists,
             from,
-            downloads = if (from.downloads) downloads.completedSongs() else emptyList(),
+            downloads = if (from.downloads) downloads.completedManualSongs() else emptyList(),
+            smartDownloads = if (from.smartDownloads) downloads.completedSmartSongs() else emptyList(),
             local = if (from.local) local else emptyList(),
         )
     }

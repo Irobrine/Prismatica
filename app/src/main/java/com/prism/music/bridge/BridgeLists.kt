@@ -400,7 +400,8 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
                 c.prismLibrary.lists.value.firstOrNull { it.id == id }?.songs ?: runCatching { c.playlistSongs.songs(id) }.getOrNull().orEmpty()
             },
             from,
-            downloads = if (from.downloads) runCatching { c.downloads.completedSongs() }.getOrDefault(emptyList()) else emptyList(),
+            downloads = if (from.downloads) runCatching { c.downloads.completedManualSongs() }.getOrDefault(emptyList()) else emptyList(),
+            smartDownloads = if (from.smartDownloads) runCatching { c.downloads.completedSmartSongs() }.getOrDefault(emptyList()) else emptyList(),
             local = if (from.local) c.localMusic.tracks.value.map { it.song } else emptyList(),
         )
         return withContext(Dispatchers.Default) {
