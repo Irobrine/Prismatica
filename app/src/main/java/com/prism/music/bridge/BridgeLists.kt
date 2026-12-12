@@ -394,9 +394,15 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
     private suspend fun librarySongs(): List<Song> {
         val liked = c.library.likedShown.value
         val from = com.prism.music.data.SongsFrom.decode(c.library.sortOf(com.prism.music.data.SongsFrom.KEY))
-        val base = if (from.isDefault) liked else com.prism.music.data.SongsFrom.merge(liked, from.playlists.map { id ->
-            c.prismLibrary.lists.value.firstOrNull { it.id == id }?.songs ?: runCatching { c.playlistSongs.songs(id) }.getOrNull().orEmpty()
-        }, from)
+        val base = if (from.isDefault) liked else com.prism.music.data.SongsFrom.merge(
+            liked,
+            from.playlists.map { id ->
+                c.prismLibrary.lists.value.firstOrNull { it.id == id }?.songs ?: runCatching { c.playlistSongs.songs(id) }.getOrNull().orEmpty()
+            },
+            from,
+            downloads = if (from.downloads) runCatching { c.downloads.completedSongs() }.getOrDefault(emptyList()) else emptyList(),
+            local = if (from.local) c.localMusic.tracks.value.map { it.song } else emptyList(),
+        )
         return withContext(Dispatchers.Default) {
             when (c.library.sortOf("library:songs")) {
                 "TITLE" -> base.sortedByKey { it.listShown.title.lowercase() }

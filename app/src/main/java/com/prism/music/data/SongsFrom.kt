@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
     sealed interface Source {
         data object Liked : Source
+        data object Downloads : Source
+        data object Local : Source
         data class Playlist(val id: String) : Source
     }
 
@@ -30,6 +32,8 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
     })
 
     val liked get() = Source.Liked in sources
+    val downloads get() = Source.Downloads in sources
+    val local get() = Source.Local in sources
     val playlists get() = sources.filterIsInstance<Source.Playlist>().map { it.id }
 
     /** Liked songs only: Songs as it was before 1.8.3. */
@@ -38,6 +42,8 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
     fun encode(): String = VERSION + "|" + sources.joinToString(",") { source ->
         when (source) {
             Source.Liked -> LIKED
+            Source.Downloads -> DOWNLOADS
+            Source.Local -> LOCAL
             is Source.Playlist -> PLAYLIST_PREFIX + source.id
         }
     }
@@ -45,6 +51,8 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
     companion object {
         private const val VERSION = "v2"
         private const val LIKED = "liked"
+        private const val DOWNLOADS = "downloads"
+        private const val LOCAL = "local"
         private const val PLAYLIST_PREFIX = "p:"
         const val KEY = "library:songs:from"
 
@@ -56,6 +64,8 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
                     val trimmed = token.trim()
                     when {
                         trimmed == LIKED -> Source.Liked
+                        trimmed == DOWNLOADS -> Source.Downloads
+                        trimmed == LOCAL -> Source.Local
                         trimmed.startsWith(PLAYLIST_PREFIX) -> trimmed.removePrefix(PLAYLIST_PREFIX).trim()
                             .takeIf { it.isNotEmpty() }?.let { Source.Playlist(it) }
                         else -> null
@@ -73,13 +83,21 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
          * Each source's songs as a block, in the listener's chosen source order and each playlist's own order; a song
          * in several shows once, where it first comes.
          */
-        fun merge(liked: List<Song>, lists: List<List<Song>>, from: SongsFrom): List<Song> {
+        fun merge(
+            liked: List<Song>,
+            lists: List<List<Song>>,
+            from: SongsFrom,
+            downloads: List<Song> = emptyList(),
+            local: List<Song> = emptyList(),
+        ): List<Song> {
             val byId = from.playlists.zip(lists).toMap()
             val seen = HashSet<String>()
             val out = ArrayList<Song>()
             from.sources.forEach { source ->
                 val songs = when (source) {
                     Source.Liked -> liked
+                    Source.Downloads -> downloads
+                    Source.Local -> local
                     is Source.Playlist -> byId[source.id].orEmpty()
                 }
                 songs.forEach { if (seen.add(it.id)) out += it }

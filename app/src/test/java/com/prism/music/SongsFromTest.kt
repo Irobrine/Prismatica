@@ -89,6 +89,56 @@ class SongsFromTest {
         assertTrue(SongsFrom().isDefault)
         assertFalse(SongsFrom(false, listOf("a")).isDefault)
         assertFalse(SongsFrom(true, listOf("a")).isDefault)
+        assertFalse(SongsFrom(listOf(SongsFrom.Source.Downloads)).isDefault)
+        assertFalse(SongsFrom(listOf(SongsFrom.Source.Local)).isDefault)
+        assertFalse(SongsFrom(listOf(SongsFrom.Source.Liked, SongsFrom.Source.Downloads)).isDefault)
+    }
+
+    @Test fun downloadsAndLocalSongsMergeInChosenOrderAndDeduplicate() {
+        val liked = listOf(s("a"), s("b"))
+        val downloads = listOf(s("d1"), s("a"))
+        val local = listOf(s("l1"), s("d1"), s("l2"))
+        val gym = listOf(s("g1"), s("l2"))
+        val from = SongsFrom(listOf(
+            SongsFrom.Source.Local,
+            SongsFrom.Source.Downloads,
+            SongsFrom.Source.Liked,
+            SongsFrom.Source.Playlist("gym"),
+        ))
+        assertEquals(
+            listOf("l1", "d1", "l2", "a", "b", "g1"),
+            SongsFrom.merge(liked, listOf(gym), from, downloads = downloads, local = local).map { it.id },
+        )
+        assertEquals(
+            "downloads alone without Liked",
+            listOf("d1", "a"),
+            SongsFrom.merge(liked, emptyList(), SongsFrom(listOf(SongsFrom.Source.Downloads)), downloads = downloads, local = local).map { it.id },
+        )
+        assertEquals(
+            "local alone without Liked",
+            listOf("l1", "d1", "l2"),
+            SongsFrom.merge(liked, emptyList(), SongsFrom(listOf(SongsFrom.Source.Local)), downloads = downloads, local = local).map { it.id },
+        )
+    }
+
+    @Test fun downloadsAndLocalRoundTripAsV2WithoutCollidingWithPlaylistIds() {
+        val from = SongsFrom(listOf(
+            SongsFrom.Source.Downloads,
+            SongsFrom.Source.Liked,
+            SongsFrom.Source.Local,
+            SongsFrom.Source.Playlist("gym"),
+        ))
+        assertEquals("v2|downloads,liked,local,p:gym", from.encode())
+        assertEquals(from, SongsFrom.decode(from.encode()))
+        assertTrue(from.downloads)
+        assertTrue(from.local)
+        assertTrue(from.liked)
+
+        val playlistsWithBuiltInNames = SongsFrom(false, listOf("downloads", "local"))
+        assertEquals("v2|p:downloads,p:local", playlistsWithBuiltInNames.encode())
+        assertEquals(playlistsWithBuiltInNames, SongsFrom.decode(playlistsWithBuiltInNames.encode()))
+        assertFalse(playlistsWithBuiltInNames.downloads)
+        assertFalse(playlistsWithBuiltInNames.local)
     }
 
     @Test fun aPlaylistIsReadOnceUntilRefreshed() = runBlocking {

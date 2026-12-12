@@ -10,12 +10,24 @@ import com.prism.music.data.model.Song
  * persistent card's Library action, so all three mean the same library.
  */
 suspend fun AppContainer.librarySongs(from: SongsFrom): List<Song> {
+    if (from.local) localMusic.ensureScanned()
     val own = prismLibrary.lists.value.associateBy { it.id }
     val lists = from.playlists.map { id -> own[id]?.songs ?: playlistSongs.cached(id).orEmpty() }
-    val chosen = if (from.isDefault) library.likedShown.value else SongsFrom.merge(library.likedShown.value, lists, from)
+    val local = localMusic.tracks.value.map { it.song }
+    val chosen = if (from.isDefault) {
+        library.likedShown.value
+    } else {
+        SongsFrom.merge(
+            library.likedShown.value,
+            lists,
+            from,
+            downloads = if (from.downloads) downloads.completedSongs() else emptyList(),
+            local = if (from.local) local else emptyList(),
+        )
+    }
     // Local music is part of the library too (Library → Local music): the whole library is everything the phone has,
     // not only what YouTube knows. It comes after the chosen songs, and a song is never listed twice.
-    return wholeLibrarySongs(chosen, localMusic.tracks.value.map { it.song })
+    return wholeLibrarySongs(chosen, local)
 }
 
 /**

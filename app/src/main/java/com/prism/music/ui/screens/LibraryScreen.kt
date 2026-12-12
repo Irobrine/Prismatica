@@ -350,10 +350,26 @@ fun LibraryScreen(bottomPadding: Dp) {
             kotlinx.coroutines.delay(3_000L * tries)
         }
     }
+    val localTracks by c.localMusic.tracks.collectAsState()
+    LaunchedEffect(songsFrom.local) {
+        if (songsFrom.local && c.localMusic.hasPermission() && !c.localMusic.scanned.value) c.localMusic.start()
+    }
+    val downloadedSongs = remember(dls, songsFrom.downloads) {
+        if (songsFrom.downloads) c.downloads.completedSongs() else emptyList()
+    }
+    val localSongs = remember(localTracks, songsFrom.local) {
+        if (songsFrom.local) localTracks.map { it.song } else emptyList()
+    }
     val fromLoading = songsFrom.playlists.any { !com.prism.music.data.PrismLibrary.isPrismList(it) && it !in fromLoaded }
-    val songsBase = remember(liked, songsFrom, prismLists, fromLoaded) {
+    val songsBase = remember(liked, songsFrom, prismLists, fromLoaded, downloadedSongs, localSongs) {
         if (songsFrom.isDefault) liked
-        else com.prism.music.data.SongsFrom.merge(liked, songsFrom.playlists.map { id -> prismLists.firstOrNull { it.id == id }?.songs ?: fromLoaded[id].orEmpty() }, songsFrom)
+        else com.prism.music.data.SongsFrom.merge(
+            liked,
+            songsFrom.playlists.map { id -> prismLists.firstOrNull { it.id == id }?.songs ?: fromLoaded[id].orEmpty() },
+            songsFrom,
+            downloads = downloadedSongs,
+            local = localSongs,
+        )
     }
     var choosingFrom by remember { mutableStateOf(false) }
     var dedupSheet by remember { mutableStateOf(false) }
@@ -411,7 +427,6 @@ fun LibraryScreen(bottomPadding: Dp) {
         c.library.setPlaylistOrder(list.map { it.id })
         c.library.setPlaylistSort(PlaylistSort.CUSTOM.name)
     }
-    val localTracks by c.localMusic.tracks.collectAsState()
 
     LaunchedEffect(pager.currentPage == LibTab.ARTISTS.ordinal, artists.size) {
         if (pager.currentPage == LibTab.ARTISTS.ordinal) c.library.loadArtistThumbs(artists.filter { it.thumbnail == null }.take(60).map { it.id })
@@ -1413,9 +1428,11 @@ private fun OpenPlaylistLinkDialog(onDismiss: () -> Unit, onOpen: (String) -> Un
     )
 }
 
-/** Songs' "From" chip: "Liked songs", "Liked songs + 2 playlists", "3 playlists". */
+/** Songs' "From" chip: "Liked songs", "Liked songs + Downloads + 2 playlists", "3 playlists". */
 internal fun songsFromLabel(from: com.prism.music.data.SongsFrom): String = listOfNotNull(
     tr(R.string.liked_songs).takeIf { from.liked },
+    tr(R.string.downloads).takeIf { from.downloads },
+    tr(R.string.local_songs).takeIf { from.local },
     from.playlists.size.takeIf { it > 0 }?.let { trp(R.plurals.n_playlists, it) },
 ).joinToString(" + ")
 
@@ -1432,6 +1449,8 @@ private fun SongsFromSheet(
     }
     val offered = buildList {
         add(com.prism.music.data.SongsFrom.Source.Liked)
+        add(com.prism.music.data.SongsFrom.Source.Downloads)
+        add(com.prism.music.data.SongsFrom.Source.Local)
         playlists.forEach { add(com.prism.music.data.SongsFrom.Source.Playlist(it.id)) }
     }.distinct()
 
@@ -1440,12 +1459,16 @@ private fun SongsFromSheet(
         val playlist = (source as? com.prism.music.data.SongsFrom.Source.Playlist)?.let { picked -> playlists.firstOrNull { it.id == picked.id } }
         val label = when (source) {
             com.prism.music.data.SongsFrom.Source.Liked -> tr(R.string.liked_songs)
+            com.prism.music.data.SongsFrom.Source.Downloads -> tr(R.string.downloads)
+            com.prism.music.data.SongsFrom.Source.Local -> tr(R.string.local_songs)
             is com.prism.music.data.SongsFrom.Source.Playlist -> playlist?.title ?: source.id
         }
-        // Keep the Liked row's established tag even if a playlist's id is literally "liked".
+        // Keep built-in rows' established tags even if a playlist's id matches one of them.
         val tag = when (source) {
             com.prism.music.data.SongsFrom.Source.Liked -> "from:liked"
-            is com.prism.music.data.SongsFrom.Source.Playlist -> "from:${if (source.id == "liked") "p:$source.id" else source.id}"
+            com.prism.music.data.SongsFrom.Source.Downloads -> "from:downloads"
+            com.prism.music.data.SongsFrom.Source.Local -> "from:local"
+            is com.prism.music.data.SongsFrom.Source.Playlist -> "from:${if (source.id in setOf("liked", "downloads", "local")) "p:${source.id}" else source.id}"
         }
         Row(
             modifier.fillMaxWidth().clickable { if (on) selected.remove(source) else selected.add(source) }
@@ -1482,6 +1505,8 @@ private fun SongsFromSheet(
                 lazyItems(unselected, key = { source ->
                     when (source) {
                         com.prism.music.data.SongsFrom.Source.Liked -> "liked"
+                        com.prism.music.data.SongsFrom.Source.Downloads -> "downloads"
+                        com.prism.music.data.SongsFrom.Source.Local -> "local"
                         is com.prism.music.data.SongsFrom.Source.Playlist -> "playlist:${source.id}"
                     }
                 }) { Tick(it, false, Modifier, null) }
