@@ -65,6 +65,8 @@ class FullScanService : Service() {
                 return@launch
             }
             watcher = scope.launch {
+                var lastNotifiedAt = 0L
+                var lastStep: FullScan.Step? = null
                 combine(c.fullScan.running, c.fullScan.state) { running, state -> running to state }
                     .collect { (running, state) ->
                         if (!running) {
@@ -72,7 +74,12 @@ class FullScanService : Service() {
                             return@collect
                         }
                         keepAwake()
-                        NotificationManagerCompat.from(this@FullScanService).notify(ID, notification(state))
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (state?.step != lastStep || now - lastNotifiedAt >= NOTIFY_MIN_GAP_MS) {
+                            lastStep = state?.step
+                            lastNotifiedAt = now
+                            NotificationManagerCompat.from(this@FullScanService).notify(ID, notification(state))
+                        }
                     }
             }
         }
@@ -179,3 +186,5 @@ class FullScanService : Service() {
 /** How long the scan's wake lock lasts without progress, and how often progress renews it. */
 private const val WAKE_MS = 10 * 60_000L
 private const val WAKE_RENEW_MS = 60_000L
+/** Minimum gap between progress notification updates within the same scan step. */
+private const val NOTIFY_MIN_GAP_MS = 2_000L

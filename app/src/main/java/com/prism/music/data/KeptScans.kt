@@ -1,15 +1,26 @@
 package com.prism.music.data
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.BatteryManager
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import com.prism.music.AppContainer
 import com.prism.music.playback.FullScanService
 import com.prism.music.ui.screens.settings.MeasureScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -132,7 +143,40 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
         c.visible.drop(1).filter { it }.map { },
         c.network.metered.drop(1).filter { !it }.map { },
         c.settings.flow.map { it.mixTempoOnCellular }.distinctUntilChanged().drop(1).filter { it }.map { },
+        chargingFlow().distinctUntilChanged().drop(1).filter { it }.map { },
     )
+
+    private fun isCharging(): Boolean = runCatching {
+        val battery = c.app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }.getOrDefault(false)
+
+    private fun isPowerSave(): Boolean = runCatching {
+        c.app.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+    }.getOrDefault(false)
+
+    private fun chargingFlow(): Flow<Boolean> = callbackFlow {
+        trySend(isCharging())
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_POWER_CONNECTED -> trySend(true)
+                    Intent.ACTION_POWER_DISCONNECTED -> trySend(false)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(c.app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            true
+        }.getOrDefault(false)
+        awaitClose {
+            if (registered) runCatching { c.app.unregisterReceiver(receiver) }
+        }
+    }
 
     /**
      * Local sets (Downloaded, On this phone) can always be analysed/measured without fetching streams; Library and
@@ -168,7 +212,27 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
                 if (!canScanOnCurrentNetwork(set)) continue@sets
             }
             // One set at a time: the next waits for this one's end (finished, stopped or given up).
-            c.fullScan.running.first { !it }
+            // Stop an automatic keep-up if the app stays off-screen on battery past a short grace so it doesn't hold
+            // prism:fullscan and burn CPU in the background while unplugged.
+            coroutineScope {
+                val batteryGuard = launch {
+                    combine(c.visible, chargingFlow()) { vis, chg -> vis || chg }
+                        .distinctUntilChanged()
+                        .collectLatest { allowed ->
+                            if (!allowed) {
+                                delay(BACKGROUND_BATTERY_GRACE_MS)
+                                if (c.fullScan.keepingUp && !c.visible.value && !isCharging()) {
+                                    c.fullScan.stop()
+                                }
+                            }
+                        }
+                }
+                try {
+                    c.fullScan.running.first { !it }
+                } finally {
+                    batteryGuard.cancel()
+                }
+            }
         }
     }
 
@@ -188,7 +252,7 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
             c.visible.first { it }
             c.network.online.first { it }
             if (c.fullScan.state.value == null && !c.fullScan.running.value && !c.fullScan.listenerBusy() &&
-                c.visible.value && c.network.isOnline()
+                c.visible.value && c.network.isOnline() && (isCharging() || !isPowerSave())
             ) return
             delay(RETRY_MS)
         }
@@ -200,5 +264,7 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
         /** How often a keep-up waiting on music, a scan or a refusal looks again. */
         const val RETRY_MS = 30_000L
         const val PHONE_WAIT_MS = 60_000L
+        /** Grace before stopping an automatic keep-up that went off-screen while unplugged on battery. */
+        const val BACKGROUND_BATTERY_GRACE_MS = 30_000L
     }
 }

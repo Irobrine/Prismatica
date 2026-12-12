@@ -153,19 +153,28 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         container = AppContainer(this)
         // How much of the processor heavy work may take: see BackgroundBudget.
         com.prism.music.playback.BackgroundBudget.where = {
+            val manualScan = !container.fullScan.keepingUp && (
+                container.measureSongs.running.value || container.analyseSongs.running.value ||
+                    container.smartMeasure.running.value || container.dedup.scanner.running.value
+            )
             com.prism.music.playback.BackgroundBudget.whereOf(
                 onScreen = container.visible.value,
                 // A measuring or analysing walk ([AnalysisService]), a duplicate-finding walk or an enhancement batch
                 // its own foreground service (MeasureService, DedupScanService, EnhanceService): kept to a core's worth,
-                // as music playing is, rather than rested to nothing out of sight (1.1.3). Without the dedup flag the
-                // budget calls it AWAY once the screen is off, and the decode pauses until the app is opened again.
-                measuring = container.measureSongs.running.value || container.analyseSongs.running.value ||
-                    container.smartMeasure.running.value || container.dedup.scanner.running.value,
+                // as music playing is, rather than rested to nothing out of sight (1.1.3). Automatic keep-ups
+                // ([FullScan.keepingUp]) are excluded so they don't burn full-core WORKING budget off-screen.
+                measuring = manualScan,
                 enhancing = container.enhancing,
                 playing = container.player.isPlaying.value || container.player.buffering.value,
             )
         }
         com.prism.music.playback.BackgroundBudget.slowPhone = { com.prism.music.playback.MixTempo.slowPhone() }
+        com.prism.music.playback.BackgroundBudget.charging = {
+            runCatching {
+                val battery = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                (battery?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+            }.getOrDefault(false)
+        }
         // Android's own backup restored onto another install: its sign-ins aren't this phone's (RestoredInstall).
         runCatching {
             com.prism.music.data.RestoredInstall.check(this) {

@@ -40,9 +40,15 @@ object BackgroundBudget {
      * started may use every core but one (the one left for the player and the screen), because it is exactly the work
      * they asked for and it holds the app up in the foreground.
      */
-    internal fun share(where: Where, awayForMs: Long, slowPhone: Boolean, cores: Int = Runtime.getRuntime().availableProcessors()): Double = when (where) {
+    internal fun share(
+        where: Where,
+        awayForMs: Long,
+        slowPhone: Boolean,
+        cores: Int = Runtime.getRuntime().availableProcessors(),
+        charging: Boolean = false,
+    ): Double = when (where) {
         Where.ON_SCREEN -> if (slowPhone) ONE_CORE else -1.0
-        Where.PLAYING -> ONE_CORE
+        Where.PLAYING -> if (charging) ONE_CORE else PLAYING_BATTERY_SHARE
         Where.WORKING -> (cores - 1).coerceAtLeast(1).toDouble()
         Where.AWAY -> if (awayForMs < AWAY_GRACE_MS) AWAY_SHARE else 0.0
     }
@@ -76,11 +82,11 @@ object BackgroundBudget {
         private var awaySince = -1L
 
         /** How long the caller should rest before going on. */
-        @Synchronized fun rest(where: Where, slowPhone: Boolean): Long {
+        @Synchronized fun rest(where: Where, slowPhone: Boolean, charging: Boolean = false): Long {
             val now = wallNow()
             if (where == Where.AWAY) { if (awaySince < 0) awaySince = now } else awaySince = -1
             val cpu = cpuNow()
-            val rest = restMs(cpu - cpuFrom, now - from, share(where, if (awaySince < 0) 0 else now - awaySince, slowPhone))
+            val rest = restMs(cpu - cpuFrom, now - from, share(where, if (awaySince < 0) 0 else now - awaySince, slowPhone, charging = charging))
             // A fresh look every few seconds, so what ran a while ago doesn't count for or against what runs now.
             if (now - from >= LOOK_MS) { from = now; cpuFrom = cpu }
             return rest
@@ -90,6 +96,7 @@ object BackgroundBudget {
     /** Where Prism is now; set once by the app container. Until then, no limit. */
     @Volatile internal var where: () -> Where = { Where.ON_SCREEN }
     @Volatile internal var slowPhone: () -> Boolean = { false }
+    @Volatile internal var charging: () -> Boolean = { false }
 
     private val gauge by lazy { Gauge({ SystemClock.elapsedRealtime() }, { Process.getElapsedCpuTime() }) }
     /** Work a scheduled job does (Android counts a job's process apart, and the job has its own limits). */
@@ -111,7 +118,7 @@ object BackgroundBudget {
         if (inJob.get() == true) return
         while (goOn()) {
             val place = where()
-            val rest = gauge.rest(place, slowPhone())
+            val rest = gauge.rest(place, slowPhone(), charging())
             if (place != Where.AWAY) saidHeld = false
             if (rest <= 0) break
             if (place == Where.AWAY && !saidHeld) {
@@ -125,6 +132,8 @@ object BackgroundBudget {
 
     private const val TAG = "PrismBudget"
     private const val ONE_CORE = 1.0
+    /** Playing out of sight on battery: gentle background scan share instead of pegging a full core. */
+    internal const val PLAYING_BATTERY_SHARE = 0.35
     /** Out of sight with nothing playing: well under Android's lowest limit that can apply in the first minutes. */
     internal const val AWAY_SHARE = 0.15
     /** For this long after the listener left; then the work waits. */

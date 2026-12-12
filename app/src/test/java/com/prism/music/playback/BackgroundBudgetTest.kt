@@ -14,10 +14,10 @@ class BackgroundBudgetTest {
         val perSecond = HashMap<Long, Long>()
         val gauge = BackgroundBudget.Gauge({ wall }, { cpu })
 
-        fun go(ms: Long, where: (Long) -> Where, slow: Boolean = false) {
+        fun go(ms: Long, where: (Long) -> Where, slow: Boolean = false, charging: Boolean = false) {
             val end = wall + ms
             while (wall < end) {
-                val rest = gauge.rest(where(wall), slow)
+                val rest = gauge.rest(where(wall), slow, charging)
                 if (rest > 0) { wall += rest; continue }
                 // A step of work between two looks at the budget (a decoded buffer, or a step of the analysis).
                 wall += STEP_MS
@@ -72,17 +72,25 @@ class BackgroundBudgetTest {
         val backAt = start + 5 * 60_000L
         r.go(6 * 60_000L, { now -> if (now < backAt) Where.AWAY else Where.PLAYING })
         val after = r.perSecond.filterKeys { it * 1000 >= backAt + 10_000 }.values.sum()
-        assertTrue("it went on with music playing: $after ms", after > 30_000)
+        assertTrue("it went on with music playing: $after ms", after > 10_000)
     }
 
-    @Test fun playingOutOfSightKeepsToACoresWorth() {
-        // Two cores' worth of work wanted: half of it, over any minute.
-        val r = Run(cores = 2.0)
-        val start = r.wall
-        r.go(5 * 60_000L, { Where.PLAYING })
-        val worst = r.worst(start, start + 5 * 60_000L, 60_000L)
-        assertTrue("worst minute: $worst of a core", worst <= 1.1)
-        assertTrue("and it does get that: $worst of a core", worst > 0.8)
+    @Test fun playingOutOfSightThrottlesOnBatteryAndKeepsToACoresWorthWhileCharging() {
+        // On battery: throttled to PLAYING_BATTERY_SHARE (~0.35 core) so screen-off scans don't peg a full core.
+        val onBattery = Run(cores = 2.0)
+        val batteryStart = onBattery.wall
+        onBattery.go(5 * 60_000L, { Where.PLAYING }, charging = false)
+        val batteryWorst = onBattery.worst(batteryStart, batteryStart + 5 * 60_000L, 60_000L)
+        assertTrue("on battery worst minute: $batteryWorst of a core", batteryWorst <= BackgroundBudget.PLAYING_BATTERY_SHARE + 0.1)
+        assertTrue("on battery still makes progress: $batteryWorst of a core", batteryWorst > 0.2)
+
+        // While charging: keeps to a full core's worth.
+        val plugged = Run(cores = 2.0)
+        val pluggedStart = plugged.wall
+        plugged.go(5 * 60_000L, { Where.PLAYING }, charging = true)
+        val pluggedWorst = plugged.worst(pluggedStart, pluggedStart + 5 * 60_000L, 60_000L)
+        assertTrue("charging worst minute: $pluggedWorst of a core", pluggedWorst <= 1.1)
+        assertTrue("charging gets a core's worth: $pluggedWorst of a core", pluggedWorst > 0.8)
     }
 
     @Test fun onScreenOnlyASlowPhoneIsHeldToACoresWorth() {
@@ -108,7 +116,8 @@ class BackgroundBudgetTest {
     @Test fun theShareForEachPlace() {
         assertEquals(-1.0, BackgroundBudget.share(Where.ON_SCREEN, 0, false), 0.0)
         assertEquals(1.0, BackgroundBudget.share(Where.ON_SCREEN, 0, true), 0.0)
-        assertEquals(1.0, BackgroundBudget.share(Where.PLAYING, 0, false), 0.0)
+        assertEquals(BackgroundBudget.PLAYING_BATTERY_SHARE, BackgroundBudget.share(Where.PLAYING, 0, false, charging = false), 0.0)
+        assertEquals(1.0, BackgroundBudget.share(Where.PLAYING, 0, false, charging = true), 0.0)
         // A listener's walk: every core but one, whatever the phone has (and never none).
         assertEquals(5.0, BackgroundBudget.share(Where.WORKING, 0, false, cores = 6), 0.0)
         assertEquals(1.0, BackgroundBudget.share(Where.WORKING, 0, false, cores = 1), 0.0)

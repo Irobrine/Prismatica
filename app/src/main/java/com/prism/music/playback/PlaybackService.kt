@@ -588,7 +588,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 )
                 // A song tried again after its connection failed: once it has played well past that place, it starts afresh.
                 if (player.isPlaying) player.currentMediaItem?.mediaId?.let { netRetry.playing(it, player.currentPosition) }
-                if (player.mediaItemCount > 0) c.nerdStats.value = c.nerdStats.value.copy(
+                if (c.visible.value && player.mediaItemCount > 0) c.nerdStats.value = c.nerdStats.value.copy(
                     bufferMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0),
                     effects = listOfNotNull(
                         effects.activeSummary.takeIf { it.isNotBlank() && it != "None" },
@@ -2395,7 +2395,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // With "Albums as they are", the loudest of the album's measured songs sets every song's level (A2): all of the
         // album is scanned, not only the few ahead, so that figure is known early rather than settling as it plays.
         // A file on the phone's album is its title and artist, not an id ([albumKey]).
-        val album = if (s.normalize && s.sound.normalizeAlbums && c.queue.source.value.kind == QueueKind.ALBUM) {
+        val album = if (s.normalize && s.sound.normalizeAlbums && c.queue.source.value.kind == QueueKind.ALBUM && (c.visible.value || isCharging())) {
             val albumOf = (playingItem?.toSong() ?: trackedSong)?.let(::albumKey)
             if (albumOf == null) emptyList()
             else (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }.filter { it.toSong()?.let(::albumKey) == albumOf }
@@ -2448,6 +2448,11 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             }
         }
     }
+
+    private fun isCharging(): Boolean = runCatching {
+        val battery = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        (battery?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }.getOrDefault(false)
 
     private fun loadExtras(song: Song) {
         extrasJob?.cancel()
