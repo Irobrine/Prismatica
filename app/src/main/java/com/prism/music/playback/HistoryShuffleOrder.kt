@@ -74,7 +74,7 @@ class HistoryShuffleOrder(private val order: IntArray, private val current: () -
     fun insertedAfter(at: Int, count: Int, anchor: Int): HistoryShuffleOrder {
         val added = (at until at + count).toList()
         val shifted = order.map { if (it >= at) it + count else it }.toMutableList()
-        val pos = shifted.indexOf(anchor)
+        val pos = if (anchor in positions.indices) positions[anchor] else -1
         if (pos < 0) shifted.addAll(added) else shifted.addAll(pos + 1, added)
         return HistoryShuffleOrder(shifted.toIntArray(), current)
     }

@@ -123,6 +123,8 @@ class HistoryShuffleOrderTest {
         // One song put in at 2 (before what was the queue's third song): the later songs move up one, and the new one
         // plays right after 0, the song it was put after.
         assertEquals(listOf(3, 0, 2, 5, 1, 4), start.insertedAfter(at = 2, count = 1, anchor = 0).list())
+        // Anchor index >= at: anchor itself shifted by count, so the new songs still land right after it.
+        assertEquals(listOf(2, 0, 6, 3, 4, 1, 5), start.insertedAfter(at = 3, count = 2, anchor = 4).list())
         // Nobody to follow (the anchor has gone): they go at the end, nothing lost.
         assertEquals(listOf(2, 0, 4, 1, 3, 5, 6), start.insertedAfter(at = 5, count = 2, anchor = 99).list())
     }

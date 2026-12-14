@@ -47,5 +47,14 @@ class SavedQueueTextTest {
         val q = read(savedQueueText(emptyList(), 0, 0, "", shuffle = true, order = emptyList(), repeat = Player.REPEAT_MODE_ONE))
         assertEquals(emptyList<Song>(), q.songs)
         assertEquals(true, q.shuffle); assertEquals(Player.REPEAT_MODE_ONE, q.repeat)
+        assertEquals(-1, q.autoplayStart)
+    }
+
+    @Test fun autoplayStartIsPersistedAndDroppedWhenSongsAreMissing() {
+        val q = read(savedQueueText(asStored, 3, 12_000, "Mix", shuffle = true, order = songs.indices.toList(), repeat = Player.REPEAT_MODE_OFF, autoplayStart = 15))
+        assertEquals(15, q.autoplayStart)
+        val holed = asStored.toMutableList<String?>().also { it[2] = null }
+        val dropped = read(savedQueueText(holed, 3, 12_000, "Mix", shuffle = false, order = emptyList(), repeat = Player.REPEAT_MODE_OFF, autoplayStart = 15))
+        assertEquals(-1, dropped.autoplayStart)
     }
 }

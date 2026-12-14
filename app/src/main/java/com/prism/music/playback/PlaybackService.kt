@@ -99,6 +99,7 @@ internal data class SavedQueue(
     val songs: List<Song>, val index: Int, val positionMs: Long, val title: String,
     // Shuffle (with its order) and repeat, so a restart keeps them (#101: shuffle was off again after Prism restarted).
     val shuffle: Boolean = false, val shuffleOrder: List<Int> = emptyList(), val repeat: Int = Player.REPEAT_MODE_OFF,
+    val autoplayStart: Int = -1,
 )
 
 /**
@@ -109,9 +110,17 @@ internal data class SavedQueue(
  */
 internal fun savedQueueText(
     songJson: List<String?>, index: Int, positionMs: Long, title: String, shuffle: Boolean, order: List<Int>, repeat: Int,
+    autoplayStart: Int = -1,
 ): String {
     val songs = songJson.mapNotNull { s -> s?.let { runCatching { InnerTube.json.decodeFromString(Song.serializer(), it) }.getOrNull() } }
-    val q = SavedQueue(songs, index, positionMs, title, shuffle = shuffle, shuffleOrder = if (shuffle && songs.size == songJson.size) order else emptyList(), repeat = repeat)
+    val allRead = songs.size == songJson.size
+    val q = SavedQueue(
+        songs, index, positionMs, title,
+        shuffle = shuffle,
+        shuffleOrder = if (shuffle && allRead) order else emptyList(),
+        repeat = repeat,
+        autoplayStart = if (autoplayStart >= 0 && allRead) autoplayStart else -1,
+    )
     return InnerTube.json.encodeToString(SavedQueue.serializer(), q)
 }
 
@@ -4097,7 +4106,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         } else emptyList()
         val index = player.currentMediaItemIndex; val position = player.currentPosition
         val title = c.queue.source.value.title; val repeat = player.repeatMode
-        val text = { savedQueueText(songJson, index, position, title, shuffle, order, repeat) }
+        val autoplayStart = c.queue.autoplayStart.value
+        val text = { savedQueueText(songJson, index, position, title, shuffle, order, repeat, autoplayStart) }
         placeKeeper.saved(currentPlace())
         if (now) writeQueue(text()) else scope.launch(queueWriter) { writeQueue(text()) }
     }
@@ -4144,6 +4154,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // A press that came while the queue was read has it now.
         if (player.mediaItemCount > 0) return
         c.queue.source.value = QueueSource(QueueKind.OTHER, q.title)
+        c.queue.autoplayStart.value = if (q.autoplayStart in 0..q.songs.size) q.autoplayStart else -1
         val (index, position) = PlaceKeeper.start(q.songs.map { it.id }, q.index, q.positionMs, keptPlace(), placeIsNewer = true)
         player.setMediaItems(items, index.coerceIn(0, q.songs.lastIndex), position)
         // Shuffle and repeat as they were, in the same order.

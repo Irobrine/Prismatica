@@ -120,6 +120,8 @@ private const val FILL_ADD = 50
 private const val MOVE_WAIT_MS = 3_000L
 /** With this little of the song left, the song after it stays where it is while a list fills in (#356). */
 private const val SOON_MS = 30_000L
+/** Minimum upcoming songs kept stable at the front of Up Next while paginated lists scatter later pages in. */
+private const val FILL_KEEP_NEXT = 5
 /**
  * A list longer than this starts on a window round the song picked, rather than building the whole queue on the main
  * thread first (a Downloads page can hold thousands; one tap waited a second on all of them). The rest joins behind it.
@@ -164,6 +166,9 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     /** Tests only: a player to drive when the playback service isn't running (it has no notification, autoplay or effects). */
     @androidx.annotation.VisibleForTesting
     internal var testPlayer: ExoPlayer? = null
+    /** Tests only: exercise the offline start path without binding a PlaybackService. */
+    @androidx.annotation.VisibleForTesting
+    internal var testOffline: Boolean = false
 
     private val _current = MutableStateFlow<Song?>(null)
     val currentSong: StateFlow<Song?> = _current
@@ -557,13 +562,19 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                     (now.originId == null || source.originId == null || now.originId == source.originId)
                 val p = player
                 val at = startIndex.coerceIn(0, songs.lastIndex)
-                if (sameList && p != null && p.mediaItemCount >= songs.size &&
-                    p.getMediaItemAt(at).mediaId == songs[at].id
-                ) {
-                    if (now != source) c.queue.source.value = source
-                    p.seekToDefaultPosition(at)
-                    p.play()
-                    return
+                if (sameList && p != null && p.mediaItemCount >= songs.size) {
+                    val targetId = songs[at].id
+                    val found = when {
+                        p.getMediaItemAt(at).mediaId == targetId -> at
+                        p.shuffleModeEnabled -> (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetId } ?: -1
+                        else -> -1
+                    }
+                    if (found >= 0) {
+                        if (now != source) c.queue.source.value = source
+                        p.seekToDefaultPosition(found)
+                        p.play()
+                        return
+                    }
                 }
             }
             // "No repeats this session" (#159): a radio starts without what's been heard, on the song it starts on.
@@ -744,22 +755,20 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         val order = p.shuffleOrder as? HistoryShuffleOrder ?: return
         val playing = p.currentMediaItemIndex
         val ahead = playOrder(p).let { o -> o.drop(o.indexOf(playing) + 1) }
-        // What the listener lined up with Play next stays next; so does a next song that's about to start (its stream
-        // is ready, and a crossfade may be under way).
+        // What the listener lined up with Play next stays next; so does a small buffer of upcoming songs so arriving
+        // pages never churn "Next in queue" (or disturb a stream/crossfade already being readied).
         val queued = ahead.takeWhile { p.getMediaItemAt(it).mediaId in c.queue.userQueued.value }.size
         val soon = p.duration > 0 && p.duration - p.currentPosition < SOON_MS
-        p.setShuffleOrder(order.scattered((at until at + items.size).toList(), playing, keep = queued + if (soon) 1 else 0))
+        val keep = queued + maxOf(FILL_KEEP_NEXT, if (soon) 1 else 0)
+        p.setShuffleOrder(order.scattered((at until at + items.size).toList(), playing, keep = keep))
     }
 
     /**
-     * A shuffled start's rest (1.1.1): the songs either side of the window that started ([startQueue]'s fast shuffle),
-     * made into media items off the main thread and shuffled in among what's still to come. The first song plays while
-     * this runs, so a library's 800 songs aren't built before its first sound.
+     * A shuffled start's rest (1.1.1): the remaining songs (already pre-shuffled in memory in [startQueue]), made into
+     * media items off the main thread and appended strictly closest-in-queue first so "Next in queue" never churns
+     * across waves. The first song plays while this runs, so a library's 800 songs aren't built before its first sound.
      */
-    private fun fillShuffled(all: List<Song>, from: Int, to: Int, token: Int) {
-        val rest = ArrayList<Song>(all.size - (to - from))
-        if (from > 0) rest.addAll(all.subList(0, from))
-        if (to < all.size) rest.addAll(all.subList(to, all.size))
+    private fun fillShuffled(rest: List<Song>, token: Int) {
         if (rest.isEmpty()) {
             c.queue.filling = false
             return
@@ -778,7 +787,20 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 // played, and this runs on the main thread only to put each batch in.
                 for (chunk in rest.chunked(FILL_BATCH)) {
                     if (token != playToken) return@launch
-                    addFilled(chunk) { token == playToken }
+                    val items = withContext(Dispatchers.Default) {
+                        chunk.map { it.toMediaItem(localFile = c.localFileFor(it), localReady = true) }
+                    }
+                    if (token != playToken) return@launch
+                    val p = player ?: return@launch
+                    for (part in items.chunked(FILL_ADD)) {
+                        betweenMoves()
+                        if (token != playToken) return@launch
+                        val auto = c.queue.autoplayStart.value
+                        val at = if (auto in 0..p.mediaItemCount) auto else p.mediaItemCount
+                        p.addMediaItems(at, part)
+                        if (auto >= 0) c.queue.autoplayStart.value = auto + part.size
+                        if (service != null) kotlinx.coroutines.delay(16)
+                    }
                 }
             } finally {
                 if (fill === job) { fill = null; c.queue.filling = false }
@@ -1045,8 +1067,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             // queue starts on the nearest one that is, so the first sound isn't a request that can't go anywhere; the
             // queue keeps every song, and [PlaybackService] passes over the rest as they come. Tests drive a bare
             // player with no service attached, and start exactly where they ask.
-            val offlineStart = if (service != null && !c.network.isOnline())
-                OfflineQueue.start(queue, first, shuffled, playable = { c.availableOfflineOrUnknown(it.id) }) else first
+            val offlineStart = if ((service != null && !c.network.isOnline()) || testOffline)
+                OfflineQueue.start(queue, first, shuffle, playable = { c.availableOfflineOrUnknown(it.id) }) else first
             if (offlineStart == null) {
                 // Nothing in the list is on the phone: the queue playing (if any) carries on as it was, with its own
                 // source back, rather than this failed start leaving its name on it.
@@ -1057,36 +1079,58 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             }
             // It starts on another song because the one asked for isn't on the phone: say so, rather than quietly
             // starting something else.
-            if (!shuffled && offlineStart > first) c.player.reportError(
+            if (!shuffle && offlineStart != first) c.player.reportError(
                 tr(R.string.moving_on_after_refusal, queue[first].title, tr(R.string.you_re_offline_and_this_song)),
             )
             val playAt = offlineStart
             // A long list (Downloads can hold thousands, the library hundreds) isn't made into media items on the main
             // thread before the first sound: the picked song and a few after it start, and the rest joins once it's
-            // under way. A shuffled queue did build every item first (1.1.0), which is what made Shuffle wait on 800
-            // songs: it now starts on a window too, the window's order random and the rest shuffled in behind it.
+            // under way. A shuffled queue pre-shuffles the remaining Song references in memory first so both the initial
+            // window and later waves populate strictly closest-in-queue first without churning "Next in queue".
             val fastStart = !shuffled && rest == null && queue.size > FAST_START_AT
             val fastShuffle = shuffled && rest == null && queue.size > FAST_START_AT
-            val fast = fastStart || fastShuffle
-            val from = if (fast) playAt else 0
-            val to = if (fast) (playAt + FAST_START_AFTER + 1).coerceAtMost(queue.size) else queue.size
-            val at = playAt - from
-            c.queue.filling = rest != null || fastShuffle
+            c.queue.filling = rest != null || fastShuffle || fastStart
             p.shuffleModeEnabled = shuffled
             val built = android.os.SystemClock.elapsedRealtime()
-            val items = queue.subList(from, to).mapIndexed { i, s -> s.toMediaItem(if (i == at && playAt == first) startVideo else null) }
+            val restShuffled: List<Song>
+            val items: List<androidx.media3.common.MediaItem>
+            val at: Int
+            val to: Int
+            if (fastShuffle) {
+                val remaining = ArrayList<Song>(queue.size - 1).apply {
+                    if (playAt > 0) addAll(queue.subList(0, playAt))
+                    if (playAt + 1 < queue.size) addAll(queue.subList(playAt + 1, queue.size))
+                    shuffle()
+                }
+                val initial = ArrayList<Song>(1 + FAST_START_AFTER).apply {
+                    add(queue[playAt])
+                    addAll(remaining.take(FAST_START_AFTER))
+                }
+                restShuffled = remaining.drop(FAST_START_AFTER)
+                at = 0
+                to = initial.size
+                items = initial.mapIndexed { i, s -> s.toMediaItem(if (i == 0 && playAt == first) startVideo else null) }
+            } else {
+                restShuffled = emptyList()
+                val from = if (fastStart) playAt else 0
+                to = if (fastStart) (playAt + FAST_START_AFTER + 1).coerceAtMost(queue.size) else queue.size
+                at = playAt - from
+                items = queue.subList(from, to).mapIndexed { i, s -> s.toMediaItem(if (i == at && playAt == first) startVideo else null) }
+            }
             p.setMediaItems(items, at, startMs.coerceAtLeast(0))
             lastQueueStart = QueueStart(queue.size, items.size, shuffled, android.os.SystemClock.elapsedRealtime() - built)
             AudioDiagnostics.log(
                 "queue",
                 (if (fastShuffle) "shuffle " else "") + "${queue.size} songs: ${items.size} items in ${lastQueueStart!!.ms} ms before play",
             )
-            // The song it starts on first, the rest in a new order.
-            if (shuffled) reshuffle(p)
+            // The song it starts on first, the rest in a new order. For fastShuffle the items are already in their final
+            // shuffled order, so the shuffle order walks 0, 1, 2, ... as each wave appends to the tail.
+            if (fastShuffle) p.setShuffleOrder(HistoryShuffleOrder(IntArray(items.size) { it }) { p.currentMediaItemIndex })
+            else if (shuffled) reshuffle(p)
             p.prepare()
             p.play()
-            if (fastShuffle) fillShuffled(queue, from, to, token)
-            else if (fastStart) fillAround(queue, playAt, to - playAt)
+            if (fastShuffle) fillShuffled(restShuffled, token)
+            else if (fastStart) fillAround(queue, playAt, to - playAt, token)
             if (mode == ShuffleMode.SMART) {
                 c.queue.smartShuffle.value = true
                 // Its picks now: the service's Smart Shuffle collector never saw it go off and on again above.
@@ -1103,41 +1147,67 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      * thread once the picked song is playing (so the filling never slows its start), then put before and after it. Its
      * own place doesn't move.
      */
-    private fun fillAround(all: List<Song>, start: Int, started: Int) {
-        if (start <= 0 && start + started >= all.size) return
-        val token = playToken
+    private fun fillAround(all: List<Song>, start: Int, started: Int, token: Int) {
         val headEnd = start.coerceIn(0, all.size)
         val tailFrom = (start + started).coerceIn(headEnd, all.size)
-        scope.launch {
-            // The first sound first: eight hundred songs made into items beside it was time it spent waiting.
-            // And the mini player's slide (and anything else entering with the first song) is over before the rest of
-            // the list starts joining in. (A test's bare player has no chrome to wait for and no service clock.)
-            if (service != null) {
-                kotlinx.coroutines.withTimeoutOrNull(2_000) { isPlaying.first { it } }
-                kotlinx.coroutines.delay(700)
-            }
-            // Files on the phone (and no file at all) settled here, off the main thread: the factory needn't match every
-            // song of the rest of the queue as it adds it.
-            val head = if (headEnd > 0) withContext(Dispatchers.Default) {
-                all.subList(0, headEnd).map { it.toMediaItem(localFile = c.localFileFor(it), localReady = true) }
-            } else emptyList()
-            val tail = if (tailFrom < all.size) withContext(Dispatchers.Default) {
-                all.subList(tailFrom, all.size).map { it.toMediaItem(localFile = c.localFileFor(it), localReady = true) }
-            } else emptyList()
-            if (token != playToken) return@launch
-            val p = player ?: return@launch
-            // A few at a time, a frame apart, so the timeline isn't rebuilt and the queue re-read all at once.
-            head.chunked(FILL_ADD).asReversed().forEach {
-                betweenMoves()
-                if (token == playToken) runCatching { p.addMediaItems(0, it) }
-                if (service != null) kotlinx.coroutines.delay(16)
-            }
-            tail.chunked(FILL_ADD).forEach {
-                betweenMoves()
-                if (token == playToken) runCatching { p.addMediaItems(p.mediaItemCount, it) }
-                if (service != null) kotlinx.coroutines.delay(16)
-            }
+        if (headEnd <= 0 && tailFrom >= all.size) {
+            c.queue.filling = false
+            return
         }
+        c.queue.filling = true
+        var job: kotlinx.coroutines.Job? = null
+        job = scope.launch {
+            try {
+                // The first sound first: eight hundred songs made into items beside it was time it spent waiting.
+                // And the mini player's slide (and anything else entering with the first song) is over before the rest of
+                // the list starts joining in. (A test's bare player has no chrome to wait for and no service clock.)
+                if (service != null) {
+                    kotlinx.coroutines.withTimeoutOrNull(2_000) { isPlaying.first { it } }
+                    kotlinx.coroutines.delay(700)
+                }
+                // Populate upcoming songs (tail) first closest-to-farthest, then already-played songs (head) backward.
+                if (tailFrom < all.size) {
+                    for (chunk in all.subList(tailFrom, all.size).chunked(FILL_BATCH)) {
+                        if (token != playToken) return@launch
+                        val tail = withContext(Dispatchers.Default) {
+                            chunk.map { it.toMediaItem(localFile = c.localFileFor(it), localReady = true) }
+                        }
+                        if (token != playToken) return@launch
+                        val p = player ?: return@launch
+                        for (part in tail.chunked(FILL_ADD)) {
+                            betweenMoves()
+                            if (token != playToken) return@launch
+                            val auto = c.queue.autoplayStart.value
+                            val at = if (auto in 0..p.mediaItemCount) auto else p.mediaItemCount
+                            val added = runCatching { p.addMediaItems(at, part) }.isSuccess
+                            if (added && auto >= 0) c.queue.autoplayStart.value = auto + part.size
+                            if (service != null) kotlinx.coroutines.delay(16)
+                        }
+                    }
+                }
+                if (headEnd > 0) {
+                    for (chunk in all.subList(0, headEnd).chunked(FILL_BATCH).asReversed()) {
+                        if (token != playToken) return@launch
+                        val head = withContext(Dispatchers.Default) {
+                            chunk.map { it.toMediaItem(localFile = c.localFileFor(it), localReady = true) }
+                        }
+                        if (token != playToken) return@launch
+                        val p = player ?: return@launch
+                        for (part in head.chunked(FILL_ADD).asReversed()) {
+                            betweenMoves()
+                            if (token != playToken) return@launch
+                            val added = runCatching { p.addMediaItems(0, part) }.isSuccess
+                            if (added && c.queue.autoplayStart.value >= 0) c.queue.autoplayStart.value += part.size
+                            if (service != null) kotlinx.coroutines.delay(16)
+                        }
+                    }
+                }
+            } finally {
+                if (fill === job) { fill = null; c.queue.filling = false }
+            }
+            if (token == playToken) service?.afterQueueFilled()
+        }
+        fill = job
     }
 
     private var djNext = false
@@ -1345,17 +1415,46 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             } else {
                 val auto = c.queue.autoplayStart.value
                 val cur = p.currentMediaItemIndex
-                val at = when {
-                    auto < 0 -> p.mediaItemCount
-                    auto > cur -> minOf(auto, p.mediaItemCount)
-                    // Already into autoplay's songs: after anything else queued, before the next suggestion.
-                    else -> {
-                        var i = cur + 1
-                        while (i < p.mediaItemCount && p.getMediaItemAt(i).mediaId in c.queue.userQueued.value) i++
-                        i
+                val inAutoplay = (auto in 0..cur) || (auto < 0 && c.queue.source.value.kind == QueueKind.RADIO)
+                if (p.shuffleModeEnabled) {
+                    val shuffle = p.shuffleOrder as? HistoryShuffleOrder
+                    val (at, anchor) = when {
+                        // Already into autoplay (or a pre-fetched radio): after anything else queued, before the next suggestion.
+                        inAutoplay -> {
+                            val end = queuedEnd(p).first
+                            (end + 1) to end
+                        }
+                        auto > cur -> {
+                            val order = playOrder(p)
+                            val curPos = order.indexOf(cur)
+                            val firstAutoPos = if (curPos >= 0) (curPos + 1 until order.size).firstOrNull { order[it] >= auto } else null
+                            val targetAnchor = when {
+                                firstAutoPos != null -> order[firstAutoPos - 1]
+                                order.isNotEmpty() -> order.last()
+                                else -> cur
+                            }
+                            minOf(auto, p.mediaItemCount) to targetAnchor
+                        }
+                        else -> {
+                            val order = playOrder(p)
+                            p.mediaItemCount to (order.lastOrNull() ?: cur)
+                        }
                     }
+                    insertQueued(p, at, songs)
+                    if (shuffle != null) p.setShuffleOrder(shuffle.insertedAfter(at, songs.size, anchor))
+                } else {
+                    val at = when {
+                        // Already into autoplay's songs (or a pre-fetched radio): after anything else queued, before the next suggestion.
+                        inAutoplay -> {
+                            var i = cur + 1
+                            while (i < p.mediaItemCount && p.getMediaItemAt(i).mediaId in c.queue.userQueued.value) i++
+                            i
+                        }
+                        auto > cur -> minOf(auto, p.mediaItemCount)
+                        else -> p.mediaItemCount
+                    }
+                    insertQueued(p, at, songs)
                 }
-                insertQueued(p, at, songs)
             }
         }
     }
@@ -1535,8 +1634,6 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         p.seekTo((p.currentPosition + ms).coerceIn(0, (end - 1_000).coerceAtLeast(0)))
     }
     fun skipTo(index: Int) = withPlayer { p ->
-        // Shuffled, the song picked plays next in the order, so Previous comes back to the one playing now.
-        if (p.shuffleModeEnabled) (p.shuffleOrder as? HistoryShuffleOrder)?.let { p.setShuffleOrder(it.playingNext(p.currentMediaItemIndex, index)) }
         // 1.8.8: blended into, while it plays ("Blend when I skip").
         if (service?.skipBlend(SkipKind.JUMP, index) == true) return@withPlayer
         p.seekToDefaultPosition(index)

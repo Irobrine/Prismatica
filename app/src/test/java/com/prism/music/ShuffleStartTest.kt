@@ -86,7 +86,56 @@ class ShuffleStartTest {
         assertEquals("the play order is the queue's own", 800, order.toSet().size)
         assertEquals("the window's first song stays first", p.currentMediaItemIndex, order.first())
         // Not accidentally in the library's order: a fresh random order for every start.
-        assertTrue("shuffled, not 0..799 in order", order != (0 until 800).toList())
+        assertTrue("shuffled, not s0..s799 in order", order.map { p.getMediaItemAt(it).mediaId } != songs.map { it.id })
+    }
+
+    @Test fun fastShuffleKeepsNextInQueueStableAcrossWaves() {
+        start()
+        val p = player!!
+        val c = container!!
+        c.player.playQueue(songs, 0, source("Songs"), shuffle = true)
+        val initialNext = playOrder(p).drop(1).map { p.getMediaItemAt(it).mediaId }
+        assertEquals("4 upcoming songs in the initial window", 4, initialNext.size)
+
+        idleUntil { p.mediaItemCount == 800 && !c.queue.filling }
+        assertEquals(800, p.mediaItemCount)
+        val finalOrderIds = playOrder(p).map { p.getMediaItemAt(it).mediaId }
+        assertEquals("immediate Next in Queue never changed across waves", initialNext, finalOrderIds.drop(1).take(4))
+        assertEquals("all 800 unique songs present", songs.map { it.id }.toSet(), finalOrderIds.toSet())
+    }
+
+    @Test fun paginatedFillQueueKeepsImmediateNextSongsStable() {
+        start()
+        val p = player!!
+        val c = container!!
+        val firstPage = (0 until 20).map { Song("p$it", "Page $it", durationSec = 200) }
+        val page2 = (20 until 450).map { Song("p$it", "Page $it", durationSec = 200) }
+        var pageIndex = 0
+        val rest: suspend () -> List<Song>? = {
+            if (pageIndex++ == 0) page2 else null
+        }
+        c.player.playQueue(firstPage, 0, source("Big Playlist"), shuffle = true, rest = rest)
+        val initialNext5 = playOrder(p).drop(1).take(5).map { p.getMediaItemAt(it).mediaId }
+        assertEquals(5, initialNext5.size)
+
+        idleUntil { p.mediaItemCount == 450 && !c.queue.filling }
+        assertEquals(450, p.mediaItemCount)
+        val finalNext5 = playOrder(p).drop(1).take(5).map { p.getMediaItemAt(it).mediaId }
+        assertEquals("immediate 5 upcoming songs stay put when later pages scatter in", initialNext5, finalNext5)
+    }
+
+    @Test fun nonShuffledFastStartPopulatesTailAndHeadInOrderAndClearsFilling() {
+        start()
+        val p = player!!
+        val c = container!!
+        c.player.playQueue(songs, 400, source("Songs"), shuffle = false)
+        assertEquals("s400", p.currentMediaItem?.mediaId)
+        assertTrue("filling starts true for fastStart", c.queue.filling)
+
+        idleUntil { p.mediaItemCount == 800 && !c.queue.filling }
+        assertEquals(800, p.mediaItemCount)
+        assertEquals("s400", p.currentMediaItem?.mediaId)
+        assertEquals(songs.map { it.id }, (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId })
     }
 
     /**
