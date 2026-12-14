@@ -777,18 +777,19 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      */
     private suspend fun saveCover(song: Song) {
         if (song.isLocal || song.isRss) return
+        val art = c.covers.art(song)?.takeIf { it.startsWith("http") } ?: song.thumbnail
         val lossless = isLosslessOnly(song.id)
         // A cover kept small for the library (an album's, 544 px) is fetched again at full size (#86).
-        if (if (lossless) c.artwork.has(song.thumbnail) else c.artwork.hasFull(song.thumbnail)) return
+        if (if (lossless) c.artwork.has(art) else c.artwork.hasFull(art)) return
         val file = if (lossless) c.localLossless.match(song)?.uri else null
         if (file != null) {
             val embedded = runCatching {
                 val r = android.media.MediaMetadataRetriever()
                 try { r.setDataSource(context, file); r.embeddedPicture } finally { r.release() }
             }.getOrNull()
-            if (embedded != null && c.artwork.saveBytes(song.thumbnail, embedded)) return
+            if (embedded != null && c.artwork.saveBytes(art, embedded)) return
         }
-        if (c.network.isOnline()) c.artwork.save(song.thumbnail)
+        if (c.network.isOnline()) c.artwork.save(art)
     }
 
     /** Covers for every download that doesn't have one kept yet; covers nothing uses any more go. */
@@ -797,7 +798,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             val songs = completedSongs()
             for (s in songs) runCatching { saveCover(s) }
             val library = (c.library.playlists.value + c.library.albums.value).map { c.covers.art(it) }
-            if (songs.isNotEmpty()) runCatching { c.artwork.prune(songs.map { it.thumbnail } + c.offline.covers() + library) }
+            if (songs.isNotEmpty()) runCatching { c.artwork.prune(songs.map { c.covers.art(it) } + songs.map { it.thumbnail } + c.offline.covers() + library) }
         }
     }
 

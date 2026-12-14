@@ -2,9 +2,12 @@ package com.prism.music.data
 
 import android.content.Context
 import android.net.Uri
+import coil3.disk.DiskCache
 import coil3.intercept.Interceptor
+import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
+import coil3.request.SuccessResult
 import com.prism.music.data.model.hiRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -154,6 +157,7 @@ class ArtworkStore(
  */
 class DataSaverInterceptor(private val active: () -> Boolean) : Interceptor {
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        if (!chain.request.networkCachePolicy.readEnabled) return chain.proceed()
         val url = chain.request.data as? String ?: return chain.proceed()
         if (!url.startsWith("http") || !active()) return chain.proceed()
         val want = (chain.size.width as? coil3.size.Dimension.Pixels)?.px ?: MAX_PX
@@ -171,8 +175,18 @@ class DataSaverInterceptor(private val active: () -> Boolean) : Interceptor {
     }
 }
 
-/** Answers image requests for saved covers from their files ([ArtworkStore]); the network is only asked if that fails. */
-class OfflineArtInterceptor(private val store: () -> ArtworkStore?) : Interceptor {
+/**
+ * Answers image requests for saved covers from their files ([ArtworkStore]); the network is only asked if that fails.
+ * If the request still fails (for instance offline for a cached/library song whose cover isn't in [ArtworkStore],
+ * where the player asks for 1200 px while lists cached 226 px or 544 px), falls back to any cached size of the same
+ * cover in Coil's [DiskCache] without writing it under the requested URL's cache keys.
+ */
+class OfflineArtInterceptor(
+    private val store: () -> ArtworkStore?,
+    private val diskCache: () -> DiskCache? = { null },
+) : Interceptor {
+    private val lastLoaded = ConcurrentHashMap<String, String>()
+
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val data = chain.request.data
         val url = when (data) {
@@ -181,8 +195,74 @@ class OfflineArtInterceptor(private val store: () -> ArtworkStore?) : Intercepto
             is coil3.Uri -> data.toString()
             else -> null
         } ?: return chain.proceed()
-        val file = store()?.fileFor(url) ?: return chain.proceed()
-        val local = chain.withRequest(chain.request.newBuilder().data(file).build()).proceed()
-        return if (local is ErrorResult) chain.proceed() else local
+        val file = store()?.fileFor(url)
+        if (file != null) {
+            val local = chain.withRequest(chain.request.newBuilder().data(file).build()).proceed()
+            if (local !is ErrorResult) return local
+        }
+        val result = chain.proceed()
+        if (result !is ErrorResult) {
+            val loaded = (result as? SuccessResult)?.request?.data as? String
+            if (loaded != null && loaded.startsWith("http")) {
+                ArtworkStore.keyOf(loaded)?.let { key ->
+                    if (lastLoaded.size > MAX_REMEMBERED) lastLoaded.clear()
+                    lastLoaded[key] = loaded
+                }
+            }
+            return result
+        }
+        if (!url.startsWith("http")) return result
+        val cache = diskCache() ?: return result
+        val candidates = cachedVariants(url, ArtworkStore.keyOf(url)?.let(lastLoaded::get))
+        if (candidates.isEmpty()) return result
+        val hits = withContext(Dispatchers.IO) {
+            candidates.filter { candidate ->
+                runCatching { cache.openSnapshot(candidate)?.use { true } == true }.getOrDefault(false)
+            }
+        }
+        for (candidate in hits) {
+            val fallback = chain.request.newBuilder()
+                .data(candidate)
+                .memoryCacheKey(null as String?)
+                .diskCacheKey(null)
+                .networkCachePolicy(CachePolicy.DISABLED)
+                .build()
+            val cached = chain.withRequest(fallback).proceed()
+            if (cached !is ErrorResult) return cached
+        }
+        return result
+    }
+
+    companion object {
+        private const val MAX_REMEMBERED = 2_000
+        private val GOOGLE_SIZES = intArrayOf(1200, 1080, 900, 600, 544, 360, 320, 300, 226, 160, 120, 60)
+        private val YTIMG_FILES = arrayOf("maxresdefault.jpg", "sddefault.jpg", "hq720.jpg", "hqdefault.jpg", "mqdefault.jpg")
+        private val YTIMG_PREFIX = Regex("^(https?://[^/]+/vi(?:_webp)?/[^/]+/).*$")
+
+        /**
+         * Other URLs for the same cover that may already sit in Coil's disk cache (highest resolution first),
+         * excluding [url] itself.
+         */
+        internal fun cachedVariants(url: String, remembered: String? = null): List<String> {
+            if (!url.startsWith("http")) return emptyList()
+            val out = LinkedHashSet<String>()
+            when {
+                url.contains("googleusercontent.com") || url.contains("ggpht.com") -> {
+                    val base = url.substringBefore('=')
+                    for (size in GOOGLE_SIZES) out += "$base=w$size-h$size-l90-rj"
+                    out += "$base=w400-h400-l70-rj"
+                    out += base
+                }
+                url.contains("ytimg.com/vi") -> {
+                    val prefix = YTIMG_PREFIX.matchEntire(url)?.groupValues?.get(1)
+                    if (prefix != null) {
+                        for (name in YTIMG_FILES) out += "$prefix$name"
+                    }
+                }
+            }
+            if (remembered != null && remembered.startsWith("http")) out += remembered
+            out.remove(url)
+            return out.toList()
+        }
     }
 }

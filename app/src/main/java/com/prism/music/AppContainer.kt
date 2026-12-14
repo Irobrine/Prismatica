@@ -74,25 +74,32 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
      * Every image in Prism goes through here: covers saved on the phone are shown from their files (offline too, #54),
      * and data saver asks for smaller pictures on mobile data (#40). The rest is Coil's usual memory and disk caching.
      */
-    override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader =
-        coil3.ImageLoader.Builder(context)
+    override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader {
+        val imageDiskCache = lazy {
+            coil3.disk.DiskCache.Builder()
+                .directory(File(context.cacheDir, "image_cache").absolutePath.toPath())
+                .maxSizePercent(0.02)
+                // #535: a TV box has 8 GB in all; pictures keep to less there.
+                .apply { if (com.prism.music.ui.tv.TvDevice.isTv(context)) maximumMaxSizeBytes(com.prism.music.data.TvCacheRoom.IMAGES) }
+                .build()
+        }
+        return coil3.ImageLoader.Builder(context)
             .components {
                 // First, so a cover kept on the phone is trimmed the same as one from the network (#92).
                 add(com.prism.music.data.VideoCoverInterceptor { ::container.isInitialized && container.settings.current.squareVideoCovers })
-                add(com.prism.music.data.OfflineArtInterceptor { if (::container.isInitialized) container.artwork else null })
+                add(
+                    com.prism.music.data.OfflineArtInterceptor(
+                        store = { if (::container.isInitialized) container.artwork else null },
+                        diskCache = { imageDiskCache.value },
+                    ),
+                )
                 // #520: local albums' covers sharp on the player and album page (lists keep the small one).
                 add(com.prism.music.data.local.LocalFullArtInterceptor { if (::container.isInitialized) container.localMusic else null })
                 add(com.prism.music.data.DataSaverInterceptor { ::container.isInitialized && container.dataSaving() })
             }
-            .diskCache {
-                coil3.disk.DiskCache.Builder()
-                    .directory(File(context.cacheDir, "image_cache").absolutePath.toPath())
-                    .maxSizePercent(0.02)
-                    // #535: a TV box has 8 GB in all; pictures keep to less there.
-                    .apply { if (com.prism.music.ui.tv.TvDevice.isTv(context)) maximumMaxSizeBytes(com.prism.music.data.TvCacheRoom.IMAGES) }
-                    .build()
-            }
+            .diskCache { imageDiskCache.value }
             .build()
+    }
 
     override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(AppLanguage.wrap(base))
 
