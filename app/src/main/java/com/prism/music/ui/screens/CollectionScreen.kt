@@ -2506,8 +2506,11 @@ fun BlockedDownloadsSheet(onDismiss: () -> Unit) {
             Text(trp(R.plurals.n_downloads_blocked, ids.size), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Light)
             Text(tr(R.string.blocked_from_downloads_subtitle), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            com.prism.music.ui.components.PrismButton(onClick = { close { c.downloads.unblockAndRetry(ids, songs) } }) { Text(tr(R.string.unblock_all)) }
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).pane(ui.card)) {
-            rows.take(MAX_FAILED_ROWS).forEachIndexed { i, (id, song) ->
+            rows.forEachIndexed { i, (id, song) ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp), color = scheme.onSurface.copy(alpha = 0.07f))
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Artwork(song?.thumbnail, Modifier.size(46.dp), ui.art, size = 226)
@@ -2519,13 +2522,6 @@ fun BlockedDownloadsSheet(onDismiss: () -> Unit) {
                     IconButton(onClick = { c.downloads.unblockAndRetry(listOf(id), songs) }) { Icon(PrismIcons.Refresh, tr(R.string.unblock_and_retry)) }
                 }
             }
-        }
-        if (rows.size > MAX_FAILED_ROWS) Text(
-            tr(R.string.and_more_2, rows.size - MAX_FAILED_ROWS),
-            Modifier.padding(start = 28.dp, top = 8.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-        )
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            com.prism.music.ui.components.PrismButton(onClick = { close { c.downloads.unblockAndRetry(ids, songs) } }) { Text(tr(R.string.unblock_all)) }
         }
     }
 }
