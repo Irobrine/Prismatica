@@ -115,13 +115,14 @@ class SongVersions(private val prefs: SharedPreferences) {
         val now = shown(song)
         val found = if (shownPicks.value.containsKey(song.id) || !now.isVideo || now.isLive || now.isEpisode || now.isLocal) null
         else if (videosAsSongs.value) VideoListSongs.shared?.of(now.id) else null
-        val listed = if (found == null) now else now.copy(
-            title = found.title.ifBlank { now.title },
-            artists = found.artists.ifEmpty { now.artists },
-            album = found.album,
-            durationSec = found.durationSec.takeIf { it > 0 } ?: now.durationSec,
-            thumbnail = found.thumbnail ?: now.thumbnail,
-            explicit = found.explicit,
+        val display = found?.let(::shown)
+        val listed = if (display == null) now else now.copy(
+            title = display.title.ifBlank { now.title },
+            artists = display.artists.ifEmpty { now.artists },
+            album = display.album,
+            durationSec = display.durationSec.takeIf { it > 0 } ?: now.durationSec,
+            thumbnail = display.thumbnail ?: now.thumbnail,
+            explicit = display.explicit,
             isVideo = false,
         )
         return SongMetadata.shownOf(listed)

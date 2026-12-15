@@ -939,6 +939,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 if (audio != null) {
                     com.prism.music.playback.AudioDiagnostics.log("download", "${song.id} is a music video: downloading its song ${audio.id} instead")
                     standIn(song.id, audio.id)
+                    c.videoListSongs.put(song.id, audio)
                 }
                 download(audio ?: song, asIs = true, priority = priority, auto = auto)
             }

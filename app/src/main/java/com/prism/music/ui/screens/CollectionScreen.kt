@@ -2439,11 +2439,22 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
             song = song,
             onDismiss = { versionTarget = null },
             onChosen = { pick, changed ->
+                val standInRows = (
+                    c.downloadStandIns.value.filterValues { it == id }.keys +
+                        c.plays.downloaded.value.filterValues { it.sound == id && it.row != id }.keys
+                    ).distinct()
                 when {
-                    // A local file on the phone is already offline: drop the failed YouTube download.
-                    pick?.id?.startsWith(Song.LOCAL_PREFIX) == true -> c.downloads.removeMany(setOf(id))
-                    // Re-picking the same version didn't trigger pickVersion's redownload, so retry explicitly.
-                    !changed -> c.downloads.retryFailed(setOf(id))
+                    // A local file on the phone is already offline: drop the failed YouTube download and point any stand-in rows at it too.
+                    pick?.id?.startsWith(Song.LOCAL_PREFIX) == true -> {
+                        standInRows.forEach { c.versions.set(it, pick) }
+                        c.downloads.removeMany(setOf(id))
+                    }
+                    else -> {
+                        // Ensure stand-in video rows in playlists/albums reflect the picked version via SongVersions.listShown.
+                        standInRows.forEach { c.videoListSongs.put(it, song) }
+                        // Re-picking the same version didn't trigger pickVersion's redownload, so retry explicitly.
+                        if (!changed) c.downloads.retryFailed(setOf(id))
+                    }
                 }
             },
         )
@@ -2461,14 +2472,15 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
             failed.take(MAX_FAILED_ROWS).forEachIndexed { i, (id, d) ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp), color = scheme.onSurface.copy(alpha = 0.07f))
                 val song = d.song
+                val shown = song?.let { com.prism.music.data.SongVersions.shownOf(it) }
                 val canPickVersion = song != null && !song.isEpisode && !song.isLocal && !song.isLive && !song.isRss
                 Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 4.dp)) {
                     Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(song?.thumbnail, Modifier.size(46.dp), ui.art, size = 226)
+                        Artwork(shown?.thumbnail, Modifier.size(46.dp), ui.art, size = 226)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(song?.title ?: tr(R.string.unknown_song), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            song?.let { Text(it.artistText, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            Text(shown?.title ?: tr(R.string.unknown_song), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            shown?.let { Text(it.artistText, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             Text(
                                 why[id] ?: tr(R.string.failed_before_prism_kept_the_reason),
                                 style = MaterialTheme.typography.bodySmall, color = scheme.error, maxLines = 3,

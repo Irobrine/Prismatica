@@ -41,4 +41,26 @@ class FileVersionTest {
         assertNull(v.of(song.id))
         assertNull(SongVersions(prefs).fileOf(song.id))
     }
+
+    @Test fun listShownReflectsVersionPickedForPairedSong() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        prefs.edit().clear().commit()
+        context.getSharedPreferences("video_list_songs", Context.MODE_PRIVATE).edit().clear().commit()
+        val v = SongVersions(prefs).apply { setVideosAsSongs(true) }
+        val vls = com.prism.music.data.VideoListSongs(context)
+        try {
+            vls.put(video.id, song)
+            val alt = Song("alt1", "Mr. Brightside (Remastered)", listOf(ArtistRef("The Killers")), durationSec = 225)
+            v.set(song.id, SongVersions.Pick(alt.id, "Alt", alt))
+            val shownAlt = v.listShown(video)
+            assertEquals(alt.title, shownAlt.title)
+            assertEquals(225, shownAlt.durationSec)
+
+            v.set(song.id, SongVersions.Pick(file.id, "Your file", file))
+            assertEquals(223, v.listShown(video).durationSec)
+        } finally {
+            com.prism.music.data.VideoListSongs.shared = null
+            SongVersions.shared = null
+        }
+    }
 }

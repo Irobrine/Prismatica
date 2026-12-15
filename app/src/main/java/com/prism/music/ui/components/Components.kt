@@ -958,7 +958,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
         }
     // Another recording of it in its place (Reddit 1.7.9: an album song played as someone's cover).
     val versionItem = if (song.isEpisode || local || song.isLive || guest != null) null
-        else ActionItem(PrismIcons.SwapVertical, tr(R.string.play_a_different_version), active = song.id in picks, keepOpen = true) { versions = true }
+        else ActionItem(PrismIcons.SwapVertical, tr(R.string.play_a_different_version), active = song.id in picks || standIns[song.id]?.let { it in picks } == true, keepOpen = true) { versions = true }
     // #305: a cover of your choosing (a photo, another version's, or back to its own).
     val coverItem = if (song.isEpisode || song.isLive) null
         else ActionItem(PrismIcons.Photo, tr(R.string.change_cover), active = c.covers.custom(c.covers.songKey(song.id)) != null, keepOpen = true) { cover = true }
