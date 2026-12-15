@@ -7,7 +7,7 @@ import com.prism.music.data.prefs.SettingsRepository
 import com.prism.music.tr
 
 /** When the queue ends (1.8.0, #210): autoplay's switch and its source as one choice. */
-enum class QueueEnd(val label: String) { STOP(tr(R.string.stop)), YOURS(tr(R.string.your_music)), MIXED(tr(R.string.both)), YOUTUBE(tr(R.string.prism_music)) }
+enum class QueueEnd(val label: String) { STOP(tr(R.string.stop)), YOURS(tr(R.string.your_music)), MIXED(tr(R.string.queue_end_mixed)), YOUTUBE(tr(R.string.prism_music)) }
 
 /** Music videos (1.8.0): "Songs, not videos" and its "Everywhere" as one choice. */
 enum class VideoPolicy(val label: String) { PLAY(tr(R.string.play_them)), RADIOS(tr(R.string.songs_in_radios)), EVERYWHERE(tr(R.string.songs_everywhere)) }
@@ -73,9 +73,9 @@ object SoundChoices {
 
     /** Automix counts first: it implies an automatic length, whatever `mix_auto` says. */
     fun crossfade(s: AppSettings): Crossfade = when {
-        !s.mix -> Crossfade.OFF
-        s.mixAutomix -> Crossfade.AUTOMIX
-        s.mixAuto -> Crossfade.AUTO
+        !s.mix.on -> Crossfade.OFF
+        s.mix.automix -> Crossfade.AUTOMIX
+        s.mix.auto -> Crossfade.AUTO
         else -> Crossfade.FIXED
     }
 
@@ -106,7 +106,7 @@ object SoundChoices {
      * null (nothing is coming, and the button is greyed). Never before the song's start.
      */
     fun hearItAt(s: AppSettings, mark: com.prism.music.playback.BlendMark?, songId: String?): Long? {
-        if (!s.mix || mark == null || songId == null || mark.songId != songId || mark.startMs <= 0) return null
+        if (!s.mix.on || mark == null || songId == null || mark.songId != songId || mark.startMs <= 0) return null
         return (mark.startMs - HEAR_IT_LEAD_MS).coerceAtLeast(0)
     }
 

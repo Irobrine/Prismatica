@@ -193,25 +193,62 @@ object AudioDiagnostics {
         return out
     }
 
+    /** D89/I153/I202 (1.8.9.5): PowerManager thermal status as a readable word for the diagnostics header. */
+    internal fun thermalStateName(status: Int): String = when (status) {
+        0 -> "none"
+        1 -> "light"
+        2 -> "moderate"
+        3 -> "severe"
+        4 -> "critical"
+        5 -> "emergency"
+        6 -> "shutdown"
+        else -> "$status"
+    }
+
+    /** D89/I153/I202 (1.8.9.5): battery saver and thermal state fragment for the diagnostics header. */
+    internal fun phoneStrainHeader(powerSave: Boolean, thermalStatus: Int?): String =
+        "battery saver $powerSave, thermal ${thermalStatus?.let(::thermalStateName) ?: "n/a"}"
+
     /** The phone, Prism and every setting that touches the audio path, as they are now. */
     fun about(c: com.prism.music.AppContainer): String {
         val s = c.settings.current
         val n = c.nerdStats.value
+        val power = c.app.getSystemService(android.os.PowerManager::class.java)
+        val powerSave = power?.isPowerSaveMode == true
+        val thermal = if (Build.VERSION.SDK_INT >= 29 && power != null) power.currentThermalStatus else null
         return buildString {
-            append("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
+            append("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${phoneStrainHeader(powerSave, thermal)}\n")
             append("Prism: ${com.prism.music.BuildConfig.VERSION_NAME} (${com.prism.music.BuildConfig.VERSION_CODE}) ${com.prism.music.BuildConfig.APPLICATION_ID}\n")
             val metered = c.app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered
             // #372, #373, #377: with no secrets in it (cookie names, never their values).
             append("Account: ${com.prism.music.data.innertube.AccountSummary.of(s.cookie, s.authUser, s.dataSyncId, s.visitorData, s.behavior.accountSavedAt)}; YouTube takes requests as: ${c.innerTube.seen.value?.text ?: "not asked yet"}\n")
             append("Settings: Premium quality ${s.premiumStream} (${c.streams.premiumState.value}), Data saver ${s.dataSaver}, network metered $metered, history paused ${com.prism.music.data.HistoryPause.paused(s.behavior)}, ")
             append("quality ${s.audioQuality}, lossless ${s.lossless}, normalize ${s.normalize}, ")
-            append("skip silence ${s.skipSilence}, crossfade ${s.mix} (${s.mixSeconds} s), spatial ${s.spatial} (${(s.spatialAmount * 100).toInt()}%), ")
+            append("skip silence ${s.skipSilence}, crossfade ${s.mix.on} (${s.mix.seconds} s), spatial ${s.spatial} (${(s.spatialAmount * 100).toInt()}%), ")
             append("EQ ${s.eq.enabled}, Sing ${c.sing.on.value}, DJ ${c.dj.onNow}, ")
             append("headphone correction ${c.headphoneEq.active.value?.let { "'${it.profile.name}' at ${(it.strength * 100).toInt()}%" } ?: "none"}\n")
             append("Now: ${n.codec} ${n.sampleRate} Hz → ${n.outputEncoding} ${n.outputSampleRate} Hz, decoder ${n.decoder}, offload ${n.offload}, underruns ${n.underruns}\n")
             append("Outputs: ${devices(c.app)}")
         }
     }
+
+    /**
+     * 1.8.6: the Canvas lines for the song playing ([com.prism.music.data.canvas.canvasDiagnostics]): the setting, what
+     * shows, and why there is no loop from its music video. Reads the database and the loop folders: off the main thread.
+     */
+    suspend fun canvas(c: com.prism.music.AppContainer): String = runCatching {
+        val song = c.player.currentSong.value
+        val row = song?.let { c.canvasClips.row(it.id) }
+        val kept = row?.videoId?.let { c.clipFiles.of(it) }.orEmpty()
+        com.prism.music.data.canvas.canvasDiagnostics(
+            stored = c.settings.stored.value, used = c.settings.current,
+            metered = c.app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true,
+            videoMode = c.player.videoMode.value, song = song, hidden = song != null && song.id in c.canvas.hiddenLoops.value,
+            cover = song?.let { c.canvas.cached(it, spotifyOk = it.id !in c.canvas.hiddenSpotify.value, prismOk = it.id !in c.canvas.hidden.value) }, row = row, kept = kept,
+            coverHidden = song != null && song.id in c.canvas.hidden.value,
+            spotify = c.canvas.spotifyAsked(), spotifyHidden = song != null && song.id in c.canvas.hiddenSpotify.value,
+        )
+    }.getOrElse { "Canvas: couldn't read (${it.javaClass.simpleName})" }
 
     /** Clears the log (it starts again with a fresh header if diagnostics are on). */
     fun clear(header: () -> String) {

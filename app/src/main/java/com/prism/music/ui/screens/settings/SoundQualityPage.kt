@@ -123,7 +123,7 @@ fun SoundQualityPage(bottomPadding: Dp, find: String? = null, showBack: Boolean 
             }
             if (s.lossless) {
                 if (s.losslessLocal) LinkRow(tr(R.string.scan_for_lossless_files_again), value = tr(R.string.also_checked_every_few_hours), action = true) { scope.launch { c.losslessSync.sync() } }
-                else LinkRow(tr(R.string.allow_access_to_lossless_files), action = true) { askFiles.launch(LocalLossless.permission) }
+                else LinkRow(tr(R.string.allow_access_to_lossless_files), value = tr(R.string.allow_access_to_lossless_files_value), action = true) { askFiles.launch(LocalLossless.permission) }
                 // Data saver plays songs at this quality on mobile data, lossless or not (#40).
                 if (s.dataSaver) ChoiceRow(
                     tr(R.string.streaming_quality_on_mobile_data), AudioQuality.entries.filter { it != AudioQuality.HIGH }, saverQuality, { it.label },
@@ -174,6 +174,7 @@ fun SoundQualityPage(bottomPadding: Dp, find: String? = null, showBack: Boolean 
             LinkRow(
                 tr(R.string.equalizer),
                 value = if (s.eq.enabled) tr(R.string.on, EqPresets.label(s.eq.preset)) else tr(R.string.off),
+                info = tr(R.string.equalizer_info),
                 changed = s.eq.enabled,
             ) { nav.go(Routes.EQ) }
             // #325: plainer names, and "Songs only".
@@ -314,6 +315,9 @@ val soundQualityIndex: List<SettingEntry> by lazy {
             SettingEntry(page, sound, tr(R.string.prism_spatial), tr(R.string.spatial_audio_3d_surround_atmos)),
             SettingEntry(page, sound, tr(R.string.intensity), tr(R.string.spatial_audio_width), shown = tr(R.string.prism_spatial_intensity), needs = Needs(tr(R.string.turn_on_prism_spatial_first)) { it.spatial }),
             SettingEntry(page, sound, tr(R.string.equalizer), tr(R.string.eq_bass_boost_treble_loudness_headphone)),
+            // I103: the switch is on the Equalizer screen itself (Sound quality has no room for an Equalizer group); the result
+            // opens this group, at the Equalizer row (only Customize Home's lines carry a route of their own).
+            SettingEntry(page, sound, tr(R.string.compatible_equalizer), tr(R.string.equalizer) + " " + tr(R.string.compatible_equalizer_keywords)),
             SettingEntry(page, sound, tr(R.string.skip_silence), tr(R.string.trim_silence_songs_gaps) + " " + tr(R.string.trim_silence) + " " + tr(R.string.skip_silence_in_podcasts) + " " + tr(R.string.trim_silence_episodes_pauses_talk)),
         )
     }

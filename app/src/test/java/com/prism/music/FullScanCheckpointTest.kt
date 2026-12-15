@@ -63,7 +63,7 @@ class FullScanCheckpointTest {
     @After
     fun tearDown() {
         scope.cancel()
-        c.scope.cancel()
+        lazyOf(c).closeAfterTest()
     }
 
     @Test

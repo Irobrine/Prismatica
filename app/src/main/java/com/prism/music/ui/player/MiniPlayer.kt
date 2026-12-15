@@ -64,6 +64,8 @@ import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.LocalUi
 import androidx.compose.ui.draw.drawBehind
+import com.prism.music.ui.tour.TourAnchor
+import com.prism.music.ui.tour.tourAnchor
 import kotlin.math.roundToInt
 
 @Composable
@@ -117,7 +119,7 @@ fun MiniPlayer(
             PlayerGesture.MENU -> menu = true
             PlayerGesture.STOP -> pc.stop()
             // The ones about the full player open it, on the page they name, through the same morph as a tap.
-            PlayerGesture.OPEN, PlayerGesture.QUEUE, PlayerGesture.LYRICS, PlayerGesture.VIDEO, PlayerGesture.SING -> {
+            PlayerGesture.OPEN, PlayerGesture.QUEUE, PlayerGesture.LYRICS, PlayerGesture.FULL_BLEED, PlayerGesture.IMMERSIVE, PlayerGesture.VIDEO, PlayerGesture.SING -> {
                 PlayerMorph.request(PlayerMorph.pageOf(g))
                 onOpen()
             }
@@ -133,13 +135,14 @@ fun MiniPlayer(
         MiniPlayerStyle.SLIM -> ui.shape(16.dp)
         MiniPlayerStyle.PILL -> RoundedCornerShape(50)
     }
-    val artSize = when (style) { MiniPlayerStyle.CARD -> 44.dp; MiniPlayerStyle.SLIM -> 40.dp; MiniPlayerStyle.PILL -> 44.dp }
+    val artSize = miniArtSize(style, settings.view.miniLargeCover)
     val artShape = if (style == MiniPlayerStyle.PILL) CircleShape else if (bar) ui.smallArt else ui.shape(9.dp)
-    fun fraction() = (position.value.toFloat() / pc.duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+    // The shown song's length with its shown place (the chosen song's during a skip-blend, Q0), not the one fading out's.
+    fun fraction() = (position.value.toFloat() / pc.shownDuration.coerceAtLeast(1)).coerceIn(0f, 1f)
     val dark = com.prism.music.ui.theme.LocalIsDark.current
     val material = ui.material
     // #231 (1.7.9.2): the progress in your accent, plain ink or the cover's color instead of the split light.
-    val progressBrush = miniProgressBrush(settings.view.miniProgressColor, com.prism.music.data.PlaylistCovers.artOf(s))
+    val progressBrush = miniProgressBrush(settings.view.miniProgressColor, com.prism.music.data.PlaylistCovers.artOf(s), dark)
     // Material You: the mini player is a tonal surface one step above the page, with the primary as its progress.
     val tint = if (material) scheme.surfaceContainerHigh else com.prism.music.navFill(settings.navBarFill)
     val surface: @Composable (Modifier, @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) -> Unit = { m, content ->
@@ -153,6 +156,7 @@ fun MiniPlayer(
             .height(height)
             .testTag("miniPlayer")
             .miniCardAnchor()
+            .tourAnchor(TourAnchor.MINI_PLAYER)
             .offset { IntOffset(drag.value.roundToInt(), pull.value.roundToInt()) }
             .graphicsLayer { alpha = 1f - (pull.value / (height.toPx() * 1.6f)).coerceIn(0f, 0.85f) }
             .pointerInput(morphSpan) {
@@ -184,11 +188,11 @@ fun MiniPlayer(
                     tracker.addPosition(change.uptimeMillis, change.position)
                     raw += d
                     val now = container.settings.current
-                    if (raw < 0f && PlayerMorph.opensPlayer(now.miniSwipeUp)) {
+                    if (raw < 0f && PlayerMorph.opensPlayer(now.gestures.miniSwipeUp)) {
                         if (!morphing) {
                             morphing = true
                             // The page the action names (the queue, the lyrics), or the cover.
-                            PlayerMorph.request(PlayerMorph.pageOf(now.miniSwipeUp))
+                            PlayerMorph.request(PlayerMorph.pageOf(now.gestures.miniSwipeUp))
                             base = PlayerMorph.progress
                             PlayerMorph.beginDrag(towardPlayer = true)
                         }
@@ -204,8 +208,8 @@ fun MiniPlayer(
                         }
                         // #222: a way with no gesture set (Settings → Player → Gestures: Nothing) doesn't move the card at all.
                         val after = when {
-                            raw >= 0f -> if (now.miniSwipeDown == PlayerGesture.NONE) 0f else raw
-                            now.miniSwipeUp == PlayerGesture.NONE -> 0f
+                            raw >= 0f -> if (now.gestures.miniSwipeDown == PlayerGesture.NONE) 0f else raw
+                            now.gestures.miniSwipeUp == PlayerGesture.NONE -> 0f
                             else -> (raw / 3f).coerceAtLeast(upMost)
                         }
                         if ((pull.value < stopAt) != (after < stopAt) || (pull.value > upAt) != (after > upAt)) haptics.threshold()
@@ -227,9 +231,9 @@ fun MiniPlayer(
                         pull.settle(scope, 0f)
                         return
                     }
-                    val up = now.miniSwipeUp
+                    val up = now.gestures.miniSwipeUp
                     // Pulled down: stop (#59) or whatever's set in Settings → Player → Gestures (1.7.4).
-                    val down = now.miniSwipeDown
+                    val down = now.gestures.miniSwipeDown
                     when {
                         pull.value <= upAt && up != PlayerGesture.NONE -> {
                             haptics.gestureEnd()
@@ -273,15 +277,15 @@ fun MiniPlayer(
                     rawX += d
                     // #222: nor sideways, toward a swipe set to Nothing.
                     val now = container.settings.current
-                    val after = if ((if (rawX < 0f) now.miniSwipeLeft else now.miniSwipeRight) == PlayerGesture.NONE) 0f else rawX
+                    val after = if ((if (rawX < 0f) now.gestures.miniSwipeLeft else now.gestures.miniSwipeRight) == PlayerGesture.NONE) 0f else rawX
                     if ((kotlin.math.abs(before) < swipePx) != (kotlin.math.abs(after) < swipePx)) haptics.threshold()
                     drag.set(after)
                 }
                 fun sidewaysEnd() {
                     val now = container.settings.current
                     val g = when {
-                        drag.value < -swipePx -> now.miniSwipeLeft
-                        drag.value > swipePx -> now.miniSwipeRight
+                        drag.value < -swipePx -> now.gestures.miniSwipeLeft
+                        drag.value > swipePx -> now.gestures.miniSwipeRight
                         else -> PlayerGesture.NONE
                     }
                     if (g != PlayerGesture.NONE) { haptics.gestureEnd(); runMiniGesture(g) }
@@ -356,6 +360,15 @@ fun MiniPlayer(
                 }
             },
     ) {
+        // #601 (1.8.8.5): the whole card in the cover's color, at the Fill strength, under whatever Progress shows.
+        if (settings.view.miniCoverColor) {
+            val cover = com.prism.music.ui.components.rememberArtPalette(com.prism.music.data.PlaylistCovers.artOf(s))?.vibrant
+            if (cover != null) Box(
+                Modifier.matchParentSize().drawBehind {
+                    drawRect(cover, alpha = settings.view.miniFillStrength * (if (dark) 1f else 0.82f))
+                },
+            )
+        }
         // Fill: the played part of the song tints the whole card, in the split light (red at the start, violet at the
         // end; White light's accent or greys).
         if (settings.miniProgress == MiniProgress.FILL) Box(
@@ -371,7 +384,7 @@ fun MiniPlayer(
         Row(
             // Holding it brings up the song's actions (like, add to playlist, share…) without opening the player.
             Modifier.fillMaxSize().combinedClickable(onClick = { PlayerMorph.request(null); onOpen() }, onLongClick = { haptics.click(); menu = true })
-                .padding(start = if (style == MiniPlayerStyle.PILL) 6.dp else if (bar) 16.dp else 8.dp, end = if (style == MiniPlayerStyle.PILL) 8.dp else if (bar) 8.dp else 4.dp),
+                .padding(start = if (style == MiniPlayerStyle.PILL) 6.dp else if (bar) (if (settings.view.miniLargeCover) 8.dp else 16.dp) else 8.dp, end = if (style == MiniPlayerStyle.PILL) 8.dp else if (bar) 8.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // The cover changes with the song too: a soft hand-over, not a cut from one picture to the next. While the
@@ -389,7 +402,7 @@ fun MiniPlayer(
                 },
                 label = "miniArt",
             ) { art ->
-                Artwork(art, with(CoverFlight) { Modifier.fillMaxSize().miniCover() }, artShape, size = 226)
+                Artwork(art, with(CoverFlight) { Modifier.fillMaxSize().testTag("miniCover").miniCover() }, artShape, size = 226)
             }
             Spacer(Modifier.width(12.dp))
             AnimatedContent(
@@ -408,7 +421,7 @@ fun MiniPlayer(
                 val song = com.prism.music.data.SongVersions.shownOf(playing)
                 Column {
                     Text(
-                        song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
+                        song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = marqueeTextStyle(song.title, MaterialTheme.typography.titleSmall),
                         modifier = Modifier.miniTitleAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesTitle) 0f else 1f },
                     )
                     if (style != MiniPlayerStyle.SLIM || song.artistText.isNotBlank()) Text(
@@ -499,7 +512,7 @@ private fun MiniPlayPause(playing: Boolean, size: androidx.compose.ui.unit.Dp, t
 
 /** The mini player's progress in [color] (#231); null keeps the split light. Unlike the player it can sit on light glass. */
 @Composable
-private fun miniProgressBrush(color: com.prism.music.data.prefs.ScrubberColor, cover: String?):androidx.compose.ui.graphics.Brush? {
+private fun miniProgressBrush(color: com.prism.music.data.prefs.ScrubberColor, cover: String?, dark: Boolean):androidx.compose.ui.graphics.Brush? {
     val scheme = MaterialTheme.colorScheme
     return when (color) {
         com.prism.music.data.prefs.ScrubberColor.SPECTRUM -> null
@@ -507,7 +520,22 @@ private fun miniProgressBrush(color: com.prism.music.data.prefs.ScrubberColor, c
         com.prism.music.data.prefs.ScrubberColor.ACCENT -> androidx.compose.ui.graphics.SolidColor(scheme.primary)
         com.prism.music.data.prefs.ScrubberColor.COVER -> {
             val palette = com.prism.music.ui.components.rememberArtPalette(cover)
-            androidx.compose.ui.graphics.SolidColor(palette?.vibrant ?: scheme.primary)
+            androidx.compose.ui.graphics.SolidColor(palette?.vibrant?.let { miniCoverProgress(it, dark) } ?: scheme.primary)
         }
     }
+}
+
+/**
+ * The cover's color for the mini player's progress (#623): on dark glass ([LocalIsDark][com.prism.music.ui.theme.LocalIsDark],
+ * what the mini player's own split light goes by) a cover color too deep to see is lifted toward white, keeping its hue,
+ * as the lyrics do ([readableOnDark]); on light glass it stays as it is.
+ */
+internal fun miniCoverProgress(c: androidx.compose.ui.graphics.Color, darkBackground: Boolean): androidx.compose.ui.graphics.Color =
+    if (darkBackground) readableOnDark(c) else c
+
+/** #601 (1.8.9): the mini player's cover size; Card can opt into a slightly larger cover (52 dp vs 44 dp). */
+internal fun miniArtSize(style: MiniPlayerStyle, largeCover: Boolean): androidx.compose.ui.unit.Dp = when (style) {
+    MiniPlayerStyle.CARD -> if (largeCover) 52.dp else 44.dp
+    MiniPlayerStyle.SLIM -> 40.dp
+    MiniPlayerStyle.PILL -> 44.dp
 }

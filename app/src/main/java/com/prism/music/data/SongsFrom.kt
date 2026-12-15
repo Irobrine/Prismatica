@@ -51,6 +51,18 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
         }
     }
 
+    /**
+     * #666: keeps only playlists that still exist in [availableIds] (matching with or without YouTube's `VL` prefix).
+     * Prevents stale/deleted/other-account playlist ids from showing a non-zero count when nothing is ticked.
+     */
+    fun onlyIn(availableIds: Set<String>): SongsFrom {
+        if (playlists.isEmpty()) return this
+        val norm = availableIds.mapTo(HashSet()) { it.removePrefix("VL") }
+        val keptSources = sources.filter { s -> s !is Source.Playlist || s.id in availableIds || s.id.removePrefix("VL") in norm }
+        if (keptSources.size == sources.size) return this
+        return if (keptSources.isEmpty()) SongsFrom() else SongsFrom(keptSources)
+    }
+
     companion object {
         private const val VERSION = "v2"
         private const val LIKED = "liked"
@@ -59,6 +71,15 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
         private const val LOCAL = "local"
         private const val PLAYLIST_PREFIX = "p:"
         const val KEY = "library:songs:from"
+
+        /**
+         * #666 review: the pruned choice to save, or null to save nothing. Only after a sync read the library this run
+         * ([synced]) and with its lists in: offline or before they load, an empty list would throw every pick away.
+         */
+        fun prunedToSave(current: SongsFrom, known: Set<String>, synced: Boolean): SongsFrom? {
+            if (!synced || known.isEmpty()) return null
+            return current.onlyIn(known).takeIf { it != current }
+        }
 
         fun decode(s: String?): SongsFrom {
             if (s.isNullOrBlank() || '|' !in s) return SongsFrom()

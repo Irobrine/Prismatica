@@ -86,7 +86,7 @@ fun SavedWhilePlayingScreen(bottomPadding: Dp) {
             else -> com.prism.music.ui.components.SelectableSongs(list) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = bottomPadding + 16.dp)) {
                     itemsIndexed(list, key = { _, s -> s.id }) { i, s ->
-                        SwipeToQueue(s) { SongRow(s) { c.player.playQueue(list, i, source) } }
+                        SwipeToQueue(s) { SongRow(s) { c.player.playTapped(list, i, source) } }
                     }
                 }
             }

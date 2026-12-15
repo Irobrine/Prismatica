@@ -125,8 +125,8 @@ fun LyricsButtonsRow(
     val c = LocalContainer.current
     val settings = LocalAppSettings.current
     // Every phone sings (1.8.x): one Sing's engine doesn't run on uses the quick way.
-    val singable = lyricsShowSing(c.sing.canSing(song), settings.rowButtons(), settings.behavior.lyricsSingButton)
-    val source = settings.lyricsSourceButton
+    val singable = lyricsShowSing(c.sing.canSing(song), settings.rowButtons(), settings.lyrics.singButton)
+    val source = settings.lyrics.sourceButton
     // A live stream or a podcast has no file to time words against or to separate.
     val enhance = !song.isLive && !song.isEpisode
     if (!singable && !source && !enhance) return

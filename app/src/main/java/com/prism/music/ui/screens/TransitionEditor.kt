@@ -200,7 +200,7 @@ fun TransitionEditorScreen(pair: TransitionPair, onClose: () -> Unit) {
         val unmeasured = listOf(pair.from, pair.to).filter { !c.waves.has(it.id) || c.mixTempo.cached(it.id) == null }
         if (unmeasured.isEmpty()) return@LaunchedEffect
         val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
-        val network = measureAsk > 0 || c.settings.current.mixTempoOnCellular || !metered
+        val network = measureAsk > 0 || c.settings.current.mix.tempoOnCellular || !metered
         measuring = true
         for (s in unmeasured) runCatching { c.mixTempo.measure(s.id, network = network, edges = true, key = true, wave = true) }
         measuring = false
@@ -251,6 +251,7 @@ fun TransitionEditorScreen(pair: TransitionPair, onClose: () -> Unit) {
         },
         onMeasure = { measureAsk++ },
         onClose = onClose,
+        fromPlayedMs = remember(pair.from.id) { c.player.playedLengthOf(pair.from.id) },
     )
 }
 
@@ -272,6 +273,7 @@ fun TransitionEditorBody(
     onListen: () -> Unit,
     onMeasure: () -> Unit,
     onClose: () -> Unit,
+    fromPlayedMs: Long? = null,
 ) {
     val fromMs = pair.from.durationSec * 1000L
     val toMs = pair.to.durationSec * 1000L
@@ -286,7 +288,8 @@ fun TransitionEditorBody(
             }
         }
         val tr0 = t ?: return@Column
-        val fit = Transitions.fit(tr0, fromMs, toMs.takeIf { it > 0 })
+        // C3: what the engine will play (the first song as long as the player has it, when it's the one playing).
+        val fit = Transitions.playing(tr0, fromMs, fromPlayedMs, toMs)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             if (measuring) Note(tr(R.string.transition_measuring))
             if (needsData) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

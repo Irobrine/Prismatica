@@ -126,7 +126,7 @@ internal fun rememberTvOwnRows(
 ): List<TvOwnRow> {
     TvHomeOwn.forAccount(account)
     val stored = settings.tv.homeLayout
-    val phone = settings.homeLayout
+    val phone = settings.home.layout
     fun want(k: String) = TvHomeLayout.isShown(k, stored, phone, settings.autoAddSections)
     val offline: (Song) -> Boolean = { online || c.availableOffline(it.id) }
     val lastPlayed = recent.firstOrNull()?.id
@@ -200,7 +200,7 @@ internal fun rememberTvOwnRows(
     // Liked songs, the tiles, your top genres and downloads.
     val liked by c.library.likedShown.collectAsState()
     val dls by c.downloadState.collectAsState()
-    val wantDownloads = want(HomeSections.DOWNLOADS) || (want(HomeSections.GREETING) && HomeShortcut.DOWNLOADS in settings.homeShortcuts)
+    val wantDownloads = want(HomeSections.DOWNLOADS) || (want(HomeSections.GREETING) && HomeShortcut.DOWNLOADS in settings.home.shortcuts)
     val downloads by produceState(emptyList<Song>(), wantDownloads, dls.size) {
         if (!wantDownloads || dls.isEmpty()) return@produceState
         value = withContext(Dispatchers.Default) { runCatching { c.downloads.completedSongs() }.getOrDefault(emptyList()) }
@@ -226,7 +226,7 @@ internal fun rememberTvOwnRows(
     }
 
     val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    return remember(holidayCovers, wantHoliday, picks, mixes, yours, releases, replay, moods, liked, downloads, genres, prismLists, recent, own, phone, online, settings.homePlaylists, settings.homeShortcuts, settings.homeRecentTiles) {
+    return remember(holidayCovers, wantHoliday, picks, mixes, yours, releases, replay, moods, liked, downloads, genres, prismLists, recent, own, phone, online, settings.home.playlists, settings.home.shortcuts, settings.home.recentTiles) {
         buildList {
             if (wantPicks) picks?.let { tvSongRow(HomeSections.QUICK_PICKS, tvRowTitle(phone, HomeSections.QUICK_PICKS), it) }?.let(::add)
             if (wantHoliday) {
@@ -252,16 +252,16 @@ internal fun rememberTvOwnRows(
             }?.let(::add)
             if (wantMoods) moods?.let { tvMoodRow(tvRowTitle(phone, HomeSections.MOODS), it) }?.let(::add)
             if (want(HomeSections.GREETING)) {
-                val likedList = TvPlayList(tr(R.string.liked_songs), liked.filter(offline)).takeIf { HomeShortcut.LIKED in settings.homeShortcuts }
-                val dlList = TvPlayList(tr(R.string.downloads), downloads).takeIf { HomeShortcut.DOWNLOADS in settings.homeShortcuts }
+                val likedList = TvPlayList(tr(R.string.liked_songs), liked.filter(offline)).takeIf { HomeShortcut.LIKED in settings.home.shortcuts }
+                val dlList = TvPlayList(tr(R.string.downloads), downloads).takeIf { HomeShortcut.DOWNLOADS in settings.home.shortcuts }
                 // A Prism playlist shows its current name and cover; a deleted one's pin has nothing to open.
-                val pinned: List<BrowseItem> = settings.homePlaylists.mapNotNull { pin ->
+                val pinned: List<BrowseItem> = settings.home.playlists.mapNotNull { pin ->
                     val prism = pin.id.startsWith(com.prism.music.data.PrismLibrary.PREFIX)
                     val live = prismLists.firstOrNull { it.id == pin.id }?.item()
                     if (prism && live == null) null
                     else PlaylistItem(pin.id, live?.title ?: pin.title, tr(R.string.playlist), c.covers.art(pin.id, live?.thumbnail ?: pin.thumbnail))
                 }
-                val albums = recent.filter { it.album?.id != null }.distinctBy { it.album!!.id }.take(settings.homeRecentTiles)
+                val albums = recent.filter { it.album?.id != null }.distinctBy { it.album!!.id }.take(settings.home.recentTiles)
                     .map { s -> AlbumItem(s.album!!.id!!, s.album.title, s.primaryArtist, s.thumbnail) }
                 tvTilesRow(
                     tvRowTitle(phone, HomeSections.GREETING), likedList, songCount(likedList?.songs?.size ?: 0),
@@ -289,6 +289,7 @@ internal fun openOwn(
         val id = item.id.removePrefix(TV_HOLIDAY)
         launch {
             val songs = withContext(Dispatchers.IO) { runCatching { c.seasonal.mix(id)?.songs }.getOrNull() }.orEmpty()
+                .let { com.prism.music.data.foryou.MadeForYou.filterDisliked(id, it, c.library.dislikedIds.value) }
             if (songs.isNotEmpty()) {
                 c.player.playQueue(songs, 0, QueueSource(QueueKind.PLAYLIST, item.title, originId = id))
                 nav.go(TvRoute.Player)
@@ -298,7 +299,15 @@ internal fun openOwn(
     }
     if (!item.id.startsWith(TV_PLAY)) return false
     val list = plays[item.id]?.takeIf { it.songs.isNotEmpty() } ?: return false
-    c.player.playQueue(list.songs, 0, QueueSource(QueueKind.PLAYLIST, list.title, originId = item.id))
+    val songs = tvPlaySongs(item.id, list.songs, c.library.dislikedIds.value)
+    if (songs.isEmpty()) return false
+    c.player.playQueue(songs, 0, QueueSource(QueueKind.PLAYLIST, list.title, originId = item.id))
     nav.go(TvRoute.Player)
     return true
+}
+
+/** I38 (#625): a [TV_PLAY] "mix:" card's songs without disliked ones (other own lists stay as they are). */
+internal fun tvPlaySongs(cardId: String, songs: List<Song>, disliked: Set<String>): List<Song> {
+    val mixPrefix = TV_PLAY + "mix:"
+    return if (cardId.startsWith(mixPrefix)) com.prism.music.data.foryou.MadeForYou.filterDisliked(cardId.removePrefix(mixPrefix), songs, disliked) else songs
 }

@@ -5,7 +5,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -56,7 +55,7 @@ class EqRefusedLineTest {
     private fun show(enabled: Boolean) {
         compose.setContent {
             val s by container.settings.stored.collectAsState()
-            var on by remember { mutableStateOf(enabled) }
+            var on by androidx.compose.runtime.remember { mutableStateOf(enabled) }
             setEnabled = { on = it }
             CompositionLocalProvider(LocalContainer provides container) {
                 PrismTheme(s, artworkColor = null) {

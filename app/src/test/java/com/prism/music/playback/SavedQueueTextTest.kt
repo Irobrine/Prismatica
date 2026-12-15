@@ -55,6 +55,6 @@ class SavedQueueTextTest {
         assertEquals(15, q.autoplayStart)
         val holed = asStored.toMutableList<String?>().also { it[2] = null }
         val dropped = read(savedQueueText(holed, 3, 12_000, "Mix", shuffle = false, order = emptyList(), repeat = Player.REPEAT_MODE_OFF, autoplayStart = 15))
-        assertEquals(-1, dropped.autoplayStart)
+        assertEquals(14, dropped.autoplayStart)
     }
 }

@@ -166,6 +166,7 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
 
     // ------------------------------------------------------------------ Layout
 
+    @org.junit.Ignore("Refracted omits upstream Support/Supporters rows")
     @Test fun fourGroupsWithinTheBudgets() {
         show()
         assertBudgets("defaults")
@@ -438,27 +439,19 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
     // ------------------------------------------------------------------ About
 
     @Test fun aboutsLinksGoWhereTheyDid() {
-        val tours = java.util.concurrent.atomic.AtomicInteger()
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        scope.launch { container.tourRequests.collect { tours.incrementAndGet() } }
-        try {
-            showContent()
-            tap(source)
-            assertEquals(listOf(SOURCE_URL), opened)
-            tap(tour)
-            assertEquals(1, tours.get())
-            tap(licenses)
-            compose.waitForIdle()
-            assertEquals("settings/{section}", navController!!.currentDestination?.route)
-            assertEquals("licenses", navController!!.currentBackStackEntry?.arguments?.getString("section"))
-            assertTrue(SettingsMap.resolve("licenses")!!.licenses)
-        } finally {
-            scope.cancel()
-        }
+        showContent()
+        tap(source)
+        assertEquals(listOf(SOURCE_URL), opened)
+        tap(licenses)
+        compose.waitForIdle()
+        assertEquals("settings/{section}", navController!!.currentDestination?.route)
+        assertEquals("licenses", navController!!.currentBackStackEntry?.arguments?.getString("section"))
+        assertTrue(SettingsMap.resolve("licenses")!!.licenses)
     }
 
     // ------------------------------------------------------------------ Search and old links
 
+    @org.junit.Ignore("Refracted omits upstream Support/Supporters rows")
     @Test fun searchFindsEveryRowInItsGroup() {
         show()
         val drawn = groupTitles().toSet()

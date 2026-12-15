@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -421,6 +422,10 @@ private fun onDark(c: Color): Color {
 fun PlayheadScrubber(position: androidx.compose.runtime.State<Long>, durationMs: Long, centerLabel: @Composable BoxScope.() -> Unit = {}) =
     PlayerScrubberBody(0L, position, durationMs, centerLabel)
 
+/** The waveform points to draw for [style]: the song's [scanned] outline, or a calm placeholder while scanning (#635). */
+internal fun waveformFor(style: ScrubberStyle, scanned: FloatArray?): FloatArray? =
+    if (style == ScrubberStyle.WAVE) scanned ?: com.prism.music.data.SongWaves.CALM else null
+
 /**
  * The bar itself. [positionState], when there is one, is read where it's used: in the bar's drawing, so a playhead moving
  * every 60 ms only redraws it, and through [second], so the times recompose once a second rather than with every tick.
@@ -482,12 +487,13 @@ private fun PlayerScrubberBody(
         settings.scrubberColor, current?.let { com.prism.music.data.PlaylistCovers.artOf(it) },
         adapt = PlayerInk.accentAdapted, onLight = PlayerInk.light && com.prism.music.ui.theme.LocalUi.current.material,
     )
-    // Waveform: the song's outline from its scan (a plain bar until there is one).
+    // Waveform: the song's outline from its scan, or a calm placeholder while it's being scanned (#635).
     val waveStamp by c.waves.stamp.collectAsState()
-    val wave by androidx.compose.runtime.produceState<FloatArray?>(null, style, current?.id, waveStamp) {
+    val scannedWave by androidx.compose.runtime.produceState<FloatArray?>(null, style, current?.id, waveStamp) {
         val id = current?.id
         value = if (style != ScrubberStyle.WAVE || id == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.waves.get(id) }
     }
+    val wave = waveformFor(style, scannedWave)
     val waved = wave != null
     // Thickness (1.7.4): the style's own heights, scaled; the waveform keeps its room.
     val thick = if (waved) 1f else settings.scrubberThickness
@@ -548,8 +554,8 @@ private fun PlayerScrubberBody(
             markLabel = tr(R.string.transition_edit),
         )
         Box(Modifier.fillMaxWidth().offset(y = (-9).dp).heightIn(min = 16.dp)) {
-            val elapsed = settings.playerTimes == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.playerTimes == com.prism.music.data.prefs.PlayerTimes.ELAPSED
-            val left = settings.playerTimes == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.playerTimes == com.prism.music.data.prefs.PlayerTimes.LEFT
+            val elapsed = settings.player.times == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.player.times == com.prism.music.data.prefs.PlayerTimes.ELAPSED
+            val left = settings.player.times == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.player.times == com.prism.music.data.prefs.PlayerTimes.LEFT
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 if (elapsed) Text(formatTime(second * 1000L), style = times, color = Color.White.copy(alpha = 0.55f)) else Spacer(Modifier.width(1.dp))
                 if (left) Text(
@@ -629,6 +635,23 @@ fun BoxScope.BestPartChip(): Boolean {
     return true
 }
 
+/**
+ * The Up Next button pill's motion (I221, #752): its buttons cross-fade in [FADE_MS] with no delay, and its size follows the
+ * cover's shrink on the same [SIZE_MS] curve ([EASING]), so the pill never empties and nothing pops. Reduce motion: 0.
+ */
+internal object UpNextPillMotion {
+    /** The cover's shrink and the pill's resize (the player's `collapse`). */
+    const val SIZE_MS = 420
+    /** Old buttons out and new buttons in, both at once. */
+    const val FADE_MS = 220
+    /** The fade-in starts with the fade-out: no gap. */
+    const val FADE_DELAY_MS = 0
+    val EASING = androidx.compose.animation.core.FastOutSlowInEasing
+
+    fun fadeMs(reduceMotion: Boolean) = if (reduceMotion) 0 else FADE_MS
+    fun sizeMs(reduceMotion: Boolean) = if (reduceMotion) 0 else SIZE_MS
+}
+
 /** Whether the "Your best part" sheet is open (the Best part button held, or ⋯ → Your best part). */
 object BestPartEditor {
     var open by mutableStateOf(false)
@@ -662,7 +685,7 @@ fun TransportRow(
     val pc = LocalContainer.current.player
     val style = LocalAppSettings.current.transportStyle
     // Settings → Player: shuffle and repeat either side of the transport.
-    val modes = LocalAppSettings.current.playerShuffleRepeat
+    val modes = LocalAppSettings.current.player.shuffleRepeat
     val c = compactFraction.coerceIn(0f, 1f)
     val playSize = lerpDp(74.dp, 58.dp, c)
     // With shuffle and repeat beside it, play's touch area gives a little room back (narrow phones).
@@ -1104,7 +1127,7 @@ fun PlayerActionRow(
     val settings by c.settings.flow.collectAsState()
     val videoLoading by pc.videoLoading.collectAsState()
     // Settings → Player → "Song / Video switch" off: audio only, the Video button goes.
-    val chosen = settings.playerButtons.filter { it != PlayerButton.VIDEO || settings.showVideoSwitch }
+    val chosen = settings.player.buttons.filter { it != PlayerButton.VIDEO || settings.showVideoSwitch }
     // Six to a row still fits a small phone: the buttons narrow a little past four.
     val glyph = when { chosen.size >= 6 -> 46.dp; chosen.size == 5 -> 50.dp; else -> 56.dp }
     // In one glass capsule (1.7), or (1.7.8, #155) as separate buttons spread across the row, as Prism 1.6 had them.
@@ -1118,9 +1141,16 @@ fun PlayerActionRow(
             AnimatedContent(
                 queueOpen,
                 transitionSpec = {
-                    (fadeIn(tween(160, delayMillis = 100, easing = com.prism.music.ui.theme.PrismTokens.Motion.Ease)) togetherWith fadeOut(tween(120)))
-                        .using(SizeTransform(clip = false) { _, _ -> tween(200, easing = com.prism.music.ui.theme.PrismTokens.Motion.Ease) })
+                    // I221 (#752): the old and new buttons cross-fade together (no empty pill between), and the pill's size
+                    // follows the cover's own 420 ms curve. Reduce motion swaps them at once.
+                    val fade = UpNextPillMotion.fadeMs(settings.reduceMotion)
+                    val size = UpNextPillMotion.sizeMs(settings.reduceMotion)
+                    (fadeIn(tween(fade, delayMillis = UpNextPillMotion.FADE_DELAY_MS, easing = UpNextPillMotion.EASING)) togetherWith
+                        fadeOut(tween(fade, easing = UpNextPillMotion.EASING)))
+                        .using(SizeTransform(clip = false) { _, _ -> tween(size, easing = UpNextPillMotion.EASING) })
                 },
+                // Both rows centered while they cross-fade, so the narrower one isn't left-aligned over the wider.
+                contentAlignment = Alignment.Center,
                 label = "pill",
             ) { modes ->
                 if (modes) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1171,7 +1201,7 @@ private fun PlayerButtonGlyph(
     val song by pc.currentSong.collectAsState()
     val s = song ?: return
     when (b) {
-        PlayerButton.LYRICS -> BottomGlyph(if (lyricsOpen) PrismIcons.LyricsFilled else PrismIcons.Lyrics, if (lyricsOpen) tr(R.string.close_lyrics) else tr(R.string.lyrics), lyricsOpen, onToggleLyrics, width)
+        PlayerButton.LYRICS -> BottomGlyph(if (lyricsOpen) PrismIcons.LyricsFilled else PrismIcons.Lyrics, if (lyricsOpen) tr(R.string.close_lyrics) else tr(R.string.lyrics), lyricsOpen, onToggleLyrics, width, modifier = com.prism.music.ui.tour.TourAnchor.PLAYER_LYRICS.mark)
         // One Video toggle: on (marked) plays the music video; tapping again goes back to the song.
         PlayerButton.VIDEO -> PillSegment(
             PrismIcons.Video,
@@ -1444,6 +1474,7 @@ internal fun BottomGlyph(
     /** A hold's own action (the Snooze button's list); null: a tap only. */
     onLongClick: (() -> Unit)? = null,
     longPressLabel: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
     // Its capsule, ink and glyph (a heart filling in, a download done) ease together instead of switching at once.
@@ -1462,7 +1493,7 @@ internal fun BottomGlyph(
     val pressScale by animateFloatAsState(if (down) 0.9f else 1f, tween(90), label = "bottomPress")
     val hold = onLongClick
     Box(
-        Modifier.size(width = width, height = BOTTOM_ACTION_SIZE).graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+        modifier.size(width = width, height = BOTTOM_ACTION_SIZE).graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(CircleShape)
             .background(bg)
             .semantics { selected = highlighted }
@@ -1484,14 +1515,14 @@ internal fun BottomGlyph(
 
 /** A bare button beside the credits (like, menu): Spectrum keeps them out of discs; [active] (liked) in full white. */
 @Composable
-fun CircleGlyph(icon: ImageVector, description: String, active: Boolean = false, onClick: () -> Unit) {
+fun CircleGlyph(icon: ImageVector, description: String, active: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val ease = com.prism.music.ui.theme.PrismTokens.Motion.Ease
     val ms = com.prism.music.ui.theme.PrismTokens.Motion.STANDARD
     val ink by animateFloatAsState(if (active) 1f else 0.8f, tween(ms, easing = ease), label = "glyphInk")
     val disc by animateColorAsState(Color.White.copy(alpha = if (active) 0.22f else 0.13f), tween(ms, easing = ease), label = "glyphDisc")
     val haptics = rememberHaptics()
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(disc).border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+        modifier.size(40.dp).clip(CircleShape).background(disc).border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
             .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = description) { haptics.click(); onClick() },
         contentAlignment = Alignment.Center,
     ) {
@@ -1713,7 +1744,7 @@ internal fun DeviceRow(
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                subtitle + if (selected) tr(R.string.playing) else "",
+                deviceSubtitle(subtitle, selected, tr(R.string.playing)),
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -1890,17 +1921,21 @@ fun artistLinkText(
     text: String,
     linked: List<com.prism.music.data.model.ArtistRef>,
     separate: Boolean,
+    color: Color = Color.White.copy(alpha = 0.6f),
     open: (com.prism.music.data.model.ArtistRef) -> Unit,
 ): androidx.compose.ui.text.AnnotatedString {
     val go by androidx.compose.runtime.rememberUpdatedState(open)
-    return remember(text, linked, separate) {
+    return remember(text, linked, separate, color) {
         val spans = if (separate) com.prism.music.ui.components.artistSpans(text, linked) else null
         if (spans == null) androidx.compose.ui.text.AnnotatedString(text)
         else androidx.compose.ui.text.buildAnnotatedString {
             append(text)
+            // #676 (1.8.9): keep the line's own color on clickable artist names instead of Material3's default
+            // colorScheme.primary, which can blend into a Color mesh backdrop.
+            val linkStyle = androidx.compose.ui.text.TextLinkStyles(style = androidx.compose.ui.text.SpanStyle(color = color))
             spans.forEach { (range, a) ->
                 addLink(
-                    androidx.compose.ui.text.LinkAnnotation.Clickable("artist:${a.id ?: a.name}") { go(a) },
+                    androidx.compose.ui.text.LinkAnnotation.Clickable("artist:${a.id ?: a.name}", styles = linkStyle) { go(a) },
                     range.first, range.last + 1,
                 )
             }
@@ -1908,15 +1943,51 @@ fun artistLinkText(
     }
 }
 
+/**
+ * #642 (1.8.9): Play on row subtitle ("Bluetooth · Playing"). Android XML strips the leading space from
+ * `<string name="playing"> · Playing</string>`, which ran the dot against the word ("Bluetooth· Playing").
+ */
+internal fun deviceSubtitle(subtitle: String, selected: Boolean, playingSuffix: String): String {
+    if (!selected) return subtitle
+    val suffix = playingSuffix.trimStart()
+    return if (suffix.isEmpty()) subtitle else "$subtitle $suffix"
+}
+
+/**
+ * Whether [text] contains right-to-left or cursive Arabic script (Arabic, Hebrew, Syriac, Thaana…).
+ * Negative heading `letterSpacing` (e.g. `headlineMedium`'s `-0.015.em`) shrinks the measured advance width of
+ * connected Arabic words like "البخت" below their rendered glyphs, clipping the last letter inside a marquee.
+ */
+internal fun hasRtlOrArabic(text: String): Boolean {
+    for (ch in text) {
+        val dir = Character.getDirectionality(ch)
+        if (dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT || dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC) return true
+    }
+    return false
+}
+
+/** Style for single-line / marquee titles: keeps RTL/Arabic text unclipped with zero letter-spacing and content direction. */
+internal fun marqueeTextStyle(text: String, style: TextStyle): TextStyle =
+    if (hasRtlOrArabic(text)) style.copy(letterSpacing = 0.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content)
+    else style
+
+/** Measures a one-line text at its own height whatever room is left, and reports that height (a squeezed [Text] clips its last line). */
+private fun Modifier.fullHeightLine(): Modifier = layout { measurable, constraints ->
+    val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+    layout(p.width, p.height) { p.place(0, 0) }
+}
+
 /** [PlayerMarquee] for words that carry links (#289: each artist's name opens their page). */
 @Composable
 fun PlayerMarquee(text: androidx.compose.ui.text.AnnotatedString, style: TextStyle, color: Color, enabled: Boolean, modifier: Modifier = Modifier, delayMs: Int = 2500) {
     Text(
         text,
-        style = style,
+        style = marqueeTextStyle(text.text, style),
         color = color,
         maxLines = 1,
-        modifier = modifier.then(
+        // A line is never squeezed to what its neighbor leaves in a fixed-height row: the artist line lost its
+        // descenders ("Wegz" read "Weqz") under a title that came out taller than the room counted for it (1.8.9, A16).
+        modifier = modifier.fullHeightLine().then(
             if (enabled) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = delayMs, repeatDelayMillis = 5000, velocity = 26.dp)
             else Modifier
         ),
@@ -1933,7 +2004,13 @@ fun qualityText(stats: com.prism.music.playback.NerdStats): String {
     val lossless = stats.source.startsWith("Lossless") ||
         listOf("flac", "alac", "wav", "pcm", "aiff", "raw").any { stats.codec.contains(it, true) }
     return when {
-        stats.source == "Downloaded" -> tr(R.string.downloaded)
+        stats.source == "Downloaded" -> {
+            val detail = when {
+                stats.streamBitrateKbps > 0 -> tr(R.string.kbps, codec, stats.streamBitrateKbps).trim()
+                else -> codec
+            }
+            if (detail.isNotBlank()) "${tr(R.string.downloaded)} · $detail" else tr(R.string.downloaded)
+        }
         // One of your own files (#314): "MP3 · 320 kbps, from your file".
         stats.source.startsWith(com.prism.music.data.local.OwnFiles.SOURCE + " · ") ->
             tr(R.string.x_from_your_file, stats.source.removePrefix(com.prism.music.data.local.OwnFiles.SOURCE + " · "))

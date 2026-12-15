@@ -82,7 +82,7 @@ class LyricsPassDownloadTest {
     }
 
     private fun repo(fake: Fake, dao: Rows): LyricsRepository {
-        val settings = AppSettings(lyricsOrder = listOf(LyricsSource.APPLE, LyricsSource.UNISON))
+        val settings = AppSettings(lyrics = com.prism.music.data.prefs.LyricsPrefs(order = listOf(LyricsSource.APPLE, LyricsSource.UNISON)))
         val http = OkHttpClient.Builder().addInterceptor(fake).build()
         return LyricsRepository(http, dao, YouTubeMusic(InnerTube(OkHttpClient(), { settings })), { settings })
     }

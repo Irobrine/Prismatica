@@ -57,7 +57,7 @@ class HistoryTabTest {
     }
 
     private fun show() {
-        val s = AppSettings().copy(libraryStartTab = "HISTORY")
+        val s = AppSettings().let { it.copy(library = it.library.copy(startTab = "HISTORY")) }
         compose.setContent {
             val nav = Navigator(androidx.navigation.compose.rememberNavController(), openPlayer = {})
             PrismTheme(s, artworkColor = null) {
@@ -89,7 +89,7 @@ class HistoryTabTest {
     private fun events() = runBlocking { c.db.plays().events(0, Long.MAX_VALUE) }
 
     private fun showTurns() {
-        val s = AppSettings().copy(libraryStartTab = "HISTORY")
+        val s = AppSettings().let { it.copy(library = it.library.copy(startTab = "HISTORY")) }
         compose.setContent {
             val nav = Navigator(androidx.navigation.compose.rememberNavController(), openPlayer = {})
             PrismTheme(s, artworkColor = null) {
@@ -122,6 +122,14 @@ class HistoryTabTest {
         compose.onAllNodesWithText("Undo")[0].performClick()
         compose.waitUntil(5_000) { events().size == before.size }
         assertEquals("the same rows back", before, events())
+    }
+
+    /** u/JaguarOld648 (1.8.8.5): History can be shuffled, from a button beside its search. */
+    @Test fun historyShuffles() {
+        seedTurns()
+        showTurns()
+        compose.onNode(androidx.compose.ui.test.hasTestTag("historyShuffle")).performClick()
+        compose.waitUntil(5_000) { c.queue.source.value?.title == "History" }
     }
 
     @Test fun nothingFoundSaysWhatWasTyped() {

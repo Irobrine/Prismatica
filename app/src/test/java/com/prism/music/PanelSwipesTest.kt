@@ -69,7 +69,7 @@ class PanelSwipesTest {
 
     /** The ⋯ menu may fold "Show lyrics" away only while something else opens them (the swipe, in these modes). */
     @Test fun theMenuFoldsShowLyricsOnlyWhileASideBringsThem() {
-        val noLyricLine = AppSettings().copy(lyricsOnPlayer = false)
+        val noLyricLine = AppSettings().copy(lyrics = com.prism.music.data.prefs.LyricsPrefs(onPlayer = false))
         assertFalse(noLyricLine.lyricsElsewhere())
         assertTrue(noLyricLine.copy(behavior = noLyricLine.behavior.copy(panelSwipes = PanelSwipes.QUEUE_RIGHT)).lyricsElsewhere())
         assertTrue(noLyricLine.copy(behavior = noLyricLine.behavior.copy(panelSwipes = PanelSwipes.QUEUE_LEFT)).lyricsElsewhere())

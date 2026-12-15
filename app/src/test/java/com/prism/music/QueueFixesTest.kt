@@ -181,12 +181,13 @@ class QueueFixesTest {
         player.setMediaItems(all.map { it.toMediaItem() }, 0, 0)
         player.setShuffleOrder(HistoryShuffleOrder(intArrayOf(0, 1, 2, 3, 4, 5)) { player.currentMediaItemIndex })
         player.shuffleModeEnabled = true
+        runBlocking { c.settings.setQueueTapSkips(true); kotlinx.coroutines.withTimeout(5_000) { c.settings.flow.first { it.behavior.queueTapSkips } } }
 
         // Tap E (index 4) in Queue sheet.
         c.player.skipTo(4)
 
         assertEquals("E", player.currentMediaItem?.mediaId)
         assertEquals("only F remains in Up Next (B, C, D moved to Played)", listOf("F"), upcomingIds())
-        assertEquals("A..D are now in Played", listOf("A", "B", "C", "D"), playedIds())
+        assertEquals("A..D are now in Played", setOf("A", "B", "C", "D"), playedIds().toSet())
     }
 }

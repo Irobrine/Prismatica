@@ -65,8 +65,7 @@ import com.prism.music.ui.theme.LocalContainer
 private val SampleDark = Color(0xFF15141B)
 
 /** Prism's own words for the examples, timed word by word: a line sung over three seconds. */
-// The string's own trailing space doesn't survive (resources trim it): "Everycolor" until 1.8.0.
-private val SAMPLE_WORDS = listOf(tr(R.string.every).trimEnd() + " ", "color ", "finds ", "its ", "way")
+private val SAMPLE_WORDS = sampleLyricWords()
 private val SAMPLE_LINE = LyricLine(
     0, SAMPLE_WORDS.joinToString(""), 3000,
     SAMPLE_WORDS.mapIndexed { i, w -> LyricWord(i * 560L, i * 560L + 520L, w) },
@@ -113,7 +112,7 @@ private const val SAMPLE_LOOP_MS = 4000L
 @Composable
 private fun sampleAxis(): androidx.compose.ui.text.font.FontFamily? {
     val s = LocalAppSettings.current
-    val choice = if (s.lyricsFont.isEmpty()) s.fontChoice else com.prism.music.data.prefs.FontChoice.entries.firstOrNull { it.name == s.lyricsFont }
+    val choice = if (s.lyrics.font.isEmpty()) s.fontChoice else com.prism.music.data.prefs.FontChoice.entries.firstOrNull { it.name == s.lyrics.font }
     return remember(choice) { choice?.let(com.prism.music.ui.theme.AppFonts::axis) }
 }
 
@@ -149,7 +148,7 @@ fun LyricsSample(
     val clock = rememberSampleClock()
     val axis = sampleAxis()
     val s = LocalAppSettings.current
-    val centred = s.lyricsAlign == LyricsAlign.CENTER
+    val centred = s.lyrics.align == LyricsAlign.CENTER
     val font = com.prism.music.ui.theme.LocalLyricsFont.current ?: MaterialTheme.typography.bodyLarge.fontFamily
     val style = TextStyle(
         fontSize = (17 * size * look.sizeScale).sp, lineHeight = (21 * size * look.sizeScale).sp, fontFamily = font,

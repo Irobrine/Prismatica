@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.prism.music.data.prefs.CanvasKinds
 import com.prism.music.data.prefs.CanvasPrefs
 import com.prism.music.data.prefs.CanvasStored
+import com.prism.music.data.prefs.NewInstall
 import com.prism.music.data.prefs.SettingsRepository
 import com.prism.music.ui.screens.settings.canvasPlaceWords
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +88,43 @@ class CanvasPrefsTest {
         repo.setCanvasKinds(covers = false, videos = true); repo.editNow { }
         expect(CanvasStored(true, false, true))
         withTimeout(5_000) { while (!repo.canvasVideosAnswered) kotlinx.coroutines.delay(20) }
+    }
+
+    /**
+     * Owner, 2026-11-13: a new install's own defaults, written at the first run only where nothing was ever stored; the
+     * data classes' defaults (what someone updating has) stay as they were.
+     */
+    @Test fun aNewInstallsOwnDefaults() = runBlocking {
+        val names = NewInstall.on + NewInstall.motion
+        assertEquals(listOf("canvas_fills_background", "pause_fade", "artist_you", "finish_lyric", "album_hero_cover", "canvas_lyrics"), NewInstall.on)
+        assertEquals(listOf("cover_flight", "cover_flight_back", "backdrop_fade"), NewInstall.motion)
+        for (n in names) assertTrue("$n is stored", n in repo.allKeyNames)
+        // The data classes keep them off.
+        assertEquals(List(9) { false }, on(AppSettings()))
+        // Not onboarded: nothing written.
+        repo.setOnboarded(false); repo.editNow { }
+        assertEquals(List(9) { false }, on(read { true }))
+        assertTrue(repo.forBackup(settings = true, accounts = false).keys.none { it in names })
+        // Onboarded on a fresh store: all of them.
+        repo.setOnboarded(true)
+        assertEquals(List(9) { true }, on(read { it.onboarded }))
+    }
+
+    /** The nine, in [NewInstall]'s order ([NewInstall.on], then [NewInstall.motion]). */
+    private fun on(s: AppSettings) = listOf(
+        s.behavior.canvas.fillsBackground, s.sound.pauseFade, s.behavior.artistYou, s.behavior.finishLyric, s.view.albumHeroCover, s.behavior.canvas.lyrics,
+        s.view.coverFlight, s.view.coverFlightBack, s.view.backdropFade,
+    )
+
+    @Test fun aNewInstallsDefaultsKeepWhatWasStored() = runBlocking {
+        val names = NewInstall.on + NewInstall.motion
+        // Each one stored before, off and then on, and the rest not: the stored one stays, the rest come on.
+        for ((i, n) in names.withIndex()) for (was in listOf(false, true)) {
+            repo.editNow { it.clear(); it[booleanPreferencesKey(n)] = was }
+            repo.setOnboarded(true); repo.editNow { }
+            val want = List(names.size) { j -> if (j == i) was else true }
+            assertEquals("$n stored $was", want, on(read { it.onboarded && on(it) == want }))
+        }
     }
 
     /** Owner, 2026-11-13: a new install comes with music videos on; someone updating is asked once (nothing stored yet). */

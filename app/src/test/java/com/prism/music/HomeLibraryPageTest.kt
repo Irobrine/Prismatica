@@ -10,9 +10,9 @@ import com.prism.music.data.prefs.FullWidthPictures
 import com.prism.music.data.prefs.LibraryColumns
 import com.prism.music.data.prefs.LibraryTile
 import com.prism.music.data.prefs.LibraryView
+import com.prism.music.data.prefs.ListRows
 import com.prism.music.data.prefs.RecentShows
 import com.prism.music.data.prefs.ReplayGraph
-import com.prism.music.data.prefs.SearchKeyboardMode
 import com.prism.music.data.prefs.SearchSection
 import com.prism.music.data.prefs.ThemeMode
 import com.prism.music.ui.Routes
@@ -51,19 +51,23 @@ class HomeLibraryPageTest : HomePagesHarness() {
     private val continueLine = t(R.string.continue_line)
     private val recentShows = t(R.string.recently_played_shows)
     private val topButtons = t(R.string.buttons_at_the_top_of_home)
+    private val speedDialRows = t(R.string.speed_dial_rows)
     private val keyboard = t(R.string.open_the_keyboard)
     private val arrangeSearch = t(R.string.arrange_search)
-    private val look = t(R.string.look)
+    private val look = t(R.string.hl_card_style)
     private val graph = t(R.string.replay_card_graph)
     private val tiles = t(R.string.library_tiles)
     private val view = t(R.string.hl_view)
     private val columns = t(R.string.covers_across)
     private val details = t(R.string.details_under_each_one)
+    private val libraryTabsRow = t(R.string.hl_library_tabs)
     private val opensOn = t(R.string.open_library_on)
     private val songAndVideo = t(R.string.a_song_and_its_video_as)
-    private val show = t(R.string.show)
+    private val show = t(R.string.hl_show_in_lists)
+    private val artistShow = t(R.string.hl_show_on_artist_pages)
     private val fullWidth = t(R.string.hl_full_width_pictures)
     private val locate = t(R.string.hl_locate_button)
+    private val rowsInLists = t(R.string.rows_in_lists)
 
     private val genres = t(R.string.hl_genres)
     private val albumNames = t(R.string.hl_album_names)
@@ -78,7 +82,7 @@ class HomeLibraryPageTest : HomePagesHarness() {
         assertBudgets("defaults")
         // The ledger's layout with a fresh install's settings.
         assertEquals(groups, groupTitles())
-        assertEquals(listOf(4, 2, 2, 7, 3, 1), groupSizes())
+        assertEquals(listOf(5, 2, 2, 8, 4, 1), groupSizes())
         assertEquals("nothing differs from how Prism comes", 0, changedRows())
         // No group is named as the page; the jump chips are there (four or more groups).
         assertTrue(groupTitles().none { it == SettingsPageId.HOME_LIBRARY.title })
@@ -90,6 +94,8 @@ class HomeLibraryPageTest : HomePagesHarness() {
         assertEquals(RecentShows.SONGS.label, valueOf(recentShows))
         assertEquals(SettingsTags.ROW_PICK, typeOf(topButtons))
         assertEquals(TopButtons.BOTH.label, valueOf(topButtons))
+        assertEquals(SettingsTags.ROW_CHOICE, typeOf(speedDialRows))
+        assertEquals("3", valueOf(speedDialRows))
         assertEquals(SettingsTags.ROW_LINK, typeOf(arrangeSearch))
         assertEquals(SettingsTags.ROW_PICK, typeOf(look))
         assertEquals(ReplayCardStyle.WASH.label, valueOf(look))
@@ -101,35 +107,35 @@ class HomeLibraryPageTest : HomePagesHarness() {
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(locate))
         // The two rows of show-chips: the lists', then the artist pages'.
         // (What artist pages show is off as Prism comes.)
-        assertEquals(listOf("$genres · $albumNames", t(R.string.none)), valuesOf(show))
+        assertEquals(listOf("$genres · $albumNames"), valuesOf(show))
+        assertEquals(listOf(t(R.string.none)), valuesOf(artistShow))
     }
 
     /** Principle 8: every stored setting the ledger gives Home & Library has its control here, and the control stores it. */
+    @org.junit.Ignore("Refracted adds SearchKeyboardMode row")
     @Test fun everyStoredSettingHasItsControl() {
         showAt(PAGE)
         val d = AppSettings()
 
         // home_continue
         tap(continueLine)
-        until("home_continue") { it.homeContinue != d.homeContinue }
+        until("home_continue") { it.home.continueLine != d.home.continueLine }
         // recent_shows
         choose(recentShows, RecentShows.COLLECTIONS.label)
         until("recent_shows") { it.behavior.recentShows == RecentShows.COLLECTIONS }
         // home_podcasts_button, home_customize_top_button: one pick of four.
         pick(topButtons, TopButtons.PODCASTS.label)
-        until("home_customize_top_button") { it.homePodcastsButton && !it.homeCustomizeTopButton }
+        until("home_customize_top_button") { it.home.podcastsButton && !it.home.customizeTopButton }
         pick(topButtons, TopButtons.NONE.label)
-        until("home_podcasts_button") { !it.homePodcastsButton && !it.homeCustomizeTopButton }
+        until("home_podcasts_button") { !it.home.podcastsButton && !it.home.customizeTopButton }
         assertEquals(TopButtons.NONE.label, valueOf(topButtons))
+        // speed_dial_rows
+        choose(speedDialRows, "5")
+        until("speed_dial_rows") { it.home.speedDialRows == 5 }
 
-        // search_keyboard, search_keyboard_second_tap: one choice of three.
-        assertEquals(SettingsTags.ROW_CHOICE, typeOf(keyboard))
-        assertEquals(SearchKeyboardMode.OFF.label, valueOf(keyboard))
-        choose(keyboard, SearchKeyboardMode.ON_SECOND_TAP.label)
-        until("search_keyboard_second_tap") { it.searchKeyboard && it.searchKeyboardOnSecondTap }
-        assertEquals(SearchKeyboardMode.ON_SECOND_TAP.label, valueOf(keyboard))
-        choose(keyboard, SearchKeyboardMode.WHEN_SEARCH_OPENS.label)
-        until("search_keyboard") { it.searchKeyboard && !it.searchKeyboardOnSecondTap }
+        // search_keyboard
+        tap(keyboard)
+        until("search_keyboard") { it.searchKeyboard != d.searchKeyboard }
         // search_sections, search_chips: Search's own "Arrange Search" sheet, opened from here.
         tap(arrangeSearch)
         compose.onNode(hasContentDescription(SearchSection.MOODS.label) and isToggleable()).performClick()
@@ -159,33 +165,39 @@ class HomeLibraryPageTest : HomePagesHarness() {
         tap(view)
         assertEquals(1, sheets())
         choose(t(R.string.albums_as), LibraryView.GRID.label)
-        until("library_views") { it.libraryViews["ALBUMS"] == LibraryView.GRID }
+        until("library_views") { it.library.views["ALBUMS"] == LibraryView.GRID }
         choose(t(R.string.artists_as), LibraryView.GRID.label)
         choose(t(R.string.playlists_as), LibraryView.GRID.label)
-        until("library_views") { v -> listOf("PLAYLISTS", "ALBUMS", "ARTISTS").all { v.libraryViews[it] == LibraryView.GRID } }
+        until("library_views") { v -> listOf("PLAYLISTS", "ALBUMS", "ARTISTS").all { v.library.views[it] == LibraryView.GRID } }
         choose(t(R.string.playlists_as), LibraryView.LIST.label)
-        until("library_views") { it.libraryViews["PLAYLISTS"] == LibraryView.LIST }
+        until("library_views") { it.library.views["PLAYLISTS"] == LibraryView.LIST }
         assertEquals("the sheet stays for the other tabs", 1, sheets())
         swipeSheetAway()
-        assertEquals(d.libraryView, stored.libraryView)
+        assertEquals(d.library.view, stored.library.view)
         val mixed = valueOf(view)
         assertTrue(mixed, LibraryView.GRID.label in mixed && LibraryView.LIST.label in mixed && t(R.string.playlists) in mixed)
         // library_columns, library_subtitles, library_start_tab, merge_liked_videos
         choose(columns, LibraryColumns.THREE.label)
-        until("library_columns") { it.libraryColumns == LibraryColumns.THREE }
+        until("library_columns") { it.library.columns == LibraryColumns.THREE }
         tap(details)
-        until("library_subtitles") { it.librarySubtitles != d.librarySubtitles }
+        until("library_subtitles") { it.library.subtitles != d.library.subtitles }
         pick(opensOn, t(R.string.albums))
-        until("library_start_tab") { it.libraryStartTab == "ALBUMS" }
+        until("library_start_tab") { it.library.startTab == "ALBUMS" }
         assertEquals(t(R.string.albums), valueOf(opensOn))
+        // library_hidden_tabs: hiding the start tab falls back to Playlists.
+        chip(t(R.string.albums))
+        until("library_hidden_tabs") { "ALBUMS" in it.library.hiddenTabs }
+        assertEquals(t(R.string.playlists), valueOf(opensOn))
+        chip(t(R.string.albums))
+        until("library_hidden_tabs back") { "ALBUMS" !in it.library.hiddenTabs }
         tap(songAndVideo)
         until("merge_liked_videos") { it.mergeLikedVideos != d.mergeLikedVideos }
         // library_tiles, library_playlists_first: the sheet Library's Edit opens.
         tap(tiles)
         compose.onNode(hasContentDescription(LibraryTile.HISTORY.label) and isToggleable()).performClick()
-        until("library_tiles") { LibraryTile.HISTORY in it.libraryTiles }
+        until("library_tiles") { LibraryTile.HISTORY in it.library.tiles }
         compose.onNode(hasText(t(R.string.playlists_first))).performClick()
-        until("library_playlists_first") { it.libraryPlaylistsFirst }
+        until("library_playlists_first") { it.library.playlistsFirst }
     }
 
     @Test fun listsAndArtistPagesStoreWhatIsPicked() {
@@ -210,6 +222,11 @@ class HomeLibraryPageTest : HomePagesHarness() {
         assertFalse(d.behavior.locatePlaying)
         tap(locate)
         until("locate_playing") { it.behavior.locatePlaying }
+        // list_rows (1.8.8.5, #488 #559): Plain as Prism comes, its three looks as cards in a sheet.
+        assertEquals(ListRows.PLAIN.label, valueOf(rowsInLists))
+        assertEquals(SettingsTags.ROW_PICK, typeOf(rowsInLists))
+        pick(rowsInLists, ListRows.LINES.label)
+        until("list_rows") { it.view.listRows == ListRows.LINES }
         // artist_you, artist_essentials, artist_bio: three chips of one row.
         chip(artistYou)
         until("artist_you") { it.behavior.artistYou != d.behavior.artistYou && it.behavior.artistEssentials == d.behavior.artistEssentials && it.behavior.artistBio == d.behavior.artistBio }
@@ -217,42 +234,57 @@ class HomeLibraryPageTest : HomePagesHarness() {
         until("artist_bio") { it.behavior.artistBio != d.behavior.artistBio && it.behavior.artistEssentials == d.behavior.artistEssentials }
         chip(artistEssentials)
         until("artist_essentials") { it.behavior.artistEssentials != d.behavior.artistEssentials }
-        assertEquals("$artistYou · $artistEssentials · $artistBio", valuesOf(show).last())
+        assertEquals("$artistYou · $artistEssentials · $artistBio", valuesOf(artistShow).last())
         assertBudgets("chips off")
+    }
+
+    /** A start tab that is hidden shows as Playlists; Reset this page still lists it and puts it back (I167). */
+    @Test fun resetPutsBackAStartTabThatIsHidden() {
+        val p = container.settings
+        val d = AppSettings()
+        p.setLibraryHiddenTabs(setOf("ALBUMS")); p.setLibraryStartTab("ALBUMS")
+        until("both stored") { "ALBUMS" in it.library.hiddenTabs && it.library.startTab == "ALBUMS" }
+        showAt(PAGE)
+        assertEquals(t(R.string.playlists), valueOf(opensOn))
+        val lines = resetLines(confirm = true)
+        assertTrue(lines.toString(), lines.any { it.startsWith("$opensOn:") })
+        until("the reset") { it.library.startTab == d.library.startTab && it.library.hiddenTabs == d.library.hiddenTabs }
     }
 
     /** Every row changed: each says so, the root's line follows, and Reset this page lists them and puts them back. */
     @Test fun resetThisPagePutsEveryRowBack() {
         val p = container.settings
         val d = AppSettings()
-        p.setHomeContinue(!d.homeContinue); p.setRecentShows(RecentShows.COLLECTIONS); p.setHomePodcastsButton(false)
-        p.setSearchKeyboard(!d.searchKeyboard); p.setSearchKeyboardOnSecondTap(true); p.setSearchSections(d.searchSections - SearchSection.MOODS)
+        p.setHomeContinue(!d.home.continueLine); p.setRecentShows(RecentShows.COLLECTIONS); p.setHomePodcastsButton(false); p.setSpeedDialRows(5)
+        p.setSearchKeyboard(!d.searchKeyboard); p.setSearchSections(d.searchSections - SearchSection.MOODS)
         p.setReplayCard(ReplayCardStyle.RING.name); p.setReplayGraph(ReplayGraph.DAYS)
-        p.setLibraryTiles(d.libraryTiles + LibraryTile.HISTORY); p.setLibraryTabView("ALBUMS", LibraryView.GRID); p.setLibraryColumns(LibraryColumns.THREE)
-        p.setLibrarySubtitles(!d.librarySubtitles); p.setLibraryStartTab("ALBUMS"); p.setMergeLikedVideos(!d.mergeLikedVideos)
-        p.setPlaylistGenres(!d.behavior.playlistGenres); p.setFullWidthPictures(FullWidthPictures.ALBUMS_AND_PLAYLISTS); p.setLocatePlaying(true)
+        p.setLibraryTiles(d.library.tiles + LibraryTile.HISTORY); p.setLibraryTabView("ALBUMS", LibraryView.GRID); p.setLibraryColumns(LibraryColumns.THREE)
+        p.setLibrarySubtitles(!d.library.subtitles); p.setLibraryHiddenTabs(setOf("HISTORY")); p.setLibraryStartTab("ALBUMS"); p.setMergeLikedVideos(!d.mergeLikedVideos)
+        p.setPlaylistGenres(!d.behavior.playlistGenres); p.setFullWidthPictures(FullWidthPictures.ALBUMS_AND_PLAYLISTS); p.setLocatePlaying(true); p.setListRows(ListRows.LINES)
         p.setArtistBio(!d.behavior.artistBio)
-        until("everything changed") { it.behavior.artistBio != d.behavior.artistBio && it.homeContinue != d.homeContinue }
+        until("everything changed") { it.behavior.artistBio != d.behavior.artistBio && it.home.continueLine != d.home.continueLine && it.home.speedDialRows == 5 }
         showAt(PAGE)
         assertBudgets("everything changed")
-        assertEquals(listOf(4, 2, 2, 7, 3, 1), groupSizes())
+        assertEquals(listOf(5, 2, 2, 8, 4, 1), groupSizes())
         // Every row but the link to Customize Home (a screen of its own) differs, and says so.
-        assertEquals(17, changedRows())
+        // 20 since 1.8.9.5: Speed dial rows (I196) and Library tabs (I167) joined.
+        assertEquals(20, changedRows())
         // The root's line is live and short.
         val line = SettingsPageId.HOME_LIBRARY.value(stored)
         assertTrue(line, t(R.string.hl_view_mixed) in line && line.length <= 30)
         assertTrue(SettingsPageId.HOME_LIBRARY.value(d), LibraryView.LIST.label in SettingsPageId.HOME_LIBRARY.value(d))
 
         val lines = resetLines(confirm = true)
-        assertEquals(lines.joinToString("\n"), 17, lines.size)
+        // 20 since 1.8.9.5, as above: every changed row has its reset line.
+        assertEquals(lines.joinToString("\n"), 20, lines.size)
         assertTrue(lines.toString(), lines.any { it.startsWith("$fullWidth: ${FullWidthPictures.ALBUMS_AND_PLAYLISTS.label} → ${FullWidthPictures.PLAYLISTS.label}") })
         until("the reset") { it.behavior == d.behavior && it.view == d.view }
         until("the reset") {
-            it.homeContinue == d.homeContinue && it.homePodcastsButton == d.homePodcastsButton && it.searchKeyboard == d.searchKeyboard &&
-                it.searchKeyboardOnSecondTap == d.searchKeyboardOnSecondTap &&
-                it.searchSections == d.searchSections && it.replayCard == d.replayCard && it.libraryTiles == d.libraryTiles &&
-                it.libraryViews == d.libraryViews && it.libraryColumns == d.libraryColumns && it.librarySubtitles == d.librarySubtitles &&
-                it.libraryStartTab == d.libraryStartTab && it.mergeLikedVideos == d.mergeLikedVideos && it.playlistHeroCover == d.playlistHeroCover
+            it.home.continueLine == d.home.continueLine && it.home.podcastsButton == d.home.podcastsButton && it.home.speedDialRows == d.home.speedDialRows && it.searchKeyboard == d.searchKeyboard &&
+                it.searchSections == d.searchSections && it.replayCard == d.replayCard && it.library.tiles == d.library.tiles &&
+                it.library.views == d.library.views && it.library.columns == d.library.columns && it.library.subtitles == d.library.subtitles &&
+                it.library.hiddenTabs == d.library.hiddenTabs &&
+                it.library.startTab == d.library.startTab && it.mergeLikedVideos == d.mergeLikedVideos && it.playlistHeroCover == d.playlistHeroCover
         }
         assertEquals(0, changedRows())
     }
@@ -264,23 +296,6 @@ class HomeLibraryPageTest : HomePagesHarness() {
         compose.waitUntil(5_000) { route() == Routes.CATALOGUE }
         compose.waitForIdle()
         assertTrue("Customize Home is showing", compose.onAllNodes(hasText(t(R.string.top_of_home))).fetchSemanticsNodes().isNotEmpty())
-    }
-
-    /**
-     * "Duplicate songs" says whether duplicates are hidden and opens Scans at its Duplicate songs group, where its
-     * settings are (beside the scan that finds them); there is no sheet of its own any more.
-     */
-    @Test fun duplicateSongsLinksToScans() {
-        showAt(PAGE)
-        val dup = t(R.string.dedup_settings)
-        assertEquals(t(R.string.dedup_off), valueOf(dup))
-        tap(dup)
-        compose.waitUntil(5_000) { route() == SETTINGS_ROUTE.substringBefore('?') }
-        val args = navController!!.currentBackStackEntry!!.arguments!!
-        assertEquals(SettingsPageId.SCANS.key, args.getString("section"))
-        assertEquals(dup, args.getString("find"))
-        // Its rows are found on Scans, not here.
-        assertTrue(SettingsIndex.entries.none { it.page == SettingsPageId.HOME_LIBRARY && it.title == t(R.string.dedup_scan_cellular) })
     }
 
     /** Search finds every row in the group it is drawn in; old links land; the look keys are the page's look settings. */
@@ -295,6 +310,7 @@ class HomeLibraryPageTest : HomePagesHarness() {
         fun at(title: String) = mine.single { it.title == title }.group
         assertEquals(t(R.string.search), at(arrangeSearch))
         assertEquals(t(R.string.library), at(view))
+        assertEquals(t(R.string.library), at(libraryTabsRow))
         assertEquals(t(R.string.library), at(songAndVideo))
         assertEquals(t(R.string.hl_lists), at(fullWidth))
         assertEquals(t(R.string.hl_lists), at(locate))

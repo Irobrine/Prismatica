@@ -327,6 +327,10 @@ private suspend fun searchVersions(c: com.prism.music.AppContainer, query: Strin
     }
 }
 
+/** Test tags of the versions sheet's filter field and its "Search YouTube" row (#393). */
+internal const val VERSIONS_FILTER = "versions:filter"
+internal const val VERSIONS_SEARCH = "versions:search"
+
 /** What a version's row (and the song menu, once picked) says of it: artist, album or "Video", length. */
 fun versionLabel(v: Song): String = listOfNotNull(
     v.artistText.takeIf { it.isNotBlank() },

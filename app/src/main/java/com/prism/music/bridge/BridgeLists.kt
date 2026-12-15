@@ -196,7 +196,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         m.u8(pills.size)
         for (f in pills) m.str(chipName(f)).str(f?.label ?: tr(R.string.on_this_phone))
         // The Library pill the phone opens on (its setting; Downloads and Tags aren't Library pills on the PC).
-        m.str(when (c.settings.current.libraryStartTab) { "SONGS" -> LIB_SONGS; "ALBUMS" -> LIB_ALBUMS; "ARTISTS" -> LIB_ARTISTS; "HISTORY" -> LIB_HISTORY; else -> LIB_PLAYLISTS })
+        m.str(when (c.settings.current.library.startTab) { "SONGS" -> LIB_SONGS; "ALBUMS" -> LIB_ALBUMS; "ARTISTS" -> LIB_ARTISTS; "HISTORY" -> LIB_HISTORY; else -> LIB_PLAYLISTS })
         link.setLists(m.finish().toArray())
     }
 
@@ -519,13 +519,13 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
     /** Home's sections as the phone shows them: the listener's layout (in season), then YouTube's shelves added by themselves. */
     private fun homeLayout(): List<com.prism.music.data.prefs.HomeSectionConfig> {
         val s = c.settings.current
-        val layout = com.prism.music.data.prefs.HomeSections.inSeason(s.homeLayout, c.seasonal.today()).filter { it.visible }
+        val layout = com.prism.music.data.prefs.HomeSections.inSeason(s.home.layout, c.seasonal.today()).filter { it.visible }
         val shelves = homeShelves()
         if (!s.autoAddSections || shelves.isEmpty()) return layout
-        val placed = com.prism.music.ui.screens.matchShelves(s.homeLayout.map { it.key }.filter { it.startsWith(com.prism.music.data.prefs.HomeSections.YT_PREFIX) }, shelves, knownShelves()).values
+        val placed = com.prism.music.ui.screens.matchShelves(s.home.layout.map { it.key }.filter { it.startsWith(com.prism.music.data.prefs.HomeSections.YT_PREFIX) }, shelves, knownShelves()).values
         val picks = shelves.quickPicks(s.accountName)
-        val dial = shelves.speedDial(s.accountName)?.takeIf { s.homeLayout.any { it.key == com.prism.music.data.prefs.HomeSections.SPEED_DIAL && it.visible } }
-        val extra = com.prism.music.ui.screens.extraShelves(shelves, s.homeLayout.map { it.key }.toSet(), placed, picks, picks, dial, s.homeHideKinds)
+        val dial = shelves.speedDial(s.accountName)?.takeIf { s.home.layout.any { it.key == com.prism.music.data.prefs.HomeSections.SPEED_DIAL && it.visible } }
+        val extra = com.prism.music.ui.screens.extraShelves(shelves, s.home.layout.map { it.key }.toSet(), placed, picks, picks, dial, s.home.hideKinds)
             .map { com.prism.music.data.prefs.HomeSectionConfig(com.prism.music.data.prefs.HomeSections.shelfKey(it.title), it.title) }
         return layout + extra
     }
@@ -587,7 +587,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         val shelves = homeShelves()
         val shelf = com.prism.music.ui.screens.matchShelves(listOf(key), shelves, knownShelves())[key]
             ?: shelves.firstOrNull { com.prism.music.data.prefs.HomeSections.shelfKey(it.title) == key } ?: return emptyList()
-        if (com.prism.music.ui.screens.shelfKind(shelf) in s.homeHideKinds) return emptyList()
+        if (com.prism.music.ui.screens.shelfKind(shelf) in s.home.hideKinds) return emptyList()
         return ExplicitFilter.items(s.behavior.explicitContent, shelf.items).distinctBy { it.id + "|" + it.title }
     }
 
@@ -607,13 +607,13 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
     private fun greeting(): List<BrowseItem> {
         val s = c.settings.current
         val out = ArrayList<BrowseItem>()
-        for (sc in s.homeShortcuts) when (sc) {
+        for (sc in s.home.shortcuts) when (sc) {
             com.prism.music.data.prefs.HomeShortcut.LIKED -> out += PlaylistItem(NAV_LIKED, tr(R.string.liked_songs), "", null)
             com.prism.music.data.prefs.HomeShortcut.DOWNLOADS -> out += PlaylistItem(NAV_DOWNLOADS, tr(R.string.downloads), "", null)
             else -> Unit // the others open a screen, with no songs of their own
         }
         val lists = c.prismLibrary.lists.value
-        for (p in s.homePlaylists) {
+        for (p in s.home.playlists) {
             if (p.id.startsWith(PrismLibrary.PREFIX)) {
                 val l = lists.firstOrNull { it.id == p.id } ?: continue
                 out += l.item()
@@ -621,7 +621,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         }
         val recent = c.library.recent.value.distinctBy { s0 ->
             s0.album?.id ?: s0.album?.title?.let { "t:" + it.lowercase() + "|" + s0.primaryArtist.lowercase() } ?: s0.id
-        }.take(s.homeRecentTiles)
+        }.take(s.home.recentTiles)
         for (song in recent) {
             val albumId = song.album?.id
             out += if (albumId != null) AlbumItem(albumId, song.album?.title.orEmpty(), song.primaryArtist, song.thumbnail) else SongItem(song)
@@ -1102,7 +1102,7 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
         val jaReady = models[ModelStore.Model.JAPANESE] == ModelStore.State.Ready || models[ModelStore.Model.SUDACHI] == ModelStore.State.Ready
         val furiganaOn = s.lyricsFurigana
         val key = listOf(song.id, lyrics, mode, skip, jaReady, furiganaOn, s.lyricsFuriganaParts, s.lyricsExtraPlace, c.romanizer.furiganaReady,
-            s.lyricsTranslate, s.lyricsTranslateTo)
+            s.lyrics.translate, s.lyrics.translateTo)
         if (!force && key == extrasKey) return
         extrasKey = key
         extrasJob?.cancel()
@@ -1123,8 +1123,8 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
             val shownMode = if (roman == null) RomanizeMode.OFF else mode
             link.sendQueueItems(listOf(encodeExtras(song.id, lines, shownMode, above, roman, ruby)))
             // Translations (the phone's setting): from the network, so after the rest, then all of it again.
-            if (!s.lyricsTranslate || lines.isEmpty() || !c.network.online.value) return@launch
-            val to = s.lyricsTranslateTo.ifBlank { com.prism.music.ui.player.defaultTranslateTarget() }
+            if (!s.lyrics.translate || lines.isEmpty() || !c.network.online.value) return@launch
+            val to = s.lyrics.translateTo.ifBlank { com.prism.music.ui.player.defaultTranslateTarget() }
             val asked = lines.map { l -> if (l.isGap || (l.text.startsWith("[") && l.text.endsWith("]"))) "" else l.text }
             val t = runCatching { c.translator.translate(asked, to) }.getOrNull()
             ensureActive()

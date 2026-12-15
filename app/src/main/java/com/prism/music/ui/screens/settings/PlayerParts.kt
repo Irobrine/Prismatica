@@ -39,6 +39,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
 import com.prism.music.data.prefs.AppSettings
+import com.prism.music.data.prefs.asItComes
+import com.prism.music.data.prefs.BleedFit
+import com.prism.music.data.prefs.CanvasKinds
 import com.prism.music.data.prefs.CoverShape
 import com.prism.music.data.prefs.LyricsAlign
 import com.prism.music.data.prefs.LyricsBackground
@@ -110,7 +113,7 @@ enum class EdgeToEdge(val cover: Boolean, val video: Boolean) {
             OFF -> tr(R.string.off)
             COVER -> tr(R.string.cover)
             VIDEO -> tr(R.string.video)
-            BOTH -> tr(R.string.both)
+            BOTH -> tr(R.string.edge_to_edge_both)
         }
 
     fun toStored(): Pair<Boolean, Boolean> = cover to video
@@ -120,38 +123,29 @@ enum class EdgeToEdge(val cover: Boolean, val video: Boolean) {
     }
 }
 
-/** Animated covers + Fill the player. Stored: (enabled, fills). "Fills" without "enabled" does nothing: Off, kept. */
+/**
+ * "Where it shows" (1.8.6), for Canvas's loops (an animated cover always plays in the cover): On the cover / Full screen. Stored:
+ * `canvasFillsBackground`, as before ("Fill the player" is Full screen). Whether anything shows at all is the two
+ * switches' ([com.prism.music.data.prefs.CanvasKinds]).
+ */
 internal fun canvasPlaceWords(fills: Boolean): String = if (fills) tr(R.string.full_screen) else tr(R.string.settings_player_on_the_cover)
 
 /** "When a song has both": the animated cover first (as before), or the music video's loop. */
 internal fun canvasBothWords(videoFirst: Boolean): String = if (videoFirst) tr(R.string.music_video_3) else tr(R.string.animated_cover)
 
-/** The Canvas row's line: Off while its switch is off, else where it shows. */
-internal fun canvasWords(s: com.prism.music.data.prefs.AppSettings): String =
-    if (com.prism.music.data.prefs.CanvasKinds.shown(s).videos) canvasPlaceWords(s.behavior.canvas.fillsBackground) else tr(R.string.off)
-
-enum class AnimatedCovers {
-    OFF, ON_THE_COVER, FILL_THE_PLAYER;
-
-    val label: String
-        get() = when (this) {
-            OFF -> tr(R.string.off)
-            ON_THE_COVER -> tr(R.string.settings_player_on_the_cover)
-            FILL_THE_PLAYER -> tr(R.string.fill_the_player)
-        }
-
-    fun toStored(was: Pair<Boolean, Boolean>): Pair<Boolean, Boolean> = keep(this, was, ::toMerged) {
-        when (it) { OFF -> false to false; ON_THE_COVER -> true to false; FILL_THE_PLAYER -> true to true }
-    }
-
-    companion object {
-        fun toMerged(stored: Pair<Boolean, Boolean>): AnimatedCovers = when {
-            !stored.first -> OFF
-            stored.second -> FILL_THE_PLAYER
-            else -> ON_THE_COVER
-        }
-    }
+/**
+ * The Canvas row's line: Off while its switch is off, else where it shows; #550 (1.8.8.5): and "Still in battery saver"
+ * while battery saver is on ([powerSave]) and is what holds it ("Move in battery saver" off).
+ */
+internal fun canvasWords(s: AppSettings, powerSave: Boolean = false): String {
+    if (!CanvasKinds.shown(s).videos) return tr(R.string.off)
+    val place = canvasPlaceWords(s.behavior.canvas.fillsBackground)
+    return if (com.prism.music.ui.player.heldBySaver(powerSave, s.behavior.canvas.movesInSaver)) "$place · ${tr(R.string.canvas_still_in_saver)}" else place
 }
+
+/** #550: the Animated covers row's line while battery saver holds them still (null otherwise: the row says nothing). */
+internal fun animatedCoversHeldWords(s: AppSettings, powerSave: Boolean): String? =
+    if (CanvasKinds.shown(s).covers && com.prism.music.ui.player.heldBySaver(powerSave, s.behavior.canvas.movesInSaver)) tr(R.string.canvas_still_in_saver) else null
 
 /**
  * Hide controls over videos + Video buttons wait for a tap. Stored: (controlsHide, buttonsHide). The plan names three
@@ -163,7 +157,7 @@ enum class VideoControls(val controlsHide: Boolean, val buttonsHide: Boolean) {
 
     val label: String
         get() = when (this) {
-            ALWAYS -> tr(R.string.always)
+            ALWAYS -> tr(R.string.video_controls_always_shown)
             HIDE_CONTROLS -> tr(R.string.settings_player_hide_controls)
             HIDE_CONTROLS_AND_BUTTONS -> tr(R.string.settings_player_hide_controls_and_buttons)
             BUTTONS_WAIT -> tr(R.string.settings_player_buttons_wait_only)
@@ -234,7 +228,7 @@ data class LineOnPlayer(val align: LyricsAlign, val lines: Int) {
 
 /** The page's groups (their titles are the page's `group(...)` titles and the search lines' groups). */
 internal object PlayerGroups {
-    val layout get() = tr(R.string.layout)
+    val layout get() = tr(R.string.settings_player_layout_group)
     val progress get() = tr(R.string.settings_player_progress_and_times)
     val title get() = tr(R.string.title)
     val cover get() = tr(R.string.cover)
@@ -256,9 +250,10 @@ internal class PlayerSetting<T>(
     val words: (T) -> String,
     val set: (SettingsRepository, T) -> Unit,
 ) {
-    fun changed(s: AppSettings): Boolean = get(s) != get(PLAYER_DEFAULTS)
-    fun line(s: AppSettings): String = resetLine(if (sheet == null) row else tr(R.string.settings_player_chip_info, sheet, row),words(get(s)), words(get(PLAYER_DEFAULTS)))
-    fun reset(prefs: SettingsRepository) = set(prefs, get(PLAYER_DEFAULTS))
+    // Compared with how Prism comes on this phone (1.8.7.6: a new install's own defaults count as how it comes).
+    fun changed(s: AppSettings): Boolean = get(s) != get(s.asItComes())
+    fun line(s: AppSettings): String = resetLine(if (sheet == null) row else tr(R.string.settings_player_chip_info, sheet, row),words(get(s)), words(get(s.asItComes())))
+    fun reset(prefs: SettingsRepository, s: AppSettings) = set(prefs, get(s.asItComes()))
 }
 
 /** Both ⋯ menus' choices: YouTube songs' own and files on the phone's ([PlayerParts]). */
@@ -284,13 +279,12 @@ private fun menuChoicesWords(v: MenuChoices): String {
 }
 
 internal val PLAYER_DEFAULTS = AppSettings()
-
 private fun onOff(v: Boolean) = if (v) tr(R.string.on_2) else tr(R.string.off)
 internal fun percent(v: Float) = "${(v * 100).roundToInt()}%"
 
 /** The parts of the player hidden now, as the row says them ("Hidden: Volume"). */
 internal fun hiddenPartsWords(s: AppSettings): String {
-    val hidden = PlayerPart.entries.filter { !s.shows(it) && it != PlayerPart.NAV_BAND && (s.mix || it !in PlayerPart.CROSSFADE) }
+    val hidden = PlayerPart.entries.filter { !s.shows(it) && it != PlayerPart.NAV_BAND && (s.mix.on || it !in PlayerPart.CROSSFADE) }
     return if (hidden.isEmpty()) tr(R.string.settings_player_all_shown) else tr(R.string.hidden_s, hidden.joinToString(", ") { it.label })
 }
 
@@ -299,17 +293,49 @@ internal fun hiddenPartsWords(s: AppSettings): String {
  * fresh install hides Volume; the row named it anyway). The controls always show.
  */
 internal fun deckWords(s: AppSettings): String =
-    s.playerDeck.filter { d -> com.prism.music.ui.screens.deckPart(d)?.let { s.shows(it) } ?: true }.joinToString(" · ") { it.label }
+    s.player.deck.filter { d -> com.prism.music.ui.screens.deckPart(d)?.let { s.shows(it) } ?: true }.joinToString(" · ") { it.label }
 
 internal fun movementWords(speed: Float): String =
     if (speed < 0.05f) tr(R.string.still) else worded(if (speed < 0.5f) tr(R.string.gentle) else tr(R.string.lively), speed)
 
+/** "Thinner · 80%", "Standard" (at 100%, where a percent says nothing more), "Thicker · 130%". */
 internal fun thicknessWords(v: Float): String =
-    worded(if (v < 0.85f) tr(R.string.thinner) else if (v <= 1.15f) tr(R.string.as_the_style) else tr(R.string.thicker), v)
+    if (v < 0.85f) worded(tr(R.string.thinner), v) else if (v <= 1.15f) {
+        if ((v * 100).roundToInt() == 100) tr(R.string.standard) else worded(tr(R.string.standard), v)
+    } else worded(tr(R.string.thicker), v)
+
+/** The player cover's corner roundness (0-32) in the words of Text & icons' corners: Square, Subtle, Round, Extra. */
+internal fun artCornerWords(v: Int): String = when {
+    v <= 0 -> tr(R.string.square)
+    v <= 8 -> tr(R.string.subtle)
+    v <= 20 -> tr(R.string.round)
+    else -> tr(R.string.extra)
+}
 
 internal fun backdropShowWords(at: Float): String {
     val show = com.prism.music.ui.player.backdropShowFromSlider(at)
     return worded(if (at < 0.01f) tr(R.string.dark) else if (show < 0.2f) tr(R.string.subtle) else if (show < 0.7f) tr(R.string.balanced) else tr(R.string.vivid), at)
+}
+
+/**
+ * The Vinyl layout's tonearm (#591, 1.8.8.5) as one choice: off, as it was (Classic), or bent like a real turntable's.
+ * Underneath it is still the stored switch (`vinyl_tonearm`) and the arm's shape (`vinyl_tonearm_style`).
+ */
+enum class TonearmChoice(val label: String) {
+    OFF(tr(R.string.off)), CLASSIC(tr(R.string.tonearm_classic)), TURNTABLE(tr(R.string.tonearm_turntable)),
+}
+
+internal fun tonearmChoice(s: AppSettings): TonearmChoice = when {
+    !s.vinylTonearm -> TonearmChoice.OFF
+    s.player.tonearm == com.prism.music.data.prefs.TonearmStyle.TURNTABLE -> TonearmChoice.TURNTABLE
+    else -> TonearmChoice.CLASSIC
+}
+
+/** What [choice] stores; Off keeps the arm's shape for when it's back. */
+internal fun setTonearm(prefs: SettingsRepository, choice: TonearmChoice) {
+    prefs.setVinylTonearm(choice != TonearmChoice.OFF)
+    if (choice == TonearmChoice.CLASSIC) prefs.setVinylTonearmStyle(com.prism.music.data.prefs.TonearmStyle.CLASSIC)
+    if (choice == TonearmChoice.TURNTABLE) prefs.setVinylTonearmStyle(com.prism.music.data.prefs.TonearmStyle.TURNTABLE)
 }
 
 /** Every setting of the page, in the page's order. */
@@ -317,20 +343,21 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
     val g = PlayerGroups
     val immersive = tr(R.string.settings_player_immersive_options)
     val lock = tr(R.string.settings_player_lock_options)
+    val canvasSheet = tr(R.string.canvas)
+    val screenSheet = tr(R.string.screen)
     fun <T> ps(keys: List<String>, group: String, row: Int, get: (AppSettings) -> T, words: (T) -> String, sheet: String? = null, set: (SettingsRepository, T) -> Unit) =
         PlayerSetting(keys, group, tr(row), sheet, get, words, set)
     fun flag(keys: List<String>, group: String, row: Int, get: (AppSettings) -> Boolean, sheet: String? = null, set: (SettingsRepository, Boolean) -> Unit) =
         ps(keys, group, row, get, ::onOff, sheet, set)
-    val canvasSheet = tr(R.string.canvas)
     listOf(
         // Layout
-        ps(listOf("player_layout"), g.layout, R.string.layout, { it.playerLayout }, { it.label }) { p, v -> p.setPlayerLayout(v) },
-        flag(listOf("vinyl_tonearm"), g.layout, R.string.tonearm, { it.vinylTonearm }) { p, v -> p.setVinylTonearm(v) },
-        ps(listOf("player_background"), g.layout, R.string.background, { it.playerBackground }, { it.label }) { p, v -> p.setPlayerBackground(v) },
-        ps(listOf("player_backdrop_show"), g.layout, R.string.show_background, { it.playerBackdropShow }, { backdropShowWords(com.prism.music.ui.player.backdropShowOnSlider(it)) }) { p, v -> p.setPlayerBackdropShow(v) },
+        ps(listOf("player_layout"), g.layout, R.string.layout, { it.player.layout }, { it.label }) { p, v -> p.setPlayerLayout(v) },
+        ps(listOf("vinyl_tonearm", "vinyl_tonearm_style"), g.layout, R.string.tonearm, ::tonearmChoice, { it.label }) { p, v -> setTonearm(p, v) },
+        ps(listOf("player_background"), g.layout, R.string.background, { it.player.background }, { it.label }) { p, v -> p.setPlayerBackground(v) },
+        ps(listOf("player_backdrop_show"), g.layout, R.string.show_background, { it.player.backdropShow }, { backdropShowWords(com.prism.music.ui.player.backdropShowOnSlider(it)) }) { p, v -> p.setPlayerBackdropShow(v) },
         ps(listOf("player_gradient_depth"), g.layout, R.string.gradient_depth, { it.view.gradientDepth }, ::percent) { p, v -> p.setGradientDepth(v) },
         ps(listOf("mesh_speed", "mesh_intensity"), g.layout, R.string.background_movement, { it.meshSpeed to it.meshIntensity }, { movementWords(it.first) }) { p, v -> p.setMeshSpeed(v.first); p.setMeshIntensity(v.second) },
-        ps(listOf("player_blur"), g.layout, R.string.softness, { it.playerBlur }, ::percent) { p, v -> p.setPlayerBlur(v) },
+        ps(listOf("player_blur"), g.layout, R.string.softness, { it.player.blur }, ::percent) { p, v -> p.setPlayerBlur(v) },
         ps(listOf("transport_style"), g.layout, R.string.controls, { it.transportStyle }, { it.label }) { p, v -> p.setTransportStyle(v) },
         flag(listOf("play_ring"), g.layout, R.string.ring_on_the_play_button, { it.view.playRing }) { p, v -> p.setPlayRing(v) },
         ps(listOf("player_buttons_pill"), g.layout, R.string.buttons, { it.view.buttonsPill }, { if (it) tr(R.string.in_a_capsule) else tr(R.string.apart) }) { p, v -> p.setButtonsPill(v) },
@@ -342,20 +369,20 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
         ps(listOf("scrubber_style"), g.progress, R.string.style, { it.scrubberStyle }, { it.label }) { p, v -> p.setScrubberStyle(v) },
         ps(listOf("scrubber_color"), g.progress, R.string.progress_bar_color, { it.scrubberColor }, { it.label }) { p, v -> p.setScrubberColor(v) },
         ps(listOf("scrubber_thickness"), g.progress, R.string.progress_bar_thickness, { it.scrubberThickness }, ::thicknessWords) { p, v -> p.setScrubberThickness(v) },
-        ps(listOf("scrubber_thumb"), g.progress, R.string.knob_at_the_playhead, { it.scrubberThumb }, { it.label }) { p, v -> p.setScrubberThumb(v) },
+        ps(listOf("scrubber_thumb"), g.progress, R.string.progress_bar_knob, { it.scrubberThumb }, { it.label }) { p, v -> p.setScrubberThumb(v) },
         flag(listOf("volume_matches_progress"), g.progress, R.string.volume_bar_like_the_progress_bar, { it.volumeMatchesProgress }) { p, v -> p.setVolumeMatchesProgress(v) },
-        ps(listOf("player_times"), g.progress, R.string.times, { it.playerTimes }, { it.label }) { p, v -> p.setPlayerTimes(v) },
+        ps(listOf("player_times"), g.progress, R.string.times, { it.player.times }, { it.label }) { p, v -> p.setPlayerTimes(v) },
         ps(listOf("show_track_length"), g.progress, R.string.settings_player_right_hand_time, { it.showTrackLength }, { if (it) tr(R.string.song_length) else tr(R.string.time_left) }) { p, v -> p.setShowTrackLength(v) },
         flag(listOf("crossfade_shape"), g.progress, R.string.crossfade_on_the_progress_bar, { it.view.crossfadeShape }) { p, v -> p.setCrossfadeShape(v) },
         // Title
-        ps(listOf("player_title_align"), g.title, R.string.alignment, { it.playerTitleAlign }, { it.label }) { p, v -> p.setPlayerTitleAlign(v) },
-        ps(listOf("player_title_size"), g.title, R.string.size, { it.playerTitleSize }, { it.label }) { p, v -> p.setPlayerTitleSize(v) },
+        ps(listOf("player_title_align"), g.title, R.string.alignment, { it.player.titleAlign }, { it.label }) { p, v -> p.setPlayerTitleAlign(v) },
+        ps(listOf("player_title_size"), g.title, R.string.size, { it.player.titleSize }, { it.label }) { p, v -> p.setPlayerTitleSize(v) },
         ps(listOf("player_title_weight"), g.title, R.string.weight, { it.type.playerTitleWeight }, { it.label }) { p, v -> p.setPlayerTitleWeight(v) },
-        flag(listOf("player_title_scroll"), g.title, R.string.scrolling_titles, { it.playerTitleScroll }) { p, v -> p.setPlayerTitleScroll(v) },
+        flag(listOf("player_title_scroll"), g.title, R.string.scrolling_titles, { it.player.titleScroll }) { p, v -> p.setPlayerTitleScroll(v) },
         ps(listOf("player_artist_links"), g.title, R.string.each_artist_its_own_link, { it.view.artistLinks }, ::artistLinksWords) { p, v -> p.setArtistLinks(v) },
         // Cover
         ps(listOf("cover_size"), g.cover, R.string.cover_size, { it.coverSize }, { it.label }) { p, v -> p.setCoverSize(v) },
-        ps(listOf("player_art_corners"), g.cover, R.string.cover_corners, { it.playerArtCorners }, { tr(R.string.dp, it) }) { p, v -> p.setPlayerArtCorners(v) },
+        ps(listOf("player_art_corners"), g.cover, R.string.cover_corners, { it.player.artCorners }, ::artCornerWords) { p, v -> p.setPlayerArtCorners(v) },
         ps(listOf("cover_shape_player"), g.cover, R.string.settings_player_cover_shape, { it.shapes.player }, { it.label }) { p, v -> p.setCoverShape("player", v) },
         ps(
             listOf("full_bleed_artwork", "video_full_bleed"), g.cover, R.string.settings_player_edge_to_edge,
@@ -364,36 +391,38 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
         ps(listOf("bleed_fit"), g.cover, R.string.how_the_cover_fits, { it.view.bleedFit }, { it.label }) { p, v -> p.setBleedFit(v) },
         flag(listOf("bleed_roomy"), g.cover, R.string.more_room_for_the_picture, { it.view.bleedRoomy }) { p, v -> p.setBleedRoomy(v) },
         flag(listOf("art_shrink_on_pause"), g.cover, R.string.shrink_when_paused, { it.artShrinkOnPause }) { p, v -> p.setArtShrinkOnPause(v) },
-        ps(
-            listOf("cover_flight", "cover_flight_back"), g.cover, R.string.settings_player_cover_animation,
-            { it.view.coverFlight to it.view.coverFlightBack }, { CoverAnimation.toMerged(it).label },
-        ) { p, v -> p.setCoverFlight(v.first); p.setCoverFlightBack(v.second) },
-        flag(listOf("canvas_enabled", "canvas_covers"), g.cover, R.string.animated_covers, { com.prism.music.data.prefs.CanvasKinds.shown(it).covers }) { p, v -> p.setCanvasKinds(covers = v) },
-        flag(listOf("canvas_use_videos"), g.cover, R.string.canvas, { com.prism.music.data.prefs.CanvasKinds.shown(it).videos }, canvasSheet) { p, v -> p.setCanvasKinds(videos = v) },
+        // Owner, 2026-11-13 ("keep these options separate"): Animated covers on the page, Canvas (the loops from music
+        // videos) a switch in its own row's sheet; "Canvas on" (canvas_enabled) is stored as either of them on.
+        flag(listOf("canvas_enabled", "canvas_covers"), g.cover, R.string.animated_covers, { CanvasKinds.shown(it).covers }) { p, v -> p.setCanvasKinds(covers = v) },
+        flag(listOf("canvas_use_videos"), g.cover, R.string.canvas_loops_from_videos, { CanvasKinds.shown(it).videos }, canvasSheet) { p, v -> p.setCanvasKinds(videos = v) },
+        // 1.8.7.6: set by hand, its one-time offer after the Spotify sign-in is answered too (shown while signed in).
         flag(listOf("canvas_spotify_first", "canvas_spotify_offered"), g.cover, R.string.spot_canvas_first, { it.behavior.canvas.spotifyFirst }, canvasSheet) { p, v -> p.setCanvasSpotifyFirst(v) },
         flag(listOf("canvas_videos_cellular"), g.cover, R.string.use_mobile_data, { it.behavior.canvas.videosOnCellular }, canvasSheet) { p, v -> p.setCanvasVideosOnCellular(v) },
         ps(listOf("canvas_video_first"), g.cover, R.string.canvas_both, { it.behavior.canvas.videoFirst }, ::canvasBothWords, canvasSheet) { p, v -> p.setCanvasVideoFirst(v) },
         flag(listOf("canvas_lighter"), g.cover, R.string.canvas_lighter, { it.behavior.canvas.lighter }, canvasSheet) { p, v -> p.setCanvasLighter(v) },
         ps(listOf("canvas_fills_background"), g.cover, R.string.canvas_where, { it.behavior.canvas.fillsBackground }, ::canvasPlaceWords, canvasSheet) { p, v -> p.setCanvasFillsBackground(v) },
+        ps(listOf("canvas_brightness"), g.cover, R.string.look_canvas_brightness, { it.behavior.canvas.brightness }, ::percent, canvasSheet) { p, v -> p.setCanvasBrightness(v) },
         flag(listOf("canvas_keep_controls"), g.cover, R.string.canvas_keep_controls, { it.behavior.canvas.keepControls }, canvasSheet) { p, v -> p.setCanvasKeepControls(v) },
         flag(listOf("canvas_lyrics"), g.cover, R.string.canvas_lyrics, { it.behavior.canvas.lyrics }, canvasSheet) { p, v -> p.setCanvasLyrics(v) },
+        // 1.8.8.5 (#550): Canvas and animated covers moving in battery saver.
+        flag(listOf("canvas_moves_in_saver"), g.cover, R.string.canvas_moves_in_saver, { it.behavior.canvas.movesInSaver }, canvasSheet) { p, v -> p.setCanvasMovesInSaver(v) },
         // On it
         ps(
             listOf("player_hidden_parts", "player_handle", "show_playing_from", "lyrics_on_player", "show_quality", "best_part_button", "player_shuffle_repeat", "hide_volume_bar", "show_output_device", "player_nav_band", "crossfade_mark", "blend_covers"),
             g.onIt, R.string.what_s_on_the_player,
             { s -> PlayerPart.entries.filter { !s.shows(it) }.toSet() }, { h -> if (h.isEmpty()) tr(R.string.settings_player_all_shown) else tr(R.string.hidden_s, h.joinToString(", ") { it.label }) },
         ) { p, v -> PlayerPart.entries.forEach { part -> p.setPartShown(part, part !in v) } },
-        ps(listOf("player_deck"), g.onIt, R.string.under_the_title, { it.playerDeck }, { d -> d.joinToString(" · ") { it.label } }) { p, v -> p.setPlayerDeck(v) },
+        ps(listOf("player_deck"), g.onIt, R.string.under_the_title, { it.player.deck }, { d -> d.joinToString(" · ") { it.label } }) { p, v -> p.setPlayerDeck(v) },
         ps(
             listOf("player_buttons", "show_video_switch"), g.onIt, R.string.buttons_in_the_row,
-            { it.playerButtons to it.showVideoSwitch }, ::rowButtonsWords,
+            { it.player.buttons to it.showVideoSwitch }, ::rowButtonsWords,
         ) { p, v -> p.setPlayerButtons(v.first); p.setShowVideoSwitch(v.second) },
         ps(listOf("volume_control"), g.onIt, R.string.the_volume_slider_changes, { it.volumeControl }, { it.label }) { p, v -> p.setVolumeControl(v) },
         ps(
             listOf(
                 "player_menu_hidden", "player_menu_tiles", "player_menu_hidden_local", "player_menu_tiles_local",
                 "player_menu_order", "player_menu_order_local",
-            ), g.onIt, R.string.edit_this_menu,
+            ), g.onIt, R.string.settings_player_edit_menu,
             {
                 MenuChoices(
                     it.view.parts.menuHidden, it.view.parts.menuTiles,
@@ -417,12 +446,19 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
         // Modes
         ps(listOf("visualizer"), g.modes, R.string.visualizer, { it.visualizer }, { it.label }) { p, v -> p.setVisualizer(v) },
         ps(listOf("visualizer_color"), g.modes, R.string.visualizer_color, { it.visualizerColor }, { it.label }) { p, v -> p.setVisualizerColor(v) },
+        // 1.8.6: from Cover, which keeps to seven rows with Animated covers and Canvas apart.
+        ps(
+            listOf("cover_flight", "cover_flight_back"), g.modes, R.string.settings_player_cover_animation,
+            { it.view.coverFlight to it.view.coverFlightBack }, { CoverAnimation.toMerged(it).label },
+        ) { p, v -> p.setCoverFlight(v.first); p.setCoverFlightBack(v.second) },
         flag(listOf("immersive_player"), g.modes, R.string.immersive_mode, { it.immersivePlayer }) { p, v -> p.setImmersivePlayer(v) },
         ps(listOf("immersive_art"), g.modes, R.string.artwork, { it.immersiveArt }, { it.label }, immersive) { p, v -> p.setImmersiveArt(v) },
         ps(listOf("immersive_lyrics"), g.modes, R.string.lyrics, { it.immersiveLyrics }, { it.label }, immersive) { p, v -> p.setImmersiveLyrics(v) },
         flag(listOf("immersive_controls"), g.modes, R.string.keep_controls_on_screen, { it.immersiveControls }, immersive) { p, v -> p.setImmersiveControls(v) },
         flag(listOf("immersive_video"), g.modes, R.string.show_the_video, { it.view.immersiveVideo }, immersive) { p, v -> p.setImmersiveVideo(v) },
         ps(listOf("immersive_background"), g.modes, R.string.background, { it.immersiveBackground }, ::immersiveBackgroundWords, immersive) { p, v -> p.setImmersiveBackground(v) },
+        // 1.8.8.5 (#596).
+        ps(listOf("canvas_immersive_source"), g.modes, R.string.immersive_canvas_source, { it.behavior.canvas.immersiveSource }, { it.label }, immersive) { p, v -> p.setCanvasImmersiveSource(v) },
         flag(listOf("lock_screen_player"), g.modes, R.string.lock_screen_title, { it.behavior.lockScreen }) { p, v -> p.setLockScreen(v) },
         ps(listOf("lock_screen_layout"), g.modes, R.string.lock_screen_layout_label, { it.behavior.lockScreenLayout }, { it.label }, lock) { p, v -> p.setLockScreenLayout(v) },
         flag(listOf("lock_screen_player_look"), g.modes, R.string.settings_player_same_look, { it.view.lockScreenPlayerLook }, lock) { p, v -> p.setLockScreenPlayerLook(v) },
@@ -434,6 +470,9 @@ internal val playerSettings: List<PlayerSetting<*>> by lazy {
         ps(listOf("lock_screen_paused"), g.modes, R.string.lock_screen_paused_label, { it.behavior.lockScreenPaused }, { it.label }, lock) { p, v -> p.setLockScreenPaused(v) },
         flag(listOf("lock_screen_hide_song"), g.modes, R.string.lock_screen_hide, { it.behavior.lockScreenHideSong }, lock) { p, v -> p.setLockScreenHideSong(v) },
         flag(listOf("desk_mode"), g.modes, R.string.desk_mode, { it.tv.deskMode }) { p, v -> p.setDeskMode(v) },
+        // 1.8.8.5 (#484, #422): the two screen switches share one "Screen" row, so Modes keeps to seven rows.
+        flag(listOf("player_screen_on"), g.modes, R.string.player_screen_on, { it.behavior.playerScreenOn }, screenSheet) { p, v -> p.setPlayerScreenOn(v) },
+        flag(listOf("sideways_video_full"), g.modes, R.string.sideways_video_full, { it.behavior.sidewaysVideoFull }, screenSheet) { p, v -> p.setSidewaysVideoFull(v) },
     )
 }
 
@@ -457,7 +496,7 @@ internal fun rowButtonsWords(v: Pair<List<PlayerButton>, Boolean>): String =
 internal fun resetPlayerPage(prefs: SettingsRepository, s: AppSettings) {
     val rest = playerSettings.filter { it.changed(s) && !playerLookKeys.containsAll(it.keys) }
     prefs.resetLookKeys(playerLookKeys)
-    rest.forEach { it.reset(prefs) }
+    rest.forEach { it.reset(prefs, s) }
 }
 
 // ---------------------------------------------------------------------------- Sheets
@@ -470,6 +509,7 @@ internal fun resetPlayerPage(prefs: SettingsRepository, s: AppSettings) {
 internal fun SheetRow(
     title: String,
     value: String,
+    modifier: Modifier = Modifier,
     info: String? = null,
     changed: Boolean = false,
     icon: ImageVector? = null,
@@ -479,7 +519,7 @@ internal fun SheetRow(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var open by rememberSaveable(title, "player-sheet") { mutableStateOf(false) }
-    LinkRow(title, value = value, icon = icon, info = info, changed = changed, trailing = trailing) { open = true }
+    LinkRow(title, modifier = modifier, value = value, icon = icon, info = info, changed = changed, trailing = trailing) { open = true }
     if (open) {
         if (sheetTitle != null) RowsSheet(sheetTitle, { open = false }, info, content)
         else UntitledSheet({ open = false }, content)

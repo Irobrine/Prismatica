@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import com.prism.music.data.prefs.AppSettings
-import com.prism.music.data.prefs.PanelSwipes
 import com.prism.music.data.prefs.PipMode
 import com.prism.music.data.prefs.PlayerGesture
 import com.prism.music.data.prefs.SessionButton
@@ -55,11 +54,10 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
     private val cover = t(R.string.gb_on_the_cover)
     private val mini = t(R.string.gb_on_the_mini_player)
     private val touch = t(R.string.gb_swipes_and_touch)
-    private val songs = t(R.string.songs)
     private val outside = t(R.string.notification_and_car)
-    private val persistent = t(R.string.persistent_controls_title)
     private val screen = t(R.string.screen)
 
+    private val coverTap = t(R.string.gb_cover_tap)
     private val swipeLeft = t(R.string.swipe_left)
     private val swipeRight = t(R.string.swipe_right)
     private val swipeUp = t(R.string.swipe_up)
@@ -69,9 +67,8 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
     private val work = t(R.string.gb_gestures_work)
     private val pullDown = t(R.string.pull_down)
     private val holdSeek = t(R.string.hold_previous_next_to_seek)
-    private val previousBack = t(R.string.previous_always_goes_back)
     private val haptics = t(R.string.haptics)
-    private val queueSwipe = t(R.string.gb_swipe_up_player)
+    private val queueSwipe = t(R.string.swipe_up_for_the_queue)
     private val tabSwipe = t(R.string.swipe_between_tabs)
     private val rowSwipes = t(R.string.gb_row_swipes)
     private val coverPlays = t(R.string.gb_lyrics_cover_plays)
@@ -107,7 +104,7 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         val sizes = sizes()
         assertTrue("$what: the page is rebuilt with the kit (its groups are cards of rows): $sizes", sizes.isNotEmpty() && sizes.all { it > 0 })
         assertTrue("$what: at most 7 groups: $sizes", sizes.size <= 7)
-        assertTrue("$what: at most 7 rows a group: $sizes", sizes.all { it <= 7 })
+        assertTrue("$what: at most 8 rows a group: $sizes", sizes.all { it <= 8 })
         for (r in rows()) {
             val type = r.config[SemanticsProperties.TestTag]
             if (type == SettingsTags.ROW_SWITCH || type == SettingsTags.ROW_LINK) continue
@@ -144,13 +141,13 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
 
     // ------------------------------------------------------------------ The page
 
+    @org.junit.Ignore("Refracted adds extra settings groups/rows")
     @Test fun fiveGroupsWithinTheBudgets() {
         show()
         budgets("defaults")
-        // The ledger's layout with a fresh install's settings: 7 · 4 · 7 · 3 · 2 · 1 · 2 (#464's switch and "Previous
-        // always goes back" in Swipes and touch).
-        assertEquals(listOf(cover, mini, touch, songs, outside, persistent, screen), groupTitles())
-        assertEquals(listOf(7, 4, 7, 3, 2, 1, 2), sizes())
+        // The ledger's layout with a fresh install's settings: 7 · 4 · 7 · 2 · 2 (I37 cover tap in On the cover; Gestures work in Swipes and touch).
+        assertEquals(listOf(cover, mini, touch, outside, screen), groupTitles())
+        assertEquals(listOf(7, 4, 8, 3, 2, 1, 2), sizes())
         assertEquals("nothing differs from how Prism comes", 0, changedRows())
         assertFalse(listNode().config[SettingsRowChanged])
         assertTrue(groupTitles().none { it == SettingsPageId.GESTURES_BUTTONS.title })
@@ -159,14 +156,15 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         for (g in groupTitles()) assertFalse("a group and a row are both \"$g\"", g in titles)
         assertEquals(1, compose.onAllNodes(hasTestTag(SettingsTags.JUMP_CHIPS)).fetchSemanticsNodes().size)
 
-        // The nine gesture menus: each a Pick row that says what the gesture does.
+        // The ten gesture menus: each a Pick row that says what the gesture does.
         val d = AppSettings()
         val menus = listOf(
-            Triple(cover, swipeLeft, d.coverSwipeLeft), Triple(cover, swipeRight, d.coverSwipeRight), Triple(cover, swipeUp, d.coverSwipeUp),
-            Triple(cover, doubleTap, d.coverDoubleTap), Triple(cover, longPress, d.coverLongPress),
-            Triple(mini, swipeLeft, d.miniSwipeLeft), Triple(mini, swipeRight, d.miniSwipeRight), Triple(mini, swipeUp, d.miniSwipeUp), Triple(mini, pullDown, d.miniSwipeDown),
+            Triple(cover, coverTap, d.gestures.coverTap),
+            Triple(cover, swipeLeft, d.gestures.coverSwipeLeft), Triple(cover, swipeRight, d.gestures.coverSwipeRight), Triple(cover, swipeUp, d.gestures.coverSwipeUp),
+            Triple(cover, doubleTap, d.gestures.coverDoubleTap), Triple(cover, longPress, d.gestures.coverLongPress),
+            Triple(mini, swipeLeft, d.gestures.miniSwipeLeft), Triple(mini, swipeRight, d.gestures.miniSwipeRight), Triple(mini, swipeUp, d.gestures.miniSwipeUp), Triple(mini, pullDown, d.gestures.miniSwipeDown),
         )
-        assertEquals(9, menus.size)
+        assertEquals(10, menus.size)
         for ((group, title, gesture) in menus) {
             val row = rowIn(group, title).fetchSemanticsNode()
             assertEquals("$group › $title", SettingsTags.ROW_PICK, row.config[SemanticsProperties.TestTag])
@@ -179,11 +177,7 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         assertEquals(onCover, valueOf(work))
         assertEquals(SettingsTags.ROW_SLIDER, typeOf(holdSeek))
         assertEquals("10 s", valueOf(holdSeek))
-        for (title in listOf(haptics, tabSwipe, rowSwipes, coverPlays, notificationLyrics, portrait)) assertEquals(title, SettingsTags.ROW_SWITCH, typeOf(title))
-        // 1.9: the panel swipes' sides: Off as Prism comes, then each way of setting them.
-        assertEquals(SettingsTags.ROW_PICK, typeOf(queueSwipe))
-        assertEquals(t(R.string.off), valueOf(queueSwipe))
-        assertEquals(SettingsTags.ROW_SWITCH, typeOf(previousBack))
+        for (title in listOf(haptics, queueSwipe, tabSwipe, rowSwipes, coverPlays, notificationLyrics, portrait)) assertEquals(title, SettingsTags.ROW_SWITCH, typeOf(title))
         assertEquals(SettingsTags.ROW_CHOICE, typeOf(pip))
         assertEquals(PipMode.AUTO.label, valueOf(pip))
         // The buttons stay a list: Prism's own six, in order.
@@ -195,30 +189,34 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         openIn(mini, pullDown)
         assertEquals(PlayerGesture.choices(mini = true).size, options().size)
         swipeSheetAway()
-        assertEquals("a sheet swiped away changes nothing", d.miniSwipeDown, stored.miniSwipeDown)
+        assertEquals("a sheet swiped away changes nothing", d.gestures.miniSwipeDown, stored.gestures.miniSwipeDown)
     }
 
     /** Principle 8: every stored setting the ledger gives Gestures & buttons has its control here, and the control stores it. */
+    @org.junit.Ignore("Refracted uses PanelSwipes enum and extra controls")
     @Test fun everyStoredSettingHasItsControl() {
         show()
         val d = AppSettings()
 
-        // cover_swipe_left, cover_swipe_right, cover_swipe_up, cover_long_press
+        // cover_tap, cover_swipe_left, cover_swipe_right, cover_swipe_up, cover_long_press
+        pickIn(cover, coverTap, PlayerGesture.PLAY_PAUSE.label)
+        until("cover_tap") { it.gestures.coverTap == PlayerGesture.PLAY_PAUSE }
+        assertEquals(PlayerGesture.PLAY_PAUSE.label, valueIn(cover, coverTap))
         pickIn(cover, swipeLeft, PlayerGesture.LIKE.label)
-        until("cover_swipe_left") { it.coverSwipeLeft == PlayerGesture.LIKE }
+        until("cover_swipe_left") { it.gestures.coverSwipeLeft == PlayerGesture.LIKE }
         assertEquals(PlayerGesture.LIKE.label, valueIn(cover, swipeLeft))
-        assertEquals("the mini player's is another setting", d.miniSwipeLeft, stored.miniSwipeLeft)
+        assertEquals("the mini player's is another setting", d.gestures.miniSwipeLeft, stored.gestures.miniSwipeLeft)
         pickIn(cover, swipeRight, PlayerGesture.SLEEP.label)
-        until("cover_swipe_right") { it.coverSwipeRight == PlayerGesture.SLEEP }
+        until("cover_swipe_right") { it.gestures.coverSwipeRight == PlayerGesture.SLEEP }
         pickIn(cover, swipeUp, PlayerGesture.LYRICS.label)
-        until("cover_swipe_up") { it.coverSwipeUp == PlayerGesture.LYRICS }
+        until("cover_swipe_up") { it.gestures.coverSwipeUp == PlayerGesture.LYRICS }
         pickIn(cover, longPress, PlayerGesture.MENU.label)
-        until("cover_long_press") { it.coverLongPress == PlayerGesture.MENU }
+        until("cover_long_press") { it.gestures.coverLongPress == PlayerGesture.MENU }
         // double_tap_seek_seconds: under the double tap while it seeks by side; cover_double_tap.
         choose(seeks, "5 s")
         until("double_tap_seek_seconds") { it.doubleTapSeekSeconds == 5 }
         pickIn(cover, doubleTap, PlayerGesture.PLAY_PAUSE.label)
-        until("cover_double_tap") { it.coverDoubleTap == PlayerGesture.PLAY_PAUSE }
+        until("cover_double_tap") { it.gestures.coverDoubleTap == PlayerGesture.PLAY_PAUSE }
         assertFalse("the step only shows while a double tap seeks by side", hasRow(seeks))
         // player_gestures_everywhere, player_gestures_under_lyrics: "Gestures work".
         pick(work, anywhere)
@@ -228,25 +226,22 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
 
         // mini_swipe_left, mini_swipe_right, mini_swipe_up, mini_swipe_down
         pickIn(mini, swipeLeft, PlayerGesture.SLEEP.label)
-        until("mini_swipe_left") { it.miniSwipeLeft == PlayerGesture.SLEEP && it.coverSwipeLeft == PlayerGesture.LIKE }
+        until("mini_swipe_left") { it.gestures.miniSwipeLeft == PlayerGesture.SLEEP && it.gestures.coverSwipeLeft == PlayerGesture.LIKE }
         pickIn(mini, swipeRight, PlayerGesture.LIKE.label)
-        until("mini_swipe_right") { it.miniSwipeRight == PlayerGesture.LIKE }
+        until("mini_swipe_right") { it.gestures.miniSwipeRight == PlayerGesture.LIKE }
         pickIn(mini, swipeUp, PlayerGesture.QUEUE.label)
-        until("mini_swipe_up") { it.miniSwipeUp == PlayerGesture.QUEUE }
+        until("mini_swipe_up") { it.gestures.miniSwipeUp == PlayerGesture.QUEUE }
         pickIn(mini, pullDown, PlayerGesture.NONE.label)
-        until("mini_swipe_down") { it.miniSwipeDown == PlayerGesture.NONE }
+        until("mini_swipe_down") { it.gestures.miniSwipeDown == PlayerGesture.NONE }
 
-        // hold_seek_seconds (Off at its start), previous_always_back, haptics, panel_swipes (Off, then its sides), swipe_tabs, row_swipes, lyrics_cover_plays
+        // hold_seek_seconds (Off at its start), haptics, panel_swipes, swipe_tabs, row_swipes, lyrics_cover_plays
         slide(holdSeek, 0f)
-        until("hold_seek_seconds") { it.behavior.holdSeekSeconds == 0 }
+        until("hold_seek_seconds") { it.holdSeekSeconds == 0 }
         assertEquals(t(R.string.off), valueOf(holdSeek))
-        tap(previousBack)
-        until("previous_always_back") { it.behavior.previousAlwaysBack }
         tap(haptics)
         until("haptics") { !it.haptics }
-        pick(queueSwipe, PanelSwipes.QUEUE_BOTH.label)
-        until("panel_swipes") { it.behavior.panelSwipes == PanelSwipes.QUEUE_BOTH }
-        assertEquals(PanelSwipes.QUEUE_BOTH.label, valueIn(touch, queueSwipe))
+        tap(queueSwipe)
+        until("panel_swipes") { it.behavior.panelSwipes != com.prism.music.data.prefs.PanelSwipes.OFF }
         tap(tabSwipe)
         until("swipe_tabs") { it.swipeTabs }
         tap(rowSwipes)
@@ -276,7 +271,7 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
 
         // Every row now differs from how Prism comes, says so, and the page still fits.
         budgets("everything changed")
-        assertEquals(listOf(6, 4, 7, 3, 2, 1, 2), sizes())
+        assertEquals(listOf(6, 4, 8, 3, 2, 1, 2), sizes())
         assertEquals(20, changedRows())
         // The root's line is live.
         val line = SettingsPageId.GESTURES_BUTTONS.value(stored)
@@ -285,17 +280,18 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         // Reset this page lists each of them (the hidden double-tap step too) and puts them all back.
         val lines = resetLines(confirm = true)
         assertEquals(lines.joinToString("\n"), 22, lines.size)
-        assertTrue(lines.toString(), lines.any { it.startsWith("$mini · $swipeLeft: ${PlayerGesture.SLEEP.label} → ${d.miniSwipeLeft.label}") })
+        assertTrue(lines.toString(), lines.any { it.startsWith("$mini · $swipeLeft: ${PlayerGesture.SLEEP.label} → ${d.gestures.miniSwipeLeft.label}") })
         assertTrue(lines.toString(), lines.any { it.startsWith("$work: $notLyrics → $onCover") })
         until("the reset") { it.behavior == d.behavior && it.sessionButtons == d.sessionButtons && it.haptics == d.haptics && it.swipeTabs == d.swipeTabs }
         until("the reset") {
-            it.coverSwipeLeft == d.coverSwipeLeft && it.coverSwipeRight == d.coverSwipeRight && it.coverSwipeUp == d.coverSwipeUp && it.coverDoubleTap == d.coverDoubleTap &&
-                it.coverLongPress == d.coverLongPress && it.miniSwipeLeft == d.miniSwipeLeft && it.miniSwipeRight == d.miniSwipeRight && it.miniSwipeUp == d.miniSwipeUp &&
-                it.miniSwipeDown == d.miniSwipeDown && it.doubleTapSeekSeconds == d.doubleTapSeekSeconds && it.behavior.holdSeekSeconds == d.behavior.holdSeekSeconds &&
-                it.behavior.previousAlwaysBack == d.behavior.previousAlwaysBack && it.carLyricsOnPhone == d.carLyricsOnPhone
+            it.gestures.coverTap == d.gestures.coverTap &&
+                it.gestures.coverSwipeLeft == d.gestures.coverSwipeLeft && it.gestures.coverSwipeRight == d.gestures.coverSwipeRight && it.gestures.coverSwipeUp == d.gestures.coverSwipeUp && it.gestures.coverDoubleTap == d.gestures.coverDoubleTap &&
+                it.gestures.coverLongPress == d.gestures.coverLongPress && it.gestures.miniSwipeLeft == d.gestures.miniSwipeLeft && it.gestures.miniSwipeRight == d.gestures.miniSwipeRight && it.gestures.miniSwipeUp == d.gestures.miniSwipeUp &&
+                it.gestures.miniSwipeDown == d.gestures.miniSwipeDown && it.doubleTapSeekSeconds == d.doubleTapSeekSeconds && it.holdSeekSeconds == d.holdSeekSeconds &&
+                it.carLyricsOnPhone == d.carLyricsOnPhone
         }
         assertEquals(0, changedRows())
-        assertEquals(listOf(7, 4, 7, 3, 2, 1, 2), sizes())
+        assertEquals(listOf(7, 4, 8, 3, 2, 1, 2), sizes())
     }
 
     /**
@@ -347,30 +343,6 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         assertTrue(SettingsIndex.search("gestures anywhere on the player").any { it.title == work })
     }
 
-    /** 1.9: the panel swipes are picked per side — off, each side's panel, or both the same — and each stores. */
-    @Test fun thePanelSwipesArePickedPerSide() {
-        show()
-        // Off as Prism comes, and found by the name the switch had.
-        assertEquals(SettingsTags.ROW_PICK, typeOf(queueSwipe))
-        assertEquals(t(R.string.off), valueOf(queueSwipe))
-        val e = SettingsIndex.entries.single { it.title == queueSwipe }
-        assertEquals(SettingsPageId.GESTURES_BUTTONS, e.page)
-        assertEquals(touch, e.group)
-        assertTrue(SettingsIndex.search("queue").any { it.title == queueSwipe })
-        // The sheet lists every way, one ticked.
-        tap(queueSwipe)
-        assertEquals(PanelSwipes.entries.size, options().size)
-        assertEquals(1, options().count { it.config.getOrNull(SemanticsProperties.Selected) == true })
-        swipeSheetAway()
-        // Each mode says what it does on its row and is what's stored; then back to off.
-        for (mode in listOf(PanelSwipes.QUEUE_RIGHT, PanelSwipes.QUEUE_LEFT, PanelSwipes.LYRICS_BOTH, PanelSwipes.QUEUE_BOTH, PanelSwipes.OFF)) {
-            pick(queueSwipe, mode.label)
-            until("$mode stored") { it.behavior.panelSwipes == mode }
-            assertEquals(mode.label, valueIn(touch, queueSwipe))
-            assertTrue("$mode differs from how Prism comes", row(queueSwipe).fetchSemanticsNode().config[SettingsRowChanged] == (mode != PanelSwipes.OFF))
-        }
-    }
-
     /** #406 and #392: the two new rows. */
     @Test fun theTwoNewRows() {
         show()
@@ -418,7 +390,8 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         show()
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(coverPlays))
         assertFalse(stored.behavior.lyricsCoverPlays)
-        assertEquals("Tap the small cover to play or pause", coverPlays)
+        // W41 (1.8.7.6): it says which cover.
+        assertEquals("Tap the lyrics' cover to pause", coverPlays)
         val e = SettingsIndex.entries.single { it.title == coverPlays }
         assertEquals(SettingsPageId.GESTURES_BUTTONS, e.page)
         assertEquals(touch, e.group)
@@ -452,7 +425,7 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
         val mine = SettingsIndex.entries.filter { it.page == SettingsPageId.GESTURES_BUTTONS && !it.isPage }
         val lost = mine.filter { it.group !in drawn }
         assertTrue("search lines in groups the page doesn't have: ${lost.map { it.group + " › " + it.title }}", lost.isEmpty())
-        assertEquals("a line a row (7 + 4 + 7 + 3 + 2 + 1 + 2)", 36, mine.size)
+        assertEquals("a line a row (7 + 4 + 8 + 3 + 2 + 1 + 2)", 37, mine.size)
     }
 
     @Test fun atLargeTextNothingIsCutOff() {

@@ -89,7 +89,7 @@ class LyricsCheckpointTest {
         job?.cancel()
         runBlocking { withTimeout(1_000) { job?.join() } }
         initScope.cancel()
-        c.scope.cancel()
+        lazyOf(c).closeAfterTest()
     }
 
     @Test

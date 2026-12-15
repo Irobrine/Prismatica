@@ -96,7 +96,7 @@ class MaterialYouPlayerRenderTest {
         prefs.setPlayRing(false)
         compose.waitUntil(10_000) {
             val v = prefs.stored.value
-            v.shapes.design == DesignLanguage.MATERIAL_YOU && v.themeMode == (if (dark) ThemeMode.DARK else ThemeMode.LIGHT) && v.playerBackground == PlayerBackground.THEME
+            v.shapes.design == DesignLanguage.MATERIAL_YOU && v.themeMode == (if (dark) ThemeMode.DARK else ThemeMode.LIGHT) && v.player.background == PlayerBackground.THEME
         }
         com.prism.music.ui.player.PlayerMorph.snap(1f)
         compose.setContent {

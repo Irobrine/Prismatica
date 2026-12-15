@@ -57,7 +57,7 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
     private fun page() = show { ThemeColorsPage(0.dp, onSearch = {}) }
 
     private val motion = "Theme and motion"
-    private val defaultGroups = listOf(motion, "The light", "Accent", "Pages", "Glass")
+    private val defaultGroups = listOf(motion, "Your light", "Accent", "Pages", "Glass")
 
     // ------------------------------------------------------------------ Drawn
 
@@ -89,16 +89,19 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
         assertEquals(tr(R.string.app_name), valueOf("Preset"))
         assertEquals("Smooth", valueOf("Smooth or bands"))
         assertEquals("Your pick", valueOf("Accent from"))
+        // W17 (1.8.7.6): the swatch says it; the hex code is read out, and is in the picker, but isn't drawn on the row.
         assertEquals("#3A86FF", valueOf("Accent color"))
+        assertFalse("#3A86FF" in textsOf(compose.onNodeWithTag(SettingsTags.PAGE_LIST, useUnmergedTree = true).fetchSemanticsNode()))
         assertEquals("Softened", valueOf("How it's used"))
         assertEquals("The same as your accent", valueOf("Light mode accent"))
         assertEquals("Automatic", valueOf("Page background"))
         assertEquals("Standard", valueOf("Text contrast"))
         assertEquals("Your accent", valueOf("Page colors"))
         assertEquals("Designs or your own photo", valueOf("Screen backgrounds"))
-        assertEquals("Frosted Glass", valueOf("Glass"))
-        assertEquals("100%", valueOf("Blur"))
-        assertEquals("100%", valueOf("Frost"))
+        assertEquals("Frosted glass", valueOf("Glass"))
+        // W21 (1.8.7.6): 100% is the middle of both sliders, how the glass is designed.
+        assertEquals("As designed", valueOf("Blur"))
+        assertEquals("As designed", valueOf("Frost"))
         assertEquals("Artist and album pages", valueOf("Glass also on"))
         // Nothing differs from how Prism comes: no dot anywhere, and nothing for Reset this page to do.
         assertTrue(rows().none { it.config[SettingsRowChanged] })
@@ -148,7 +151,7 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
         await { stored.performanceMode }
         page()
         // The settings shown are the stored ones, not what Performance mode draws.
-        assertEquals("Frosted Glass", valueOf("Glass"))
+        assertEquals("Frosted glass", valueOf("Glass"))
         assertEquals(listOf("") + defaultGroups, groups().map { it.first })
         assertEquals("Some of these effects are paused for now", valueOf("Performance mode is on"))
         assertEquals(21, rows().size)
@@ -449,16 +452,16 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
     }
 
     @Test fun theRootsLineNamesTheGlassAndTheTheme() {
-        assertEquals("Frosted Glass · System", themeColorsValue(AppSettings(), true))
-        assertEquals("Liquid Glass · Black", themeColorsValue(AppSettings(liquidGlass = true, themeMode = ThemeMode.DARK, pureBlack = true), true))
+        assertEquals("Frosted glass · System", themeColorsValue(AppSettings(), true))
+        assertEquals("Liquid glass · Black", themeColorsValue(AppSettings(liquidGlass = true, themeMode = ThemeMode.DARK, pureBlack = true), true))
         assertEquals("Solid bars · Light", themeColorsValue(AppSettings(frostedGlass = false, themeMode = ThemeMode.LIGHT, pureBlack = true), true))
         // Material You names itself rather than Prism's glass (which it doesn't use).
         val m3 = AppSettings(shapes = AppSettings().shapes.copy(design = com.prism.music.data.prefs.DesignLanguage.MATERIAL_YOU))
         assertEquals("Material You · System", themeColorsValue(m3, true))
         // A named scheme names itself first ("Catppuccin · Mocha"), its variant for the mode Prism is in.
         val cat = AppSettings(shapes = AppSettings().shapes.copy(scheme = com.prism.music.data.prefs.SchemeFamily.CATPPUCCIN))
-        assertEquals("Catppuccin · Mocha · Frosted Glass · System", themeColorsValue(cat, true))
-        assertEquals("Catppuccin · Latte · Frosted Glass · System", themeColorsValue(cat, false))
+        assertEquals("Catppuccin · Mocha · Frosted glass · System", themeColorsValue(cat, true))
+        assertEquals("Catppuccin · Latte · Frosted glass · System", themeColorsValue(cat, false))
     }
 
     @Test fun oldLinksLandOnTheGroupsThatHoldThemNow() {
@@ -467,7 +470,7 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
         assertEquals(SettingsTarget(p), to("appearance"))
         assertEquals(SettingsTarget(p, motion), to("appearance", tr(R.string.theme)))
         assertEquals(SettingsTarget(p, motion), to("appearance", tr(R.string.motion)))
-        assertEquals(SettingsTarget(p, "The light"), to("color"))
+        assertEquals(SettingsTarget(p, "Your light"), to("color"))
         assertEquals(SettingsTarget(p, "Accent"), to("color", tr(R.string.accent_color)))
         for (old in listOf(R.string.page_background, R.string.text_contrast, R.string.artist_album_pages)) assertEquals(SettingsTarget(p, "Pages"), to("color", tr(old)))
         assertEquals(SettingsTarget(p, "Pages"), to("glass"))

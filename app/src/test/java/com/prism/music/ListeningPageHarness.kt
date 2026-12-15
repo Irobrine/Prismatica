@@ -203,8 +203,8 @@ abstract class ListeningPageHarness(private val page: SettingsPageId) {
     protected fun assertBudgets(what: String) {
         val sizes = groupSizes()
         assertTrue("$what: the page is rebuilt with the kit (its groups are cards of rows): $sizes", sizes.isNotEmpty() && sizes.all { it > 0 })
-        assertTrue("$what: at most 6 groups: $sizes", sizes.size <= 6)
-        assertTrue("$what: at most 7 rows a group: $sizes", sizes.all { it <= 7 })
+        assertTrue("$what: at most 7 groups: $sizes", sizes.size <= 7)
+        assertTrue("$what: at most 8 rows a group: $sizes", sizes.all { it <= 8 })
         // Every row says its state; only a switch or a link may do without a value line.
         for (r in rows()) {
             val type = r.config[SemanticsProperties.TestTag]

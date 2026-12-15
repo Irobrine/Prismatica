@@ -33,12 +33,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class QueueEntry(val index: Int, val song: Song, val uid: String)
+data class QueueEntry(val index: Int, val song: Song, val uid: String, /** I111: a copy the listener queued. */ val queuedMark: Boolean = false)
 
 /** Repeat's next state, the player's and the lock screen's (1.8.3, D47) alike: off → all → one → off. */
 fun nextRepeatMode(mode: Int): Int = when (mode) {
@@ -105,6 +106,11 @@ fun carryShuffle(
     was == ShuffleMode.SMART && button == com.prism.music.data.prefs.ShuffleButton.SHUFFLE_AND_SMART && smartAllowed -> ShuffleMode.SMART
     else -> ShuffleMode.SHUFFLE
 }
+
+/** Q3 (1.8.8.5, #604): [next] is the list already playing ([was]): the same album or playlist, by its id. */
+fun sameList(was: QueueSource, next: QueueSource): Boolean =
+    was.kind == next.kind && !was.originId.isNullOrBlank() && was.originId == next.originId &&
+        (next.kind == QueueKind.PLAYLIST || next.kind == QueueKind.ALBUM)
 
 /**
  * Added to the playhead to get the lyrics' time: the listener's nudge for this song, plus Settings → Lyrics → timing
@@ -290,7 +296,32 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     private var syncJob: kotlinx.coroutines.Job? = null
 
     /** The playhead in the song's (lyrics') timeline. */
-    val lyricPosition: Long get() = position + _lyricShift.value
+    val lyricPosition: Long get() = (castTime()?.ms ?: position) + _lyricShift.value
+
+    /** Whether the lyrics' time moves on now: the TV's while a Prism TV plays (I250), else this player's. Main thread. */
+    val lyricMoving: Boolean get() = castTime()?.moving ?: (player?.isPlaying == true)
+
+    /** How fast the lyrics' time moves on (the song's speed). Main thread. */
+    val lyricSpeed: Float get() = castTime()?.rate ?: (player?.playbackParameters?.speed ?: 1f)
+
+    /**
+     * 1.8.9.5 I250: while a Prism TV plays, the lyrics go by the TV's place, smooth between its reports. The phone's own
+     * player has its sound off then (I84), and Media3 moves its playhead in one-second steps: the lyrics stuttered.
+     */
+    private fun castTime() = if (c.castingNow) c.cast.lyricPlace(_current.value?.id) else null
+
+    /**
+     * I250: a Prism TV playing on counts as playing while this muted player is loading (a seek, a song's start), so the
+     * lyrics (and the play button) don't stop then.
+     */
+    private fun castPlays(p: Player) = p.playWhenReady && castTime()?.moving == true
+
+    /** The Prism TV's clock started or stopped (I250): [isPlaying] again. Main thread. */
+    internal fun castClockMoved() {
+        val p = player ?: return
+        val (playing, _) = shownPlayState(p.playbackState, p.isPlaying, p.playWhenReady, c.mixState.carrying.value.let { it != null && it == p.currentMediaItem?.mediaId })
+        _isPlaying.value = playing || castPlays(p)
+    }
 
     fun seekToLyric(ms: Long) = seekTo((ms - _lyricShift.value).coerceAtLeast(0))
 
@@ -484,13 +515,21 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         lastPlayWhenReady = s.player.playWhenReady
         refresh(rebuildQueue = true)
         rememberOutput()
+        // #610: the hand-over's end (the next song playing, or the blend over) is the engine's to say, not a player event.
+        carryJob?.cancel()
+        carryJob = scope.launch { c.mixState.carrying.drop(1).collect { refresh() } }
         pending.toList().forEach { it(s.player) }
         pending.clear()
         _ready.value = true
     }
 
+    /** Follows [MixState.carrying] while a service is attached (#610). */
+    private var carryJob: kotlinx.coroutines.Job? = null
+
     internal fun detach() {
         _ready.value = false
+        carryJob?.cancel()
+        carryJob = null
         // A recreated service (or a stopped one) has no playback for a timer to belong to: end it. Always put the volume
         // back, even between a timer's natural end and its silent tail, so a recreated service never comes back silent.
         outputReturn.played()
@@ -542,50 +581,70 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     /** Asks the UI to bring the full player up. */
     val showPlayer = _showPlayer.asSharedFlow()
 
-    /** Songs found for music videos / live performances this session (video id -> song). */
-    private val videoSongs = java.util.concurrent.ConcurrentHashMap<String, Song>()
     private var playToken = 0
 
     /**
      * [rest]: for a long list started from its first page (#356), gives the next page's songs each time it's asked, null
      * when there are no more. They join the queue behind the songs playing ([fillQueue]).
      */
-    fun playQueue(songs: List<Song>, startIndex: Int = 0, source: QueueSource, shuffle: Boolean = false, rest: (suspend () -> List<Song>?)? = null) {
-        if (songs.isEmpty()) return
-            // Tapping a song already in the queue playing: move to it instead of building the whole list's media sources
-            // again. In a long playlist that start held the tap's frame for 20-50 ms (setMediaItems and prepare on the
-            // main thread), which is the mini player's first frames. The list is the same one (its title, and its origin
-            // when both have one), all of it is in the queue, and the item at the tapped place is the tapped song.
-            if (!shuffle) {
-                val now = c.queue.source.value
-                val sameList = now.title == source.title &&
-                    (now.originId == null || source.originId == null || now.originId == source.originId)
-                val p = player
-                val at = startIndex.coerceIn(0, songs.lastIndex)
-                if (sameList && p != null && p.mediaItemCount >= songs.size) {
-                    val targetId = songs[at].id
-                    val found = when {
-                        p.getMediaItemAt(at).mediaId == targetId -> at
-                        p.shuffleModeEnabled -> (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetId } ?: -1
-                        else -> -1
-                    }
-                    if (found >= 0) {
-                        if (now != source) c.queue.source.value = source
-                        p.seekToDefaultPosition(found)
-                        p.play()
-                        return
-                    }
+    fun playQueue(listed: List<Song>, startIndex: Int = 0, source: QueueSource, shuffle: Boolean = false, rest: (suspend () -> List<Song>?)? = null) {
+        if (listed.isEmpty()) return
+        // I6: a file of the phone's remembered under an id it no longer has plays from where it is now.
+        val songs = c.localMusic.relinked(listed)
+        // Tapping a song already in the queue playing: move to it instead of building the whole list's media sources
+        // again. In a long playlist that start held the tap's frame for 20-50 ms (setMediaItems and prepare on the
+        // main thread), which is the mini player's first frames. The list is the same one (its title, and its origin
+        // when both have one), all of it is in the queue, and the item at the tapped place is the tapped song.
+        if (!shuffle) {
+            val now = c.queue.source.value
+            val sameList = now.title == source.title &&
+                (now.originId == null || source.originId == null || now.originId == source.originId)
+            val p = player
+            val at = startIndex.coerceIn(0, songs.lastIndex)
+            if (sameList && p != null && !p.shuffleModeEnabled && p.mediaItemCount >= songs.size) {
+                val targetId = songs[at].id
+                val found = when {
+                    p.getMediaItemAt(at).mediaId == targetId -> at
+                    p.shuffleModeEnabled -> (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == targetId } ?: -1
+                    else -> -1
+                }
+                if (found >= 0) {
+                    if (now != source) c.queue.source.value = source
+                    p.seekToDefaultPosition(found)
+                    p.play()
+                    return
                 }
             }
-            // "No repeats this session" (#159): a radio starts without what's been heard, on the song it starts on.
-            if (source.kind == QueueKind.RADIO && c.settings.current.behavior.autoplayNoRepeats) {
-                val (kept, at) = c.sessionHeard.radioStart(songs, startIndex)
-                if (kept.size < songs.size) { startFiltered(kept, at, source, shuffle, rest); return }
-            }
-            startFiltered(songs, startIndex, source, shuffle, rest)
+        }
+        // "No repeats this session" (#159): a radio starts without what's been heard, on the song it starts on.
+        if (source.kind == QueueKind.RADIO && c.settings.current.behavior.autoplayNoRepeats) {
+            val (kept, at) = c.sessionHeard.radioStart(songs, startIndex)
+            if (kept.size < songs.size) { startFiltered(kept, at, source, shuffle, rest); return }
+        }
+        startFiltered(songs, startIndex, source, shuffle, rest)
     }
 
     private fun startFiltered(songs: List<Song>, startIndex: Int, source: QueueSource, shuffle: Boolean, rest: (suspend () -> List<Song>?)?) {
+        // I169: tracks YouTube greys out are left out of a queued list, but the one tapped still tries to play (the stream
+        // resolver can often play them), and a list with nothing else in it plays as it is.
+        if (songs.any { it.unavailable } && songs.any { !it.unavailable }) {
+            val (kept, at) = OfflineQueue.withoutGreyed(songs, startIndex, shuffle) ?: return
+            if (kept.size < songs.size) {
+                val availRest = rest?.let { r -> suspend { r()?.filter { !it.unavailable } } }
+                startFiltered(kept, at, source, shuffle, availRest)
+                return
+            }
+        }
+        // C5 (I124, I177): with no network only what plays without one goes in the queue, so play, shuffle and skip never
+        // land on a song that would wait for a stream that can't come. Later pages of a long list are filtered the same way.
+        // When none of them is on the phone the queue starts as it always did (the player says it's offline), rather
+        // than not starting at all.
+        if (songs.any { !c.availableOffline(it.id) } && songs.any { c.availableOffline(it.id) } && !c.network.isOnline()) {
+            val (kept, at) = OfflineQueue.playable(songs, startIndex) { c.availableOffline(it.id) } ?: return
+            val offlineRest = rest?.let { r -> suspend { r()?.filter { c.availableOffline(it.id) } } }
+            startFiltered(kept, at, source, shuffle, offlineRest)
+            return
+        }
         // #216: with the explicit filter on, explicit songs don't go in (a tapped one gives way to the next that may play).
         val mode = c.settings.current.behavior.explicitContent
         if (mode != com.prism.music.data.prefs.ExplicitContent.SHOW && songs.any { it.explicit }) {
@@ -601,10 +660,12 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         val everywhere = songsEverywhere()
         // #383: a playlist's videos, as YouTube pairs them with their songs (one request), for when each comes up.
         val pairsFrom = playlistToPair(everywhere, source, c.settings.current.isLoggedIn)
-        // Live streams play as they are: they have no "song version" to swap in. A shuffled start does too: it's picked
-        // to be played at once, so it never waits on a video's song (with "Songs, not videos" everywhere as well, the
-        // random pick landing on a music video was the wait on Shuffle sometimes).
-        if (shuffle || !tapped.isVideo || tapped.isLive || tapped.isEpisode) {
+        // Live streams play as they are: they have no "song version" to swap in.
+        // I238: a song on the phone starts from its file at once, not after a lookup of its song or video that weak data
+        // makes slow (the lookup waits up to 4 s). A video saved on the phone keeps its own way in below.
+        val onPhone = c.availableOffline(tapped.id) && !c.downloads.videoSaved(tapped.id)
+        val known = if (onPhone && tapped.isVideo) c.plays.songFor(tapped)?.takeIf { c.network.isOnline() || c.availableOffline(it.id) } else null
+        if (shuffle || !tapped.isVideo || tapped.isLive || tapped.isEpisode || (onPhone && known == null)) {
             if (pairsFrom != null) scope.launch { pairPlaylist(pairsFrom, tapped.id, source.title) }
             startQueue(songs, first, source, shuffle, null, rest = rest)
             return
@@ -635,7 +696,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             }
             // The playlist's own pairing first (a playlist from Home: Prism's title search missed half of #383's).
             val started = android.os.SystemClock.elapsedRealtime()
-            if (pairsFrom != null) pairPlaylist(pairsFrom, tapped.id, source.title)
+            // With the song already known the playlist's pairing is for later rows only: nothing waits for it (I238).
+            if (pairsFrom != null) { if (known == null) pairPlaylist(pairsFrom, tapped.id, source.title) else scope.launch { pairPlaylist(pairsFrom, tapped.id, source.title) } }
             val song = songFor(tapped, (4_000 - (android.os.SystemClock.elapsedRealtime() - started)).coerceAtLeast(500))
             if (token != playToken) return@launch
             val list = if (song == null) songs else songs.toMutableList().also { it[first] = song }
@@ -757,7 +819,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         val ahead = playOrder(p).let { o -> o.drop(o.indexOf(playing) + 1) }
         // What the listener lined up with Play next stays next; so does a small buffer of upcoming songs so arriving
         // pages never churn "Next in queue" (or disturb a stream/crossfade already being readied).
-        val queued = ahead.takeWhile { p.getMediaItemAt(it).mediaId in c.queue.userQueued.value }.size
+        val queued = ahead.takeWhile(p.queuedTest(c.queue.userQueued.value, ahead)).size
         val soon = p.duration > 0 && p.duration - p.currentPosition < SOON_MS
         val keep = queued + maxOf(FILL_KEEP_NEXT, if (soon) 1 else 0)
         p.setShuffleOrder(order.scattered((at until at + items.size).toList(), playing, keep = keep))
@@ -815,15 +877,15 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
 
     /**
      * #383 (1.8.3): the playlist's watch queue, asked once, with YouTube's own song for each of its music videos: kept
-     * with the songs found this session, so each video plays as its song when it comes up (signed out YouTube pairs
-     * nothing there, and the title search alone missed many: Telugu film songs whose videos are a label's uploads).
+     * with the other pairings ([com.prism.music.data.meta.PlaysAs]), so each video plays as its song when it comes up
+     * (signed out YouTube pairs nothing there, and the title search alone missed many: Telugu film songs whose videos
+     * are a label's uploads). 1.8.7: YouTube's own pairing stands over a title search's from earlier.
      */
     private suspend fun pairPlaylist(playlistId: String, startId: String, title: String) {
         val pairs = kotlinx.coroutines.withTimeoutOrNull(2_500) {
             runCatching { withContext(Dispatchers.IO) { c.ytm.next(startId, playlistId).videoSongs() } }.getOrNull()
         } ?: return
-        // Kept like a search's answer, so a playlist's videos aren't paired again after a restart.
-        pairs.forEach { (videoId, song) -> if (videoSongs.putIfAbsent(videoId, song) == null) rememberVideoSong(videoId, song) }
+        c.plays.learnAll(pairs.toList(), com.prism.music.data.meta.PairSource.PLAYLIST)
         AudioDiagnostics.log("queue", "\"$title\": YouTube pairs ${pairs.size} of its videos with their songs")
     }
 
@@ -886,7 +948,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         knownSongs.remove(videoId)
         if (song == null) noSongFor.add(videoId) else {
             noSongFor.remove(videoId)
-            videoSongs[videoId] = song
+            c.plays.learn(videoId, song, com.prism.music.data.meta.PairSource.VIDEO_MATCH)
             c.queue.counterparts[song.id] = videoId
             noteVideoSongForLists(videoId, song)
         }
@@ -937,7 +999,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      */
     fun prefetchSongFor(video: Song) {
         if (!video.isVideo || video.isLive || video.isEpisode || video.isLocal) return
-        if (videoSongs.containsKey(video.id) || matchingSongs.containsKey(video.id)) return
+        if (c.plays.songFor(video) != null || matchingSongs.containsKey(video.id)) return
         scope.launch(Dispatchers.IO) {
             // The match alone doesn't make the sound ready: its stream is resolved too (and its start saved on Wi-Fi, or
             // on mobile data when Load ahead allows it). [warmUp] keeps off the song that's loading, and on mobile data
@@ -970,49 +1032,17 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     }
 
     /**
-     * The song a music video is of ([YouTubeMusic.songForVideo]), remembered for the session; the video becomes the
-     * song's counterpart (its Video button). Null when there's none, or it took longer than [timeoutMs]. The lookup
-     * carries on (and is kept) when a [prefetchSongFor] or an earlier tap already started it.
+     * The song a music video plays as: the pairing [com.prism.music.data.meta.PlaysAs] knows (kept on the phone since
+     * 1.8.7, whoever learned it), else the one [YouTubeMusic.songForVideo] finds, kept there; the video becomes the song's
+     * counterpart (its Video button). Null when the listener picked a version for the video (it plays as itself, with the
+     * pick), when there's none, or it took longer than [timeoutMs].
      */
-    suspend fun songFor(video: Song, timeoutMs: Long = 8_000): Song? {
-        videoSongs[video.id]?.let { return it }
-        // The matches kept from before, so one already answered isn't searched again (a wait only on the first tap).
-        if (!matchesLoaded.isCompleted) matchesLoaded.await()
-        videoSongs[video.id]?.let { return it }
-        // The search answered nothing before: the video plays as itself, and not another search on every tap.
-        if (video.id in noSongFor) return null
-        // Answered before: its one row is read and kept for this session, rather than the whole table at every start.
-        if (knownSongs.contains(video.id)) {
-            val row = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { c.db.videoSongs().get(video.id) } }.getOrNull()
-            knownSongs.remove(video.id)
-            if (row != null) {
-                val saved = row.songJson?.let { runCatching { InnerTube.json.decodeFromString(Song.serializer(), it) }.getOrNull() }
-                if (saved != null) {
-                    videoSongs[video.id] = saved
-                    c.queue.counterparts[saved.id] = video.id
-                    // Kept from before this session: its lists show it as the song too.
-                    noteVideoSongForLists(video.id, saved)
-                    return saved
-                }
-                // A row that holds no song (or one that won't read): the video plays as itself, as it did before.
-                noSongFor.add(video.id)
-                return null
+    suspend fun songFor(video: Song, timeoutMs: Long = 8_000): Song? =
+        c.plays.songForVideo(video) {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { c.ytm.songForVideo(video) } }.getOrNull()
             }
-            // The row has gone (a table pruned, say): search as if it had never answered.
-        }
-        val running = matchingSongs[video.id] ?: run {
-            val started = scope.async(Dispatchers.IO) {
-                val attempt = runCatching { c.ytm.songForVideo(video) }
-                val found = attempt.getOrNull()
-                // Only an answer (a song, or none) is kept; a lookup that failed (no network) is asked again later.
-                if (attempt.isSuccess) rememberVideoSong(video.id, found)
-                found
-            }
-            started.invokeOnCompletion { matchingSongs.remove(video.id, started) }
-            matchingSongs.putIfAbsent(video.id, started)?.also { if (it !== started) started.cancel() } ?: started
-        }
-        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { running.await() }
-    }
+        }?.also { c.queue.counterparts[it.id] = video.id }
 
     private fun startQueue(songs: List<Song>, startIndex: Int, source: QueueSource, shuffle: Boolean, startVideo: String?, startMs: Long = 0, rest: (suspend () -> List<Song>?)? = null) {
         stopFill()
@@ -1026,6 +1056,11 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         // A new queue starts as plain shuffle (or none); Smart Shuffle is turned on per queue. With "Keep shuffle on for
         // the next list" (#416) a list takes over what the queue before it had, Smart Shuffle too ([carryShuffle], below).
         val wasSmart = c.queue.smartShuffle.value
+        // Q3 (1.8.8.5, #604): a song tapped on the page of the list playing shuffled keeps it shuffled, from that song.
+        val sameList = sameList(c.queue.source.value, source)
+        // I24 (1.8.8.5): with "Next, in the order added", the songs the listener queued that haven't played stay, right
+        // after the new list's first song (they used to go with the old queue).
+        val kept = keptQueued()
         c.queue.smartShuffle.value = false
         c.queue.smartPicks.value = emptySet()
         val previousSource = c.queue.source.value
@@ -1036,14 +1071,67 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         ensureStarted()
         // 1.8.8: with "Blend when I skip" on, the song playing fades out over 200 ms before the new queue takes over.
         // Whatever is asked after this (a seek into the new queue, say) waits for it to start, and then runs in order.
-        startOrHold { p ->
+        startOrHold { p -> startNow(p, songs, startIndex, source, shuffle, startVideo, startMs, rest, dj, wasSmart, token, sameList, kept, previousSource) }
+    }
+
+    /** I24: the listener's queued songs still to come that a new list keeps ([QueueEdit.keptForNewList]); none as Prism comes. */
+    private fun keptQueued(): List<Song> {
+        if (c.settings.current.behavior.addToQueue != com.prism.music.data.prefs.AddToQueue.NEXT_IN_ORDER) return emptyList()
+        val p = player ?: return emptyList()
+        if (p.mediaItemCount == 0) return emptyList()
+        val queued = c.queue.userQueued.value
+        if (queued.isEmpty()) return emptyList()
+        val order = playOrder(p)
+        val ahead = order.drop(order.indexOf(p.currentMediaItemIndex) + 1)
+        return QueueEdit.keptForNewList(ahead, p.queuedTest(queued, ahead)).mapNotNull { p.getMediaItemAt(it).toSong() }
+    }
+
+    /** [start] on the player, after the service's fade-out when it makes one; later commands are held until it has run. */
+    private fun startOrHold(start: (ExoPlayer) -> Unit) {
+        val p = player
+        val fade = testQueueFade ?: service?.let { s -> { action: () -> Unit -> s.newQueueFade(action) } }
+        if (p == null || fade == null) { withPlayer(start); return }
+        // A new queue overtaking one still waiting (its fade-out cut short): what was asked after that one runs now,
+        // on the player as it is (as it always did), before this queue starts.
+        heldForQueue?.let { release(it, p) }
+        val held = mutableListOf<(ExoPlayer) -> Unit>()
+        heldForQueue = held
+        var started = false
+        try {
+            fade {
+                started = true
+                try { start(player ?: p) } finally { release(held, p) }
+            }
+        } catch (e: Throwable) {
+            // The fade failed without starting the queue: nothing stays held behind it.
+            if (!started) release(held, p)
+            throw e
+        }
+    }
+
+    /** Runs what [held] kept, in order, once (and no longer holds what comes next behind it). */
+    private fun release(held: MutableList<(ExoPlayer) -> Unit>, p: ExoPlayer) {
+        if (heldForQueue === held) heldForQueue = null
+        while (held.isNotEmpty()) {
+            val block = held.removeAt(0)
+            runCatching { block(player ?: p) }.onFailure { e -> AudioDiagnostics.log("queue", "a command after a new queue failed: $e") }
+        }
+    }
+
+    /** [startQueue]'s change of queue on the player itself (kept apart so a fade-out can come first). */
+    private fun startNow(
+        p: ExoPlayer, songs: List<Song>, startIndex: Int, source: QueueSource, shuffle: Boolean, startVideo: String?, startMs: Long,
+        rest: (suspend () -> List<Song>?)?, dj: Boolean, wasSmart: Boolean, token: Int, sameList: Boolean = false,
+        keptQueued: List<Song> = emptyList(), previousSource: QueueSource = c.queue.source.value,
+    ) {
+        run {
             // Whatever Autoplay was still finding was for the queue going now: this one asks for its own, below.
             service?.dropAutoplay()
             val start = startIndex.coerceIn(0, songs.lastIndex)
             val was = when { !p.shuffleModeEnabled -> ShuffleMode.OFF; wasSmart -> ShuffleMode.SMART; else -> ShuffleMode.SHUFFLE }
             val prefs = c.settings.current.behavior
             val mode = carryShuffle(
-                was, prefs.keepShuffle, startKind(source, songs, start, asVideo = startVideo != null, dj = dj), asked = shuffle,
+                was, prefs.keepShuffle || sameList, startKind(source, songs, start, asVideo = startVideo != null, dj = dj), asked = shuffle,
                 prefs.shuffleButton, c.queue.smartAllowed(),
             )
             // 1.8.5: what Prism picks by itself leaves snoozed tracks out. The song a queue starts on is the listener's
@@ -1075,7 +1163,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 c.queue.source.value = previousSource
                 c.queue.filling = false
                 c.player.reportError(tr(R.string.you_re_offline_and_this_song))
-                return@startOrHold
+                return@run
             }
             // It starts on another song because the one asked for isn't on the phone: say so, rather than quietly
             // starting something else.
@@ -1092,18 +1180,23 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             c.queue.filling = rest != null || fastShuffle || fastStart
             p.shuffleModeEnabled = shuffled
             val built = android.os.SystemClock.elapsedRealtime()
+            val keep = keptQueued.filter { it.id != queue[playAt].id }
+            val listed = if (keep.isEmpty()) queue.indices.toList()
+                else QueueEdit.listBesideKept(queue.map { it.id }, playAt, keep.mapTo(HashSet()) { it.id }, shuffled)
+            val list = listed.map { queue[it] }
+            val listPlayAt = listed.indexOf(playAt).coerceAtLeast(0)
             val restShuffled: List<Song>
             val items: List<androidx.media3.common.MediaItem>
             val at: Int
             val to: Int
             if (fastShuffle) {
-                val remaining = ArrayList<Song>(queue.size - 1).apply {
-                    if (playAt > 0) addAll(queue.subList(0, playAt))
-                    if (playAt + 1 < queue.size) addAll(queue.subList(playAt + 1, queue.size))
+                val remaining = ArrayList<Song>(list.size - 1).apply {
+                    if (listPlayAt > 0) addAll(list.subList(0, listPlayAt))
+                    if (listPlayAt + 1 < list.size) addAll(list.subList(listPlayAt + 1, list.size))
                     shuffle()
                 }
                 val initial = ArrayList<Song>(1 + FAST_START_AFTER).apply {
-                    add(queue[playAt])
+                    add(list[listPlayAt])
                     addAll(remaining.take(FAST_START_AFTER))
                 }
                 restShuffled = remaining.drop(FAST_START_AFTER)
@@ -1112,10 +1205,10 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 items = initial.mapIndexed { i, s -> s.toMediaItem(if (i == 0 && playAt == first) startVideo else null) }
             } else {
                 restShuffled = emptyList()
-                val from = if (fastStart) playAt else 0
-                to = if (fastStart) (playAt + FAST_START_AFTER + 1).coerceAtMost(queue.size) else queue.size
-                at = playAt - from
-                items = queue.subList(from, to).mapIndexed { i, s -> s.toMediaItem(if (i == at && playAt == first) startVideo else null) }
+                val from = if (fastStart) listPlayAt else 0
+                to = if (fastStart) (listPlayAt + FAST_START_AFTER + 1).coerceAtMost(list.size) else list.size
+                at = listPlayAt - from
+                items = list.subList(from, to).mapIndexed { i, s -> s.toMediaItem(if (i == at && playAt == first) startVideo else null) }
             }
             p.setMediaItems(items, at, startMs.coerceAtLeast(0))
             lastQueueStart = QueueStart(queue.size, items.size, shuffled, android.os.SystemClock.elapsedRealtime() - built)
@@ -1127,6 +1220,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             // shuffled order, so the shuffle order walks 0, 1, 2, ... as each wave appends to the tail.
             if (fastShuffle) p.setShuffleOrder(HistoryShuffleOrder(IntArray(items.size) { it }) { p.currentMediaItemIndex })
             else if (shuffled) reshuffle(p)
+            // I24: the listener's queued songs next, in their order, then the list.
+            if (keep.isNotEmpty()) insertQueued(p, p.currentMediaItemIndex + 1, keep)
             p.prepare()
             p.play()
             if (fastShuffle) fillShuffled(restShuffled, token)
@@ -1138,7 +1233,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             }
             service?.maybeAutoplay()
             if (dj) c.dj.setOn(true)
-            if (rest != null && token == playToken) fillQueue(rest, source, queue)
+            // The list's later pages don't bring a kept song in again either.
+            if (rest != null && token == playToken) fillQueue(rest, source, queue + keep)
         }
     }
 
@@ -1236,6 +1332,12 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     }
 
     /**
+     * A lone song tapped in a list of results (Search's Songs chip, 1.8.8.5 check C50): [playSingle] as Prism comes; with
+     * "Plays it now, keeps your queue" ([playTapped]) it plays now and the queue that was coming carries on after it.
+     */
+    fun playTappedSingle(song: Song) = playTapped(listOf(song), 0, QueueSource(QueueKind.SINGLE, tr(R.string.autoplay), seedId = song.id))
+
+    /**
      * Plays [song] from its best part (its most replayed stretch, or its chorus), then on as [playSingle] would.
      * Without one it plays from the start, and says so.
      */
@@ -1256,12 +1358,33 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      */
     fun playRadio(song: Song, announce: Boolean = false) {
         val source = QueueSource(QueueKind.RADIO, tr(R.string.radio, song.title), seedId = song.id)
-        if (announce) radioNotice.asked(source)
+        // Said only for a radio that gets going: not when the explicit filter leaves its first song out ([playable]).
+        fun asked() { if (announce) radioNotice.asked(source) }
         val p = player
-        if (p == null || p.mediaItemCount == 0 || p.currentMediaItem?.mediaId != song.id) { playQueue(listOf(song), 0, source); return }
+        if (p == null || p.mediaItemCount == 0 || heldForQueue != null) { asked(); playQueue(listOf(song), 0, source); return }
+        val other = p.currentMediaItem?.mediaId != song.id
+        // A video goes through playQueue, which finds its song version first (and so starts the queue afresh).
+        if (other && song.isVideo && !song.isLive && !song.isEpisode) { asked(); playQueue(listOf(song), 0, source); return }
+        val start = if (other) c.localMusic.relinked(listOf(song)).let { playable(it) ?: return }.first() else null
+        asked()
         ++playToken
         stopFill()
-        // As a new queue would be: just this song (what came before stays in Played), in order, the radio to follow.
+        // I197 (#731): "Just played" is what was heard before, in the order heard: shuffled, that's the play order up to
+        // the song playing, not the queue's places before it. From another song's menu, the one playing joins it too.
+        val order = playOrder(p)
+        val now = order.indexOf(p.currentMediaItemIndex).coerceAtLeast(0)
+        val heard = order.take(if (other) now + 1 else now).map { p.getMediaItemAt(it) }
+        p.shuffleModeEnabled = false
+        if (start != null) {
+            p.setMediaItems(heard + start.toMediaItem(), heard.size, 0)
+        } else {
+            val at = p.currentMediaItemIndex
+            if (at + 1 < p.mediaItemCount) p.removeMediaItems(at + 1, p.mediaItemCount)
+            if (at > 0) p.removeMediaItems(0, at)
+            if (heard.isNotEmpty()) p.addMediaItems(0, heard)
+        }
+        // As a new queue would be: this song and the radio to follow, in order. I197 (#731): what was played before it
+        // stays where it is, under "Just played".
         djNext = false
         c.dj.setOn(false)
         c.queue.smartShuffle.value = false
@@ -1270,16 +1393,49 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         c.queue.autoplayContinuation = null
         c.queue.autoplayStart.value = -1
         c.queue.userQueued.value = emptySet()
-        p.shuffleModeEnabled = false
-        val at = p.currentMediaItemIndex
-        if (at + 1 < p.mediaItemCount) p.removeMediaItems(at + 1, p.mediaItemCount)
-        if (at > 0) p.removeMediaItems(0, at)
-        if (!p.isPlaying) {
-            ensureStarted(); if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play()
-        }
+        if (!p.isPlaying) { ensureStarted(); if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }
         // An autoplay load still out for the old queue is dropped: the radio asks now rather than wait on it.
         service?.dropAutoplay()
         service?.maybeAutoplay()
+    }
+
+    /**
+     * A song tapped in a list (Q2, 1.8.8.5, #453). As Prism comes, the list plays from it ([playQueue]); with "Plays it
+     * now, keeps your queue" and something playing, it plays now and what was coming carries on after it.
+     */
+    fun playTapped(songs: List<Song>, index: Int, source: QueueSource) {
+        val song = songs.getOrNull(index)?.let { c.localMusic.relinked(listOf(it)).first() }
+        val p = player
+        val keeps = c.settings.current.behavior.tapSong == com.prism.music.data.prefs.TapSong.KEEPS_THE_QUEUE
+        // Nothing playing (or the player not up yet): there's no queue to keep, so the list plays as it always did.
+        if (song == null || !keeps || p == null || p.mediaItemCount == 0 || heldForQueue != null) {
+            // I96 (1.8.9): with "Keep the order", a song already played of the list playing shuffled just plays again.
+            val played = song?.let { playedAgain(it, source) }
+            if (played != null) skipTo(played) else playQueue(songs, index, source)
+            return
+        }
+        val allowed = playable(listOf(song)) ?: return
+        if (p.currentMediaItem?.mediaId == song.id) {
+            if (!p.isPlaying) { if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }
+            return
+        }
+        ++playToken
+        putNext(p, allowed)
+        val next = p.nextMediaItemIndex
+        if (next != C.INDEX_UNSET) skipTo(next)
+    }
+
+    /**
+     * I96: the queue index of [song] among the songs already played, when a tap on it keeps the shuffled order ("Keep the
+     * order", [source] is the list playing and it's shuffled); null when the tap should start the list as ever.
+     */
+    private fun playedAgain(song: Song, source: QueueSource): Int? {
+        val p = player ?: return null
+        if (c.settings.current.behavior.playedTap != com.prism.music.data.prefs.PlayedTap.KEEP_ORDER) return null
+        if (heldForQueue != null || !p.shuffleModeEnabled || !sameList(c.queue.source.value, source)) return null
+        val order = playOrder(p)
+        val now = order.indexOf(p.currentMediaItemIndex)
+        return order.take(now.coerceAtLeast(0)).lastOrNull { p.getMediaItemAt(it).mediaId == song.id }
     }
 
     fun playNext(song: Song) = playNext(listOf(song), null)
@@ -1288,7 +1444,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
 
     /** Songs the listener adds go in at [at]; autoplay's suggestions (after them) move along. */
     private fun insertQueued(p: ExoPlayer, at: Int, songs: List<Song>) {
-        p.addMediaItems(at, songs.map { it.toMediaItem() })
+        p.addMediaItems(at, songs.map { it.toMediaItem().withQueuedMark(true) })
         val auto = c.queue.autoplayStart.value
         if (auto >= at) c.queue.autoplayStart.value = auto + songs.size
         c.queue.userQueued.value = c.queue.userQueued.value + songs.map { it.id }
@@ -1301,10 +1457,11 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      * said so, when none is left.
      */
     private fun playable(songs: List<Song>): List<Song>? {
+        val avail = songs.filter { !it.unavailable }.ifEmpty { songs }
         val mode = c.settings.current.behavior.explicitContent
-        val kept = songs.filter { com.prism.music.data.ExplicitFilter.plays(mode, it) }
+        val kept = avail.filter { com.prism.music.data.ExplicitFilter.plays(mode, it) }
         if (kept.isEmpty()) { reportError(tr(R.string.explicit_none_left)); return null }
-        if (kept.size < songs.size) reportError(tr(R.string.explicit_skipped))
+        if (kept.size < avail.size) reportError(tr(R.string.explicit_skipped))
         return kept
     }
 
@@ -1332,20 +1489,26 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             } else if (append) {
                 appendAfterQueued(p, songs)
             } else {
-                // #368: a song already coming up moves up (it used to go in a second time). Next already: nothing moves,
-                // so a stream or a blend being got ready for it carries on.
-                val order = playOrder(p)
-                val ahead = order.drop(order.indexOf(p.currentMediaItemIndex) + 1)
-                val aheadIds = ahead.map { p.getMediaItemAt(it).mediaId }
-                val ids = songs.map { it.id }
-                if (aheadIds.take(ids.size) == ids) {
-                    c.queue.userQueued.value = c.queue.userQueued.value + ids
-                    return@withPlayer
-                }
-                QueueEdit.copiesMovingUp(aheadIds, ids).map { ahead[it] }.sortedDescending().forEach { removeAt(it) }
-                insertQueued(p, p.currentMediaItemIndex + 1, songs)
+                putNext(p, songs)
             }
         }
+    }
+
+    /** [songs] straight after the current song in the order they play. */
+    private fun putNext(p: ExoPlayer, songs: List<Song>) {
+        // #368: a song already coming up moves up (it used to go in a second time). Next already: nothing moves,
+        // so a stream or a blend being got ready for it carries on.
+        val order = playOrder(p)
+        val ahead = order.drop(order.indexOf(p.currentMediaItemIndex) + 1)
+        val aheadIds = ahead.map { p.getMediaItemAt(it).mediaId }
+        val ids = songs.map { it.id }
+        if (aheadIds.take(ids.size) == ids) {
+            c.queue.userQueued.value = c.queue.userQueued.value + ids
+            ahead.take(ids.size).forEach { markIfCopied(p, it) }
+            return
+        }
+        QueueEdit.copiesMovingUp(aheadIds, ids).map { ahead[it] }.sortedDescending().forEach { removeAt(it) }
+        insertQueued(p, p.currentMediaItemIndex + 1, songs)
     }
 
     /**
@@ -1415,8 +1578,21 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             } else {
                 val auto = c.queue.autoplayStart.value
                 val cur = p.currentMediaItemIndex
+                val nextInOrder = c.settings.current.behavior.addToQueue == com.prism.music.data.prefs.AddToQueue.NEXT_IN_ORDER
                 val inAutoplay = (auto in 0..cur) || (auto < 0 && c.queue.source.value.kind == QueueKind.RADIO)
-                if (p.shuffleModeEnabled) {
+                if (nextInOrder) {
+                    // Q1: the song the add plays straight after (the listener's last queued song coming next, else the playing one).
+                    val after = playOrder(p).let { o ->
+                        val ahead = o.drop(o.indexOf(cur) + 1)
+                        QueueEdit.nextInOrderAfter(ahead, cur, p.queuedTest(c.queue.userQueued.value, ahead))
+                    }
+                    val at = (after + 1).coerceIn(cur + 1, p.mediaItemCount)
+                    insertQueued(p, at, songs)
+                    if (p.shuffleModeEnabled) (p.shuffleOrder as? HistoryShuffleOrder)?.let { o ->
+                        val placed = o.following(after, (at until at + songs.size).toList())
+                        if (!placed.sameOrderAs(o)) p.setShuffleOrder(placed)
+                    }
+                } else if (p.shuffleModeEnabled) {
                     val shuffle = p.shuffleOrder as? HistoryShuffleOrder
                     val (at, anchor) = when {
                         // Already into autoplay (or a pre-fetched radio): after anything else queued, before the next suggestion.
@@ -1447,7 +1623,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                         // Already into autoplay's songs (or a pre-fetched radio): after anything else queued, before the next suggestion.
                         inAutoplay -> {
                             var i = cur + 1
-                            while (i < p.mediaItemCount && p.getMediaItemAt(i).mediaId in c.queue.userQueued.value) i++
+                            val mine = p.queuedTest(c.queue.userQueued.value, (cur + 1 until p.mediaItemCount).toList())
+                            while (i < p.mediaItemCount && mine(i)) i++
                             i
                         }
                         auto > cur -> minOf(auto, p.mediaItemCount)
@@ -1478,6 +1655,25 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             p.setMediaItems(songs.map { it.toMediaItem() }, index.coerceIn(0, songs.lastIndex), positionMs.coerceAtLeast(0))
             p.prepare()
             p.playWhenReady = playing
+        }
+    }
+
+    /**
+     * First steps (1.8.8, plan-tour.md D12): [song] in the mini player, paused, as if it had been tapped and paused at
+     * once (its Play plays it, then autoplay as after any song tapped).
+     */
+    fun cue(song: Song) {
+        ++playToken
+        stopFill()
+        c.queue.source.value = QueueSource(QueueKind.SINGLE, tr(R.string.autoplay), seedId = song.id)
+        c.queue.autoplayContinuation = null
+        c.queue.autoplayStart.value = -1
+        c.queue.userQueued.value = emptySet()
+        ensureStarted()
+        withPlayer { p ->
+            p.setMediaItems(listOf(song.toMediaItem()), 0, 0)
+            p.prepare()
+            p.playWhenReady = false
         }
     }
 
@@ -1532,7 +1728,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             ensureStarted()
             if (p.playbackState == Player.STATE_IDLE) p.prepare()
             p.play()
-        } else p.pause()
+        } else { p.pause(); service?.listenerPaused() }
     }
 
     /** Takes everything after the current song out of the queue. */
@@ -1563,39 +1759,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         // The play button is an explicit play (an override of the 2.4 GHz switch); choosing a song or playlist is not.
         if (play) onPlayFromControl?.invoke()
         // With "Fade on pause and play" (A5) the service fades it; else at once.
-        if (service?.gentle(play) != true) { if (play) p.play() else p.pause() }
-    }
-
-    /** [start] on the player, after the service's fade-out when it makes one; later commands are held until it has run. */
-    private fun startOrHold(start: (ExoPlayer) -> Unit) {
-        val p = player
-        val fade = testQueueFade ?: service?.let { s -> { action: () -> Unit -> s.newQueueFade(action) } }
-        if (p == null || fade == null) { withPlayer(start); return }
-        // A new queue overtaking one still waiting (its fade-out cut short): what was asked after that one runs now,
-        // on the player as it is (as it always did), before this queue starts.
-        heldForQueue?.let { release(it, p) }
-        val held = mutableListOf<(ExoPlayer) -> Unit>()
-        heldForQueue = held
-        var started = false
-        try {
-            fade {
-                started = true
-                try { start(player ?: p) } finally { release(held, p) }
-            }
-        } catch (e: Throwable) {
-            // The fade failed without starting the queue: nothing stays held behind it.
-            if (!started) release(held, p)
-            throw e
-        }
-    }
-
-    /** Runs what [held] kept, in order, once (and no longer holds what comes next behind it). */
-    private fun release(held: MutableList<(ExoPlayer) -> Unit>, p: ExoPlayer) {
-        if (heldForQueue === held) heldForQueue = null
-        while (held.isNotEmpty()) {
-            val block = held.removeAt(0)
-            runCatching { block(player ?: p) }.onFailure { e -> AudioDiagnostics.log("queue", "a command after a new queue failed: $e") }
-        }
+        if (service?.gentle(play) != true) { if (play) p.play() else { p.pause(); service?.listenerPaused() } }
     }
 
     // 1.8.8 (plan-mix §2.3a item 1): Prism's own skips go through the service's skip path first ("Blend when I skip"),
@@ -1627,13 +1791,54 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
 
     /** Calls [done] once the player is reached (after commands asked for before it, such as a widget's), at once if it is. */
     fun afterPending(done: () -> Unit) = withPlayer { done() }
-    fun seekTo(ms: Long) = withPlayer { it.seekTo(ms) }
+    // 1.8.8.5 check: during a skip-blend the player shows the chosen song (Q0), so a seek is in that song: the blend ends
+    // on it at the place asked for. It used to move the song being left, and the blend then landed near the chosen song's start.
+    fun seekTo(ms: Long) = withPlayer { p -> if (service?.blendSeek { _, _ -> ms } != true) p.seekTo(ms) }
     /** Moves the playhead by [ms] (negative goes back), kept inside the song. */
     fun seekBy(ms: Long) = withPlayer { p ->
-        val end = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        p.seekTo((p.currentPosition + ms).coerceIn(0, (end - 1_000).coerceAtLeast(0)))
+        if (service?.blendSeek { pos, length -> insideSong(pos + ms, length) } == true) return@withPlayer
+        p.seekTo(insideSong(p.currentPosition + ms, p.duration))
     }
-    fun skipTo(index: Int) = withPlayer { p ->
+    private fun insideSong(ms: Long, length: Long): Long {
+        val end = length.takeIf { it > 0 } ?: Long.MAX_VALUE
+        return ms.coerceIn(0, (end - 1_000).coerceAtLeast(0))
+    }
+    fun skipTo(picked: Int) = withPlayer { p ->
+        var index = picked
+        // Shuffled, the song picked plays next in the order, so Previous comes back to the one playing now (and the
+        // listener's queued songs, after the playing one, follow it).
+        // Q3 (1.8.8.5, #604): a song already played starts the queue again from it, every other song after it in a
+        // fresh order (it used to be followed by only the songs not yet heard, so the queue soon ran out).
+        if (p.shuffleModeEnabled) (p.shuffleOrder as? HistoryShuffleOrder)?.let {
+            val order = playOrder(p)
+            val played = order.indexOf(index).let { at -> at >= 0 && at < order.indexOf(p.currentMediaItemIndex) }
+            // I96 (1.8.9): with "Keep the order", a played song just plays again and the order goes on from there.
+            // I231 (1.8.9.5, #767): with "Tapping ahead skips the songs above it", they're passed over, not left to play after.
+            if (!played) p.setShuffleOrder(
+                if (c.settings.current.behavior.queueTapSkips) {
+                    // The listener's own queued songs aren't passed over with "Next, in the order added" (as unshuffled).
+                    val inOrder = c.settings.current.behavior.addToQueue == com.prism.music.data.prefs.AddToQueue.NEXT_IN_ORDER
+                    val queued = if (inOrder) p.queuedTest(c.queue.userQueued.value, order.drop(order.indexOf(p.currentMediaItemIndex) + 1)) else { _: Int -> false }
+                    it.skippingTo(p.currentMediaItemIndex, index, queued)
+                } else it.playingNext(p.currentMediaItemIndex, index),
+            )
+            else if (c.settings.current.behavior.playedTap == com.prism.music.data.prefs.PlayedTap.NEW_SHUFFLE) {
+                p.setShuffleOrder(HistoryShuffleOrder.shuffled(p.mediaItemCount, index) { p.currentMediaItemIndex })
+            }
+        }
+        // Q1 (1.8.8.5): with "Next, in the order added", the listener's queued songs between the playing song and the one
+        // tapped follow it, in their order, instead of being left behind.
+        else if (c.settings.current.behavior.addToQueue == com.prism.music.data.prefs.AddToQueue.NEXT_IN_ORDER) {
+            val ahead = (p.currentMediaItemIndex + 1 until p.mediaItemCount).toList()
+            val carry = QueueEdit.carriedOnJump(p.currentMediaItemIndex, index, p.queuedTest(c.queue.userQueued.value, ahead))
+            for (k in carry.asReversed()) {
+                // Out from before the tapped song, in straight after it (which moves one place up each time).
+                p.moveMediaItem(k, index)
+                index--
+            }
+            val auto = c.queue.autoplayStart.value
+            if (carry.isNotEmpty() && auto in 1..picked) c.queue.autoplayStart.value = auto - carry.count { it < auto }
+        }
         // 1.8.8: blended into, while it plays ("Blend when I skip").
         if (service?.skipBlend(SkipKind.JUMP, index) == true) return@withPlayer
         p.seekToDefaultPosition(index)
@@ -1641,7 +1846,11 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         p.play()
     }
     fun removeAt(index: Int) = withPlayer { p ->
-        val id = p.getMediaItemAt(index).mediaId
+        // N1: a stale index (the web remote, a held skip-blend queue) is a no-op, as removeMediaItem's own was before 1.8.9.
+        if (index !in 0 until p.mediaItemCount) return@withPlayer
+        val gone = p.getMediaItemAt(index)
+        val id = gone.mediaId
+        if (gone.queuedMark && !copyComing(p, index)) c.queue.userQueued.value = c.queue.userQueued.value - id
         p.removeMediaItem(index)
         val auto = c.queue.autoplayStart.value
         if (auto > index) c.queue.autoplayStart.value = auto - 1
@@ -1694,11 +1903,14 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         val playedBefore = order.getOrNull(pos + 1)?.takeIf { pos >= 0 }?.let { p.getMediaItemAt(it).mediaId }
         // Out of the queue, and out of "Next in queue" with it (unless another copy stays); Undo puts both back.
         val wasQueued = item.mediaId in c.queue.userQueued.value
+        // I242: the playing song with nothing after it: the player goes back to the first song, so "on its side of the
+        // playing song" would put it back at the top. Its place is the end.
+        val wasLast = index == p.currentMediaItemIndex && playedBefore == null
         removeAt(index)
         return {
             withPlayer { q ->
                 val now = playOrder(q)
-                val spot = QueueEdit.undoSpot(
+                val spot = if (wasLast) now.size else QueueEdit.undoSpot(
                     now.map { q.getMediaItemAt(it).mediaId }, now.indexOf(q.currentMediaItemIndex), playedAfter, playedBefore, ahead,
                     near = pos.coerceAtLeast(0),
                 )
@@ -1707,7 +1919,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 // the list and its place in the play order is set below.
                 val at = if (shuffled) index.coerceAtMost(q.mediaItemCount) else now.getOrNull(spot) ?: q.mediaItemCount
                 q.addMediaItem(at, item)
-                if (wasQueued) c.queue.userQueued.value = c.queue.userQueued.value + item.mediaId
+                if (wasQueued || item.queuedMark) c.queue.userQueued.value = c.queue.userQueued.value + item.mediaId
                 val auto = c.queue.autoplayStart.value
                 // Back among the songs it was with: before autoplay's suggestions, or one of them.
                 if (auto >= 0 && (auto > at || auto == at && !wasAuto)) c.queue.autoplayStart.value = auto + 1
@@ -1739,12 +1951,49 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         c.queue.autoplayStart.value = plan.autoplayStart
     }
 
+    /** Whether an added copy of the song at [index] other than itself is still to come. */
+    private fun copyComing(p: ExoPlayer, index: Int): Boolean {
+        val id = p.getMediaItemAt(index).mediaId
+        val order = playOrder(p)
+        return order.drop(order.indexOf(p.currentMediaItemIndex) + 1).any { i ->
+            i != index && p.getMediaItemAt(i).let { it.mediaId == id && it.queuedMark }
+        }
+    }
+
+    /** I111: a song made "queued" where another copy of it is coming too needs the mark, or it would read as the list's. */
+    private fun markIfCopied(p: ExoPlayer, index: Int) {
+        val item = p.getMediaItemAt(index)
+        if (!item.queuedMark && index != p.currentMediaItemIndex && copyAhead(p, index)) p.replaceKeepingOrder(index, item.withQueuedMark(true))
+    }
+
+    /** N4: another copy of the song at [index], marked or not, is still to come (the id alone can't tell the two apart). */
+    private fun copyAhead(p: ExoPlayer, index: Int): Boolean {
+        val id = p.getMediaItemAt(index).mediaId
+        val order = playOrder(p)
+        return order.drop(order.indexOf(p.currentMediaItemIndex) + 1).any { i -> i != index && p.getMediaItemAt(i).mediaId == id }
+    }
+
+    /** I113 (1.8.9): the song at [index], dragged across "Next in queue"'s edge, joins it ([on]) or leaves it. */
+    fun setQueued(index: Int, on: Boolean) = withPlayer { p ->
+        if (index !in 0 until p.mediaItemCount || index == p.currentMediaItemIndex) return@withPlayer
+        val item = p.getMediaItemAt(index)
+        if (on) {
+            c.queue.userQueued.value = c.queue.userQueued.value + item.mediaId
+            markIfCopied(p, index)
+        } else {
+            if (item.queuedMark) p.replaceKeepingOrder(index, item.withQueuedMark(false))
+            // Another added copy still coming keeps the id: this one reads as the list's beside it.
+            if (!copyComing(p, index)) c.queue.userQueued.value = c.queue.userQueued.value - item.mediaId
+        }
+    }
+
     /** The songs at [indices] play straight after the current one, in the order they're in now. */
     fun moveNext(indices: Collection<Int>) = withPlayer { p ->
         val cur = p.currentMediaItemIndex
         val picked = inPlayOrder(p, indices).filter { it != cur }
         if (picked.isEmpty()) return@withPlayer
         c.queue.userQueued.value = c.queue.userQueued.value + picked.map { p.getMediaItemAt(it).mediaId }
+        picked.forEach { markIfCopied(p, it) }
         if (p.shuffleModeEnabled) {
             // Each one straight after the current song, last first, so they end up in their order.
             picked.asReversed().forEach { moveInPlayOrder(it, cur, after = true) }
@@ -2321,12 +2570,39 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         }
         return d.takeIf { it > 0 } ?: ((_current.value?.durationSec ?: 0) * 1000L)
     }
+    /** C3 (1.8.8.5): how long the player has [id] (its file as it plays) when it's the song on now; else null. */
+    fun playedLengthOf(id: String): Long? {
+        val p = player ?: return null
+        if (android.os.Looper.myLooper() != p.applicationLooper || p.currentMediaItem?.mediaId != id) return null
+        return p.duration.takeIf { it > 0 && it != C.TIME_UNSET }
+    }
+
+    /**
+     * Q0 (1.8.8.5): the playhead the player shows. During a skip-blend the player shows the chosen song while the main
+     * player is still on the one fading out, so the place and length come from the chosen song's own player ([shownTime]).
+     */
+    val shownPosition: Long get() = shown().first
+    val shownDuration: Long get() = shown().second
+
+    private fun shown(): Pair<Long, Long> {
+        val blend = c.mixState.blend.value
+        val main = position to duration
+        if (blend == null) return main
+        val onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        val head = if (onMain) runCatching { c.mixState.headTime?.invoke() }.getOrNull() else null
+        val songMs = queue.value.firstOrNull { it.song.id == blend.toId }?.song?.durationSec?.let { it * 1000L }
+        return shownTime(_current.value?.id, blend, main, head, songMs)
+    }
+
     val bufferedPosition: Long get() {
         val p = player ?: return 0
         return if (android.os.Looper.myLooper() == p.applicationLooper) p.bufferedPosition.also { lastBuffered = it } else lastBuffered
     }
 
     // ------------------------------------------------------------ State mirroring
+
+    /** A test's player has no service to say it changed. */
+    internal fun refreshForTest() = refresh(rebuildQueue = true)
 
     /** The queue's songs, being read off the main thread (null: none to read). */
     private var queueJob: Job? = null
@@ -2343,8 +2619,10 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         val wasLive = _current.value?.isLive == true
         if (changed) _videoFailedFor.value = null
         _current.value = song
-        _isPlaying.value = p.isPlaying
-        _buffering.value = p.playbackState == Player.STATE_BUFFERING
+        // #610: at a crossfade's hand-over the next song loads while Mix's second player plays the ending one: playing.
+        val (playing, loading) = shownPlayState(p.playbackState, p.isPlaying, p.playWhenReady, c.mixState.carrying.value.let { it != null && it == item?.mediaId })
+        _isPlaying.value = playing || castPlays(p)
+        _buffering.value = loading
         _index.value = p.currentMediaItemIndex
         _shuffle.value = p.shuffleModeEnabled
         _repeat.value = p.repeatMode
@@ -2364,7 +2642,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                         val seen = HashMap<String, Int>()
                         items.mapIndexedNotNull { i, mi ->
                             val n = seen.merge(mi.mediaId, 1, Int::plus) ?: 1
-                            mi.toSong()?.let { QueueEntry(i, it, "${mi.mediaId}#$n") }
+                            mi.toSong()?.let { QueueEntry(i, it, "${mi.mediaId}#$n", mi.queuedMark) }
                         }
                     }
                     if (version == queueVersion) _queue.value = entries
@@ -2381,6 +2659,22 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         if (tl.isEmpty || cur !in 0 until tl.windowCount) {
             _upNext.value = emptyList()
             _played.value = emptyList()
+        } else if (tl.windowCount <= 200) {
+            val windows = tl.windowCount
+            val up = ArrayList<Int>(windows)
+            var i = tl.getNextWindowIndex(cur, Player.REPEAT_MODE_OFF, shuffle)
+            while (i != C.INDEX_UNSET && up.size < windows) {
+                up.add(i)
+                i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, shuffle)
+            }
+            val before = ArrayList<Int>(windows)
+            var j = tl.getPreviousWindowIndex(cur, Player.REPEAT_MODE_OFF, shuffle)
+            while (j != C.INDEX_UNSET && before.size < windows) {
+                before.add(j)
+                j = tl.getPreviousWindowIndex(j, Player.REPEAT_MODE_OFF, shuffle)
+            }
+            _upNext.value = up
+            _played.value = before.asReversed()
         } else {
             orderJob = scope.launch {
                 val (next, played) = withContext(Dispatchers.Default) {

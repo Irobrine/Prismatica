@@ -51,6 +51,7 @@ import kotlin.math.roundToInt
 data class LyricsLook(
     /** How the sung line moves, whether lines timed as a whole move word by word too, and Glow's halo (1.8.0's parts). */
     val motion: LyricsMotion = LyricsMotion.GROW,
+    val motionSpeed: Float = 1f,
     val wordByWord: Boolean = false,
     val halo: Boolean = false,
     /** The size the lines are drawn at against 1.7's (Bold card's lines are bigger). */
@@ -138,13 +139,16 @@ internal fun cardColor(c: Color): Color {
 @Composable
 fun rememberLyricsLook(s: AppSettings, cover: String?): LyricsLook {
     val p = s.lyricsLook
+    // Resolve Color fills' spectrum fallback outside remember so a new song's cover spectrum updates the look (I60).
     val sung = lyricsFill(p.sungColor, p.sungCustom, cover)
+        ?: if (p.motionNow == LyricsMotion.FILL) PrismTokens.spectrum(true) else null
+    val sungSolid = sung.solid()
     val others = lyricsFill(p.otherColor, p.otherCustom, cover).solid()
     val extra = lyricsFill(p.extraColor, p.otherCustom, cover).solid()
     // The card's ground is there only when the lyrics page shows the cover's color behind it.
     val palette = if (p.onCard) com.prism.music.ui.components.rememberArtPalette(cover) else null
     val card = if (!p.onCard) null else cardColor(palette?.vibrant ?: palette?.dominant ?: MaterialTheme.colorScheme.primary)
-    return remember(p, sung, others, extra, card) { lyricsLookOf(p, sung, others, extra, card) }
+    return remember(p, sung, sungSolid, others, extra, card) { lyricsLookOf(p, sung, others, extra, card) }
 }
 
 /**
@@ -158,6 +162,7 @@ fun lyricsLookOf(p: com.prism.music.data.prefs.LyricsLookPrefs, sung: Brush?, ot
     val weight = p.weightNow.weight
     return LyricsLook(
         motion = motion,
+        motionSpeed = p.motionSpeed.coerceIn(0.5f, 2f),
         wordByWord = p.wordByWordNow,
         halo = p.haloNow,
         sizeScale = p.sizeScale,
@@ -339,8 +344,8 @@ fun SungLine(
     val drawn = @Composable { m: Modifier ->
         when (plan.kind) {
             SungKind.PLAIN -> PlainSung(line, set, look, m, maxLines) { layout = it }
-            SungKind.GROW -> WeightSweptLine(timed, clock, st, axis!!, m, look.weight, look.sungWeight, look.sung) { layout = it }
-            SungKind.SWEEP -> SweptLine(timed, clock, set, m, maxLines, litBrush = look.sung, dimColor = plan.dim) { layout = it }
+            SungKind.GROW -> WeightSweptLine(timed, clock, st, axis!!, m, look.weight, look.sungWeight, look.sung, motionSpeed = look.motionSpeed) { layout = it }
+            SungKind.SWEEP -> SweptLine(timed, clock, set, m, maxLines, litBrush = look.sung, dimColor = plan.dim, motionSpeed = look.motionSpeed) { layout = it }
             SungKind.TYPEWRITER -> TypewriterLine(timed, clock, set, look, m, maxLines) { layout = it }
         }
     }
@@ -355,7 +360,7 @@ fun SungLine(
     val glowFill = SolidColor(look.sungSolid.copy(alpha = 0.85f))
     val bright = if (plan.kind == SungKind.GROW) st.copy(fontWeight = FontWeight(look.sungWeight)) else set
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val glowStyle = remember(bright, density) {
+    val glowStyle = remember(bright, density, glowFill) {
         val px = with(density) { if (bright.fontSize.isSpecified) bright.fontSize.toPx() else 24.dp.toPx() }
         bright.copy(
             brush = glowFill, shadow = null,
@@ -366,7 +371,7 @@ fun SungLine(
     Box(modifier, propagateMinConstraints = true) {
         val soft = Modifier.matchParentSize().blur(GLOW_BLUR, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
         if (!timed.isWordSynced || plan.kind == SungKind.PLAIN) Text(timed.text, soft, style = glowStyle, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
-        else SweptLine(timed, clock, glowStyle, soft, maxLines, litBrush = glowFill, dimColor = Color.Transparent)
+        else SweptLine(timed, clock, glowStyle, soft, maxLines, litBrush = glowFill, dimColor = Color.Transparent, motionSpeed = look.motionSpeed)
         withRuby(Modifier)
     }
 }
@@ -408,10 +413,11 @@ private fun TypewriterLine(
 ) {
     // Each run's visibility in tenths, recomposing only when one changes.
     val pieces = remember(line) { line.words.flatMap { it.sungPieces() } }
-    val shown by remember(pieces) {
+    val speed = look.motionSpeed.coerceIn(0.5f, 2f)
+    val shown by remember(pieces, speed) {
         derivedStateOf {
             val now = clock.value
-            pieces.map { p -> ((now - p.startMs).toFloat() / TYPE_IN_MS).coerceIn(0f, 1f).let { (it * 10).roundToInt() } }
+            pieces.map { p -> ((now - p.startMs).toFloat() * speed / TYPE_IN_MS).coerceIn(0f, 1f).let { (it * 10).roundToInt() } }
         }
     }
     val text = buildAnnotatedString {

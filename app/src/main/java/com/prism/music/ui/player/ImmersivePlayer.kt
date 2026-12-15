@@ -135,7 +135,7 @@ private fun immersiveLook(song: Song): LyricsLook {
 @Composable
 private fun lyricsAxis(): androidx.compose.ui.text.font.FontFamily? {
     val s = com.prism.music.ui.theme.LocalAppSettings.current
-    val choice = if (s.lyricsFont.isEmpty()) s.fontChoice else com.prism.music.data.prefs.FontChoice.entries.firstOrNull { it.name == s.lyricsFont }
+    val choice = if (s.lyrics.font.isEmpty()) s.fontChoice else com.prism.music.data.prefs.FontChoice.entries.firstOrNull { it.name == s.lyrics.font }
     return remember(choice) { choice?.let(com.prism.music.ui.theme.AppFonts::axis) }
 }
 
@@ -162,6 +162,9 @@ fun ImmersivePlayer(
     onExit: () -> Unit,
     onLyricsTiming: () -> Unit,
     onLyricsSource: () -> Unit,
+    onSyncLyrics: (() -> Unit)? = null,
+    onShareLrclib: (() -> Unit)? = null,
+    onReportWrongLyrics: (() -> Unit)? = null,
     onSongOptions: () -> Unit,
     onCollapse: () -> Unit,
 ) {
@@ -456,16 +459,33 @@ fun ImmersivePlayer(
         ) { runAction(it, close) }
         ActionGroup(
             tr(R.string.lyrics),
-            listOf(
+            listOfNotNull(
                 // High → middle → low → over the whole screen, round again.
                 ActionItem(PrismIcons.Lyrics, tr(R.string.lyrics_position), value = place.label, keepOpen = true) {
                     c.settings.setImmersiveLyrics(ImmersiveLyrics.entries[(place.ordinal + 1) % ImmersiveLyrics.entries.size])
                 },
                 ActionItem(PrismIcons.Timer, tr(R.string.lyrics_timing), onClick = onLyricsTiming),
                 ActionItem(PrismIcons.Lyrics, tr(R.string.lyrics_source), onClick = onLyricsSource),
-                // The same switch as the player's menu (#358).
-                ActionItem(PrismIcons.Translate, tr(R.string.translate_lyrics), value = if (settings.lyricsTranslate) tr(R.string.into, translateTargetName(settings)) else tr(R.string.off), active = settings.lyricsTranslate, keepOpen = true) {
-                    c.settings.setLyricsTranslate(!settings.lyricsTranslate)
+                onSyncLyrics?.takeIf { lyricsState.lines.any { l -> !l.isGap && l.text.isNotBlank() } }?.let { sync ->
+                    ActionItem(PrismIcons.Sync, tr(R.string.sync_these_lyrics), onClick = sync)
+                },
+                onShareLrclib?.takeIf {
+                    lyricsState.source == com.prism.music.data.prefs.LyricsSource.USER &&
+                        lyricsState.lines.any { l -> !l.isGap && l.timeMs >= 0L && l.text.isNotBlank() }
+                }?.let { share ->
+                    ActionItem(PrismIcons.Upload, tr(R.string.share_to_lrclib), onClick = share)
+                },
+                onReportWrongLyrics?.takeIf { lyricsState.lines.any { l -> !l.isGap && l.text.isNotBlank() } }?.let { report ->
+                    ActionItem(PrismIcons.Edit, tr(R.string.report_wrong_lyrics), onClick = report)
+                },
+            ) + translateMenuItems(
+                translating = settings.lyrics.translate,
+                translateFailed = lyricsState.translateFailed,
+                translateInto = translateTargetName(settings),
+                onRetry = { lyricsState.retryTranslation() },
+                onSetTranslate = { turningOn ->
+                    c.settings.setLyricsTranslate(turningOn)
+                    if (turningOn && (lyricsState.translateFailed || c.translator.hasResting())) lyricsState.retryTranslation()
                 },
             ),
         ) { runAction(it, close) }

@@ -46,10 +46,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -72,12 +79,32 @@ import com.prism.music.ui.components.PrismTextButton
 import com.prism.music.ui.components.RoundAction
 import com.prism.music.ui.components.SUBPAGE_MAX_WIDTH
 import com.prism.music.ui.components.TopScrollEdge
+import com.prism.music.ui.components.keepsTouchRoom
 import com.prism.music.ui.components.pageTitleStyle
 import com.prism.music.ui.theme.LocalUi
 import com.prism.music.ui.theme.PrismIcons
 import com.prism.music.ui.theme.PrismTokens
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/**
+ * The jump chips' row fades out over its last 24 dp while more chips lie past the end, so a cut chip reads as "scroll
+ * for more" rather than a clipped word. Nothing is drawn differently once the row is at its end (or fits).
+ */
+internal fun Modifier.fadeEndWhile(more: () -> Boolean): Modifier =
+    graphicsLayer { compositingStrategy = if (more()) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+        .drawWithContent {
+            drawContent()
+            if (more()) {
+                val w = 24.dp.toPx().coerceAtMost(size.width)
+                val brush = if (layoutDirection == LayoutDirection.Rtl) {
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = w)
+                } else {
+                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width)
+                }
+                drawRect(brush, blendMode = BlendMode.DstIn)
+            }
+        }
 
 /**
  * "Reset this page" (⋯ in the bar): [changes] is one line per row that would change, as the confirm lists them (build
@@ -264,8 +291,10 @@ fun SettingsPageScaffold(
             }
             if (hasPreview) item(key = PREVIEW_KEY) { Spacer(Modifier.height(full + 12.dp)) }
             if (showJump) item(key = JUMP_KEY) {
+                val chipScroll = rememberScrollState()
                 Row(
-                    Modifier.padding(bottom = 14.dp).horizontalScroll(rememberScrollState()).testTag(SettingsTags.JUMP_CHIPS),
+                    Modifier.keepsTouchRoom().padding(bottom = 14.dp).fadeEndWhile { chipScroll.canScrollForward }
+                        .horizontalScroll(chipScroll).testTag(SettingsTags.JUMP_CHIPS),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     jump.forEach { e ->
@@ -414,6 +443,7 @@ private fun PinnedPreview(
     val strip by remember(offset, fullPx, stripPx) { derivedStateOf { offset.value.let { it != null && -it >= (fullPx - stripPx) / 2 } } }
     val laidOut by remember(offset) { derivedStateOf { offset.value != null } }
     if (!laidOut) return
+    val showPreview = tr(R.string.settings_show_preview)
     Box(
         Modifier.fillMaxWidth().padding(top = top)
             .offset { IntOffset(0, (offset.value ?: 0).coerceAtLeast(0)) }
@@ -432,7 +462,12 @@ private fun PinnedPreview(
                     layout(p.width, h) { p.place(0, 0) }
                 }
                 .settingsCard(if (ui.material) ui.card else ui.shape(22.dp), SettingsTags.PREVIEW)
-                .clickable(enabled = strip && !expanded, onClickLabel = tr(R.string.settings_show_preview)) { expanded = true },
+                // A button only while it's the strip: a clickable that is merely off is still a control to a screen
+                // reader, and an unnamed one over a sample it can't read.
+                .then(
+                    if (strip && !expanded) Modifier.clickable { expanded = true }.semantics { contentDescription = showPreview }
+                    else Modifier,
+                ),
         ) { content(strip && !expanded) }
     }
 }

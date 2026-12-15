@@ -127,7 +127,7 @@ internal fun WidePlayerContent(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             // What's on the player (1.8.0) hides parts here too.
             if (settings.shows(PlayerPart.PROGRESS)) {
-                PlayheadScrubber(position, pc.duration) {
+                PlayheadScrubber(position, pc.shownDuration) {
                     if (!BestPartChip() && settings.showQuality) QualityLabel(Modifier.align(Alignment.Center), selected = pane == PlayerPane.STATS) {
                         onPane(if (pane == PlayerPane.STATS) PlayerPane.LYRICS else PlayerPane.STATS)
                     }
@@ -170,7 +170,7 @@ internal fun WidePlayerContent(
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().height(foldTop).windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.fillMaxHeight().then(dismissGesture), contentAlignment = Alignment.Center) {
-                    WideCover(song, videoMode, isPlaying, covered, canvas, canvasSaved, artRequest)
+                    WideCover(song, videoMode, isPlaying, covered, canvas, canvasSaved, artRequest, lyricsState = lyricsState, onOpenLyrics = { onPane(PlayerPane.LYRICS) })
                 }
             }
             Spacer(Modifier.height(foldBottom - foldTop))
@@ -196,7 +196,7 @@ internal fun WidePlayerContent(
                     Modifier.fillMaxWidth().height(if (short) 18.dp else 28.dp).then(dismissGesture)
                         .playerMorphHeader(wideStatusTopPx, wideScreenPx, centerHorizontally = false),
                 ) {
-                    if (com.prism.music.ui.theme.LocalAppSettings.current.playerHandle) Box(
+                    if (com.prism.music.ui.theme.LocalAppSettings.current.player.handle) Box(
                         Modifier.align(Alignment.Center).size(38.dp, 5.dp).clip(RoundedCornerShape(3.dp))
                             .background(Color.White.copy(alpha = 0.6f)),
                     )
@@ -205,14 +205,14 @@ internal fun WidePlayerContent(
                     // A phone on its side: a small cover beside the title, so the controls still fit underneath.
                     Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         BoxWithConstraints(Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true), contentAlignment = Alignment.Center) {
-                            WideCover(song, videoMode, isPlaying, covered, canvas, canvasSaved, artRequest, maxSide = minOf(maxWidth, maxHeight))
+                            WideCover(song, videoMode, isPlaying, covered, canvas, canvasSaved, artRequest, maxSide = minOf(maxWidth, maxHeight), lyricsState = lyricsState, onOpenLyrics = { onPane(PlayerPane.LYRICS) })
                         }
                         Spacer(Modifier.width(16.dp))
                         Box(Modifier.weight(1f)) { PlayerCredits(song, onMore, onCollapse) }
                     }
                 } else {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        WideCover(song, videoMode, isPlaying, covered, canvas, canvasSaved, artRequest, maxSide = minOf(maxWidth, maxHeight))
+                        WideCover(song, videoMode, isPlaying, covered, canvas, canvasSaved, artRequest, maxSide = minOf(maxWidth, maxHeight), lyricsState = lyricsState, onOpenLyrics = { onPane(PlayerPane.LYRICS) })
                     }
                     Spacer(Modifier.height(16.dp))
                     PlayerCredits(song, onMore, onCollapse)
@@ -252,6 +252,8 @@ private fun WideCover(
     canvasSaved: Boolean,
     artRequest: ImageRequest,
     maxSide: Dp = Dp.Unspecified,
+    lyricsState: LyricsState? = null,
+    onOpenLyrics: () -> Unit = {},
 ) {
     val c = LocalContainer.current
     val pc = c.player
@@ -263,7 +265,7 @@ private fun WideCover(
     LaunchedEffect(seekFlash?.at) { if (seekFlash != null) { delay(750); seekFlash = null } }
     var canvasCover by remember(canvas) { mutableFloatStateOf(0f) }
     val seekStep = settings.doubleTapSeekSeconds
-    val shape = RoundedCornerShape(settings.playerArtCorners.dp)
+    val shape = RoundedCornerShape(settings.player.artCorners.dp)
     val sized = if (maxSide != Dp.Unspecified) Modifier.size(maxSide) else Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true)
     Box(
         sized
@@ -299,6 +301,8 @@ private fun WideCover(
         if (videoMode) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).shadow(10.dp, shape).clip(shape).background(Color.Black)) {
                 MusicVideoSurface(Modifier.fillMaxSize(), fill = false)
+                // 1.8.9.5 (L1): "Lyrics on music videos" over the picture; a tap shows the lyrics pane.
+                if (lyricsState != null) VideoCaption(lyricsState, isPlaying && !covered, controlsShown = false, onOpenLyrics, Modifier.align(Alignment.BottomCenter))
             }
         } else {
             Box(Modifier.fillMaxSize().shadow(10.dp, shape).clip(shape).background(Color.Black.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
@@ -342,9 +346,12 @@ internal fun PlayerCredits(song: Song, onMore: () -> Unit, onCollapse: () -> Uni
     val nav = LocalNavigator.current
     val liked by c.library.likedIds.collectAsState()
     val settings by c.settings.flow.collectAsState()
-    val heart = (com.prism.music.data.prefs.PlayerButton.LIKE !in settings.playerButtons || !settings.shows(PlayerPart.BUTTONS)) && settings.shows(PlayerPart.LIKE)
+    val heart = (com.prism.music.data.prefs.PlayerButton.LIKE !in settings.player.buttons || !settings.shows(PlayerPart.BUTTONS)) && settings.shows(PlayerPart.LIKE)
     // With the ⋯ button hidden (1.8.0), a long press on the title or the artist opens the menu.
     val menuHeld: (() -> Unit)? = if (settings.shows(PlayerPart.MENU)) null else onMore
+    // Scroll long titles only while playing (C25: a paused player draws nothing).
+    val playing by c.player.isPlaying.collectAsState()
+    val scrolls = playerTitleScrolls(open = true, covered = false, setting = settings.player.titleScroll, playing = playing)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             // #328: the title, artists and album of the version picked to play in its place, if any.
@@ -352,7 +359,7 @@ internal fun PlayerCredits(song: Song, onMore: () -> Unit, onCollapse: () -> Uni
             // A file's album and artist are the phone's: they open in Local files.
             val local = song.isLocal && c.localMusic.track(song.id) != null
             if (settings.shows(PlayerPart.TITLE)) PlayerMarquee(
-                song.title, MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp), Color.White, true,
+                song.title, MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp), Color.White, scrolls,
                 Modifier.combinedClickable(
                     enabled = song.album?.id != null || (local && song.album?.title?.isNotBlank() == true) || menuHeld != null,
                     onLongClick = menuHeld,
@@ -373,7 +380,7 @@ internal fun PlayerCredits(song: Song, onMore: () -> Unit, onCollapse: () -> Uni
                     // #289: each name its own link, if asked for.
                     artistLinkText(song.artistText, linked, settings.view.artistLinks) { a -> openArtist(a) },
                     MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = 17.sp, lineHeight = 22.sp),
-                    Color.White.copy(alpha = 0.6f), true,
+                    Color.White.copy(alpha = 0.6f), scrolls,
                     Modifier.combinedClickable(enabled = linked.isNotEmpty() || menuHeld != null, onLongClick = menuHeld) {
                         if (linked.size > 1) pickArtist = true else linked.firstOrNull()?.let { openArtist(it) }
                     },

@@ -598,6 +598,27 @@ class Backup(private val c: AppContainer) {
         private const val DEDUP_DB = "prism_dedup.db"
         private const val EXO_DB = "exoplayer_internal.db"
         private val ALLOWED = listOf("databases/", "shared_prefs/", "datastore/", "files/")
+        /** The settings store's own folder under files/: it holds the YouTube Music sign-in beside the settings (#498). */
+        private const val STORE_DIR = "datastore"
+
+        /**
+         * The files a backup of [parts] takes from the app's [data] folder ([filesDir] inside it). Never the settings
+         * store's own file, whatever the parts: settings and the sign-in travel as values ([export]), each with its part.
+         */
+        internal fun filesToBackUp(data: File, filesDir: File, parts: Set<BackupPart>): List<File> {
+            val keep = mutableListOf<File>()
+            File(data, "databases").listFiles()?.forEach { f ->
+                if ((BackupPart.HISTORY in parts && f.name.startsWith(DB)) || (BackupPart.DOWNLOADS in parts && f.name.startsWith(EXO_DB))) keep += f
+            }
+            File(data, "shared_prefs").listFiles()?.forEach { f -> if (prefsPart(f.name.removeSuffix(".xml")) in parts) keep += f }
+            filesDir.walkTopDown()
+                .onEnter { dir -> dir == filesDir || filePart(dir.relativeTo(filesDir).invariantSeparatorsPath.substringBefore('/')) in parts }
+                .filter { it.isFile && (it.parentFile != filesDir || filePart(it.name) in parts) }
+                // A restore's tags and transitions not read in yet: the database's are written above instead.
+                .filter { ("files/" + it.relativeTo(filesDir).invariantSeparatorsPath).let { p -> p != TAGS_ENTRY && p != TRANSITIONS_ENTRY } }
+                .forEach { keep += it }
+            return keep
+        }
         private val SETTINGS_MAP = MapSerializer(String.serializer(), String.serializer())
         private val VIDEO_SONG_LIST = ListSerializer(VideoSongEntity.serializer())
 
@@ -779,6 +800,8 @@ class Backup(private val c: AppContainer) {
                 // 1.8.7 (#408): downloads coming down as their music video's sound.
                 com.prism.music.AppContainer.DOWNLOAD_SOUNDS,
             ).forEach { put(it, BackupPart.DOWNLOADS) }
+            // 1.8.9 (I122): Downloads' lyric counts, worked out again from the saved lyrics.
+            put("lyrics_level", null)
             // 1.8.7 (#408): which way gets links on each of this phone's networks, by an id only this phone knows.
             put(com.prism.music.data.stream.WayMemory.PREFS, null)
             // 1.4.2: what the scans found, a part of its own (before, these went with History, Settings and Downloads:
@@ -801,6 +824,8 @@ class Backup(private val c: AppContainer) {
             put("session_heard", null)
             // When the library's music videos were last got ready (1.8.5): a restored phone does its own run.
             put("video_prepare", null)
+            // Replay's own notes (which recap and milestones were told, Rewind's state) go with the listening.
+            listOf("recap", "milestones", "rewind").forEach { put(it, BackupPart.HISTORY) }
             // Which install this is (RestoredInstall): restoring one's own backup elsewhere mustn't look like Android's.
             put(RestoredInstall.PREFS, null)
             // ...and the crash log keeps its last details in a prefs file too (1.8.5): this phone's, never a backup's.
@@ -821,7 +846,7 @@ class Backup(private val c: AppContainer) {
             // 1.9: generated word timings and the metadata that ties them to a song and lyrics version.
             put("lyrics-enhance", BackupPart.LIBRARY)
             // 1.8.1: imports/ holds the library a data download is still bringing over (its plays are in the database).
-            listOf("rewind", "waves", "queue.json", "queue-place.json", "imports").forEach { put(it, BackupPart.HISTORY) }
+            listOf("rewind", "waves", "queue.json", "queue-place.json", "imports", com.prism.music.data.lyrics.UserLyricsStore.DIR).forEach { put(it, BackupPart.HISTORY) }
             put("account", BackupPart.ACCOUNTS)
             // What the Spotify connection read (which Prism playlists show which Spotify ones, the likes' sync state).
             put(com.prism.music.data.spotify.Spotify.DIR, BackupPart.ACCOUNTS)
@@ -846,8 +871,11 @@ class Backup(private val c: AppContainer) {
             put("translations", null)
             // Songs' "From" whole playlists (1.8.4, #473): read again from YouTube when missing, nothing to carry over.
             put("songs_from", null)
+            // 1.8.7 §3.2: the music videos' songs as YouTube and Prism's matches paired them, learned again when missing.
+            // (The listener's picks go with the Library, download stand-ins with the Downloads, in their own files.)
+            put(com.prism.music.data.meta.PlaysAs.DIR, null)
             // Scratch/checkpoint/pairing/cache folders and files that belong to this device or are re-fetched on demand.
-            listOf("dedup", "scan_checkpoints", "pc-library", "home", "seasonal", "autoeq", "spotify_canvas.json", "Prism").forEach { put(it, null) }
+            listOf("dedup", "scan_checkpoints", "pc-library", "home", "seasonal", "autoeq", "spotify_canvas.json", "prism".replaceFirstChar { it.uppercase() }).forEach { put(it, null) }
         }
 
         /**
@@ -1144,6 +1172,9 @@ class Backup(private val c: AppContainer) {
                     File(files, "library").mkdirs()
                     File(files, "library/" + com.prism.music.data.blend.Blends.PENDING).writeText(com.prism.music.data.blend.Blends.exportJson(mine))
                 }
+                // A backup by parts never brings the settings store's own file. One made by 1.7.8 to 1.8.6 with
+                // "Settings" ticked did (#498): restored, it would sign this phone in as whoever made the backup.
+                if (!whole) File(staging, "files/datastore").deleteRecursively()
                 // The settings wait for the store to open ([applyRestoredSettings]); "Settings" or "Accounts" without
                 // any values still clears what they replace.
                 val settingsFile = File(staging, SETTINGS_ENTRY)

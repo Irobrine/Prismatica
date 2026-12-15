@@ -72,7 +72,7 @@ internal object LsGroups {
 
 /** The root's line for Lyrics & Sing: the style and where the sung line sits, and "Translated" when lyrics are. */
 fun lyricsSingValue(s: AppSettings, dark: Boolean): String =
-    listOfNotNull(tr(R.string.style_2, s.lyricsStyle.label, s.lyricsPosition.label), if (s.lyricsTranslate) tr(R.string.translated) else null).joinToString(" · ")
+    listOfNotNull(tr(R.string.style_2, s.lyricsStyle.label, s.lyricsPosition.label), if (s.lyrics.translate) tr(R.string.translated) else null).joinToString(" · ")
 
 /**
  * The look settings "Reset this page" puts back. The page's reset also puts back its other rows (sources, language,
@@ -86,9 +86,11 @@ val lyricsSingLookKeys: List<String> = listOf(
     "lyrics_extra_italic", "lyrics_extra_place", "lyrics_background", "lyrics_bg_color", "lyrics_bg_color2", "lyrics_everywhere",
     "lyrics_strip_align", "lyrics_strip_two_lines", "lyrics_gap_mark",
     // 1.8.0 lyrics look
-    "lyrics_motion", "lyrics_word_by_word", "lyrics_card", "lyrics_halo", "lyrics_bold_lines",
+    "lyrics_motion", "lyrics_motion_speed", "lyrics_word_by_word", "lyrics_card", "lyrics_halo", "lyrics_bold_lines",
     // The Lyrics source button is a look setting too (a Look carries it): the page's reset puts it back by its key.
     "lyrics_source_button",
+    // 1.8.9.5 L1: captions on music videos (the "Where lyrics show" sheet).
+    "lyrics_on_videos",
     // The lyrics font came from Text & icons, which let go of it.
     "lyrics_font",
 )
@@ -117,11 +119,14 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
             // Style
             SettingEntry(page, g.style, tr(R.string.start_from), tr(R.string.lyrics_style) + " " + tr(R.string.prism_classic_karaoke_bold_card_glow) + " " + tr(R.string.lyrics_start_from_keywords)),
             SettingEntry(page, g.style, tr(R.string.animation), tr(R.string.lyrics_animation_keywords)),
+            SettingEntry(page, g.style, tr(R.string.lyrics_motion_speed), tr(R.string.lyrics_motion_speed_keywords), needs = needsAnimation),
             SettingEntry(page, g.style, tr(R.string.word_by_word_on_every_line), tr(R.string.lyrics_word_by_word_keywords), needs = needsAnimation),
             SettingEntry(page, g.style, tr(R.string.background), tr(R.string.behind_the_lyrics) + " " + tr(R.string.lyrics_background_dark_blurred_animated_cover) + " " + tr(R.string.bold_card)),
             SettingEntry(page, g.style, tr(R.string.your_colors), tr(R.string.top_color) + " " + tr(R.string.bottom_color), needs = needsYourColors),
             SettingEntry(page, g.style, tr(R.string.the_line_on_the_player), tr(R.string.current_lyric_strip_center_centered_left) + " " + tr(R.string.up_to_two_lines) + " " + tr(R.string.current_lyric_strip_wrap_two_lines)),
             SettingEntry(page, g.style, tr(R.string.instrumental_breaks), tr(R.string.instrumental_gap_dots_music_note_break)),
+            // L2 (1.8.9.5): in the "Where lyrics show" sheet with L1's switch (FloatingLyricsRow.kt), in its group.
+            floatingLyricsEntry(g.sources),
             // Text
             SettingEntry(page, g.text, tr(R.string.lyrics_font), tr(R.string.font_typeface_size)),
             SettingEntry(page, g.text, tr(R.string.lyrics_size), tr(R.string.lyrics_font_size) + " " + tr(R.string.text_size)),
@@ -143,6 +148,7 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
             SettingEntry(page, g.color, tr(R.string.background_vocals), tr(R.string.backing_vocals_size_ad_libs)),
             // Language and translations
             SettingEntry(page, g.language, tr(R.string.translate_into), tr(R.string.translation_language) + " " + tr(R.string.translate_lyrics)),
+            SettingEntry(page, g.language, tr(R.string.show_only_the_translation), tr(R.string.translate_lyrics) + " " + tr(R.string.translation_language), needs = translate),
             SettingEntry(
                 page, g.language, tr(R.string.romanize_lyrics),
                 listOf(R.string.romanization_romaji_pinyin_latin_letters_transli, R.string.romanize_my_own_language_too, R.string.romanization_native_script).joinToString(" ") { tr(it) },
@@ -155,13 +161,14 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
             // Sources and timing
             SettingEntry(page, g.sources, tr(R.string.prefer_karaoke_synced_lyrics), tr(R.string.word_by_word_time_synced)),
             SettingEntry(page, g.sources, tr(R.string.uncensor_lyrics), tr(R.string.explicit_swear_stars)),
-            SettingEntry(page, g.sources, tr(R.string.ls_source_order), tr(R.string.order) + " " + tr(R.string.lyrics_providers_sources_priority)),
+            SettingEntry(page, g.sources, tr(R.string.ls_source_order), tr(R.string.order) + " " + tr(R.string.lyrics_providers_sources_priority) + " " + tr(R.string.ls_source_order_keywords)),
             // No row of its own: the "Your music files" source's switch in the list (plan §2.6).
             SettingEntry(page, g.sources, tr(R.string.read_lyrics_from_your_music_files), tr(R.string.flac_mp3_tags_embed)),
             SettingEntry(page, g.sources, tr(R.string.lyrics_source_button), tr(R.string.change_lyrics_source)),
             SettingEntry(page, g.sources, tr(R.string.ls_offset), tr(R.string.ls_offset_keywords)),
             SettingEntry(page, g.sources, tr(R.string.show_furigana), tr(R.string.hiragana_readings_above_kanji) + " " + tr(R.string.furigana_uses_the_japanese_reading_data)),
             SettingEntry(page, g.sources, tr(R.string.furigana_parts), tr(R.string.furigana_parts_info), needs = SettingNeeds.furigana),
+            SettingEntry(page, g.sources, tr(R.string.ls_where_lyrics_show), tr(R.string.look_lyrics_on_videos) + " " + tr(R.string.ls_where_lyrics_show_keywords)),
             // Sing and music files
             SettingEntry(page, g.sing, tr(R.string.enhance_lyrics_enhancement), tr(R.string.enhance_aligner_notice) + " " + tr(R.string.enhance_separator_notice)),
             SettingEntry(page, g.sing, tr(R.string.enhance_align_with_vocals), tr(R.string.enhance_align_with_vocals_info)),
@@ -271,6 +278,10 @@ internal fun lsSpacingText(v: Float) = worded(if (v < 0.85f) tr(R.string.tight) 
 internal fun lsAlphaText(v: Float) = worded(if (v < 0.35f) tr(R.string.faint) else if (v < 0.75f) tr(R.string.dimmed) else tr(R.string.bright), v)
 internal fun lsBlurText(v: Float) = if (v < 0.05f) tr(R.string.off) else lsPercent(v)
 internal fun lsBackingText(v: Float) = tr(R.string.of_the_line, (v * 100).roundToInt())
+internal fun lsMotionSpeedText(v: Float): String {
+    val snapped = (v * 10).roundToInt() / 10f
+    return if (snapped % 1f == 0f) "${snapped.toInt()}×" else "${snapped}×"
+}
 internal fun lsOnOff(on: Boolean) = if (on) tr(R.string.on_2) else tr(R.string.off)
 
 /** One step past 4 GB is "Unlimited" (#238). */
@@ -316,23 +327,24 @@ internal fun lyricsSingChanges(s: AppSettings, d: AppSettings): List<String> = b
     fun line(id: Int, now: String, default: String) = line(tr(id), now, default)
     val p = s.lyricsLook
     val q = d.lyricsLook
-    fun effects(a: AppSettings) = effectsToMerged(a.lyricsLook.haloNow, a.lyricsLook.shadow, a.lyricsProgressLine).joinToString(" · ") { effectLabel(it) }.ifBlank { tr(R.string.none) }
-    fun saved(a: AppSettings) = savedWithToMerged(a.lyricsFileWords, a.lyricsFileTranslation)
+    fun effects(a: AppSettings) = effectsToMerged(a.lyricsLook.haloNow, a.lyricsLook.shadow, a.lyrics.progressLine).joinToString(" · ") { effectLabel(it) }.ifBlank { tr(R.string.none) }
+    fun saved(a: AppSettings) = savedWithToMerged(a.lyrics.fileWords, a.lyrics.fileTranslation)
         .joinToString(" · ") { if (it == SavedWith.WORD_TIMINGS) tr(R.string.ls_word_timings) else tr(R.string.ls_translation) }.ifBlank { tr(R.string.none) }
     fun behind(l: com.prism.music.data.prefs.LyricsLookPrefs) = behindLabel(if (l.onCard) LsBehind(LyricsBackground.PLAYER, true) else LsBehind(l.background, false))
     fun colors(l: com.prism.music.data.prefs.LyricsLookPrefs) = com.prism.music.ui.theme.ColorMath.toHex(l.bgColor) + if (l.bgColor2 == 0) "" else " · " + com.prism.music.ui.theme.ColorMath.toHex(l.bgColor2)
     // Style
     line(R.string.start_from, p.style.label + if (p.changedFromStart) " · " + tr(R.string.with_your_changes) else "", q.style.label)
     line(R.string.animation, p.motionNow.label, q.motionNow.label)
+    line(R.string.lyrics_motion_speed, lsMotionSpeedText(p.motionSpeed), lsMotionSpeedText(q.motionSpeed))
     line(R.string.word_by_word_on_every_line, lsOnOff(p.wordByWordNow), lsOnOff(q.wordByWordNow))
     line(R.string.background, behind(p), behind(q))
     line(R.string.your_colors, colors(p), colors(q))
-    line(R.string.the_line_on_the_player, stripLineLabel(stripLineToMerged(s.lyricsStripAlign, s.lyricsStripTwoLines)), stripLineLabel(stripLineToMerged(d.lyricsStripAlign, d.lyricsStripTwoLines)))
+    line(R.string.the_line_on_the_player, stripLineLabel(stripLineToMerged(s.lyrics.stripAlign, s.lyrics.stripTwoLines)), stripLineLabel(stripLineToMerged(d.lyrics.stripAlign, d.lyrics.stripTwoLines)))
     line(R.string.instrumental_breaks, p.gapMark.label, q.gapMark.label)
     // Text
-    line(R.string.lyrics_font, lsFontText(s.lyricsFont, s.lyricsFontName), lsFontText(d.lyricsFont, d.lyricsFontName))
-    line(R.string.lyrics_size, lsPercent(s.lyricsScale), lsPercent(d.lyricsScale))
-    line(R.string.alignment, s.lyricsAlign.label, d.lyricsAlign.label)
+    line(R.string.lyrics_font, lsFontText(s.lyrics.font, s.lyrics.fontName), lsFontText(d.lyrics.font, d.lyrics.fontName))
+    line(R.string.lyrics_size, lsPercent(s.lyrics.scale), lsPercent(d.lyrics.scale))
+    line(R.string.alignment, s.lyrics.align.label, d.lyrics.align.label)
     line(R.string.weight, p.weightNow.label, q.weightNow.label)
     line(R.string.line_spacing, lsSpacingText(p.spacing), lsSpacingText(q.spacing))
     line(R.string.capitals, lsOnOff(p.uppercase), lsOnOff(q.uppercase))
@@ -346,7 +358,8 @@ internal fun lyricsSingChanges(s: AppSettings, d: AppSettings): List<String> = b
     line(R.string.effects, effects(s), effects(d))
     line(R.string.background_vocals, lsBackingText(p.backingSize), lsBackingText(q.backingSize))
     // Language and translations
-    line(R.string.translate_into, translateLabel(translateToMerged(s.lyricsTranslate, s.lyricsTranslateTo)), translateLabel(translateToMerged(d.lyricsTranslate, d.lyricsTranslateTo)))
+    line(R.string.translate_into, translateLabel(translateToMerged(s.lyrics.translate, s.lyrics.translateTo)), translateLabel(translateToMerged(d.lyrics.translate, d.lyrics.translateTo)))
+    line(R.string.show_only_the_translation, lsOnOff(s.lyrics.translateOnly), lsOnOff(d.lyrics.translateOnly))
     line(R.string.romanize_lyrics, romanizeLabel(romanizeToMerged(s.romanize, s.romanizeAll)), romanizeLabel(romanizeToMerged(d.romanize, d.romanizeAll)))
     line(R.string.show_furigana, lsOnOff(s.lyricsFurigana), lsOnOff(d.lyricsFurigana))
     line(R.string.translation_place, p.extraPlace.label, q.extraPlace.label)
@@ -356,12 +369,13 @@ internal fun lyricsSingChanges(s: AppSettings, d: AppSettings): List<String> = b
     // Sources and timing
     line(R.string.prefer_karaoke_synced_lyrics, lsOnOff(s.preferSynced), lsOnOff(d.preferSynced))
     line(R.string.uncensor_lyrics, lsOnOff(s.skipCensored), lsOnOff(d.skipCensored))
-    fun order(a: AppSettings) = a.lyricsOrder.filter(a::lyricsSourceOn).joinToString(", ") { it.label }
+    fun order(a: AppSettings) = a.lyrics.order.filter(a::lyricsSourceOn).joinToString(", ") { it.label }
     line(R.string.ls_source_order, order(s), order(d))
-    line(R.string.lyrics_source_button, lsOnOff(s.lyricsSourceButton), lsOnOff(d.lyricsSourceButton))
+    line(R.string.lyrics_source_button, lsOnOff(s.lyrics.sourceButton), lsOnOff(d.lyrics.sourceButton))
     line(R.string.ls_offset, lyricsOffsetText(s.behavior.lyricsOffsetMs), lyricsOffsetText(d.behavior.lyricsOffsetMs))
+    line(R.string.ls_where_lyrics_show, lsWhereValue(s), lsWhereValue(d))
     // Sing and music files
-    line(R.string.ls_sing_button, lsOnOff(s.behavior.lyricsSingButton), lsOnOff(d.behavior.lyricsSingButton))
+    line(R.string.ls_sing_button, lsOnOff(s.lyrics.singButton), lsOnOff(d.lyrics.singButton))
     line(R.string.get_songs_ready_while_sing_is, lsOnOff(s.singAlwaysReady), lsOnOff(d.singAlwaysReady))
     line(R.string.room_for_sung_songs, lsSingRoomText(s.singCacheMb.toFloat().coerceAtMost(LS_SING_ROOM_TOP)), lsSingRoomText(d.singCacheMb.toFloat().coerceAtMost(LS_SING_ROOM_TOP)))
     line(R.string.ls_when_saving, saved(s), saved(d))
@@ -373,24 +387,26 @@ internal fun lyricsSingChanges(s: AppSettings, d: AppSettings): List<String> = b
  */
 internal fun resetLyricsSing(prefs: SettingsRepository, d: AppSettings) {
     prefs.resetLookKeys(lyricsSingLookKeys)
-    prefs.setLyricsFont(d.lyricsFont)
-    prefs.setLyricsTranslate(d.lyricsTranslate)
-    prefs.setLyricsTranslateTo(d.lyricsTranslateTo)
+    prefs.setLyricsFont(d.lyrics.font)
+    prefs.setLyricsTranslate(d.lyrics.translate)
+    prefs.setLyricsTranslateTo(d.lyrics.translateTo)
+    prefs.setLyricsTranslateOnly(d.lyrics.translateOnly)
     prefs.setRomanize(d.romanize)
     prefs.setRomanizeAll(d.romanizeAll)
     prefs.setPreferSynced(d.preferSynced)
     prefs.setSkipCensored(d.skipCensored)
     prefs.setJapaneseEngine(d.japaneseEngine)
-    prefs.setLyricsOrder(d.lyricsOrder)
-    prefs.setLyricsOff(d.lyricsOff)
+    prefs.setLyricsOrder(d.lyrics.order)
+    prefs.setLyricsOff(d.lyrics.off)
     prefs.setEmbeddedLyrics(d.behavior.embeddedLyrics)
-    prefs.setLyricsSourceButton(d.lyricsSourceButton)
+    prefs.setLyricsSourceButton(d.lyrics.sourceButton)
     prefs.setLyricsOffsetMs(d.behavior.lyricsOffsetMs)
-    prefs.setLyricsSingButton(d.behavior.lyricsSingButton)
+    prefs.setFloatingLyrics(d.lyrics.floating)
+    prefs.setLyricsSingButton(d.lyrics.singButton)
     prefs.setSingAlwaysReady(d.singAlwaysReady)
     prefs.setSingCacheMb(d.singCacheMb)
-    prefs.setLyricsFileWords(d.lyricsFileWords)
-    prefs.setLyricsFileTranslation(d.lyricsFileTranslation)
+    prefs.setLyricsFileWords(d.lyrics.fileWords)
+    prefs.setLyricsFileTranslation(d.lyrics.fileTranslation)
     prefs.setLyricsFurigana(d.lyricsFurigana)
     prefs.setLyricsFuriganaParts(d.lyricsFuriganaParts)
 }

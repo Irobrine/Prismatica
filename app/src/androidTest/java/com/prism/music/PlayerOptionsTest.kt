@@ -58,6 +58,7 @@ class PlayerOptionsTest {
         Thread.sleep(2_000)
         instrumentation.runOnMainSync { Fixture.container.player.setPlaying(false) }
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("progressBar")).fetchSemanticsNodes().isNotEmpty() }
+        compose.checkPrismAccessibility()
     }
 
     private fun height(tag: String): Float = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().first().boundsInRoot.height

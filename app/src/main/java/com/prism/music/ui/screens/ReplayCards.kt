@@ -81,6 +81,8 @@ data class ReplayCardData(
     val graph: com.prism.music.data.prefs.ReplayGraph = com.prism.music.data.prefs.ReplayGraph.MONTHS,
     /** "Includes Spotify" when Replay counts imported histories too (1.8.1); null: Prism's own plays only. */
     val includes: String? = null,
+    /** True in December when Rewind is open and Home draws a styled card worded for Rewind. */
+    val rewind: Boolean = false,
 ) {
     /** The bars' caption when they aren't the year's months ("Last 14 days"). */
     val graphCaption: String? get() = when (graph) {
@@ -115,6 +117,12 @@ suspend fun replayCardBars(plays: com.prism.music.data.imports.PlayStats, graph:
 
 private val CARD_HEIGHT = 156.dp
 
+private fun cardEyebrow(d: ReplayCardData, cover: Boolean = false): String = when {
+    d.rewind -> tr(R.string.rewind, d.year)
+    cover -> com.prism.music.localDigits(tr(R.string.replay_your_1, "{y}")).replace("{y}", d.year.toString())
+    else -> tr(R.string.replay, d.year)
+}
+
 /** Home's Replay card in [style]; [art] is the top song's cover (null: none yet). */
 @Composable
 fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -135,7 +143,7 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
                 .clickable(onClick = onClick).padding(22.dp),
         ) {
             Column(Modifier.align(Alignment.BottomStart)) {
-                Eyebrow(tr(R.string.replay, d.year))
+                Eyebrow(cardEyebrow(d))
                 Spacer(Modifier.height(4.dp))
                 Text(d.total, style = big, color = scheme.onSurface, maxLines = 1)
                 Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -147,7 +155,7 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(PrismTokens.spectrumRing()))
                 Spacer(Modifier.width(8.dp))
-                Eyebrow(tr(R.string.replay, d.year), Modifier.weight(1f))
+                Eyebrow(cardEyebrow(d), Modifier.weight(1f))
                 Icon(PrismIcons.ChevronRight, null, tint = scheme.onSurfaceVariant)
             }
             d.includes?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1) }
@@ -174,10 +182,10 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
                 .clickable(onClick = onClick).padding(22.dp),
         ) {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.68f)) {
-                Eyebrow(tr(R.string.replay, d.year))
+                Eyebrow(cardEyebrow(d))
                 Box(Modifier.padding(top = 6.dp, bottom = 8.dp).size(28.dp, 2.dp).clip(CircleShape).background(PrismTokens.spectrum(dark)))
                 Text(d.total, style = big, color = scheme.onSurface, maxLines = 1)
-                Text(d.subtitle, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Text(d.subtitle, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(Modifier.align(Alignment.BottomEnd), horizontalAlignment = Alignment.End) {
                 // #286: the last weeks or days say so; the year's months are the card's own.
@@ -190,9 +198,9 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
             base.pane(shape).border(1.5.dp, PrismTokens.spectrum(dark), shape).clickable(onClick = onClick).padding(22.dp),
         ) {
             Column(Modifier.align(Alignment.BottomStart)) {
-                Eyebrow(tr(R.string.replay, d.year))
+                Eyebrow(cardEyebrow(d))
                 Text(d.total, style = big.copy(brush = PrismTokens.spectrum(dark)), maxLines = 1)
-                Text(d.subtitle, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                Text(d.subtitle, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Icon(PrismIcons.ReplayFilled, null, Modifier.align(Alignment.TopEnd), tint = scheme.onSurface)
         }
@@ -219,7 +227,7 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
             }
             Spacer(Modifier.width(20.dp))
             Column(Modifier.weight(1f)) {
-                Eyebrow(tr(R.string.replay, d.year))
+                Eyebrow(cardEyebrow(d))
                 Spacer(Modifier.height(4.dp))
                 Text(d.total, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraLight), color = scheme.onSurface, maxLines = 1)
                 Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -235,7 +243,7 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Eyebrow(tr(R.string.replay_your_1, d.year), color = Color.White.copy(alpha = 0.75f))
+                    Eyebrow(cardEyebrow(d, cover = true), color = Color.White.copy(alpha = 0.75f))
                     Spacer(Modifier.height(4.dp))
                     Text(d.topSong ?: tr(R.string.your_year_so_far), style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     d.topSongArtist?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.78f), maxLines = 1) }
@@ -262,7 +270,7 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
                 .clickable(onClick = onClick).padding(start = 110.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
         ) {
             Column(Modifier.align(Alignment.CenterStart)) {
-                Eyebrow(tr(R.string.replay, d.year))
+                Eyebrow(cardEyebrow(d))
                 Spacer(Modifier.height(4.dp))
                 Text(d.total, style = big, color = scheme.onSurface, maxLines = 1)
                 Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -274,7 +282,7 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
             // A caption line under the time: the bars give it the room.
             GraphBars(d, hues, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (caption != null) 72.dp else 86.dp).padding(horizontal = 18.dp, vertical = 14.dp), slim = false)
             Column(Modifier.align(Alignment.TopStart).padding(start = 20.dp, top = 18.dp)) {
-                Eyebrow(tr(R.string.replay, d.year))
+                Eyebrow(cardEyebrow(d))
                 Text(d.total, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraLight), color = scheme.onSurface, maxLines = 1)
                 caption?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
@@ -295,7 +303,7 @@ fun ReplayCard(style: ReplayCardStyle, d: ReplayCardData, art: Painter?, modifie
                 .clickable(onClick = onClick).padding(22.dp),
         ) {
             Column(Modifier.align(Alignment.BottomStart)) {
-                Eyebrow(tr(R.string.replay, d.year), color = Color.White.copy(alpha = 0.85f))
+                Eyebrow(cardEyebrow(d), color = Color.White.copy(alpha = 0.85f))
                 Text(d.total, style = big, color = Color.White, maxLines = 1)
                 Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

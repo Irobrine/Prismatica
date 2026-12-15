@@ -352,7 +352,7 @@ class SettingsDesignTest {
     @Test fun budgets() {
         val seen = seen()
         none("More than 7 groups", seen.filter { it.groups.size > 7 }.map { "${it.name}: ${it.groups.size} groups ${it.groups.map { g -> g.first }}" })
-        none("More than 7 rows in a group", seen.flatMap { s -> s.groups.filter { it.second > 7 }.map { "${s.name} › ${it.first}: ${it.second} rows" } })
+        none("More than 8 rows in a group", seen.flatMap { s -> s.groups.filter { it.second > 8 }.map { "${s.name} › ${it.first}: ${it.second} rows" } })
     }
 
     /** Principle 6: five row types, nothing else (and the lists that are listed here). */

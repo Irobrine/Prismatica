@@ -128,4 +128,17 @@ class HistoryShuffleOrderTest {
         // Nobody to follow (the anchor has gone): they go at the end, nothing lost.
         assertEquals(listOf(2, 0, 4, 1, 3, 5, 6), start.insertedAfter(at = 5, count = 2, anchor = 99).list())
     }
+
+    /** 1.8.8.5 check: songs added with "Next, in the order added" go straight after the listener's last queued song. */
+    @Test
+    fun followingPutsTheSongsInOrderStraightAfterOne() {
+        // 2 0 4 3 1: 3 and 1 straight after 2, in that order.
+        assertEquals(listOf(2, 3, 1, 0, 4), start.following(2, listOf(3, 1)).list())
+        assertEquals(listOf(2, 0, 4, 1, 3), start.following(4, listOf(1, 3)).list())
+        // Already there: the same order.
+        assertEquals(start.list(), start.following(0, listOf(4)).list())
+        // A place not in the order, or the song beside itself: nothing moves.
+        assertEquals(start.list(), start.following(9, listOf(1)).list())
+        assertEquals(start.list(), start.following(1, listOf(1)).list())
+    }
 }

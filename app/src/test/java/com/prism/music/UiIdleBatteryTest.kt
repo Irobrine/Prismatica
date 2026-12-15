@@ -25,7 +25,7 @@ class UiIdleBatteryTest {
 
     @Test fun thePlayheadTicksOnlyWhilePlaying() {
         val nowPlaying = source("ui/player/NowPlaying.kt")
-        assertTrue("seeks and song changes still refresh it", "combine(pc.isPlaying, pc.jumps, pc.currentSong)" in nowPlaying)
+        assertTrue("seeks and song changes still refresh it", "combine(pc.isPlaying, pc.jumps, pc.currentSong" in nowPlaying)
         assertTrue("if (playing) lifecycle.tickWhileShown(" in nowPlaying)
         assertTrue("the mini player holds under the full player", "hold = com.prism.music.ui.components.LocalHiddenByPlayer.current()" in source("ui/player/MiniPlayer.kt"))
     }

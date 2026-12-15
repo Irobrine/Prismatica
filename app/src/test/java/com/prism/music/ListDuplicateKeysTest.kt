@@ -44,18 +44,15 @@ class ListDuplicateKeysTest {
     private val episode = Song("ep1", "Episode one")
     private val other = Song("ep2", "Episode two")
 
-    @Test fun eachRowKeepsItsKeyAsOthersComeAndGo() {
-        val keys = rowKeys(listOf("a", "b", "a", "a", "c")) { it }
-        assertEquals(listOf("a", "b", "a#2", "a#3", "c"), keys)
-        assertEquals("all different", keys.size, keys.toSet().size)
-        // A list without repeats is keyed as before, so nothing else about it changes.
-        assertEquals(listOf("x", "y"), rowKeys(listOf("x", "y")) { it })
-        // Another row going doesn't move a row's key (a key by its place would, and animations would follow the place).
-        assertEquals(listOf("a", "a#2", "a#3", "c"), rowKeys(listOf("a", "a", "a", "c")) { it })
-        assertEquals(listOf("b", "c"), rowKeys(listOf("b", "c")) { it })
-        // An id that already reads like a count doesn't make a key twice.
-        val odd = rowKeys(listOf("a", "a#2", "a")) { it }
-        assertEquals(odd.size, odd.toSet().size)
+    @Test fun keyedByTheIdAloneTheListClosed() {
+        val repeated = listOf(episode, other, episode)
+        val error = runCatching {
+            compose.setContent {
+                LazyColumn(Modifier.size(360.dp, 640.dp)) { items(repeated, key = { "fe:" + it.id }) { Text(it.title) } }
+            }
+            compose.waitForIdle()
+        }.exceptionOrNull()
+        assertTrue("the same key twice is refused (the crash): $error", error?.message.orEmpty().contains("was already used"))
     }
 
     /** Podcasts' search and Episodes for later, the artist picker, the History tab: keyed as they are now. */
@@ -68,6 +65,20 @@ class ListDuplicateKeysTest {
         compose.waitForIdle()
         assertEquals(2, compose.onAllNodesWithText("Episode one").fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodesWithText("Episode two").fetchSemanticsNodes().size)
+    }
+
+    @Test fun eachRowKeepsItsKeyAsOthersComeAndGo() {
+        val keys = rowKeys(listOf("a", "b", "a", "a", "c")) { it }
+        assertEquals(listOf("a", "b", "a#2", "a#3", "c"), keys)
+        assertEquals("all different", keys.size, keys.toSet().size)
+        // A list without repeats is keyed as before, so nothing else about it changes.
+        assertEquals(listOf("x", "y"), rowKeys(listOf("x", "y")) { it })
+        // Another row going doesn't move a row's key (a key by its place would, and animations would follow the place).
+        assertEquals(listOf("a", "a#2", "a#3", "c"), rowKeys(listOf("a", "a", "a", "c")) { it })
+        assertEquals(listOf("b", "c"), rowKeys(listOf("b", "c")) { it })
+        // An id that already reads like a count doesn't make a key twice.
+        val odd = rowKeys(listOf("a", "a#2", "a")) { it }
+        assertEquals(odd.size, odd.toSet().size)
     }
 
     /** Home's sections of Prism's own entries (moods from YouTube, mixes, genres), in every style. */

@@ -43,14 +43,70 @@ import com.prism.music.ui.theme.PrismIcons
 import kotlinx.coroutines.launch
 
 /** One setting's action on the TV: a switch flips, a choice opens its list. */
-private sealed interface TvSettingAction {
+internal sealed interface TvSettingAction {
     data class Flip(val set: (Boolean) -> Unit, val now: Boolean) : TvSettingAction
     data class Choose(val options: List<Pair<String, () -> Unit>>) : TvSettingAction
     data class Run(val run: () -> Unit) : TvSettingAction
 }
 
 /** A setting with what OK does on it. */
-private class TvSettingRow(val setting: TvSetting, val action: TvSettingAction)
+internal class TvSettingRow(val setting: TvSetting, val action: TvSettingAction)
+
+/**
+ * I10 (1.8.8.5, #611): "Translate into" on the TV, as the phone's Lyrics settings have it (Off, or a language). The TV
+ * already drew a translation under each line, but only a phone could turn it on.
+ */
+internal fun tvTranslateRow(s: com.prism.music.data.prefs.AppSettings, prefs: com.prism.music.data.prefs.SettingsRepository): TvSettingRow {
+    val off = com.prism.music.ui.screens.settings.LS_TRANSLATE_OFF
+    val now = com.prism.music.ui.screens.settings.translateToMerged(s.lyrics.translate, s.lyrics.translateTo)
+    val codes = listOf(off) + com.prism.music.ui.screens.settings.LS_TRANSLATE_LANGUAGES.map { it.first }
+    return TvSettingRow(
+        TvSetting(tr(R.string.translate_into), com.prism.music.ui.screens.settings.translateLabel(now), info = tr(R.string.for_songs_in_another_language_machine)),
+        TvSettingAction.Choose(codes.map { code ->
+            com.prism.music.ui.screens.settings.translateLabel(code) to {
+                if (code == off) prefs.setLyricsTranslate(false) else { prefs.setLyricsTranslateTo(code); prefs.setLyricsTranslate(true) }
+            }
+        }),
+    )
+}
+
+/** The crossfade lengths offered on the TV (the phone's slider goes 1 to [com.prism.music.data.prefs.MAX_CROSSFADE_SECONDS] s). */
+internal val TV_CROSSFADE_SECONDS = listOf(2, 4, 6, 8, 10, 12, 15, 20, 25, com.prism.music.data.prefs.MAX_CROSSFADE_SECONDS)
+
+/**
+ * #617 (1.8.8.5): Crossfade on the TV, under Sound. The phone's four faces (Off, Automatic, Fixed length, Automix) on
+ * the same stored settings ([com.prism.music.ui.screens.SoundChoices.setCrossfade]); with a fixed length, its Length row
+ * follows (a list of lengths, the TV having no slider; a length set on the phone that isn't listed is offered too).
+ */
+internal fun tvCrossfadeRows(s: com.prism.music.data.prefs.AppSettings, prefs: com.prism.music.data.prefs.SettingsRepository): List<TvSettingRow> {
+    val choices = com.prism.music.ui.screens.SoundChoices
+    val now = choices.crossfade(s)
+    val seconds: (Int) -> String = { com.prism.music.ui.screens.settings.ListeningResets.seconds(it) }
+    return buildList {
+        add(
+            TvSettingRow(
+                TvSetting(tr(R.string.crossfade), now.label, info = com.prism.music.ui.screens.settings.crossfadeInfo(null)),
+                TvSettingAction.Choose(com.prism.music.ui.screens.Crossfade.entries.map { x -> x.label to { choices.setCrossfade(prefs, x) } }),
+            ),
+        )
+        // As on the phone: hidden with Off, Automatic and Automix (the last two work the length out for each pair).
+        if (now == com.prism.music.ui.screens.Crossfade.FIXED) add(
+            TvSettingRow(
+                TvSetting(tr(R.string.length), seconds(s.mix.seconds)),
+                TvSettingAction.Choose((TV_CROSSFADE_SECONDS + s.mix.seconds).distinct().sorted().map { n -> seconds(n) to { prefs.setMixSeconds(n) } }),
+            ),
+        )
+    }
+}
+
+/** The TV's Sound group (its nearest to the phone's Playback): quality, same loudness, then Crossfade and its length. */
+internal fun tvSoundRows(s: com.prism.music.data.prefs.AppSettings, prefs: com.prism.music.data.prefs.SettingsRepository): List<TvSettingRow> = listOf(
+    TvSettingRow(
+        TvSetting(tr(R.string.tv_sound_quality), s.audioQuality.label),
+        TvSettingAction.Choose(AudioQuality.entries.map { q -> q.label to { prefs.setAudioQuality(q) } }),
+    ),
+    TvSettingRow(TvSetting(tr(R.string.tv_same_loudness), on = s.normalize, info = tr(R.string.tv_same_loudness_info)), TvSettingAction.Flip({ prefs.setNormalize(it) }, s.normalize)),
+) + tvCrossfadeRows(s, prefs)
 
 /** Choices offered for the lyrics' size and Prism's text size (as on the phone's Text size). */
 private val SIZES = listOf(0.85f, 1f, 1.15f, 1.3f)
@@ -60,6 +116,27 @@ private val AMBIENT_MINUTES = listOf(1, 3, 5, 10)
 private val TV_VIDEO_HEIGHTS = listOf(480, 720, 1080, 1440)
 /** The sleep timer's steps on a TV (the phone types any number). */
 private val TV_SLEEP_MINUTES = listOf(15, 30, 45, 60, 90, 120)
+
+/** The TV's Ambient screen row: after N min without the remote, Never, or Keep the player on ([AMBIENT_KEEP_PLAYER]). */
+internal fun tvAmbientRow(s: com.prism.music.data.prefs.AppSettings, prefs: com.prism.music.data.prefs.SettingsRepository): TvSettingRow {
+    val value = when (s.tv.ambientMinutes) {
+        AMBIENT_KEEP_PLAYER -> tr(R.string.tv_ambient_keep_player)
+        0 -> tr(R.string.never)
+        else -> tr(R.string.tv_ambient_after, s.tv.ambientMinutes)
+    }
+    return TvSettingRow(
+        TvSetting(
+            tr(R.string.tv_ambient_screen),
+            value,
+            info = "${tr(R.string.tv_ambient_info)}\n\n${tr(R.string.tv_ambient_keep_info)}",
+        ),
+        TvSettingAction.Choose(
+            AMBIENT_MINUTES.map { m -> tr(R.string.tv_ambient_after, m) to { prefs.setTvAmbientMinutes(m) } } +
+                (tr(R.string.never) to { prefs.setTvAmbientMinutes(0) }) +
+                (tr(R.string.tv_ambient_keep_player) to { prefs.setTvAmbientMinutes(AMBIENT_KEEP_PLAYER) }),
+        ),
+    )
+}
 /** The background's steps, lighter to darkest ([com.prism.music.data.prefs.TvPrefs.backdropDim]). */
 internal val TV_BACKDROP_DIMS = (com.prism.music.data.prefs.TvPrefs.DIM_LIGHTER..com.prism.music.data.prefs.TvPrefs.DIM_DARKEST).toList()
 
@@ -155,17 +232,7 @@ fun TvSettingsPlace(nav: TvNav) {
                 TvSettingAction.Choose(listOf(tr(R.string.tv_language_tv) to { AppLanguage.pick(context, AppLanguage.PHONE) }) + AppLanguage.available.map { tag -> AppLanguage.nativeName(tag) to { AppLanguage.pick(context, tag) } }),
             ),
         ),
-        TvSettingGroup(tr(R.string.sound), PrismIcons.Equalizer, emptyList()) to listOf(
-            TvSettingRow(
-                TvSetting(tr(R.string.tv_sound_quality), settings.audioQuality.label),
-                TvSettingAction.Choose(AudioQuality.entries.map { q -> q.label to { c.settings.setAudioQuality(q) } }),
-            ),
-            TvSettingRow(TvSetting(tr(R.string.tv_same_loudness), on = settings.normalize, info = tr(R.string.tv_same_loudness_info)), TvSettingAction.Flip({ c.settings.setNormalize(it) }, settings.normalize)),
-            // The phone's merged choices (SoundChoices), so the two read and write the same stored settings.
-            TvSettingRow(
-                TvSetting(tr(R.string.crossfade), SoundChoices.crossfade(settings).label, info = tr(R.string.crossfade_choice_info)),
-                TvSettingAction.Choose(Crossfade.entries.map { x -> x.label to { SoundChoices.setCrossfade(c.settings, x) } }),
-            ),
+        TvSettingGroup(tr(R.string.sound), PrismIcons.Equalizer, emptyList()) to (tvSoundRows(settings, c.settings) + listOf(
             TvSettingRow(
                 TvSetting(tr(R.string.skip_silence), SoundChoices.trimSilence(settings).label, info = tr(R.string.skip_silence_choice_info)),
                 TvSettingAction.Choose(TrimSilence.entries.map { t -> t.label to { SoundChoices.setTrimSilence(c.settings, t) } }),
@@ -182,7 +249,7 @@ fun TvSettingsPlace(nav: TvNav) {
                 TvSetting(tr(R.string.music_video_quality), "${settings.videoMaxHeight}p"),
                 TvSettingAction.Choose(TV_VIDEO_HEIGHTS.map { h -> "${h}p" to { c.settings.setVideoMaxHeight(h) } }),
             ),
-        ),
+        )),
         TvSettingGroup(tr(R.string.lyrics), PrismIcons.Lyrics, emptyList()) to listOf(
             TvSettingRow(
                 TvSetting(tr(R.string.tv_lyrics_size), percent(settings.tv.lyricsScale)),
@@ -197,20 +264,9 @@ fun TvSettingsPlace(nav: TvNav) {
             ),
             TvSettingRow(
                 TvSetting(tr(R.string.lyrics_source), settings.lyricsSources.firstOrNull()?.label),
-                TvSettingAction.Choose(settings.lyricsSources.map { s -> s.label to { c.settings.setLyricsOrder(listOf(s) + settings.lyricsOrder.filter { it != s }) } }),
+                TvSettingAction.Choose(settings.lyricsSources.map { s -> s.label to { c.settings.setLyricsOrder(listOf(s) + settings.lyrics.order.filter { it != s }) } }),
             ),
-            // The TV draws translations, romanized lines and furigana already: these are the phone's own switches.
-            TvSettingRow(
-                TvSetting(tr(R.string.translate_into), translateLabel(translateToMerged(settings.lyricsTranslate, settings.lyricsTranslateTo)), info = tr(R.string.for_songs_in_another_language_machine)),
-                TvSettingAction.Choose(
-                    (listOf(LS_TRANSLATE_OFF) + LS_TRANSLATE_LANGUAGES.map { it.first }).map { code ->
-                        translateLabel(code) to {
-                            if (code == LS_TRANSLATE_OFF) c.settings.setLyricsTranslate(false)
-                            else { c.settings.setLyricsTranslateTo(code); c.settings.setLyricsTranslate(true) }
-                        }
-                    },
-                ),
-            ),
+            tvTranslateRow(settings, c.settings),
             TvSettingRow(
                 TvSetting(tr(R.string.romanize_lyrics), romanizeLabel(romanizeToMerged(settings.romanize, settings.romanizeAll))),
                 TvSettingAction.Choose(romanizeOptions(settings.romanizeAll).map { p -> romanizeLabel(p) to { romanizeToStored(p).let { (mode, all) -> c.settings.setRomanize(mode); c.settings.setRomanizeAll(all) } } }),
@@ -228,15 +284,23 @@ fun TvSettingsPlace(nav: TvNav) {
             ),
         ),
         TvSettingGroup(tr(R.string.tv_ambient_screen), PrismIcons.Moon, emptyList()) to listOf(
+            tvAmbientRow(settings, c.settings),
             TvSettingRow(
-                TvSetting(tr(R.string.tv_ambient_screen), if (settings.tv.ambientMinutes == 0) tr(R.string.never) else tr(R.string.tv_ambient_after, settings.tv.ambientMinutes), info = tr(R.string.tv_ambient_info)),
-                TvSettingAction.Choose(AMBIENT_MINUTES.map { m -> tr(R.string.tv_ambient_after, m) to { c.settings.setTvAmbientMinutes(m) } } + (tr(R.string.never) to { c.settings.setTvAmbientMinutes(0) })),
+                TvSetting(
+                    tr(R.string.tv_ambient_style),
+                    if (settings.tv.ambientBlack) tr(R.string.tv_ambient_black) else tr(R.string.tv_ambient_cover),
+                    info = tr(R.string.tv_ambient_black_info),
+                ),
+                TvSettingAction.Choose(listOf(
+                    tr(R.string.tv_ambient_cover) to { c.settings.setTvAmbientBlack(false) },
+                    tr(R.string.tv_ambient_black) to { c.settings.setTvAmbientBlack(true) },
+                )),
             ),
         ),
         // Home's rows: shown or hidden, in what order (also from the end of Home itself); the editor is TvHomeEditor.
         TvSettingGroup(tr(R.string.home), PrismIcons.Home, emptyList()) to listOf(
             TvSettingRow(
-                TvSetting(tr(R.string.customize_home), TvHomeLayout.hiddenCount(settings.tv.homeLayout, settings.homeLayout).takeIf { it > 0 }?.let { tr(R.string.tv_home_hidden_count, it) }),
+                TvSetting(tr(R.string.customize_home), TvHomeLayout.hiddenCount(settings.tv.homeLayout, settings.home.layout).takeIf { it > 0 }?.let { tr(R.string.tv_home_hidden_count, it) }),
                 TvSettingAction.Run { nav.go(TvRoute.HomeEditor) },
             ),
         ),
@@ -311,6 +375,25 @@ fun TvSettingsPlace(nav: TvNav) {
                 },
             ),
         ),
+        // #535: TV boxes have little room (8 GB); the caches can be emptied here, with OK on a confirmation.
+        TvSettingGroup(tr(R.string.tv_storage), PrismIcons.Delete, emptyList()) to listOf(
+            TvSettingRow(
+                TvSetting(tr(R.string.clear_cache), cacheBytes?.let { tr(R.string.using, com.prism.music.data.AppCaches.size(it)) }, info = tr(R.string.clear_cache_info)),
+                TvSettingAction.Choose(
+                    listOf(
+                        tr(R.string.clear_cache) to {
+                            c.scope.launch {
+                                val freed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.caches.clear() }
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    sayLater(tr(R.string.cache_cleared, com.prism.music.data.AppCaches.size(freed)))
+                                    cacheVersion++
+                                }
+                            }
+                        },
+                    ),
+                ),
+            ),
+        ),
         TvSettingGroup(tr(R.string.about_3), PrismIcons.Info, emptyList()) to listOfNotNull(
             // Force TV mode (a phone showing these screens as a TV): the way back to the phone's screens. A real TV has
             // none, so the row is only there when the mode is on (or was restored from a backup).
@@ -331,27 +414,6 @@ fun TvSettingsPlace(nav: TvNav) {
                     }
                 },
             ),
-        ),
-        // #535: TV boxes have little room (8 GB); the caches can be emptied here, with OK on a confirmation.
-        TvSettingGroup(tr(R.string.tv_storage), PrismIcons.Delete, emptyList()) to listOf(
-            TvSettingRow(
-                TvSetting(tr(R.string.clear_cache), cacheBytes?.let { tr(R.string.using, com.prism.music.data.AppCaches.size(it)) }, info = tr(R.string.clear_cache_info)),
-                TvSettingAction.Choose(
-                    listOf(
-                        tr(R.string.clear_cache) to {
-                            c.scope.launch {
-                                val freed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.caches.clear() }
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    sayLater(tr(R.string.cache_cleared, com.prism.music.data.AppCaches.size(freed)))
-                                    cacheVersion++
-                                }
-                            }
-                        },
-                    ),
-                ),
-            ),
-        ),
-        TvSettingGroup(tr(R.string.about_3), PrismIcons.Info, emptyList()) to listOf(
             TvSettingRow(TvSetting(tr(R.string.tv_version, BuildConfig.VERSION_NAME)), TvSettingAction.Run {}),
             TvSettingRow(TvSetting(tr(R.string.check_for_updates)), TvSettingAction.Run { scope.launch { say(runCatching { c.updates.checkNow()?.let { tr(R.string.tv_update_ready, it) } ?: tr(R.string.you_re_up_to_date) }.getOrElse { it.message ?: tr(R.string.you_re_up_to_date) }) } }),
         ),

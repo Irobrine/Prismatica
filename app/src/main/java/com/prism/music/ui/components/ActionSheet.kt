@@ -50,7 +50,8 @@ import com.prism.music.ui.theme.hairline
 /**
  * One choice in an [ActionSheet], as a tile ([QuickActions]) or a row ([ActionGroup]).
  * [value] is shown on the right of a row (a timer, a percentage); [active] lights it up (a mode
- * that's on); [keepOpen] runs it without closing the sheet; [danger] is for deleting things.
+ * that's on); [keepOpen] runs it without closing the sheet; [danger] is for deleting things. [toggle], when set, makes it
+ * a switch for a screen reader: it says the item's name, "On" or "Off", and that a tap changes it.
  */
 @Immutable
 class ActionItem(
@@ -91,14 +92,19 @@ fun ActionSheet(
 ) {
     val settings = LocalAppSettings.current
     val dark = LocalIsDark.current
-    val frosted = settings.frostedPages && !com.prism.music.ui.theme.LocalUi.current.material
+    val black = dark && settings.pureBlack
+    val frosted = settings.frostedPages && !com.prism.music.ui.theme.LocalUi.current.material && !black
     val palette = rememberArtPalette(art)
     val frost = rememberFrost(art)
     val scheme = MaterialTheme.colorScheme
     ArtworkAccent(palette) {
         PrismSheet(
             onDismiss,
-            containerColor = if (frosted) palette?.settle(dark) ?: scheme.surfaceContainerLow else scheme.surfaceContainerLow,
+            containerColor = when {
+                black -> androidx.compose.ui.graphics.Color.Black
+                frosted -> palette?.settle(dark) ?: scheme.surfaceContainerLow
+                else -> scheme.surfaceContainerLow
+            },
             contentColor = scheme.onSurface,
             dragHandle = null,
         ) { close ->

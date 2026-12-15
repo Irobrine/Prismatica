@@ -95,15 +95,14 @@ fun <T> PickSheet(
     columns: Int = 2,
     exampleScale: Float = 0.8f,
     onRepick: (() -> Unit)? = null,
-    footer: (@Composable () -> Unit)? = null,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     example: @Composable (T) -> Unit,
 ) {
     SettingsSheet(onDismiss) { close ->
-        PickCards(title, options, selected, label, info, columns, exampleScale, example) { picked ->
+        PickCards(title, options, selected, label, info, columns, exampleScale, example, footer) { picked ->
             if (picked != selected) onPick(picked) else onRepick?.invoke()
             close {}
         }
-        footer?.invoke()
     }
 }
 
@@ -155,7 +154,8 @@ fun <T> PickCardsRow(
     thumbnail: (@Composable (T) -> Unit)? = null,
     value: String? = null,
     onRepick: (() -> Unit)? = null,
-    footer: (@Composable () -> Unit)? = null,
+    /** Under the cards in the sheet: something that goes with the choice (Crossfade's "Hear it on the next song"). */
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     onPick: (T) -> Unit,
     example: @Composable (T) -> Unit,
 ) {
@@ -259,7 +259,7 @@ internal fun <T> PickCards(
     columns: Int,
     exampleScale: Float,
     example: @Composable (T) -> Unit,
-    footer: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     onPick: (T) -> Unit,
 ) {
     val ui = LocalUi.current

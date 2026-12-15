@@ -120,7 +120,7 @@ fun TvHomePlace(nav: TvNav, onSearch: () -> Unit) {
     // Laid out as Customize Home has them: shown or hidden as the phone's Home layout has the rows both have (so phone
     // and TV agree), the hero and the order as the TV's own layout keeps them (none kept: the phone's order, else Home
     // as it comes).
-    val phoneLayout = settings.homeLayout
+    val phoneLayout = settings.home.layout
     // Every phone Home section the TV can show, from the same places the phone reads them (TvHomeSources): Prism's
     // mixes, your own lists, the Replay card, moods, tiles, pins… Only the rows Home shows are worked out.
     val online by c.network.online.collectAsState()
@@ -373,8 +373,9 @@ fun TvCollectionPage(item: BrowseItem, nav: TvNav) {
         }
     }
     val current by c.player.currentSong.collectAsState()
+    val disliked by c.library.dislikedIds.collectAsState()
     val p = page
-    val songs = p?.songs.orEmpty()
+    val songs = if (item is PlaylistItem) com.prism.music.data.foryou.MadeForYou.filterDisliked(item.id, p?.songs.orEmpty(), disliked) else p?.songs.orEmpty()
     val kind = if (item is AlbumItem) QueueKind.ALBUM else QueueKind.PLAYLIST
     val play: (Int, Boolean) -> Unit = { from, shuffle ->
         if (songs.isEmpty()) Toast.makeText(context, tr(R.string.couldn_t_start, item.title), Toast.LENGTH_SHORT).show()

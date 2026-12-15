@@ -39,7 +39,25 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
-const val DOWNLOAD_CHANNEL = "downloads"
+const val DOWNLOAD_CHANNEL = "downloads_quiet"
+private const val LEGACY_DOWNLOAD_CHANNEL = "downloads"
+
+/**
+ * Ensures the download notification channel uses [NotificationManagerCompat.IMPORTANCE_MIN] and silent presentation
+ * so active playback controls stay prominent above downloading progress (I109).
+ */
+internal fun ensureDownloadChannel(context: Context) {
+    val nm = NotificationManagerCompat.from(context)
+    nm.deleteNotificationChannel(LEGACY_DOWNLOAD_CHANNEL)
+    nm.createNotificationChannel(
+        NotificationChannelCompat.Builder(DOWNLOAD_CHANNEL, NotificationManagerCompat.IMPORTANCE_MIN)
+            .setName(tr(R.string.downloads))
+            .setSound(null, null)
+            .setVibrationEnabled(false)
+            .setShowBadge(false)
+            .build()
+    )
+}
 
 /**
  * [lossless]: a file on the phone that lossless sync matched to this song (see [LosslessSync]): a lossless one, or with
@@ -52,6 +70,11 @@ data class DownloadInfo(val song: Song?, val state: Int, val percent: Float, val
  * song's ([standIns]: video id -> song id). #315: a playlist's video rows showed as not downloaded.
  */
 fun Map<String, DownloadInfo>.forRow(id: String, standIns: Map<String, String>): DownloadInfo? = this[id] ?: standIns[id]?.let { this[it] }
+
+/** [work] for each of [songs], one after another (#621: never all at once, however many there are). */
+internal suspend fun inTurn(songs: List<Song>, work: suspend (Song) -> Unit) {
+    for (s in songs) work(s)
+}
 
 /**
  * A song row's downloaded mark (#385, 1.8.3): downloaded under its id or its song's (#315), or it plays from a file on
@@ -150,7 +173,14 @@ internal object PassWorkers {
  * not as the album track.
  */
 internal fun downloadsAsSong(song: Song, s: com.prism.music.data.prefs.AppSettings): Boolean =
-    song.isVideo && !song.isUpload && !song.isLive && !song.isEpisode && s.radioSongsOnly && s.songsEverywhere
+    song.isVideo && !song.isUpload && !song.isLive && !song.isEpisode && swapsVideos(s)
+
+/** The download stand-ins as kept since 1.8.1 (#315, "download_standins"): video id -> the song id it came down as. */
+internal fun readStandIns(prefs: android.content.SharedPreferences): Map<String, String> =
+    prefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+
+/** "Songs, not videos: Everywhere" (#80): a music video in any list plays, and downloads, as its song. */
+fun swapsVideos(s: com.prism.music.data.prefs.AppSettings): Boolean = s.radioSongsOnly && s.songsEverywhere
 
 /**
  * "Also download each music video's song" (Settings → Scans → Music videos): whether a music video's song is queued for
@@ -188,7 +218,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * playlist's video row shows its song's download (#315: those rows read "not downloaded" whatever was saved).
      */
     private val standInPrefs = context.getSharedPreferences("download_standins", Context.MODE_PRIVATE)
-    private val _standIns = MutableStateFlow(standInPrefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+    private val _standIns = MutableStateFlow(readStandIns(standInPrefs))
 
     private fun standIn(videoId: String, songId: String) {
         if (videoId == songId || _standIns.value[videoId] == songId) return
@@ -219,12 +249,20 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         e.apply()
     }
 
-    /** The id a download is kept under: a music video downloaded as its song is kept under the song's. */
-    private fun keptAs(id: String): String = if (id in _media.value || id in _lossless.value) id else _standIns.value[id] ?: id
+    /**
+     * The id a download is kept under: a music video downloaded as its song is kept under the song's, and so (1.8.7
+     * §3.2) is one whose song is known while videos play as their songs: the same rows the downloaded mark goes by.
+     */
+    private fun keptAs(id: String): String = if (id in _media.value || id in _lossless.value) id else rowsKeptAs()[id] ?: id
+
+    /** Row id -> the song id its download is kept under ([com.prism.music.data.meta.PlaysAsRules.keptAs]). */
+    private fun rowsKeptAs(): Map<String, String> = c.downloadStandIns.value
 
     private fun publish() {
         _downloads.value = _lossless.value + _media.value
-        c.downloadStandIns.value = _standIns.value
+        // The stand-ins are one of PlaysAs' sources; what rows are kept as comes back from it.
+        c.plays.setDownloaded(_standIns.value) { id -> _downloads.value[id]?.song }
+        c.downloadStandIns.value = c.plays.keptAs(swapsVideos(c.settings.current))
         c.downloadState.value = _downloads.value
         c.smartPickBytes = _smartIds.value.sumOf { _media.value[it]?.bytes ?: 0L }
     }
@@ -351,10 +389,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private val retryLock = Any()
 
     init {
-        NotificationManagerCompat.from(context).createNotificationChannel(
-            NotificationChannelCompat.Builder(DOWNLOAD_CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
-                .setName(tr(R.string.downloads)).build()
-        )
+        ensureDownloadChannel(context)
         scope.launch(Dispatchers.IO) {
             val map = mutableMapOf<String, DownloadInfo>()
             val parts = mutableMapOf<String, Download>()
@@ -447,6 +482,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 c.forgetDownloadFormat(download.request.id)
                 c.setDownloadSound(download.request.id, null)
                 c.canvasStore.forgetDownloads(listOf(download.request.id))
+                // 1.8.6: its loop from the music video goes back to the recent ones.
+                c.canvasAhead.forgetDownloads(listOf(download.request.id))
             }
         })
         scope.launch {
@@ -462,7 +499,10 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 // Lyrics come with synced songs too, like with any download (same Wi-Fi-only rule).
                 val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
                 if (!metered || !c.settings.current.downloadWifiOnly) {
-                    synced.keys.filter { it !in known }.forEach { id -> synced[id]?.first?.let { s -> c.scope.launch(Dispatchers.IO) { ensureLyrics(s) } } }
+                    // One song at a time (#621): a launch per song started every synced song's look at its file at
+                    // once, at every start (the first list counts them all as new).
+                    val fresh = synced.keys.filter { it !in known }.mapNotNull { id -> synced[id]?.first }
+                    if (fresh.isNotEmpty()) c.scope.launch(Dispatchers.IO) { inTurn(fresh) { s -> ensureLyrics(s) } }
                 }
             }
         }
@@ -494,13 +534,47 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * Main thread.
      */
     private fun holdInBackground() {
-        if (android.os.Build.VERSION.SDK_INT < 31) return
         if (c.visible.value) {
             if (heldInBackground) { heldInBackground = false; manager.resumeDownloads() }
-        } else if (!heldInBackground && manager.currentDownloads.none { it.state == Download.STATE_DOWNLOADING }) {
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        if (shouldHold(heldInBackground, manager.currentDownloads.map { it.state })) {
             heldInBackground = true
             manager.pauseDownloads()
         }
+    }
+
+    /** Hold only when not held yet and nothing is downloading (a running one has its notification up already). */
+    internal fun shouldHold(held: Boolean, states: Collection<Int>) = !held && states.none { it == Download.STATE_DOWNLOADING }
+
+    /** Holds downloads while Prism isn't visible so Android 12+ doesn't reject a background foreground-service start (#631). */
+    internal fun holdInBackgroundNow() {
+        if (c.visible.value) return
+        // N3: one that's running carries on ([holdInBackground]'s rule: its notification is up already).
+        if (shouldHold(heldInBackground, manager.currentDownloads.map { it.state })) {
+            heldInBackground = true
+            manager.pauseDownloads()
+        }
+    }
+
+    /**
+     * N3: an add/remove intent sent while Prism was on screen can reach [PrismDownloadService] after it has left. The
+     * service doesn't start in the background (#631), so the request goes to the manager directly, as [add] and
+     * [remove] do out of sight. True when [intent] was one of those and has been handed over. Main thread.
+     */
+    internal fun handBackgroundIntent(intent: Intent): Boolean {
+        when (intent.action) {
+            DownloadService.ACTION_ADD_DOWNLOAD -> {
+                val request = androidx.core.content.IntentCompat.getParcelableExtra(
+                    intent, DownloadService.KEY_DOWNLOAD_REQUEST, DownloadRequest::class.java,
+                ) ?: return false
+                manager.addDownload(request)
+            }
+            DownloadService.ACTION_REMOVE_DOWNLOAD -> manager.removeDownload(intent.getStringExtra(DownloadService.KEY_CONTENT_ID) ?: return false)
+            else -> return false
+        }
+        return true
     }
 
     /**
@@ -661,7 +735,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         mainHandler.post {
             for (d in failed) {
                 streamOf(d)?.let(c.streams::invalidate)
-                runCatching { DownloadService.sendAddDownload(context, PrismDownloadService::class.java, d.request, false) }
+                // Out of sight, the service would drop the intent (#631), so the manager takes it as [add] does.
+                if (c.visible.value) runCatching { DownloadService.sendAddDownload(context, PrismDownloadService::class.java, d.request, false) }
+                else manager.addDownload(d.request)
             }
         }
     }
@@ -835,7 +911,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         // A file on the phone is already offline. (Episodes from a feed don't download yet.)
         if (song.isLocal || song.isRss) return
         if (!auto) {
-            val wanted = setOf(song.id, keptAs(song.id)) + _standIns.value.filterValues { it == song.id }.keys
+            val wanted = setOf(song.id, keptAs(song.id)) + rowsKeptAs().filterValues { it == song.id }.keys
             c.keptPlaylists.forgive(wanted)
             forgetRemoved(wanted)
         }
@@ -908,7 +984,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     }
 
     /** A list's download: everything on it, but for the songs marked to skip (#221). */
-    fun downloadAll(songs: List<Song>) = PlaylistDownloads.wanted(songs, c.downloadSkips.ids.value, _standIns.value).forEach(::download)
+    fun downloadAll(songs: List<Song>) = PlaylistDownloads.wanted(songs, c.downloadSkips.ids.value, rowsKeptAs()).forEach(::download)
 
     /**
      * Marks a song to skip in lists' downloads, or takes that back (#221). One still to come or failed stops there, so it
@@ -988,7 +1064,10 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         if (byListener) noteRemovedByYou(setOf(asked, id))
         if (isLosslessOnly(id)) { c.losslessSync.hide(listOf(id)); return }
         if (byListener) c.keptPlaylists.noteDeleted(setOf(asked, id))
-        DownloadService.sendRemoveDownload(context, PrismDownloadService::class.java, id, false)
+        // Out of sight (Smart Downloads tidying up in a worker, Android Auto), PrismDownloadService drops what it's sent
+        // so it can't be made to start in the background (#631): the manager removes it directly then.
+        if (c.visible.value) DownloadService.sendRemoveDownload(context, PrismDownloadService::class.java, id, false)
+        else mainHandler.post { manager.removeDownload(id) }
         removeVideo(id)
         c.scope.launch(Dispatchers.IO) { c.db.songs().setSmart(id, false); refreshSmartIds() }
     }
@@ -1038,8 +1117,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * The level of lyrics [song] has saved when it's due a look for better ones, or null when it isn't. The level is shown
      * at once ([lyricLevels]), or noted in [levels] when given, for a pass going through many songs to show them all once.
      */
-    private suspend fun lyricsDue(song: Song, force: Boolean, levels: MutableMap<String, Int>? = null): Int? {
-        val have = runCatching { c.lyrics.savedLevel(song) }.getOrDefault(0)
+    private suspend fun lyricsDue(song: Song, force: Boolean, levels: MutableMap<String, Int>? = null, known: Int? = null): Int? {
+        val have = known ?: runCatching { c.lyrics.savedLevel(song) }.getOrDefault(0)
         if (levels != null) levels[song.id] = have else _lyricLevels.update { it + (song.id to have) }
         if (have >= 3 || !online()) return null
         val last = lyricTries.getLong(song.id, 0L)
@@ -1270,8 +1349,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * [song] as a step of a lyrics pass: with the saved lyrics' level when its lyrics are due a look, with null when only
      * its romanized lines are still to be worked out, or null when there's nothing to do.
      */
-    private suspend fun passItem(song: Song, force: Boolean, levels: MutableMap<String, Int>): Pair<Song, Int?>? {
-        lyricsDue(song, force, levels)?.let { return song to it }
+    private suspend fun passItem(song: Song, force: Boolean, levels: MutableMap<String, Int>, known: Int? = null): Pair<Song, Int?>? {
+        lyricsDue(song, force, levels, known)?.let { return song to it }
         // Readings that couldn't be kept lately wait too, unless the wait is skipped (Get missing lyrics itself).
         return if ((force || !readingsWaiting(song.id)) && readingsMissing(song)) song to null else null
     }
@@ -1335,7 +1414,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
                 val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
                 if (metered && c.settings.current.downloadWifiOnly && !force) {
-                    completedSongs().forEach { s -> levels[s.id] = runCatching { c.lyrics.savedLevel(s) }.getOrDefault(0) }
+                    c.lyrics.savedLevels(completedSongs(), fresh = false) { found -> _lyricLevels.update { it + found } }
                     return
                 }
                 // At launch the phone's music files may not be read yet (and in a run with no screen they aren't read
@@ -1345,9 +1424,13 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     kotlinx.coroutines.withTimeoutOrNull(60_000) { c.localMusic.ensureScanned() }
                 }
                 if (stop.get()) return
+                val list = songs?.distinctBy { it.id } ?: passSongs()
+                // What's saved already, first (this runs at every start): kept answers, handed over in batches (I122, #679).
+                val have = c.lyrics.savedLevels(list, fresh = force) { found -> _lyricLevels.update { it + found } }
+                if (stop.get()) return
                 // A pass taken over (a Stop, or a newer pass, which waits for this one to end) stops looking at once:
                 // the launch's pass going through every download and file held "Scan a set of songs" for a minute.
-                inOrder(songs?.distinctBy { it.id } ?: passSongs(), lookWidth) { s -> if (stop.get()) null else passItem(s, skipWait, levels) }
+                inOrder(list, lookWidth) { s -> if (stop.get()) null else passItem(s, skipWait, levels, have[s.id]) }
                     .let { it to it.size }
             }
         } finally {
@@ -1432,10 +1515,12 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      */
     private fun saveCanvas(song: Song): Boolean {
         val s = c.settings.current
-        if (!s.canvasEnabled || !s.canvasWithDownloads || song.isLocal || c.canvas.saved.value.has(song.id, null)) return true
+        if (!s.behavior.canvas.enabled || !s.behavior.canvas.withDownloads || song.isLocal || c.canvas.saved.value.has(song.id, null)) return true
         val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
-        if (metered && !s.canvasWithDownloadsCellular) return false
+        if (metered && !s.behavior.canvas.withDownloadsCellular) return false
         c.canvasStore.saveWithDownload(song)
+        // 1.8.6: and its loop from the music video, where one is wanted for it (the player's rule).
+        c.canvasAhead.keepWithDownload(song)
         return true
     }
 
@@ -1463,27 +1548,66 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     val totalBytes: Long get() = _downloads.value.values.sumOf { it.bytes } + _videos.value.values.sumOf { it.bytes }
 }
 
+/**
+ * The downloads notification's own id (I157). It was 1001, which is also the media notification's (Media3's
+ * DefaultMediaNotificationProvider): the two shared one slot, so downloading replaced the playback controls, and when
+ * the download service stopped with music loaded, its last "Downloading a song / Getting ready…" stayed, now held up
+ * by the playback service.
+ */
+internal const val DOWNLOAD_NOTIFICATION_ID = 1157
+
 @OptIn(UnstableApi::class)
 class PrismDownloadService : DownloadService(
-    1001, 3_000L, DOWNLOAD_CHANNEL, R.string.downloads, 0,
+    DOWNLOAD_NOTIFICATION_ID, 3_000L, null, 0, 0,
 ) {
+    override fun onCreate() {
+        ensureDownloadChannel(this)
+        if (!container.visible.value) container.downloads.holdInBackgroundNow()
+        super.onCreate()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // #631: Android 12+ throws ForegroundServiceStartNotAllowedException if the system restarts or starts the
+        // download service while Prism is in the background. Hold downloads until Prism opens and stop cleanly.
+        if (intent == null || !container.visible.value) {
+            if (!container.visible.value && !(intent != null && container.downloads.handBackgroundIntent(intent))) container.downloads.holdInBackgroundNow()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        super.onStartCommand(intent, flags, startId)
+        return START_NOT_STICKY
+    }
+
     override fun getDownloadManager(): DownloadManager = container.downloads.manager
 
     override fun getScheduler(): Scheduler? = null
 
     /**
      * How many songs are coming down, the one now and how far they've got, with Cancel (#149, R14: Media3's own said
-     * neither how many nor offered a way to stop them). Cancel takes out only what hasn't finished.
+     * neither how many nor offered a way to stop them). Cancel takes out only what hasn't finished. I157: it says only
+     * what is going on. A music video's parts count as their song; with only removals it says so; with neither it
+     * doesn't claim a download (Media3 asks once more after the last one has gone).
      */
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
-        // The songs: a music video's picture and sound come down as parts of their song.
+        // By song: a music video's picture and sound come down as parts of their song.
+        fun Download.songId() = if (isVideoPart(request.id)) partSongId(request.id) else request.id
         val active = downloads.filter {
-            (it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_QUEUED || it.state == Download.STATE_RESTARTING) &&
-                !it.request.id.startsWith("vpic:") && !it.request.id.startsWith("vaud:")
+            it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_QUEUED || it.state == Download.STATE_RESTARTING
         }
+        val songs = active.groupBy { it.songId() }
+        val removing = downloads.filter { it.state == Download.STATE_REMOVING }.map { it.songId() }.distinct().size
         val now = active.firstOrNull { it.state == Download.STATE_DOWNLOADING } ?: active.firstOrNull()
-        val title = now?.let { d -> runCatching { InnerTube.json.decodeFromString(Song.serializer(), String(d.request.data)).title }.getOrNull() }
-        val known = active.map { it.percentDownloaded }.filter { it >= 0f }
+        val title = now?.let { d ->
+            runCatching {
+                val data = String(d.request.data)
+                if (isVideoPart(d.request.id)) InnerTube.json.decodeFromString(VideoPart.serializer(), data).song.title
+                else InnerTube.json.decodeFromString(Song.serializer(), data).title
+            }.getOrNull()
+        }
+        // Each song's own progress first (its parts together), then all the songs'.
+        val known = songs.values.mapNotNull { parts ->
+            parts.map { it.percentDownloaded }.filter { it >= 0f }.takeIf { it.isNotEmpty() }?.average()
+        }
         val percent = if (known.isEmpty()) -1 else known.average().roundToInt()
         val waiting = when {
             notMetRequirements == 0 -> null
@@ -1498,15 +1622,29 @@ class PrismDownloadService : DownloadService(
         val open = Notifications.openIntent(this, Notifications.OPEN_DOWNLOADS, 1)
         return androidx.core.app.NotificationCompat.Builder(this, DOWNLOAD_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(com.prism.music.trp(R.plurals.downloading_n_songs, active.size.coerceAtLeast(1)))
-            .setContentText(waiting ?: title ?: tr(R.string.getting_ready))
-            .setProgress(100, percent.coerceAtLeast(0), percent < 0 && waiting == null)
+            .apply {
+                when {
+                    songs.isNotEmpty() -> {
+                        setContentTitle(com.prism.music.trp(R.plurals.downloading_n_songs, songs.size))
+                        setContentText(waiting ?: title ?: tr(R.string.getting_ready))
+                        setProgress(100, percent.coerceAtLeast(0), percent < 0 && waiting == null)
+                        addAction(0, tr(R.string.cancel), cancel)
+                    }
+                    removing > 0 -> {
+                        setContentTitle(com.prism.music.trp(R.plurals.removing_n_downloads, removing))
+                        setProgress(0, 0, true)
+                    }
+                    else -> setContentTitle(tr(R.string.downloads))
+                }
+            }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setSilent(true)
-            .setContentIntent(open)
-            .addAction(0, tr(R.string.cancel), cancel)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MIN)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_PROGRESS)
+            .setForegroundServiceBehavior(androidx.core.app.NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .apply { if (open != null) setContentIntent(open) }
             .build()
     }
 }

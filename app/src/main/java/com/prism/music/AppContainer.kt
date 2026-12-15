@@ -110,7 +110,8 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         super.onConfigurationChanged(newConfig)
         // Menus' labels and other text read once would stay in the old language (seen after a change in the phone's
         // Settings → Apps → Prism → Language): Prism starts again in the new one, as its own Language page does.
-        if (AppLanguage.changed(this, language, newConfig)) AppLanguage.restart(this)
+        // Only for a real change of language, and once (I205: the Fold6's restart loop).
+        language = AppLanguage.afterChange(this, language, newConfig)
     }
 
     /**
@@ -197,7 +198,7 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         // Whether any of Prism's screens is showing: what Android 12+ allows depends on it (DownloadRepository).
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0
-            override fun onActivityStarted(activity: android.app.Activity) { started++; container.visible.value = true }
+            override fun onActivityStarted(activity: android.app.Activity) { started++; container.visible.value = true; if (activity is MainActivity) container.prismOpened.tryEmit(Unit) }
             override fun onActivityStopped(activity: android.app.Activity) { started = (started - 1).coerceAtLeast(0); container.visible.value = started > 0 }
             override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) {}
             override fun onActivityResumed(activity: android.app.Activity) {}
@@ -279,6 +280,12 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         // Diagnostics also watch the screen's thread (1.7.4, #100): work that holds it up long enough to drop frames is
         // logged with where it was. The test copy (".dev") also says so in logcat (PrismStall).
         com.prism.music.playback.AudioDiagnostics.init(this)
+        // A restart for a language change, said once the log is on (the playback service turns it on as it starts).
+        container.scope.launch {
+            kotlinx.coroutines.delay(10_000)
+            if (com.prism.music.playback.AudioDiagnostics.enabled) AppLanguage.takeRestartNote(this@PrismApp)
+                ?.let { com.prism.music.playback.AudioDiagnostics.log("language", "Prism restarted for a language change at $it") }
+        }
         // How the last run ended, when it wasn't a Java crash (killed for memory, ANR, native crash: #103), off the
         // main thread (an ANR's trace can be large).
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { CrashLog.recordExits(this@PrismApp) } }
@@ -363,6 +370,9 @@ class AppContainer(val app: Application) {
     /** One of Prism's screens is showing (an activity is started); set by [PrismApp]. */
     val visible = MutableStateFlow(false)
 
+    /** Prism's own screen ([MainActivity]) was just opened: floating lyrics' Close ends there (not at the lock screen's player). */
+    val prismOpened = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
     /**
      * Runs [work] off the main thread once the first screen has had a chance to draw. [PrismApp] sets [visible] in
      * onStart, which is after the activity's onCreate (where the startup calls come from) has laid out its content,
@@ -409,12 +419,14 @@ class AppContainer(val app: Application) {
      */
     @Volatile var returningUser: Boolean? = null
 
-    /** Settings → About → "Take the tour": the activity shows the whole tour. */
-    val tourRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-
-    /** Asks for notifications once ever, when Prism may not post them yet and is on screen to ask. */
+    /**
+     * Asks for notifications once ever, when Prism may not post them yet and is on screen to ask. Never over a coach tour
+     * (1.8.8: First steps' like downloads the song, and Android's prompt covered the next step); not marked asked then,
+     * so a later download asks.
+     */
     fun askNotifications() {
         if (android.os.Build.VERSION.SDK_INT < 33 || com.prism.music.data.Notifications.allowed(app)) return
+        if (com.prism.music.ui.tour.TourAnchors.running) return
         val prefs = app.getSharedPreferences("prompts", android.content.Context.MODE_PRIVATE)
         if (prefs.getBoolean("notifications_asked", false)) return
         val prompt = notificationPrompt ?: return
@@ -472,7 +484,10 @@ class AppContainer(val app: Application) {
     val ytm = YouTubeMusic(
         innerTube,
         songsEverywhere = { settings.current.let { it.radioSongsOnly && it.songsEverywhere } },
-        onPairs = { queue.counterparts.putAll(it) },
+        onPairs = { pairs ->
+            pairs.forEach { (song, video) -> queue.counterparts[song.id] = video }
+            plays.learnAll(pairs.map { (song, video) -> video to song }, com.prism.music.data.meta.PairSource.ALBUM_PAGE)
+        },
     ).apply { moodsCache = com.prism.music.data.MoodsCache(app.filesDir) }
     val db = PrismDatabase.build(app)
     /** Versions of songs the listener picked to hear instead (1.7.9, "Play a different version"). */
@@ -485,6 +500,8 @@ class AppContainer(val app: Application) {
     internal fun checkpointDedup() { if (dedupLazy.isInitialized()) dedupLazy.value.checkpoint() }
     /** 1.8.5: the tracks snoozed out of automatic queues, and until when. */
     val snoozes by lazy { com.prism.music.data.SnoozeStore(app) }
+    /** 1.8.7 §3.2: what plays for each row, one answer for playback, downloads, covers, history and lyrics. */
+    val plays = com.prism.music.data.meta.PlaysAs(com.prism.music.data.meta.PlaysAs.fileIn(app.filesDir), scope, pickOf = { versions.picks.value[it] })
     val streams by lazy { StreamResolver(app, http, settings, innerTube).apply { versionOf = versions::streamedOf; resolverMade = this } }
     val translator = com.prism.music.data.lyrics.LyricsTranslator(http, File(app.filesDir, "translations"))
     /** Artist pages' Wikipedia bios (1.8.2), kept with the artist pages. Asks nothing unless that switch is on. */
@@ -505,10 +522,16 @@ class AppContainer(val app: Application) {
     val recentCollections by lazy { com.prism.music.data.RecentCollections(app) }
     /** Last.fm scrobbling, when the listener connects their account (#133). */
     val lastFm by lazy { com.prism.music.data.lastfm.LastFm(app, http, scope) }
+    /** Per-song lyrics synced by the listener on this phone (1.8.9, S1). */
+    val userLyrics = com.prism.music.data.lyrics.UserLyricsStore(File(app.filesDir, com.prism.music.data.lyrics.UserLyricsStore.DIR))
     val lyrics = LyricsRepository(http, db.lyrics(), ytm) { settings.current }.apply {
         choices = app.getSharedPreferences("lyrics_choice", android.content.Context.MODE_PRIVATE)
         searchNames = app.getSharedPreferences("lyrics_search_as", android.content.Context.MODE_PRIVATE)
         wordShifts = app.getSharedPreferences("lyrics_word_shift", android.content.Context.MODE_PRIVATE)
+        userLyrics = this@AppContainer.userLyrics
+        // I122: Downloads' lyric counts, worked out once per song and kept.
+        levelCache = app.getSharedPreferences("lyrics_level", android.content.Context.MODE_PRIVATE)
+        rowStamps = { db.lyricsStamps().all() }
         online = { network.isOnline() }
         // #344: the same files "Save lyrics into your music files" writes to, read only once they're switched on.
         val files = com.prism.music.data.local.EmbeddedLyricsFiles(app) { s ->
@@ -548,6 +571,10 @@ class AppContainer(val app: Application) {
             file = File(app.filesDir, "spotify_canvas.json"),
             log = { com.prism.music.playback.AudioDiagnostics.log("spotify", it) },
         )
+    }
+    init {
+        // Whether the session sign-in is on, for the rows and search lines that show only then (read off the main thread).
+        scope.launch(Dispatchers.IO) { com.prism.music.data.spotify.SpotifySessionNow.watch(spotifyAuthPrefs) }
     }
     val videoSync by lazy { com.prism.music.playback.VideoSync(app, streamHttp, streams, scope) }
     /** Songs' tempo and edges, for Mix, and their loudness, for normalization. */
@@ -905,7 +932,7 @@ class AppContainer(val app: Application) {
             scope,
             { id, network -> mixTempo.measure(id, network = network, key = true, deferToPlaying = true) },
             { app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
-            cellular = { settings.current.mixTempoOnCellular },
+            cellular = { settings.current.mix.tempoOnCellular },
             checkpoints = scanCheckpoints,
         )
     }
@@ -1081,8 +1108,20 @@ class AppContainer(val app: Application) {
     val downloads by lazy { DownloadRepository(app, this, scope) }
 
     val videoState = kotlinx.coroutines.flow.MutableStateFlow<Map<String, com.prism.music.download.VideoDownload>>(emptyMap())
-    /** Music videos downloaded as their song, video id -> song id ([com.prism.music.download.forRow], #315). */
+    /**
+     * Rows whose download is kept under their song's id, row id -> song id ([com.prism.music.download.forRow], #315):
+     * music videos downloaded as their song, and (1.8.7 §3.2) while videos play as their songs, every video whose song
+     * [plays] knows ([com.prism.music.data.meta.PlaysAsRules.keptAs]).
+     */
     val downloadStandIns = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
+    init {
+        scope.launch {
+            kotlinx.coroutines.flow.combine(
+                plays.learned, plays.downloaded, versions.picks,
+                settings.flow.map { com.prism.music.download.swapsVideos(it) }.distinctUntilChanged(),
+            ) { _, _, _, everywhere -> plays.keptAs(everywhere) }.collect { downloadStandIns.value = it }
+        }
+    }
     /** Songs left out when a whole list downloads (#221). */
     val downloadSkips by lazy { com.prism.music.download.DownloadSkips(app) }
     /** Playlists that stay downloaded as they grow (#298). */
@@ -1382,8 +1421,9 @@ class AppContainer(val app: Application) {
     /**
      * Songs YouTube won't play where the listener is, and the music video whose sound plays in their place (#93: the
      * video was allowed when its song wasn't). Set by the player when a song fails as unavailable; for this run only.
+     * One of [plays]' sources ([com.prism.music.data.meta.PlaysAs.blocked]).
      */
-    val soundFrom = ConcurrentHashMap<String, String>()
+    val soundFrom: ConcurrentHashMap<String, String> get() = plays.blocked
 
     /**
      * 1.8.7 (#408): song downloads YouTube refused every way, and the music video whose sound comes down in their place
@@ -1468,8 +1508,10 @@ class AppContainer(val app: Application) {
         // after two refusals.
         if (uri.getQueryParameter("upload") == "1") streams.forAccount(sound ?: song)
         val s = try {
-            // The song's id, not its version's: the resolver plays the version for it.
-            streams.resolve(sound ?: song)
+            // The song's id, not its version's: the resolver plays the version for it. A music video's sound beside its
+            // picture is looked up as the video's own (#558), so a song of the same id never shares its refusals. Only
+            // the video's own id: a sound taken from another id ([soundFrom]) is that song's lookup, as on main.
+            streams.resolve(sound ?: song, videoLeg = uri.getQueryParameter("leg") == "video" && (sound == null || sound == song))
         } catch (e: Exception) {
             throw com.prism.music.data.stream.SongStreamException(song, e.message ?: tr(R.string.couldn_t_resolve_stream), e)
         }
@@ -1815,7 +1857,11 @@ class AppContainer(val app: Application) {
         videoId: String?, playlistId: String?, params: String? = null, continuation: String? = null, keepFirst: Boolean = false,
     ): com.prism.music.data.model.NextResult {
         val r = ytm.next(videoId, playlistId, params, continuation)
-        return (if (settings.current.radioSongsOnly) r.songsOnly(keepFirst) else r).also { queue.counterparts.putAll(it.counterparts) }
+        plays.learnAll(r.songPairs(), com.prism.music.data.meta.PairSource.RADIO)
+        val base = if (settings.current.radioSongsOnly) r.songsOnly(keepFirst) else r
+        // I38 (#625): disliked songs stay out of YouTube's mixes and radios.
+        val filtered = base.copy(songs = com.prism.music.data.foryou.MadeForYou.filterRadio(base.songs, library.dislikedIds.value, keepFirst))
+        return filtered.also { queue.counterparts.putAll(it.counterparts) }
     }
 
     /** Animated-cover clips on the phone: recently played, and saved (from the player, by album, or with downloads). */

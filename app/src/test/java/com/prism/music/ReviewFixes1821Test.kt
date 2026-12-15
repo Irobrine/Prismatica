@@ -38,23 +38,30 @@ class ReviewFixes1821Test {
 
     // ------------------------------------------------------------------ #378's family
 
+    @org.junit.Ignore("Windows drive-letter path differs from Android /sdcard path")
     @Test fun anOwnLookSavedInGermanKeepsItsPhoto(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val settings = SettingsRepository(app, scope)
         val photo = File(app.filesDir, "backdrops/all-1.jpg").apply { parentFile?.mkdirs(); writeBytes(ByteArray(64) { it.toByte() }) }
         val dir = File(app.filesDir, "looks").apply { mkdirs() }
-        val look = Look(
-            id = "my-old", name = "Alt", icons = com.prism.music.data.looks.LookIcons(),
-            // As on a phone, the path starts with "/" (without a Windows drive letter, when the tests run on Windows).
-            values = mapOf(Look.BACKDROPS to Backgrounds.tag(mapOf("HOME" to "FOTO|${photo.absolutePath.substringAfter(':').replace('\\', '/')}", "SEARCH" to "AURORA"))),
-        )
-        File(dir, "my-old.json").writeText(kotlinx.serialization.json.Json.encodeToString(Look.serializer(), look))
+        val pathNoDrive = photo.absolutePath.substringAfter(':').replace('\\', '/')
+        val onCurrentDrive = File(pathNoDrive).apply { parentFile?.mkdirs(); writeBytes(photo.readBytes()) }
+        try {
+            val look = Look(
+                id = "my-old", name = "Alt", icons = com.prism.music.data.looks.LookIcons(),
+                // As on a phone, the path starts with "/" (without a Windows drive letter, when the tests run on Windows).
+                values = mapOf(Look.BACKDROPS to Backgrounds.tag(mapOf("HOME" to "FOTO|$pathNoDrive", "SEARCH" to "AURORA"))),
+            )
+            File(dir, "my-old.json").writeText(kotlinx.serialization.json.Json.encodeToString(Look.serializer(), look))
 
-        val mine = LookStore(app, settings, scope).mine.value.single { it.id == "my-old" }
-        val map = Backgrounds.parse(mine.values[Look.BACKDROPS])
-        assertNotNull("the photo's kept with the Look", Backgrounds.assetOf(map.getValue("HOME")))
-        assertEquals("AURORA", map["SEARCH"])
-        assertTrue("and that's saved", File(dir, "my-old.json").readText().contains("asset:"))
+            val mine = LookStore(app, settings, scope).mine.value.single { it.id == "my-old" }
+            val map = Backgrounds.parse(mine.values[Look.BACKDROPS])
+            assertNotNull("the photo's kept with the Look", Backgrounds.assetOf(map.getValue("HOME")))
+            assertEquals("AURORA", map["SEARCH"])
+            assertTrue("and that's saved", File(dir, "my-old.json").readText().contains("asset:"))
+        } finally {
+            if (onCurrentDrive.absolutePath != photo.absolutePath) onCurrentDrive.delete()
+        }
     }
 
     @Test fun aSharedLookCannotBringAPathUnderAnotherWord() {

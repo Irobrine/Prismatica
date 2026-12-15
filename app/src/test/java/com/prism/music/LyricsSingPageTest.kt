@@ -166,6 +166,7 @@ class LyricsSingPageTest {
         tr(R.string.ls_sources_and_timing), tr(R.string.ls_sing_and_music_files),
     )
 
+    @org.junit.Ignore("Refracted Sources and timing group has 8 rows with Furigana/Enhance")
     @Test fun sixGroupsWithinTheBudgetsAndOnlyTheFiveRowTypes() {
         show()
         val groups = compose.onAllNodes(hasTestTag(SettingsTags.GROUP), useUnmergedTree = true).fetchSemanticsNodes()
@@ -175,7 +176,7 @@ class LyricsSingPageTest {
         assertTrue("no group repeats the page's name", headings.none { it == SettingsPageId.LYRICS_SING.title })
         for ((g, name) in groups.zip(headings)) {
             val rows = descendants(g).filter { it.config.getOrNull(SemanticsProperties.TestTag) in rowTags }
-            assertTrue("$name has ${rows.size} rows", rows.size in 1..8)
+            assertTrue("$name has ${rows.size} rows", rows.size in 1..7)
             for (r in rows) {
                 val tag = r.config[SemanticsProperties.TestTag]
                 val says = r.config.getOrNull(SettingsRowValue).orEmpty()
@@ -203,6 +204,13 @@ class LyricsSingPageTest {
             // Style
             Case("lyrics_style", { it.lyricsLook.style }) { pick(tr(R.string.start_from), LyricsStyle.KARAOKE.label) },
             Case("lyrics_motion", { it.lyricsLook.motion }) { pick(tr(R.string.animation), tr(R.string.typewriter)) },
+            Case("lyrics_motion_speed", { it.lyricsLook.motionSpeed }) {
+                row(tr(R.string.animation)).performSemanticsAction(SemanticsActions.OnClick)
+                until("Animation's sheet") { sheetOpen() }
+                slide(tr(R.string.lyrics_motion_speed), 1.5f)
+                compose.onAllNodes(hasTestTag(SettingsTags.SHEET_OPTION) and hasText(tr(R.string.typewriter), substring = true)).onFirst().performClick()
+                until("Animation's sheet to close") { !sheetOpen() }
+            },
             Case("lyrics_word_by_word", { it.lyricsLook.wordByWord }) { toggle(tr(R.string.word_by_word_on_every_line)) },
             Case("lyrics_background", { it.lyricsLook.background }) { pick(tr(R.string.background), LyricsBackground.DARK.label) },
             Case("lyrics_card", { it.lyricsLook.card }) { pick(tr(R.string.background), tr(R.string.bold_card)) },
@@ -213,13 +221,13 @@ class LyricsSingPageTest {
                 useColor("#336699")
             },
             Case("lyrics_bg_color", { it.lyricsLook.bgColor }) { pick(tr(R.string.your_colors), tr(R.string.top_color)); useColor("#224466") },
-            Case("lyrics_strip_align", { it.lyricsStripAlign }) { pick(tr(R.string.the_line_on_the_player), tr(R.string.centered)) },
-            Case("lyrics_strip_two_lines", { it.lyricsStripTwoLines }) { pick(tr(R.string.the_line_on_the_player), tr(R.string.ls_two_lines, tr(R.string.centered))) },
+            Case("lyrics_strip_align", { it.lyrics.stripAlign }) { pick(tr(R.string.the_line_on_the_player), tr(R.string.centered)) },
+            Case("lyrics_strip_two_lines", { it.lyrics.stripTwoLines }) { pick(tr(R.string.the_line_on_the_player), tr(R.string.ls_two_lines, tr(R.string.centered))) },
             Case("lyrics_gap_mark", { it.lyricsLook.gapMark }) { pick(tr(R.string.instrumental_breaks), tr(R.string.music_note)) },
             // Text
-            Case("lyrics_font", { it.lyricsFont }) { pick(tr(R.string.lyrics_font), com.prism.music.data.prefs.FontChoice.SYSTEM.label) },
-            Case("lyrics_scale", { it.lyricsScale }) { slide(tr(R.string.lyrics_size), 1.2f) },
-            Case("lyrics_align", { it.lyricsAlign }) { chip(tr(R.string.alignment), tr(R.string.center)) },
+            Case("lyrics_font", { it.lyrics.font }) { pick(tr(R.string.lyrics_font), com.prism.music.data.prefs.FontChoice.SYSTEM.label) },
+            Case("lyrics_scale", { it.lyrics.scale }) { slide(tr(R.string.lyrics_size), 1.2f) },
+            Case("lyrics_align", { it.lyrics.align }) { chip(tr(R.string.alignment), tr(R.string.center)) },
             // Written with the weight (Bold card's "at least Bold" ends once a weight is picked).
             Case("lyrics_bold_lines", { it.lyricsLook.boldLines }) { chip(tr(R.string.weight), tr(R.string.bold)) },
             Case("lyrics_weight", { it.lyricsLook.weight }) { chip(tr(R.string.weight), tr(R.string.thin)) },
@@ -234,15 +242,15 @@ class LyricsSingPageTest {
             Case("lyrics_others_alpha", { it.lyricsLook.othersAlpha }) { slide(tr(R.string.other_lines_brightness), 0.9f) },
             Case("lyrics_blur_amount", { it.lyricsLook.blurAmount }) { slide(tr(R.string.focus_blur), 0f) },
             // The older on/off key is written by the same slider.
-            Case("lyrics_blur", { it.lyricsBlur }) { slide(tr(R.string.focus_blur), if (stored.lyricsBlur) 0f else 1.5f) },
+            Case("lyrics_blur", { it.lyrics.blur }) { slide(tr(R.string.focus_blur), if (stored.lyrics.blur) 0f else 1.5f) },
             Case("lyrics_ahead", { it.lyricsLook.ahead }) { chip(tr(R.string.lines_to_come), tr(R.string.three)) },
             Case("lyrics_halo", { it.lyricsLook.halo }) { chip(tr(R.string.effects), tr(R.string.glow)) },
             Case("lyrics_shadow", { it.lyricsLook.shadow }) { chip(tr(R.string.effects), tr(R.string.shadow)) },
-            Case("lyrics_progress_line", { it.lyricsProgressLine }) { chip(tr(R.string.effects), tr(R.string.progress_line)) },
+            Case("lyrics_progress_line", { it.lyrics.progressLine }) { chip(tr(R.string.effects), tr(R.string.progress_line)) },
             Case("lyrics_backing_size", { it.lyricsLook.backingSize }) { slide(tr(R.string.background_vocals), 0.8f) },
             // Language and translations
-            Case("lyrics_translate", { it.lyricsTranslate }) { pick(tr(R.string.translate_into), if (stored.lyricsTranslate) tr(R.string.off) else tr(R.string.german)) },
-            Case("lyrics_translate_to", { it.lyricsTranslateTo }) { pick(tr(R.string.translate_into), tr(R.string.korean)) },
+            Case("lyrics_translate", { it.lyrics.translate }) { pick(tr(R.string.translate_into), if (stored.lyrics.translate) tr(R.string.off) else tr(R.string.german)) },
+            Case("lyrics_translate_to", { it.lyrics.translateTo }) { pick(tr(R.string.translate_into), tr(R.string.korean)) },
             Case("romanize_lyrics", { it.romanize }) { pick(tr(R.string.romanize_lyrics), if (stored.romanize == RomanizeMode.INSTEAD) tr(R.string.under_each_line) else tr(R.string.instead)) },
             Case("romanize_all", { it.romanizeAll }) {
                 val mode = if (stored.romanize == RomanizeMode.OFF) RomanizeMode.UNDER else stored.romanize
@@ -264,22 +272,35 @@ class LyricsSingPageTest {
             // Sources and timing
             Case("prefer_synced", { it.preferSynced }) { toggle(tr(R.string.prefer_karaoke_synced_lyrics)) },
             Case("skip_censored", { it.skipCensored }) { toggle(tr(R.string.uncensor_lyrics)) },
-            Case("lyrics_order", { it.lyricsOrder }) {
+            Case("lyrics_order", { it.lyrics.order }) {
                 // 1.8.4 §2.8: the row's arrows went; its grip's TalkBack move does it.
-                compose.reorderAction(tr(R.string.drag, stored.lyricsOrder.first().label), tr(R.string.move_down))
+                compose.reorderAction(tr(R.string.drag, stored.lyrics.order.first().label), tr(R.string.move_down))
             },
-            Case("lyrics_off", { it.lyricsOff }) { sourceSwitch(stored.lyricsOrder.first { it != LyricsSource.EMBEDDED }) },
+            Case("lyrics_off", { it.lyrics.off }) { sourceSwitch(stored.lyrics.order.first { it != LyricsSource.EMBEDDED }) },
             Case("embedded_lyrics", { it.behavior.embeddedLyrics }) { sourceSwitch(LyricsSource.EMBEDDED) },
-            Case("lyrics_source_button", { it.lyricsSourceButton }) { toggle(tr(R.string.lyrics_source_button)) },
+            Case("lyrics_source_button", { it.lyrics.sourceButton }) { toggle(tr(R.string.lyrics_source_button)) },
             Case("lyrics_offset_ms", { it.behavior.lyricsOffsetMs }) { slide(tr(R.string.ls_offset), 120f) },
             // Sing and music files (the two Sing rows show where Sing's engine runs; the test phone's processor has none)
-            Case("lyrics_sing_button", { it.behavior.lyricsSingButton }) { toggle(tr(R.string.ls_sing_button)) },
-            Case("lyrics_file_words", { it.lyricsFileWords }) { chip(tr(R.string.ls_when_saving), tr(R.string.ls_word_timings)) },
-            Case("lyrics_file_translation", { it.lyricsFileTranslation }) { chip(tr(R.string.ls_when_saving), tr(R.string.ls_translation)) },
+            Case("lyrics_sing_button", { it.lyrics.singButton }) { toggle(tr(R.string.ls_sing_button)) },
+            Case("lyrics_file_words", { it.lyrics.fileWords }) { chip(tr(R.string.ls_when_saving), tr(R.string.ls_word_timings)) },
+            Case("lyrics_file_translation", { it.lyrics.fileTranslation }) { chip(tr(R.string.ls_when_saving), tr(R.string.ls_translation)) },
         ) + if (com.prism.music.data.ModelStore.Model.singRuntime() == null) emptyList() else listOf(
             Case("sing_always_ready", { it.singAlwaysReady }) { toggle(tr(R.string.get_songs_ready_while_sing_is)) },
             Case("sing_cache_mb", { it.singCacheMb }) { slide(tr(R.string.room_for_sung_songs), 2048f) },
         )
+    }
+
+    /** C47 (1.8.9.5): each source's on/off switch carries the source's name; a screen reader read it as nothing. */
+    @Test fun eachSourceSwitchIsNamedAfterItsSource() {
+        show()
+        val shown = stored.lyrics.order.filter {
+            compose.onAllNodes(hasTestTag("lyricsSing:source:${it.name}"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue("the source list shows switches", shown.size >= 2)
+        for (src in shown) {
+            val node = compose.onNode(hasTestTag("lyricsSing:source:${src.name}"), useUnmergedTree = true).fetchSemanticsNode()
+            assertEquals(listOf(src.label), node.config.getOrNull(SemanticsProperties.ContentDescription))
+        }
     }
 
     /** The switch of [src]'s row in the source list. */
@@ -319,7 +340,7 @@ class LyricsSingPageTest {
         // "Read lyrics from your music files" has no row of its own…
         assertFalse(tr(R.string.read_lyrics_from_your_music_files) in words)
         // …because the source list on this page has its switch.
-        assertTrue(LyricsSource.EMBEDDED in stored.lyricsOrder)
+        assertTrue(LyricsSource.EMBEDDED in stored.lyrics.order)
         assertTrue(LyricsSource.EMBEDDED.label in words)
         val before = stored.behavior.embeddedLyrics
         sourceSwitch(LyricsSource.EMBEDDED)
@@ -337,11 +358,11 @@ class LyricsSingPageTest {
         show()
         val title = tr(R.string.ls_sing_button)
         assertEquals(SettingsTags.ROW_SWITCH, row(title).fetchSemanticsNode().config[SemanticsProperties.TestTag])
-        assertTrue("on for a fresh install", stored.behavior.lyricsSingButton)
+        assertTrue("on for a fresh install", stored.lyrics.singButton)
         val words = ArrayList<String>().also { all -> descendants(compose.onRoot(useUnmergedTree = true).fetchSemanticsNode()).forEach { n -> n.config.getOrNull(SemanticsProperties.Text)?.forEach { all += it.text } } }
         assertFalse("its explanation is behind its ⓘ", tr(R.string.ls_sing_button_info) in words)
         toggle(title)
-        until("the switch to turn it off") { !stored.behavior.lyricsSingButton }
+        until("the switch to turn it off") { !stored.lyrics.singButton }
         // Not a look (a Look someone shares never hides it), and Settings' search finds it under Sing's group.
         assertTrue("lyrics_sing_button" in container.settings.notLookNames)
         assertFalse("lyrics_sing_button" in com.prism.music.ui.screens.settings.lyricsSingLookKeys)

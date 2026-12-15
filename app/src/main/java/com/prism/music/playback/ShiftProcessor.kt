@@ -33,6 +33,13 @@ class ShiftProcessor : BaseAudioProcessor() {
 
     @Volatile private var quietFrames = 0L
     private var encodingFloat = false
+    private var channels = 2
+
+    /**
+     * #761: the sound coming in, before it's moved, at the places the player gives it (so [shiftedMs] doesn't change
+     * them), to be compared with the main player's ([SoundAlign]). Kept only while armed.
+     */
+    val heard = SoundRing()
 
     /**
      * How long the audio coming through has been near-silent (below about -50 dBFS), in ms: Mix's sign that the
@@ -49,6 +56,7 @@ class ShiftProcessor : BaseAudioProcessor() {
         rate = inputAudioFormat.sampleRate
         frameBytes = bytes * inputAudioFormat.channelCount
         encodingFloat = bytes == 4
+        channels = inputAudioFormat.channelCount
         return inputAudioFormat
     }
 
@@ -64,6 +72,7 @@ class ShiftProcessor : BaseAudioProcessor() {
     private var renderPeriodFrames = -1L
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        heard.add(inputBuffer, encodingFloat, channels)
         val add = requestedUs.getAndSet(0)
         if (add != 0L) pendingFrames += add * rate / 1_000_000
         if (pendingFrames > 0) {
@@ -113,6 +122,7 @@ class ShiftProcessor : BaseAudioProcessor() {
                 if (period.durationUs != C.TIME_UNSET) renderPeriodFrames = period.durationUs * rate / 1_000_000
             }
         }
+        heard.reset(streamMetadata.positionOffsetUs, inputAudioFormat.sampleRate)
         super.onFlush(streamMetadata)
     }
 

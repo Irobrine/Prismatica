@@ -12,6 +12,8 @@ const val EXTRA_SONG = "prism.song"
 const val EXTRA_VIDEO = "prism.video"
 /** The item's local-file (or no-file) choice is already made: the media source factory needn't match it again. */
 const val EXTRA_LOCAL_READY = "prism.localReady"
+/** I111: set on a copy the listener put in the queue (Play next, Add to queue), see [QueueEdit.queuedByListener]. */
+const val EXTRA_QUEUED = "prism.queued"
 
 /**
  * prism://audio/<id>[?video=<videoId>] – resolved to a real stream URL at load time.
@@ -111,3 +113,37 @@ val MediaItem.videoModeId: String? get() = mediaMetadata.extras?.getString(EXTRA
  * that's the form's ([Loudness.formId], which also follows the version picked for a song).
  */
 val MediaItem.audioId: String get() = videoModeId ?: mediaId
+
+/** I111: this item is a copy the listener put in the queue. */
+val MediaItem.queuedMark: Boolean get() = mediaMetadata.extras?.getBoolean(EXTRA_QUEUED) == true
+
+/** I111: the item with its queued mark set or taken off (the key stays, so a replacement knows it was meant). */
+fun MediaItem.withQueuedMark(on: Boolean): MediaItem {
+    val extras = Bundle(mediaMetadata.extras ?: Bundle()).apply { putBoolean(EXTRA_QUEUED, on) }
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}
+
+/**
+ * I111: which of the queue's indices the listener lined up ([queued]: their song ids), judged among [ahead], the indices
+ * still to come.
+ */
+fun androidx.media3.common.Player.queuedTest(queued: Set<String>, ahead: Collection<Int>): (Int) -> Boolean {
+    val marked = ahead.map { getMediaItemAt(it) }.filter { it.queuedMark }.mapTo(HashSet()) { it.mediaId }
+    return { i -> getMediaItemAt(i).let { QueueEdit.queuedByListener(it.mediaId, it.queuedMark, queued, marked) } }
+}
+
+/**
+ * I111: an added copy of song [id] is still to come after the one playing (in play order, shuffled or not). When the
+ * song starts playing, from the list's copy or from one of two added, it stays in "Next in queue" while one is.
+ */
+fun androidx.media3.common.Player.addedCopyComing(id: String): Boolean {
+    val t = currentTimeline
+    var i = currentMediaItemIndex
+    if (i !in 0 until t.windowCount) return false
+    repeat(t.windowCount) {
+        i = t.getNextWindowIndex(i, androidx.media3.common.Player.REPEAT_MODE_OFF, shuffleModeEnabled)
+        if (i == androidx.media3.common.C.INDEX_UNSET) return false
+        if (getMediaItemAt(i).let { it.mediaId == id && it.queuedMark }) return true
+    }
+    return false
+}

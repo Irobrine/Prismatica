@@ -172,7 +172,7 @@ class SpotifyStore(private val auth: SharedPreferences, val prefs: SharedPrefere
             (auth.contains(ACCESS) && !auth.getBoolean(REVOKED, false)) || (auth.getBoolean(S_ON, false) && !auth.getBoolean(S_ENDED, false))
 
         /**
-         * Signed in through the web-player session, read from [auth] alone (nothing unsealed, no keystore touched; what
+         * Signed in with the web-player session, and Spotify hasn't ended it, read from [auth] alone (1.8.7.6: what
          * "Spotify's canvas first" needs; the listener's own developer app can't ask for a canvas).
          */
         fun sessionIn(auth: SharedPreferences): Boolean = auth.getBoolean(S_ON, false) && !auth.getBoolean(S_ENDED, false)

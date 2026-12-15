@@ -87,6 +87,28 @@ class LookTest {
         assertNull(LookValue.untag("nonsense", 's'))
     }
 
+    /** I215: Reddit's Markdown puts a backslash before each "_" and "-" of a pasted code; it decodes to the same Look. */
+    @Test
+    fun aCodeCopiedFromRedditDecodesTheSame() {
+        val kinds = repo().lookKinds
+        val look = Look(
+            "x", "Reddit Look",
+            values = mapOf(
+                "corners" to "s:SHARP", "accent" to "i:-13000000", "player_title_weight" to "s:BOLD", "nav_style" to "s:FLOATING",
+                "lyrics_position" to "s:THIRD", "spectrum_stops" to "s:FFD8B020,FFD88220,FF904840",
+            ),
+        )
+        val code = LookCode.encode(look)
+        val body = code.removePrefix(LookCode.PREFIX)
+        assertTrue("the fixture has to hold a _ or -", body.any { it == '_' || it == '-' })
+        val bs = 92.toChar()
+        val reddit = LookCode.PREFIX + body.map { if (it == '_' || it == '-') "$bs$it" else "$it" }.joinToString("")
+        assertEquals(code, LookCode.findIn("Try this one: $reddit\nenjoy"))
+        assertEquals(LookCode.decode(code, kinds)!!.values, LookCode.decode("Try this one: $reddit\nenjoy", kinds)!!.values)
+        // A backslash that isn't before _ or - still ends the code.
+        assertEquals(code, LookCode.findIn("$code${bs}n"))
+    }
+
     @Test
     fun codesTravelAndAreChecked() {
         val kinds = repo().lookKinds
@@ -143,7 +165,7 @@ class LookTest {
         assertEquals("Pure black → On", LookLabels.change(mapOf("pure_black" to "b:0"), mapOf("pure_black" to "b:1"), emptyList()))
         assertEquals("Text size → 110%", LookLabels.change(emptyMap(), mapOf("text_scale" to "f:1.1"), emptyList()))
         assertEquals(
-            "Liquid Glass → On and 1 more",
+            "Liquid glass → On and 1 more",
             LookLabels.change(emptyMap(), mapOf("liquid_glass" to "b:1", "frosted_glass" to "b:0"), listOf("liquid_glass", "frosted_glass")),
         )
         assertNull(LookLabels.change(mapOf("a" to "b:1"), mapOf("a" to "b:1"), emptyList()))

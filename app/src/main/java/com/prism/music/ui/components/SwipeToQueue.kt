@@ -88,8 +88,8 @@ fun SongSwipe(
     if (!enabled || LocalSongSelection.current?.selecting == true) { Box(modifier) { content() }; return }
     val c = LocalContainer.current
     val context = LocalContext.current
-    val nav = LocalNavigator.current
     val settings = LocalAppSettings.current
+    val nav = if (settings.behavior.songSwipeRight == SongSwipeAction.GO_TO_ARTIST || settings.behavior.songSwipeLeft == SongSwipeAction.GO_TO_ARTIST) LocalNavigator.current else null
     // #406 (1.8.4): "Swipe song rows to queue" off leaves the row as it is, wherever rows swipe.
     if (!settings.behavior.rowSwipes) { Box(modifier) { content() }; return }
     // In someone's Listen Together session, songs go into their queue. Read as it is, not collected: a row shouldn't
@@ -121,8 +121,8 @@ fun SongSwipe(
             SongSwipeAction.ADD_TAG -> tagging = true
             SongSwipeAction.BEST_PART -> c.player.playFromBestPart(song)
             SongSwipeAction.GO_TO_ARTIST -> if (song.isLocal) {
-                com.prism.music.ui.screens.localArtistRoute(c, song)?.let { nav.go(it) }
-            } else openableArtists(song).firstOrNull()?.let { nav.go(Routes.artist(it)) }
+                com.prism.music.ui.screens.localArtistRoute(c, song)?.let { nav?.go(it) }
+            } else openableArtists(song).firstOrNull()?.let { nav?.go(Routes.artist(it)) }
             SongSwipeAction.NOT_FOR_ME -> if (disliked) c.library.setDisliked(song, false) else {
                 c.library.setDisliked(song, true)
                 toast(tr(R.string.got_it_prism_will_steer_clear))
@@ -153,6 +153,8 @@ internal val LocalSongSwipeAllowed = androidx.compose.runtime.staticCompositionL
  */
 @Composable
 fun SwipeToQueue(song: Song, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    // While songs are being picked (Select many), a sideways drag shouldn't queue it.
+    if (LocalSongSelection.current?.selecting == true) { Box(modifier) { content() }; return }
     val c = LocalContainer.current
     val marks = LocalRowMarks.current
     val liked = if (marks != null) song.id in marks.liked.value else song.id in c.library.likedIds.value

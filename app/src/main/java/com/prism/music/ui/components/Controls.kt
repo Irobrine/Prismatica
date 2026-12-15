@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
@@ -316,8 +317,10 @@ fun PrismSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** The switch drawn smaller in a tight row; its touch area stays 48 dp (scaling [modifier] shrinks that too). */
+    drawnAt: Float = 1f,
 ) {
-    if (classic()) { androidx.compose.material3.Switch(checked, onCheckedChange, modifier, enabled = enabled); return }
+    if (classic()) { androidx.compose.material3.Switch(checked, onCheckedChange, modifier.scale(drawnAt), enabled = enabled); return }
     val s = MaterialTheme.colorScheme
     if (material()) {
         androidx.compose.material3.Switch(
@@ -355,7 +358,7 @@ fun PrismSwitch(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(width = 44.dp, height = 26.dp)
+            Modifier.scale(drawnAt).size(width = 44.dp, height = 26.dp)
                 .background(off, CircleShape)
                 .then(if (offInk != null) Modifier.background(offInk.first, CircleShape) else Modifier)
                 .then(if (white) Modifier.background(track.copy(alpha = lit * dim), CircleShape) else Modifier.background(PrismTokens.spectrum, CircleShape, alpha = lit * dim))

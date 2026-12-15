@@ -90,13 +90,13 @@ class SoundChoicesTest {
     }
 
     @Test fun crossfadeFollowsMixAndAutomaticLength() {
-        assertEquals(Crossfade.OFF, SoundChoices.crossfade(base.copy(mix = false, mixAuto = true)))
-        assertEquals(Crossfade.OFF, SoundChoices.crossfade(base.copy(mix = false, mixAuto = false)))
-        assertEquals(Crossfade.AUTO, SoundChoices.crossfade(base.copy(mix = true, mixAuto = true)))
-        assertEquals(Crossfade.FIXED, SoundChoices.crossfade(base.copy(mix = true, mixAuto = false)))
+        assertEquals(Crossfade.OFF, SoundChoices.crossfade(base.copy(mix = base.mix.copy(on = false, auto = true))))
+        assertEquals(Crossfade.OFF, SoundChoices.crossfade(base.copy(mix = base.mix.copy(on = false, auto = false))))
+        assertEquals(Crossfade.AUTO, SoundChoices.crossfade(base.copy(mix = base.mix.copy(on = true, auto = true))))
+        assertEquals(Crossfade.FIXED, SoundChoices.crossfade(base.copy(mix = base.mix.copy(on = true, auto = false))))
         for (x in Crossfade.entries) {
             val v = SoundChoices.crossfadeValues(x)
-            assertEquals(x, SoundChoices.crossfade(base.copy(mix = v.on, mixAuto = v.auto ?: base.mixAuto, sound = base.sound.copy(mixAutomix = v.automix ?: base.mixAutomix))))
+            assertEquals(x, SoundChoices.crossfade(base.copy(mix = base.mix.copy(on = v.on, auto = v.auto ?: base.mix.auto, automix = v.automix ?: base.mix.automix))))
         }
         // Off keeps automatic/fixed, so turning crossfade back on gives the old way.
         assertEquals(null, SoundChoices.crossfadeValues(Crossfade.OFF).auto)
@@ -110,9 +110,9 @@ class SoundChoicesTest {
      */
     @Test fun automixIsTheFourthChoiceBothWays() {
         assertEquals(listOf(Crossfade.OFF, Crossfade.AUTO, Crossfade.FIXED, Crossfade.AUTOMIX), Crossfade.entries)
-        assertEquals(false, base.mixAutomix)
+        assertEquals(false, base.mix.automix)
         assertEquals(Crossfade.OFF, SoundChoices.crossfade(base))
-        fun mix(on: Boolean, auto: Boolean, automix: Boolean) = base.copy(mix = on, mixAuto = auto, sound = base.sound.copy(mixAutomix = automix))
+        fun mix(on: Boolean, auto: Boolean, automix: Boolean) = base.copy(mix = base.mix.copy(on = on, auto = auto, automix = automix))
         // Read.
         assertEquals(Crossfade.AUTOMIX, SoundChoices.crossfade(mix(on = true, auto = true, automix = true)))
         assertEquals(Crossfade.AUTOMIX, SoundChoices.crossfade(mix(on = true, auto = false, automix = true)))
@@ -129,18 +129,18 @@ class SoundChoicesTest {
             var s = base
             fun apply(x: Crossfade) {
                 val v = SoundChoices.crossfadeValues(x)
-                s = s.copy(mix = v.on, mixAuto = v.auto ?: s.mixAuto, sound = s.sound.copy(mixAutomix = v.automix ?: s.mixAutomix))
+                s = s.copy(mix = s.mix.copy(on = v.on, auto = v.auto ?: s.mix.auto, automix = v.automix ?: s.mix.automix))
             }
             apply(was); apply(Crossfade.OFF)
             assertEquals(Crossfade.OFF, SoundChoices.crossfade(s))
-            s = s.copy(mix = true)
+            s = s.copy(mix = s.mix.copy(on = true))
             assertEquals("Crossfade back on after Off from $was", was, SoundChoices.crossfade(s))
         }
     }
 
     /** "Hear it on the next song": 12 s before the coming transition of the song playing; nothing when none is coming. */
     @Test fun hearItSeeksTwelveSecondsBeforeTheComingTransition() {
-        val on = base.copy(mix = true, sound = base.sound.copy(mixAutomix = true))
+        val on = base.copy(mix = base.mix.copy(on = true, automix = true))
         val mark = com.prism.music.playback.BlendMark("a", 200_000L)
         assertEquals(188_000L, SoundChoices.hearItAt(on, mark, "a"))
         assertEquals("never before the song's start", 0L, SoundChoices.hearItAt(on, mark.copy(startMs = 5_000L), "a"))
@@ -151,7 +151,7 @@ class SoundChoicesTest {
     }
 
     @Test fun homeTopButtonsFollowBothSwitches() {
-        fun s(p: Boolean, cz: Boolean) = base.copy(homePodcastsButton = p, homeCustomizeTopButton = cz)
+        fun s(p: Boolean, cz: Boolean) = base.copy(home = base.home.copy(podcastsButton = p, customizeTopButton = cz))
         assertEquals(com.prism.music.ui.screens.TopButtons.BOTH, com.prism.music.ui.screens.HomeChoices.topButtons(s(true, true)))
         assertEquals(com.prism.music.ui.screens.TopButtons.PODCASTS, com.prism.music.ui.screens.HomeChoices.topButtons(s(true, false)))
         assertEquals(com.prism.music.ui.screens.TopButtons.CUSTOMIZE, com.prism.music.ui.screens.HomeChoices.topButtons(s(false, true)))
@@ -229,15 +229,15 @@ class SoundChoicesTest {
     /** #351: a fixed crossfade goes up to 30 s and is kept, and its tail holds the whole of it. */
     @Test fun aCrossfadeCanRunToThirtySeconds() {
         assertEquals(30, com.prism.music.data.prefs.MAX_CROSSFADE_SECONDS)
-        assertEquals(6, base.mixSeconds)
+        assertEquals(6, base.mix.seconds)
         val tailHolds = com.prism.music.playback.MixEngine.TAIL_BUFFER_MS
         org.junit.Assert.assertTrue(com.prism.music.playback.MixEngine.tailNeedsMs(30_000) <= tailHolds)
         val repo = com.prism.music.data.prefs.SettingsRepository(
             org.robolectric.RuntimeEnvironment.getApplication(),
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
         )
-        val was = kotlinx.coroutines.runBlocking { repo.flow.first() }.mixSeconds
-        fun readBack(wanted: Int) = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(10_000) { repo.flow.first { it.mixSeconds == wanted } } }.mixSeconds
+        val was = kotlinx.coroutines.runBlocking { repo.flow.first() }.mix.seconds
+        fun readBack(wanted: Int) = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(10_000) { repo.flow.first { it.mix.seconds == wanted } } }.mix.seconds
         repo.setMixSeconds(30); assertEquals(30, readBack(30))
         repo.setMixSeconds(45); assertEquals(30, readBack(30))
         repo.setMixSeconds(was); assertEquals(was, readBack(was))

@@ -1633,11 +1633,11 @@ object PcSoundJson {
         }
         put("pauseFade", s.sound.pauseFade)
         putJsonObject("crossfade") {
-            put("on", s.mix)
-            put("seconds", s.mixSeconds)
-            put("auto", s.mixAuto)
+            put("on", s.mix.on)
+            put("seconds", s.mix.seconds)
+            put("auto", s.mix.auto)
             put("curve", s.sound.crossfadeCurve.name)
-            put("beatMatch", s.mixBeatMatch)
+            put("beatMatch", s.mix.beatMatch)
         }
         putJsonObject("skipSilence") {
             put("songs", s.skipSilence)

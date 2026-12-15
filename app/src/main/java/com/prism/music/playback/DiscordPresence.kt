@@ -40,16 +40,37 @@ import okhttp3.WebSocketListener
  * presence. Off until the listener turns it on; the session stays on this phone (`discord` prefs, never in backups)
  * and nothing is sent anywhere but Discord. While nothing plays, the status is cleared.
  */
-class DiscordPresence(context: Context, http: OkHttpClient, private val scope: CoroutineScope) {
+class DiscordPresence(
+    context: Context,
+    http: OkHttpClient,
+    private val scope: CoroutineScope,
+    private val gatewayUrl: String = GATEWAY,
+    /** How long to wait before try number n + 1 (n from 0). */
+    private val backoffMs: (Int) -> Long = { n -> (5_000L shl n.coerceAtMost(6)).coerceAtMost(300_000L) },
+) {
     private val prefs = context.getSharedPreferences("discord", Context.MODE_PRIVATE)
     /** The token is a key to the whole account: sealed under a key only this phone has, never written in the clear. */
     private val box = com.prism.music.data.spotify.KeystoreBox(DISCORD_KEY)
     private val http = http.newBuilder().pingInterval(java.time.Duration.ZERO).build()
 
-    enum class State { OFF, CONNECTING, CONNECTED, SIGNED_OUT }
+    /** FAILED: [MAX_TRIES] tries in a row didn't get through; [failure] says why, until Try again (#597). */
+    enum class State { OFF, CONNECTING, CONNECTED, SIGNED_OUT, FAILED }
+
+    /** Why the last tries failed: what Discord closed the connection with, what it answered instead, or neither (the network). */
+    data class Failure(val closeCode: Int? = null, val httpCode: Int? = null)
 
     private val _state = MutableStateFlow(State.OFF)
     val state: StateFlow<State> = _state
+
+    private val _failure = MutableStateFlow<Failure?>(null)
+    val failure: StateFlow<Failure?> = _failure
+
+    /** Starts over after [State.FAILED]: [MAX_TRIES] more tries (Settings → Accounts & sharing → Discord → Try again). */
+    fun tryAgain() {
+        failures = 0
+        retries = 0
+        reconnect()
+    }
 
     /** The signed-in Discord user's name, for Settings. */
     val userName = MutableStateFlow(prefs.getString("user", null))
@@ -67,7 +88,7 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
     fun signIn(token: String) {
         prefs.edit().putString("token", runCatching { box.seal(token) }.getOrDefault(token)).apply()
         idle = false
-        reconnect()
+        tryAgain()
         if (enabled && pending == null) goIdleLater()
     }
 
@@ -99,6 +120,8 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
     private val online: StateFlow<Boolean>? by lazy {
         runCatching { appContext.container.network.online }.getOrNull()
     }
+    /** Connections lost in a row without getting through (READY), for giving up at [MAX_TRIES]. */
+    private var failures = 0
 
     /** What's playing: the last [show]n song and its timing, sent again after a reconnect. */
     private var pending: JsonObject? = null
@@ -112,7 +135,7 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
         idleJob?.cancel()
         retryJob?.cancel()
         if (on) {
-            reconnect()
+            tryAgain()
             if (pending == null) goIdleLater()
         } else stop()
     }
@@ -137,6 +160,7 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
         val start = System.currentTimeMillis() - positionMs
         val key = if (song == null || !playing) "" else "${song.id}|${durationMs / 1000}"
         if (key == lastKey && (key.isEmpty() || kotlin.math.abs(start - lastStart) < 3_000)) return
+        val newSong = key.isNotEmpty() && key != lastKey
         lastKey = key
         lastStart = start
         pending = if (key.isEmpty()) null else activity(song!!, positionMs, durationMs)
@@ -147,6 +171,8 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
             if (idle) { idle = false; reconnect(); return }
         }
         if (ready) sendPresence()
+        // Given up (a train's tunnel, a network that came back): a new song tries again, so presence returns by itself.
+        else if (newSong && _state.value == State.FAILED) tryAgain()
     }
 
     private var lastKey: String? = null
@@ -238,6 +264,7 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
         socket = null
         ready = false
         if (_state.value != State.SIGNED_OUT) _state.value = State.OFF
+        _failure.value = null
     }
 
     private fun reconnect() {
@@ -247,8 +274,18 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
         val token = storedToken()
         if (!enabled || token.isNullOrBlank()) return
         _state.value = State.CONNECTING
-        val req = Request.Builder().url("wss://gateway.discord.gg/?v=10&encoding=json").build()
+        AudioDiagnostics.log("discord", "connecting (try ${failures + 1} of $MAX_TRIES)")
+        val req = Request.Builder().url(gatewayUrl).build()
         socket = http.newWebSocket(req, Listener(token))
+    }
+
+    /** Stops trying and says why (#597); a new song, Try again or turning presence back on starts over. */
+    private fun giveUp(why: Failure) {
+        Log.w("PrismDiscord", "gave up after $failures tries: $why")
+        AudioDiagnostics.log("discord", "gave up after $failures tries: $why")
+        stop()
+        _failure.value = why
+        _state.value = State.FAILED
     }
 
     private inner class Listener(private val token: String) : WebSocketListener() {
@@ -283,7 +320,9 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
                 0 -> if (msg["t"]?.jsonPrimitive?.contentOrNull == "READY") {
                     ready = true
                     retries = 0
+                    failures = 0
                     _state.value = State.CONNECTED
+                    AudioDiagnostics.log("discord", "connected: presence on")
                     val user = msg["d"]?.jsonObject?.get("user")?.jsonObject
                     (user?.get("global_name")?.jsonPrimitive?.contentOrNull ?: user?.get("username")?.jsonPrimitive?.contentOrNull)?.let {
                         userName.value = it
@@ -291,27 +330,39 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
                     }
                     sendPresence()
                 }
-                7, 9 -> retry() // Discord asks for a reconnect / the session is no longer valid.
+                7, 9 -> { AudioDiagnostics.log("discord", "Discord asked to reconnect (op ${msg["op"]})"); retry() } // Discord asks for a reconnect / the session is no longer valid.
             }
         }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = closed(webSocket, code)
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = run {
+            if (webSocket === socket) AudioDiagnostics.log("discord", "closed by Discord: code $code${reason.take(80).let { if (it.isBlank()) "" else " ($it)" }}")
+            closed(webSocket, code, null)
+        }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            Log.w("PrismDiscord", "gateway failed: $t")
-            closed(webSocket, -1)
+            Log.w("PrismDiscord", "gateway failed: $t (HTTP ${response?.code})")
+            // #597: the exception's class and the HTTP code only (never the token, never a message that may carry one).
+            if (webSocket === socket) AudioDiagnostics.log("discord", "connection failed: ${t.javaClass.simpleName} (HTTP ${response?.code ?: "-"})")
+            closed(webSocket, -1, response?.code)
         }
 
-        private fun closed(webSocket: WebSocket, code: Int) {
+        private fun closed(webSocket: WebSocket, code: Int, httpCode: Int?) {
             if (webSocket !== socket) return
             heartbeat?.cancel()
             ready = false
             // 4004: the session isn't valid any more (password changed, signed out elsewhere).
             if (code == 4004) { signOut(); return }
+            failures++
+            if (failures >= MAX_TRIES) { giveUp(Failure(closeCode = code.takeIf { it > 0 }, httpCode = httpCode)); return }
             retry()
         }
     }
 
     companion object {
+        private const val GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
+
+        /** Tries in a row before Prism stops and says it can't reach Discord (#597). */
+        const val MAX_TRIES = 3
+
         /**
          * Prism's Discord application (Discord Developer Portal → New Application "Prism" → Application ID). It names
          * the activity and lets Discord show song covers; blank sends the status without a picture.
@@ -329,13 +380,15 @@ class DiscordPresence(context: Context, http: OkHttpClient, private val scope: C
      */
     private fun retry() {
         if (!enabled || idle) return
-        val wait = (5_000L shl retries.coerceAtMost(6)).coerceAtMost(300_000L)
+        val wait = backoffMs(retries)
         retries++
+        // A Try again in the meantime starts its own tries: this one is dropped.
+        val tryNo = retries
         retryJob?.cancel()
         retryJob = scope.launch {
             online?.first { it }
             delay(wait)
-            if (enabled && !idle) reconnect()
+            if (enabled && !idle && retries == tryNo && _state.value != State.FAILED) reconnect()
         }
     }
 }

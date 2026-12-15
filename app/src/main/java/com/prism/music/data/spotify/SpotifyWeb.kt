@@ -94,7 +94,7 @@ class SpotifyCodeBook(
 
 /**
  * The signed-in listener's library, read the way Spotify's web player reads it (its GraphQL at [URL]) with the
- * session's token. **Read only, enforced here:** [read] sends nothing but the four reads in [READS]; no change to
+ * session's token. **Read only, enforced here:** [read] sends nothing but the reads in [READS]; no change to
  * anything on Spotify can be asked through this class, whatever the caller. Requests are spaced [SpotifyApi.GAP_MS]
  * apart and a 429's wait is kept by everyone.
  */
@@ -184,7 +184,10 @@ class SpotifyWeb(
         private val JSON = "application/json; charset=UTF-8".toMediaType()
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Everything this class can ask. All of them only read. */
+        /**
+         * Everything this class can ask. All of them only read: the account's name, its library, a playlist, and (1.8.7.6,
+         * [SpotifyCanvas]) a search of Spotify's catalogue and a track's canvas.
+         */
         val READS = setOf("profileAttributes", "libraryV3", "fetchLibraryTracks", "fetchPlaylist", "searchDesktop", "canvas")
 
         fun body(op: String, code: String, variables: JsonObject): String = JsonObject(mapOf(
