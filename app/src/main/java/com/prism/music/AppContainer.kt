@@ -1459,8 +1459,8 @@ class AppContainer(val app: Application) {
      * from ([loudnessIndex], 1.1.3), so a pick changing doesn't make them wrong. Playing now, the song starts again
      * where it was.
      */
-    fun pickVersion(song: com.prism.music.data.model.Song, pick: com.prism.music.data.SongVersions.Pick?) {
-        if (versions.of(song.id) == pick?.id?.takeIf { it != song.id }) return
+    fun pickVersion(song: com.prism.music.data.model.Song, pick: com.prism.music.data.SongVersions.Pick?): Boolean {
+        if (versions.of(song.id) == pick?.id?.takeIf { it != song.id }) return false
         versions.set(song.id, pick)
         // The lyrics are looked up under the version's own title and artist from now on (the song's own again when no
         // version is picked); a lyrics page open on it asks again, its state noticing the pick. A pick kept before
@@ -1470,6 +1470,7 @@ class AppContainer(val app: Application) {
             lyrics.forgetChoice(song)
         }
         soundFrom.remove(song.id)
+        setDownloadSound(song.id, null)
         com.prism.music.playback.AudioDiagnostics.log("song", "${song.id} plays as ${pick?.id ?: "itself"} from now on (picked by the listener)")
         scope.launch(Dispatchers.Main) {
             // #328: the queue's copies of it show the version (or the song again) in the notification, the car and widgets.
@@ -1483,6 +1484,7 @@ class AppContainer(val app: Application) {
                 }
             }
         }
+        return true
     }
 
     private fun resolveAudio(spec: DataSpec, useCaches: Boolean): DataSpec {

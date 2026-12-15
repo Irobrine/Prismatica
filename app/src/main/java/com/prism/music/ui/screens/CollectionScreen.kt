@@ -2431,8 +2431,24 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
     val all by c.downloadState.collectAsState()
     val why by c.downloads.failures.collectAsState()
     val failed = remember(all) { all.filter { it.value.state == Download.STATE_FAILED }.toList().sortedByDescending { it.second.addedAt } }
+    var versionTarget by remember { mutableStateOf<Pair<String, Song>?>(null) }
     // Everything tried again or removed: nothing left to show.
     LaunchedEffect(failed.isEmpty()) { if (failed.isEmpty()) onDismiss() }
+    versionTarget?.let { (id, song) ->
+        com.prism.music.ui.components.SongVersionsSheet(
+            song = song,
+            onDismiss = { versionTarget = null },
+            onChosen = { pick, changed ->
+                when {
+                    // A local file on the phone is already offline: drop the failed YouTube download.
+                    pick?.id?.startsWith(Song.LOCAL_PREFIX) == true -> c.downloads.removeMany(setOf(id))
+                    // Re-picking the same version didn't trigger pickVersion's redownload, so retry explicitly.
+                    !changed -> c.downloads.retryFailed(setOf(id))
+                }
+            },
+        )
+        return
+    }
     ActionSheet(art = null, onDismiss = onDismiss) { close ->
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
             Text(trp(R.plurals.n_downloads_failed, failed.size), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Light)
@@ -2444,21 +2460,46 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).pane(ui.card)) {
             failed.take(MAX_FAILED_ROWS).forEachIndexed { i, (id, d) ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp), color = scheme.onSurface.copy(alpha = 0.07f))
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(d.song?.thumbnail, Modifier.size(46.dp), ui.art, size = 226)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(d.song?.title ?: tr(R.string.unknown_song), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        d.song?.let { Text(it.artistText, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        Text(
-                            why[id] ?: tr(R.string.failed_before_prism_kept_the_reason),
-                            style = MaterialTheme.typography.bodySmall, color = scheme.error, maxLines = 3,
-                        )
+                val song = d.song
+                val canPickVersion = song != null && !song.isEpisode && !song.isLocal && !song.isLive && !song.isRss
+                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 4.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Artwork(song?.thumbnail, Modifier.size(46.dp), ui.art, size = 226)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(song?.title ?: tr(R.string.unknown_song), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            song?.let { Text(it.artistText, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            Text(
+                                why[id] ?: tr(R.string.failed_before_prism_kept_the_reason),
+                                style = MaterialTheme.typography.bodySmall, color = scheme.error, maxLines = 3,
+                            )
+                        }
                     }
-                    IconButton(onClick = { c.downloads.retryFailed(setOf(id)) }) { Icon(PrismIcons.Refresh, tr(R.string.try_again)) }
-                    // #221: gone from here, and left out the next time a list it's on downloads.
-                    IconButton(onClick = { c.downloads.setSkipped(id, true, d.song) }) { Icon(PrismIcons.Block, tr(R.string.skip_in_downloads)) }
-                    IconButton(onClick = { c.downloads.removeMany(setOf(id)) }) { Icon(PrismIcons.Delete, tr(R.string.remove)) }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        if (canPickVersion) {
+                            PrismTextButton(
+                                onClick = { versionTarget = id to song },
+                                modifier = Modifier.weight(1f, fill = false).testTag("failed:version:$id"),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Icon(PrismIcons.SwapVertical, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(tr(R.string.play_a_different_version), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { c.downloads.retryFailed(setOf(id)) }) { Icon(PrismIcons.Refresh, tr(R.string.try_again)) }
+                            // #221: gone from here, and left out the next time a list it's on downloads.
+                            IconButton(onClick = { c.downloads.setSkipped(id, true, song) }) { Icon(PrismIcons.Block, tr(R.string.skip_in_downloads)) }
+                            IconButton(onClick = { c.downloads.removeMany(setOf(id)) }) { Icon(PrismIcons.Delete, tr(R.string.remove)) }
+                        }
+                    }
                 }
             }
         }

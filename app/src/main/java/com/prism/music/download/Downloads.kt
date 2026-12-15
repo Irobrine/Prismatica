@@ -753,6 +753,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         val d = runCatching { manager.downloadIndex.getDownload(id) }.getOrNull() ?: return false
         if (d.state != Download.STATE_COMPLETED && !(unfinished && d.state in UNFINISHED)) return false
         mainHandler.post {
+            streamOf(d)?.let(c.streams::invalidate)
+            c.setDownloadSound(id, null)
             manager.removeDownload(id)
             c.forgetDownloadFormat(id)
             add(d.request)

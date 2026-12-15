@@ -82,7 +82,11 @@ import kotlinx.coroutines.withContext
  * ([com.prism.music.AppContainer.pickVersion]); the song's own row goes back to it.
  */
 @Composable
-fun SongVersionsSheet(song: Song, onDismiss: () -> Unit) {
+fun SongVersionsSheet(
+    song: Song,
+    onChosen: ((pick: SongVersions.Pick?, changed: Boolean) -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     val c = LocalContainer.current
     val context = LocalContext.current
     val picks by c.versions.picks.collectAsState()
@@ -121,7 +125,8 @@ fun SongVersionsSheet(song: Song, onDismiss: () -> Unit) {
         searchId++
     }
     fun choose(pick: SongVersions.Pick?) {
-        c.pickVersion(song, pick)
+        val changed = c.pickVersion(song, pick)
+        onChosen?.invoke(pick, changed)
         android.widget.Toast.makeText(
             context, if (pick == null) tr(R.string.plays_as_itself_again) else tr(R.string.plays_as_this_version_from_now), android.widget.Toast.LENGTH_SHORT,
         ).show()
