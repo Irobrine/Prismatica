@@ -193,21 +193,27 @@ class SavedLyricsSearchTest {
     }
 
     @Test
-    fun theToggleGoesOffOnceTheSearchIsMadeAndItsResultsStay() {
+    fun lyricsModeStaysOnAfterClosingKeyboardUntilCleared() {
         val mode = LyricsMode()
         assertFalse(mode.on)
         assertFalse(mode.active("hello"))
         mode.toggle("hello")
+        assertTrue(mode.on)
         assertTrue(mode.active("hello"))
+        // Closing the keyboard with a search in progress keeps lyrics mode on.
         mode.left("hello ")
-        assertFalse(mode.on)
-        // The search made with it on keeps its lyric matches…
+        assertTrue(mode.on)
         assertTrue(mode.active("hello"))
-        // …until the text changes.
-        assertFalse(mode.active("hello world"))
-        // Back in the field, changed and left again without the toggle: an ordinary search.
-        mode.left("hello world")
+        assertTrue(mode.active("hello world"))
+        // Closing the search (X button or Back gesture) turns lyrics mode off.
+        mode.clear()
+        assertFalse(mode.on)
         assertFalse(mode.active("hello"))
+        // Leaving an empty search field turns lyrics mode off.
+        mode.toggle("")
+        assertTrue(mode.on)
+        mode.left("   ")
+        assertFalse(mode.on)
     }
 
     @Test
@@ -215,8 +221,9 @@ class SavedLyricsSearchTest {
         val mode = LyricsMode()
         mode.toggle("love")
         mode.left("love")
-        mode.toggle("love") // back in the field: on again…
-        mode.toggle("love") // …and off
+        assertTrue(mode.on)
+        mode.toggle("love") // turned off manually
+        assertFalse(mode.on)
         assertFalse(mode.active("love"))
     }
 

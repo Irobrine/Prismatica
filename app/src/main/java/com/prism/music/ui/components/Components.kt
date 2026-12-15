@@ -710,8 +710,8 @@ fun SearchField(
                 },
             )
         }
-        if (lyrics != null && focused) LyricsModeToggle(lyrics, query, Modifier.padding(start = 6.dp, end = if (query.isEmpty()) 8.dp else 0.dp))
-        if (query.isNotEmpty()) IconButton(onClick = { onChange(""); focus.clearFocus() }) {
+        if (lyrics != null && (focused || lyrics.on)) LyricsModeToggle(lyrics, query, Modifier.padding(start = 6.dp, end = if (query.isEmpty()) 8.dp else 0.dp))
+        if (query.isNotEmpty()) IconButton(onClick = { lyrics?.clear(); onChange(""); focus.clearFocus() }) {
             Icon(PrismIcons.Close, tr(R.string.clear_search), Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
         }
     }

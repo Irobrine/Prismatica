@@ -288,7 +288,7 @@ fun UploadsScreen(bottomPadding: Dp) {
             empty && state is Uploads.State.Failed -> ErrorState(tr(R.string.uploads_couldn_t_load) + ": " + (state as Uploads.State.Failed).message) { scope.launch { c.uploads.load(force = true) } }
             empty -> EmptyState(PrismIcons.Upload, tr(R.string.uploads_none_title), tr(R.string.uploads_none_body))
             else -> {
-                SearchBackHandler(query, searchFocused) { query = "" }
+                SearchBackHandler(query, searchFocused) { query = ""; lyrics.clear() }
                 SearchField(
                     query, tr(R.string.uploads_search), { query = it },
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), lyrics = lyrics,

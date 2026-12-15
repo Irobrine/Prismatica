@@ -973,7 +973,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     val likesSyncing = c.library.syncState.collectAsState().value == com.prism.music.data.SyncState.SYNCING
     val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     // Before SelectableSongs: an active search clears first; selection and rearrangement keep their own Back behavior.
-    com.prism.music.ui.components.SearchBackHandler(query, searchFocused, enabled = showSearch && !rearranging) { query = "" }
+    com.prism.music.ui.components.SearchBackHandler(query, searchFocused, enabled = showSearch && !rearranging) { query = ""; lyrics.clear() }
 
     ArtworkAccent(palette) {
         Box(Modifier.fillMaxSize().onSizeChanged { with(density) { pageHeight = it.height.toDp(); pageWidth = it.width.toDp() } }) {

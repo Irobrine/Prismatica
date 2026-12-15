@@ -37,31 +37,29 @@ import com.prism.music.ui.theme.PrismIcons
 
 /**
  * A search's lyrics mode: the songs whose saved lyrics have what's typed are found too, beside the usual matches.
- * The toggle shows only while the field is being typed in, starts off, and goes off again once the search is made
- * (the field let go of, or searched from the keyboard). The search made with it on keeps its lyric matches until
- * the text is changed, so the results don't change under the listener the moment the keyboard goes away.
+ * Starts off; once turned on for a search, it stays on after closing the keyboard until the search is closed (via
+ * Back gesture or the clear button) or turned off manually.
  */
 @Stable
 class LyricsMode {
-    /** The toggle, while the field is being typed in. */
+    /** Whether lyrics mode is on. Stays on after closing the keyboard while a search is active. */
     var on by mutableStateOf(false)
         private set
-    /** The text searched with the toggle on, whose results keep their lyric matches. */
-    private var searched by mutableStateOf<String?>(null)
 
     /** Whether [query]'s results include the lyrics. */
-    fun active(query: String): Boolean = query.isNotBlank() && (on || searched == query.trim())
+    fun active(query: String): Boolean = query.isNotBlank() && on
 
-    fun toggle(query: String) {
+    fun toggle(@Suppress("UNUSED_PARAMETER") query: String = "") {
         on = !on
-        // Turned off by hand: the results now are the usual ones only.
-        if (!on && searched == query.trim()) searched = null
     }
 
-    /** The field let go of (or the search made): the toggle goes off, the search made with it stays a lyrics search. */
+    /** The field lost focus: keep lyrics mode on while a search is active, turn it off if nothing was typed. */
     fun left(query: String) {
-        if (on) searched = query.trim().takeIf { it.isNotEmpty() }
-        else if (searched != query.trim()) searched = null
+        if (query.isBlank()) on = false
+    }
+
+    /** The search was closed (X button or Back gesture): turn lyrics mode off. */
+    fun clear() {
         on = false
     }
 }

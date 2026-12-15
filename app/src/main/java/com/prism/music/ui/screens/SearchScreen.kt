@@ -134,6 +134,7 @@ fun SearchScreen(bottomPadding: Dp) {
     // Where to look (#46): YouTube Music, or the music on this phone (your files and downloads). Offline, the phone.
     var onPhone by rememberSaveable { mutableStateOf(firstChip == null || !c.network.isOnline()) }
     var focused by remember { mutableStateOf(false) }
+    val lyricsMode = com.prism.music.ui.components.rememberLyricsMode()
     val suggestions = remember { mutableStateListOf<String>() }
     // Beside the completions while typing (1.7.6): the artists, songs and albums YouTube Music offers, with pictures.
     val suggestedItems = remember { mutableStateListOf<BrowseItem>() }
@@ -173,7 +174,7 @@ fun SearchScreen(bottomPadding: Dp) {
     }
 
     fun resetSearch(refocus: Boolean = false) {
-        query = ""; live = ""; top = null; list = null
+        query = ""; live = ""; top = null; list = null; lyricsMode.clear()
         if (refocus) focusRequester.requestFocus()
     }
 
@@ -254,7 +255,6 @@ fun SearchScreen(bottomPadding: Dp) {
     }
     // Lyrics mode (toggled in the box while typing): the songs whose lyrics saved on this phone have what's typed, any
     // length, in Top results ("From the lyrics") and On this phone.
-    val lyricsMode = com.prism.music.ui.components.rememberLyricsMode()
     val lyricsOn = lyricsMode.active(live)
     val lyricsVersion by c.savedLyricsSearch.version.collectAsState()
     val phoneTracks by c.localMusic.tracks.collectAsState()
@@ -377,7 +377,7 @@ fun SearchScreen(bottomPadding: Dp) {
                             },
                     )
                 }
-                if (focused) com.prism.music.ui.components.LyricsModeToggle(lyricsMode, query, Modifier.padding(start = 6.dp))
+                if (focused || lyricsMode.on) com.prism.music.ui.components.LyricsModeToggle(lyricsMode, query, Modifier.padding(start = 6.dp))
                 if (query.isNotEmpty()) IconButton(onClick = { resetSearch(refocus = true) }) {
                     Icon(PrismIcons.Close, tr(R.string.clear))
                 } else IconButton(onClick = { nav.go(com.prism.music.ui.Routes.RECOGNIZE) }) {

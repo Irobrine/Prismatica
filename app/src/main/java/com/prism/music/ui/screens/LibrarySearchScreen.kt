@@ -120,7 +120,7 @@ fun LibrarySearchScreen(initial: String, bottomPadding: androidx.compose.ui.unit
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (initial.isBlank()) runCatching { focus.requestFocus() } }
     // Before SelectableSongs below, so selection keeps priority over clearing the search.
-    com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = "" }
+    com.prism.music.ui.components.SearchBackHandler(query, searchFocused) { query = ""; lyrics.clear() }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { nav.back() }) { Icon(PrismIcons.ArrowBack,tr(R.string.back)) }

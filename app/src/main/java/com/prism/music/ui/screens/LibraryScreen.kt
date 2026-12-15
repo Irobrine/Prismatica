@@ -870,10 +870,10 @@ fun LibraryScreen(bottomPadding: Dp) {
             ) {
                 when (tab) {
                     LibTab.PLAYLISTS -> playlistQuery = ""
-                    LibTab.SONGS -> songQuery = ""
+                    LibTab.SONGS -> { songQuery = ""; songLyrics.clear() }
                     LibTab.ALBUMS -> albumQuery = ""
                     LibTab.ARTISTS -> artistQuery = ""
-                    LibTab.HISTORY -> historyQuery = ""
+                    LibTab.HISTORY -> { historyQuery = ""; historyLyrics.clear() }
                     else -> {}
                 }
             }
