@@ -201,7 +201,13 @@ class MediaTree(private val c: AppContainer) {
         parentId.startsWith("pl:") -> {
             val id = parentId.removePrefix("pl:")
             runCatching { c.ytm.playlistAll(id, 200) }.getOrNull()
-                ?.let { songList(parentId, it.title, com.prism.music.data.foryou.MadeForYou.filterDisliked(id, it.songs, c.library.dislikedIds.value)) }
+                ?.let {
+                    val base = com.prism.music.data.foryou.MadeForYou.filterDisliked(id, it.songs, c.library.dislikedIds.value)
+                    val filtered = if (com.prism.music.data.foryou.MadeForYou.isMadeForYouPlaylist(id)) {
+                        base.filterNot { s -> c.soundProof.blocks(s, com.prism.music.data.soundproof.SoundProofSurface.MIXES) }
+                    } else base
+                    songList(parentId, it.title, filtered)
+                }
                 ?: emptyList()
         }
         parentId.startsWith("al:") -> runCatching { c.ytm.album(parentId.removePrefix("al:")) }.getOrNull()

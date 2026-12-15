@@ -968,9 +968,13 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
             if (onNotForMe != null) onNotForMe() else c.library.setDisliked(song, true)
             toast(tr(R.string.got_it_prism_will_steer_clear))
         }
+    var showSoundProof by remember(song.id) { mutableStateOf(false) }
     // The row menu's own rows, not in Edit this menu: what the page adds, snoozing and the taste switch.
     val ownRows = extra.map { it.toAction() } + listOfNotNull(
         prepareItem,
+        if (song.isEpisode || song.primaryArtist.isBlank()) null else ActionItem(
+            PrismIcons.CheckCircle, tr(R.string.soundproof_menu_action), keepOpen = true,
+        ) { showSoundProof = true },
         // 1.8.5: out of the queue Prism builds by itself for a while; tapped again, back in.
         if (song.isEpisode) null else ActionItem(
             PrismIcons.Timer, if (isSnoozed) tr(R.string.unsnooze) else tr(R.string.snooze), active = isSnoozed, keepOpen = true,
@@ -1038,6 +1042,13 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
         if (folded.isNotEmpty()) {
             val fold = ActionItem(if (moreOpen) PrismIcons.ChevronUp else PrismIcons.ChevronDown, tr(R.string.more), value = if (moreOpen) null else "${folded.size}", keepOpen = true) { moreOpen = !moreOpen }
             ActionGroup(null, listOf(fold) + if (moreOpen) folded else emptyList()) { runAction(it, close) }
+        }
+        if (showSoundProof) {
+            SoundProofVoteSheet(
+                artistName = song.primaryArtist,
+                onDismiss = { showSoundProof = false },
+                onOpenSettings = { showSoundProof = false; close { nav.go(Routes.SOUNDPROOF) } },
+            )
         }
     }
 }

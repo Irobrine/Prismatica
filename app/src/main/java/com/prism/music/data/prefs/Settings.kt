@@ -596,6 +596,8 @@ data class BehaviorPrefs(
     val dedup: DedupPrefs = DedupPrefs(),
     /** The sound analysis (sleep score, tags, audio-aware autoplay; docs/audio-analysis.md). */
     val analysis: AnalysisPrefs = AnalysisPrefs(),
+    /** SoundProof AI music filter & community voting preferences. */
+    val soundProof: SoundProofPrefs = SoundProofPrefs(),
     /**
      * I139 (1.8.9.5, #691 #688): "Screen speed", what the phone's screen is asked for ([com.prism.music.ui.FastDisplayMode]).
      * Until it's set it follows [smoothScrolling] (on = Fastest), so "Phone decides" is today's off.
@@ -2112,6 +2114,24 @@ data class AnalysisPrefs(
     val vocalsCount: Boolean = true,
 )
 
+data class SoundProofPrefs(
+    val enabled: Boolean = false,
+    val cutoffPercent: Int = 50,
+    val minVotes: Int = 3,
+    val blockAutoplay: Boolean = true,
+    val blockMixes: Boolean = true,
+    val blockQuickPicks: Boolean = true,
+    val blockSmartDownloads: Boolean = true,
+    val showBadge: Boolean = true,
+) {
+    fun blocks(surface: com.prism.music.data.soundproof.SoundProofSurface): Boolean = enabled && when (surface) {
+        com.prism.music.data.soundproof.SoundProofSurface.AUTOPLAY -> blockAutoplay
+        com.prism.music.data.soundproof.SoundProofSurface.MIXES -> blockMixes
+        com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS -> blockQuickPicks
+        com.prism.music.data.soundproof.SoundProofSurface.SMART_DOWNLOADS -> blockSmartDownloads
+    }
+}
+
 data class AppSettings(
     val onboarded: Boolean = false,
     // Account
@@ -2442,6 +2462,7 @@ data class AppSettings(
     val performanceOffered: Boolean = false,
 ) {
     val isLoggedIn: Boolean get() = cookie.contains("SAPISID")
+    val soundProof: SoundProofPrefs get() = behavior.soundProof
 
     // The streamed-download settings live in [behavior] (the constructor is near the JVM's limit); they read as before.
     val downloadOnStream: Boolean get() = behavior.downloadOnStream
@@ -3006,6 +3027,14 @@ class SettingsRepository(
         val backdropFade = booleanPreferencesKey("backdrop_fade")
         /** 1.8.1 (#216, [BehaviorPrefs.explicitContent]). */
         val explicitContent = stringPreferencesKey("explicit_content")
+        val soundProofEnabled = booleanPreferencesKey("soundproof_enabled")
+        val soundProofCutoff = intPreferencesKey("soundproof_cutoff")
+        val soundProofMinVotes = intPreferencesKey("soundproof_min_votes")
+        val soundProofBlockAutoplay = booleanPreferencesKey("soundproof_block_autoplay")
+        val soundProofBlockMixes = booleanPreferencesKey("soundproof_block_mixes")
+        val soundProofBlockQuickPicks = booleanPreferencesKey("soundproof_block_quick_picks")
+        val soundProofBlockSmartDownloads = booleanPreferencesKey("soundproof_block_smart_downloads")
+        val soundProofShowBadge = booleanPreferencesKey("soundproof_show_badge")
         // 1.8.1 ([ViewLook.replayGraph], [ViewLook.replayStoryFont]; [BehaviorPrefs]' history choices).
         val replayGraph = stringPreferencesKey("replay_card_graph")
         val replayStoryFont = booleanPreferencesKey("replay_story_font")
@@ -3696,6 +3725,16 @@ class SettingsRepository(
                     charging = p[K.analysisCharging] ?: d.behavior.analysis.charging,
                     tagger = p[K.analysisTagger] ?: d.behavior.analysis.tagger,
                     vocalsCount = p[K.sleepVocalsCount] ?: d.behavior.analysis.vocalsCount,
+                ),
+                soundProof = SoundProofPrefs(
+                    enabled = p[K.soundProofEnabled] ?: d.behavior.soundProof.enabled,
+                    cutoffPercent = (p[K.soundProofCutoff] ?: d.behavior.soundProof.cutoffPercent).coerceIn(0, 100),
+                    minVotes = (p[K.soundProofMinVotes] ?: d.behavior.soundProof.minVotes).coerceIn(1, 100),
+                    blockAutoplay = p[K.soundProofBlockAutoplay] ?: d.behavior.soundProof.blockAutoplay,
+                    blockMixes = p[K.soundProofBlockMixes] ?: d.behavior.soundProof.blockMixes,
+                    blockQuickPicks = p[K.soundProofBlockQuickPicks] ?: d.behavior.soundProof.blockQuickPicks,
+                    blockSmartDownloads = p[K.soundProofBlockSmartDownloads] ?: d.behavior.soundProof.blockSmartDownloads,
+                    showBadge = p[K.soundProofShowBadge] ?: d.behavior.soundProof.showBadge,
                 ),
                 newInstallLook = p[K.newInstallLook] ?: d.behavior.newInstallLook,
             ),
@@ -4892,6 +4931,14 @@ class SettingsRepository(
     fun setReplayThemeColors(v: Boolean) = edit { it[K.replayThemeColors] = v }
     fun setPerformanceMode(v: Boolean) = edit { it[K.performanceMode] = v; it[K.performanceOffered] = true }
     fun setPerformanceOffered() = edit { it[K.performanceOffered] = true }
+    fun setSoundProofEnabled(v: Boolean) = edit { it[K.soundProofEnabled] = v }
+    fun setSoundProofCutoff(v: Int) = edit { it[K.soundProofCutoff] = v.coerceIn(0, 100) }
+    fun setSoundProofMinVotes(v: Int) = edit { it[K.soundProofMinVotes] = v.coerceIn(1, 100) }
+    fun setSoundProofBlockAutoplay(v: Boolean) = edit { it[K.soundProofBlockAutoplay] = v }
+    fun setSoundProofBlockMixes(v: Boolean) = edit { it[K.soundProofBlockMixes] = v }
+    fun setSoundProofBlockQuickPicks(v: Boolean) = edit { it[K.soundProofBlockQuickPicks] = v }
+    fun setSoundProofBlockSmartDownloads(v: Boolean) = edit { it[K.soundProofBlockSmartDownloads] = v }
+    fun setSoundProofShowBadge(v: Boolean) = edit { it[K.soundProofShowBadge] = v }
 
     /** Puts every look & layout option back to how Prism ships (colors and backgrounds are left alone). */
     @Suppress("UNCHECKED_CAST")

@@ -109,7 +109,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             // Which queued or kept picks no longer belong needs the whole ranking: the next full run sees to those.
             var removed = 0
             c.db.songs().smartDownloads().forEach { e ->
-                if (c.library.isDisliked(e.id) && downloads[e.id] != null) { c.downloads.remove(e.id, byListener = false); removed++ }
+                if ((c.library.isDisliked(e.id) || c.soundProof.blocks(e.toSong(), com.prism.music.data.soundproof.SoundProofSurface.SMART_DOWNLOADS)) && downloads[e.id] != null) { c.downloads.remove(e.id, byListener = false); removed++ }
             }
             if (removed > 0) c.downloads.refreshSmartIds()
             Log.i("SmartDownloads", "no slice due yet; cancelled $removed disliked")
@@ -127,7 +127,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         // Candidates: what you play and like, plus recommendations seeded from your strongest favourites.
         val scored = HashMap<String, Pair<Song, Double>>()
         fun consider(song: Song, score: Double) {
-            if (song.durationSec > 1200 || song.isVideo || song.isLocal || c.library.isDisliked(song.id) || c.exclusions.blocks(song)) return
+            if (song.durationSec > 1200 || song.isVideo || song.isLocal || c.library.isDisliked(song.id) || c.exclusions.blocks(song) || c.soundProof.blocks(song, com.prism.music.data.soundproof.SoundProofSurface.SMART_DOWNLOADS)) return
             val prev = scored[song.id]
             if (prev == null || prev.second < score) scored[song.id] = song to score
         }
@@ -176,7 +176,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         smartIds.forEach { id ->
             val st = downloads[id]?.state
             when {
-                c.library.isDisliked(id) -> { c.downloads.remove(id, byListener = false); removed++ }
+                c.library.isDisliked(id) || (known[id]?.let { c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.SMART_DOWNLOADS) } == true) -> { c.downloads.remove(id, byListener = false); removed++ }
                 st == Download.STATE_QUEUED && id !in addIds -> { c.downloads.remove(id, byListener = false); removed++ }
                 st == Download.STATE_COMPLETED && id !in target && rotated < 25 -> { c.downloads.remove(id, byListener = false); rotated++ }
             }

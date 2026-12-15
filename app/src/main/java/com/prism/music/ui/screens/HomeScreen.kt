@@ -486,15 +486,23 @@ private fun HomeContent(bottomPadding: androidx.compose.ui.unit.Dp) {
                             // what you've just heard). Your recent plays themselves never do: that's Recently played.
                             // A pick starts a radio from it (#38), as on YouTube Music, unless Customize Home says to play them in order.
                             // Offline: the songs on the phone you're most likely to want, played in order.
+                            val spRev by c.soundProof.revision.collectAsState()
+                            val spPrefs = settings.soundProof
+                            val shownPickSongs = remember(pickSongs, spPrefs, spRev) {
+                                pickSongs.filterNot { c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS, spPrefs) }
+                            }
+                            val shownOfflinePicks = remember(offlinePicks, spPrefs, spRev) {
+                                offlinePicks.filterNot { c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS, spPrefs) }
+                            }
                             val firstPick = com.prism.music.ui.tour.TourAnchor.QUICK_PICK // where the coach points first (1.8.8)
                             // First steps' D12: the song put in the mini player when step 1 is passed with Next.
                             // The first one shown: with "Hide explicit" that's not always the list's first.
                             if (com.prism.music.ui.tour.TourAnchors.running) com.prism.music.ui.tour.FirstSteps.QuickPick(
-                                com.prism.music.ui.tour.FirstSteps.firstShown(settings.behavior.explicitContent, if (online) pickSongs else offlinePicks),
+                                com.prism.music.ui.tour.FirstSteps.firstShown(settings.behavior.explicitContent, if (online) shownPickSongs else shownOfflinePicks),
                             )
-                            if (!online) { if (offlinePicks.isNotEmpty()) SongSection(cfg, cfg.titled(tr(R.string.quick_picks)), tr(R.string.ready_offline), offlinePicks, snap = true, firstAnchor = firstPick) }
-                            else if (pickSongs.isNotEmpty()) SongSection(
-                                cfg, cfg.titled(tr(R.string.quick_picks)), picks?.strapline, pickSongs, snap = true, firstAnchor = firstPick,
+                            if (!online) { if (shownOfflinePicks.isNotEmpty()) SongSection(cfg, cfg.titled(tr(R.string.quick_picks)), tr(R.string.ready_offline), shownOfflinePicks, snap = true, firstAnchor = firstPick) }
+                            else if (shownPickSongs.isNotEmpty()) SongSection(
+                                cfg, cfg.titled(tr(R.string.quick_picks)), picks?.strapline, shownPickSongs, snap = true, firstAnchor = firstPick,
                                 play = if (settings.quickPicksRadio) { list, i -> c.player.playRadio(list[i]) } else null,
                             )
                         }

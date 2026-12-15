@@ -76,7 +76,8 @@ class ForYou(private val c: AppContainer) {
 
     private fun toMix(e: MixEntity) = Mix(
         e.id, e.title, e.subtitle, e.seedArtists.split('|').filter { it.isNotBlank() }, e.color, e.createdAt,
-        runCatching { json.decodeFromString(songList, e.songsJson) }.getOrDefault(emptyList()),
+        runCatching { json.decodeFromString(songList, e.songsJson) }.getOrDefault(emptyList())
+            .filterNot { c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.MIXES) },
     )
 
     /** Time-of-day first, then Daily Mixes, then Release Radar. */
@@ -136,7 +137,7 @@ class ForYou(private val c: AppContainer) {
         }
     }
 
-    private fun ok(s: Song) = !s.isLocal && !s.isEpisode && !s.isLive && !c.library.isDisliked(s.id) && !c.exclusions.blocks(s)
+    private fun ok(s: Song) = !s.isLocal && !s.isEpisode && !s.isLive && !c.library.isDisliked(s.id) && !c.exclusions.blocks(s) && !c.soundProof.blocks(s, com.prism.music.data.soundproof.SoundProofSurface.MIXES)
 
     /**
      * The listener as the mix maker sees them: every song they know scored, with how much it's been heard and served

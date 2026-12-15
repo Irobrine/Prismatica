@@ -131,6 +131,7 @@ fun RecommendationsHistoryPage(bottomPadding: Dp, find: String? = null, showBack
                 Toast.makeText(context, tr(R.string.making_your_mixes), Toast.LENGTH_SHORT).show()
             }
             LinkRow(tr(R.string.exclusions), info = tr(R.string.artists_not_to_play_and_playlists)) { nav.go(Routes.EXCLUSIONS) }
+            LinkRow(tr(R.string.soundproof_title), info = tr(R.string.soundproof_subtitle)) { nav.go(Routes.SOUNDPROOF) }
             // Suggestions skipped at once stay out of mixes and radio for a while (1.7.9): this lets them all back.
             LinkRow(tr(R.string.forget_skipped_suggestions), value = tr(R.string.let_every_song_be_suggested_again), info = tr(R.string.forget_skipped_suggestions_info), action = true) {
                 c.recFeedback.clear()
@@ -314,6 +315,7 @@ val recommendationsHistoryIndex: List<SettingEntry> by lazy {
         SettingEntry(page, made, tr(R.string.new_release_notifications), tr(R.string.release_radar_new_music_alerts)),
         SettingEntry(page, made, tr(R.string.make_my_mixes_again), tr(R.string.daily_mix_refresh_recommendations)),
         SettingEntry(page, made, tr(R.string.exclusions), tr(R.string.taste_profile_exclude_artist_playlist_don)),
+        SettingEntry(page, made, tr(R.string.soundproof_title), tr(R.string.soundproof_keywords)),
         SettingEntry(page, made, tr(R.string.forget_skipped_suggestions), tr(R.string.skipped_suggestions_keywords) + " " + tr(R.string.let_every_song_be_suggested_again)),
         SettingEntry(page, radios, tr(R.string.tune_familiar_new), radioWords),
         SettingEntry(page, radios, tr(R.string.tune_hits_deep), radioWords),

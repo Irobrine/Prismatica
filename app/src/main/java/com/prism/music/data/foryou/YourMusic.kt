@@ -100,7 +100,7 @@ class YourMusic(private val c: AppContainer) {
         }
         val pool = LocalRadio.Pool(
             // Not clips under a minute (an album's intro, a skit, a sound file on the phone): they'd break the run of songs.
-            songs = s.songs.values.filter { ok(it) && !it.isVideo && (it.durationSec == 0 || it.durationSec >= 60) && (!offlineOnly || c.availableOffline(it.id)) },
+            songs = s.songs.values.filter { ok(it) && !c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.AUTOPLAY) && !it.isVideo && (it.durationSec == 0 || it.durationSec >= 60) && (!offlineOnly || c.availableOffline(it.id)) },
             coListen = s.coListen,
             affinity = { s.model.score(it) * rest(s, it.id) * lift(it) },
             genreOf = { s.genres[it] ?: seedGenres[it] },
@@ -224,7 +224,7 @@ class YourMusic(private val c: AppContainer) {
     private fun libraryMixes(s: Snapshot, play: (Song) -> Boolean): List<Mix> {
         val day = LocalDate.now().toString()
         fun j(id: String) = 0.85 + 0.3 * (((id + day).hashCode().toLong() and 0xffff) / 65535.0)
-        val candidates = s.songs.values.filter(play)
+        val candidates = s.songs.values.filter { play(it) && !c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.MIXES) }
         val score = candidates.associate { it.id to s.model.score(it) * j(it.id) }
         // One copy of each song (the best liked), however many uploads of it you've played.
         val known = candidates.sortedByDescending { score[it.id] ?: 0.0 }.distinctBy { LocalRadio.sameSong(it) }
@@ -273,8 +273,9 @@ class YourMusic(private val c: AppContainer) {
     ): List<Song> {
         val s = snapshot()
         val now = System.currentTimeMillis()
+        val filteredYoutube = youtube.filterNot { c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS) }
         val recent = s.events.filter { now - it.timestamp < 90 * DAY }
-        if (recent.size < MIN_PICK_HISTORY) return youtube
+        if (recent.size < MIN_PICK_HISTORY) return filteredYoutube
         // How much the listener plays each main artist: newer plays count more (halving every 30 days), likes add.
         val aff = HashMap<String, Double>()
         for (e in recent) {
@@ -282,11 +283,11 @@ class YourMusic(private val c: AppContainer) {
             if (a.isNotBlank()) aff[a] = (aff[a] ?: 0.0) + Math.pow(0.5, (now - e.timestamp) / (30.0 * DAY))
         }
         s.liked.forEach { val a = it.primaryArtist.lowercase(); if (a.isNotBlank()) aff[a] = (aff[a] ?: 0.0) + 0.5 }
-        val top = aff.values.maxOrNull()?.takeIf { it > 0 } ?: return youtube
+        val top = aff.values.maxOrNull()?.takeIf { it > 0 } ?: return filteredYoutube
         fun affinity(song: Song) = song.artists.maxOfOrNull { (aff[it.name.lowercase()] ?: 0.0) / top } ?: 0.0
         val heardToday = s.events.filter { now - it.timestamp < DAY }.map { it.songId }.toSet()
         val heardSongs = heardToday.mapNotNull { s.songs[it] }.map { LocalRadio.sameSong(it) }.toSet()
-        fun fresh(song: Song) = ok(song) && !song.isVideo && song.id !in heardToday && LocalRadio.sameSong(song) !in heardSongs
+        fun fresh(song: Song) = ok(song) && !c.soundProof.blocks(song, com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS) && !song.isVideo && song.id !in heardToday && LocalRadio.sameSong(song) !in heardSongs
         val day = LocalDate.now().toString()
         fun j(id: String) = 0.85 + 0.3 * (((id + day + draw).hashCode().toLong() and 0xffff) / 65535.0)
         fun seed(salt: String) = drawSeed(day, salt, draw)
@@ -324,7 +325,7 @@ class YourMusic(private val c: AppContainer) {
     /** Songs ready offline, most likely first: Quick picks' stand-in with no connection. */
     suspend fun offlinePicks(count: Int = 20): List<Song> {
         val s = snapshot()
-        return s.songs.values.filter { ok(it) && !it.isVideo && c.availableOffline(it.id) }
+        return s.songs.values.filter { ok(it) && !c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS) && !it.isVideo && c.availableOffline(it.id) }
             .sortedByDescending { s.model.score(it) }.distinctBy { LocalRadio.sameSong(it) }.take(count)
     }
 

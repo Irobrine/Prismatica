@@ -622,7 +622,11 @@ internal fun ArtistTopBar(
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             com.prism.music.ui.components.RoundAction(PrismIcons.ArrowBack, tr(R.string.back), Modifier.align(Alignment.CenterStart).padding(start = 12.dp), glass = true) { nav.back() }
-            Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            var showSoundProof by remember(page.name) { mutableStateOf(false) }
+            Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (com.prism.music.ui.theme.LocalAppSettings.current.soundProof.enabled) {
+                    com.prism.music.ui.components.SoundProofBadge(page.name) { showSoundProof = true }
+                }
                 if (hasMix) com.prism.music.ui.components.RoundAction(PrismIcons.Radio, tr(R.string.start_mix, page.name), glass = true, onClick = onMix)
                 Box {
                     com.prism.music.ui.components.RoundAction(PrismIcons.More, tr(R.string.more), glass = true) { menu = true }
@@ -631,6 +635,11 @@ internal fun ArtistTopBar(
                         DropdownMenuItem(
                             { Text(if (favorite) tr(R.string.remove_from_favorites) else tr(R.string.add_to_favorites)) }, { menu = false; onFavorite() },
                             leadingIcon = { Icon(if (favorite) PrismIcons.StarFilled else PrismIcons.Star, null) },
+                        )
+                        DropdownMenuItem(
+                            { Text(tr(R.string.soundproof_menu_action)) },
+                            { menu = false; showSoundProof = true },
+                            leadingIcon = { Icon(PrismIcons.CheckCircle, null) },
                         )
                         DropdownMenuItem({ Text(tr(R.string.signature_style)) }, { menu = false; onSignature() }, leadingIcon = { Icon(PrismIcons.Signature, null) })
                         DropdownMenuItem({ Text(tr(R.string.page_color)) }, { menu = false; onColor() }, leadingIcon = { Icon(PrismIcons.Palette, null) })
@@ -653,6 +662,14 @@ internal fun ArtistTopBar(
                         )
                     }
                 }
+            }
+            if (showSoundProof) {
+                val nav = LocalNavigator.current
+                com.prism.music.ui.components.SoundProofVoteSheet(
+                    artistName = page.name,
+                    onDismiss = { showSoundProof = false },
+                    onOpenSettings = { showSoundProof = false; nav.go(Routes.SOUNDPROOF) },
+                )
             }
         }
     }

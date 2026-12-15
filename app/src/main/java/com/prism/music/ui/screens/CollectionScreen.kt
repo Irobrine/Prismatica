@@ -524,10 +524,14 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
         val words = libraryWords(query)
         lyricIds.filterKeys { id -> words.isNotEmpty() && !words.all { it in searchHay[id].orEmpty() } }
     }
-    val visible = remember(songs, genreFilter, sort, query, explicit, downloadKind, savedVideos, if (genreFilter != null || sort == SortMode.GENRE || groupByGenre) genreVersion else 0, shownRev, searchHay, lyricIds) {
+    val soundProofRev by c.soundProof.revision.collectAsState()
+    val soundProofPrefs = settings.soundProof
+    val isGeneratedMix = remember(page.id) { com.prism.music.data.foryou.MadeForYou.isMadeForYouPlaylist(page.id) }
+    val visible = remember(songs, genreFilter, sort, query, explicit, downloadKind, savedVideos, if (genreFilter != null || sort == SortMode.GENRE || groupByGenre) genreVersion else 0, shownRev, searchHay, lyricIds, soundProofPrefs, soundProofRev, isGeneratedMix) {
         val words = libraryWords(query)
         val filtered = page.songs.filter { s ->
             com.prism.music.data.ExplicitFilter.shows(explicit, s) &&
+            (!isGeneratedMix || !c.soundProof.blocks(s, com.prism.music.data.soundproof.SoundProofSurface.MIXES, soundProofPrefs)) &&
             downloadKind.shows(s, videoSaved(s)) &&
             (genreFilter == null || genreFilter in genresOf(s.id)) &&
                 // Every word typed has to turn up in the title, the artists or the album (or, in lyrics mode, the lyrics).

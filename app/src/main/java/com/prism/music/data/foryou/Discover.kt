@@ -96,7 +96,7 @@ class Discover(private val c: AppContainer) {
         val explicit = c.settings.current.behavior.explicitContent
         return Discovery.Listener(
             favorites, Discovery.lovedArtists(favorites, starred), heard(),
-            refused = { s -> c.library.isDisliked(s.id) || c.exclusions.blocks(s) || c.exclusions.isSongExcluded(s.id) || fb.turnedDown(s.id, known = false) || !ExplicitFilter.plays(explicit, s) },
+            refused = { s -> c.library.isDisliked(s.id) || c.exclusions.blocks(s) || c.exclusions.isSongExcluded(s.id) || c.soundProof.blocks(s, com.prism.music.data.soundproof.SoundProofSurface.MIXES) || fb.turnedDown(s.id, known = false) || !ExplicitFilter.plays(explicit, s) },
             artistDoubt = fb::artistDoubt,
             servedDaysAgo = fb::servedDaysAgo,
             lastWeeks = offered(id).values.flatten().toSet(),

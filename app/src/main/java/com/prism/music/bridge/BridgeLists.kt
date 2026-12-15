@@ -672,11 +672,14 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
     private suspend fun quickPicks(): List<Song> {
         val s = c.settings.current
         if (!c.network.online.value) return runCatching { c.yourMusic.offlinePicks(count = 20) }.getOrDefault(emptyList())
+        val filterSp: (List<Song>) -> List<Song> = { list ->
+            list.filterNot { c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS) }
+        }
         val youtube = c.homeCache.read()?.quickPicks(s.accountName)?.items?.filterIsInstance<SongItem>()?.map { it.song }.orEmpty()
-        if (s.behavior.quickPicksSource == com.prism.music.data.prefs.QuickPicksSource.YOUTUBE) return youtube
+        if (s.behavior.quickPicksSource == com.prism.music.data.prefs.QuickPicksSource.YOUTUBE) return filterSp(youtube)
         val day = java.time.LocalDate.now().toString()
         val whose = "${s.authUser}|${s.dataSyncId}|${s.accountName}"
-        c.homeCache.readPicks(day, whose)?.let { return it }
+        c.homeCache.readPicks(day, whose)?.let { return filterSp(it) }
         var asked = 0
         var failed = 0
         val made = withContext(Dispatchers.IO) {

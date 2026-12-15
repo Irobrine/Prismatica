@@ -1822,17 +1822,35 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                                 if (local) com.prism.music.ui.screens.localArtistRoute(c, song)?.let { nav.go(it) } else nav.go(Routes.artist(a))
                             }
                             var pickArtist by remember(song.id) { mutableStateOf(false) }
+                            var soundProofArtist by remember(song.id) { mutableStateOf<String?>(null) }
                             if (inHeader(PlayerPart.ARTIST)) Box {
                                 // #289 (1.8.1): each name its own link, if asked for; a tap between them still asks.
                                 val artistLine = artistLinkText(song.artistText, linked, settings.view.artistLinks) { a -> openArtist(a) }
-                                PlayerMarquee(
-                                    artistLine, artistStyle, Color.White.copy(alpha = 0.6f), scrolls,
-                                    Modifier.testTag("playerArtist").playerArtistAnchor()
-                                        .combinedClickable(enabled = linked.isNotEmpty() || menuHeld != null, onLongClick = menuHeld) {
-                                        if (linked.size > 1) pickArtist = true else linked.firstOrNull()?.let { openArtist(it) }
-                                    },
-                                    delayMs = 5500,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    PlayerMarquee(
+                                        artistLine, artistStyle, Color.White.copy(alpha = 0.6f), scrolls,
+                                        Modifier.weight(1f, fill = false).testTag("playerArtist").playerArtistAnchor()
+                                            .combinedClickable(enabled = linked.isNotEmpty() || menuHeld != null, onLongClick = menuHeld) {
+                                            if (linked.size > 1) pickArtist = true else linked.firstOrNull()?.let { openArtist(it) }
+                                        },
+                                        delayMs = 5500,
+                                    )
+                                    if (settings.soundProof.enabled && settings.soundProof.showBadge && !song.isEpisode && song.primaryArtist.isNotBlank()) {
+                                        com.prism.music.ui.components.SoundProofBadge(song.primaryArtist) {
+                                            soundProofArtist = song.primaryArtist
+                                        }
+                                    }
+                                }
+                                soundProofArtist?.let { spArtist ->
+                                    com.prism.music.ui.components.SoundProofVoteSheet(
+                                        artistName = spArtist,
+                                        onDismiss = { soundProofArtist = null },
+                                        onOpenSettings = { soundProofArtist = null; onCollapse(); nav.go(Routes.SOUNDPROOF) },
+                                    )
+                                }
                                 androidx.compose.material3.DropdownMenu(pickArtist, { pickArtist = false }) {
                                     linked.forEach { a ->
                                         androidx.compose.material3.DropdownMenuItem(

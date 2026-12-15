@@ -1296,7 +1296,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // Disliked songs are passed over when the queue reaches them on its own (tapping one still plays it), and so are
         // artists the listener doesn't want played when a radio or autoplay brought them (a playlist they picked plays as it is).
         val picked = c.queue.source.value.kind == QueueKind.RADIO || player.currentMediaItemIndex >= c.queue.autoplayStart.value.let { if (it < 0) Int.MAX_VALUE else it }
-        val unwanted = c.library.isDisliked(song.id) || (picked && c.exclusions.blocks(song))
+        val unwanted = c.library.isDisliked(song.id) || (picked && (c.exclusions.blocks(song) || c.soundProof.blocks(song, com.prism.music.data.soundproof.SoundProofSurface.AUTOPLAY)))
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !c.queue.followingHost && unwanted && player.hasNextMediaItem()) {
             untrack()
             player.seekToNextMediaItem()
@@ -2823,7 +2823,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                     // 1.8.5: a snoozed track isn't added by itself (a radio the listener started follows the same rule;
                     // the one playing stays, and Add to queue and Play next are the listener's own).
                     !c.snoozes.isSnoozed(it) &&
-                        !c.library.isDisliked(it.id) && !c.exclusions.blocks(it) && com.prism.music.data.ExplicitFilter.plays(explicit, it) &&
+                        !c.library.isDisliked(it.id) && !c.exclusions.blocks(it) && !c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.AUTOPLAY) && com.prism.music.data.ExplicitFilter.plays(explicit, it) &&
                         // The sleep timer's BPM limit: autoplay's and a radio's additions keep to it, so a bedtime queue
                         // doesn't keep handing over songs it would immediately pass over.
                         !c.player.sleepBlocks(it.id) &&
@@ -3616,7 +3616,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             val phone = runCatching { withContext(Dispatchers.IO) { c.yourMusic.offlinePicks() } }.getOrDefault(emptyList())
             phone.filter { s ->
                 s.id !in inQueue && !c.snoozes.isSnoozed(s) && !s.isVideo && !s.isLive && !c.library.isDisliked(s.id) &&
-                    !c.exclusions.blocks(s) && !c.player.sleepBlocks(s.id) &&
+                    !c.exclusions.blocks(s) && !c.soundProof.blocks(s, com.prism.music.data.soundproof.SoundProofSurface.AUTOPLAY) && !c.player.sleepBlocks(s.id) &&
                     smartPool.none { it.id == s.id } && c.availableOfflineOrUnknown(s.id)
             }.shuffled().take(12).forEach { smartPool += it }
             return
@@ -3624,7 +3624,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         for (seed in own.shuffled().take(2)) {
             val r = runCatching { withContext(Dispatchers.IO) { c.radio(seed.id, "RDAMVM${seed.id}") } }.getOrNull() ?: continue
             r.songs.filter { s ->
-                s.id !in inQueue && !c.snoozes.isSnoozed(s) && s.id !in recent && !s.isVideo && !s.isLive && !c.library.isDisliked(s.id) && !c.exclusions.blocks(s) &&
+                s.id !in inQueue && !c.snoozes.isSnoozed(s) && s.id !in recent && !s.isVideo && !s.isLive && !c.library.isDisliked(s.id) && !c.exclusions.blocks(s) && !c.soundProof.blocks(s, com.prism.music.data.soundproof.SoundProofSurface.AUTOPLAY) &&
                     !c.player.sleepBlocks(s.id) &&
                     smartPool.none { it.id == s.id } && !c.recFeedback.turnedDown(s.id, known = false) &&
                     // One offered in the last day or two (and not taken up) waits its turn.
@@ -4151,7 +4151,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /** Starts [songs] shuffled; offline only those on the phone, and false when there are none (the caller falls back). */
     private suspend fun playQuickPicks(songs: List<Song>, press: Int?): Boolean {
         if (!stillWanted(press)) return true
-        val play = playableOffline(songs)
+        val play = playableOffline(songs).filterNot { c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.QUICK_PICKS) }
         if (play.isEmpty()) return false
         c.player.playQueue(play, 0, QueueSource(QueueKind.OTHER, tr(R.string.persistent_quick_picks)), shuffle = true)
         return true
@@ -4343,7 +4343,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             val r = runCatching { withContext(Dispatchers.IO) { c.radio(song.id, "RDAMVM${song.id}") } }.getOrNull() ?: return@launch
             if (player.currentMediaItem?.mediaId != song.id) return@launch
             val explicit = c.settings.current.behavior.explicitContent
-            val all = r.songs.filter { it.id != song.id && !c.snoozes.isSnoozed(it) && !c.library.isDisliked(it.id) && !c.exclusions.blocks(it) && com.prism.music.data.ExplicitFilter.plays(explicit, it) && !c.player.sleepBlocks(it.id) }
+            val all = r.songs.filter { it.id != song.id && !c.snoozes.isSnoozed(it) && !c.library.isDisliked(it.id) && !c.exclusions.blocks(it) && !c.soundProof.blocks(it, com.prism.music.data.soundproof.SoundProofSurface.AUTOPLAY) && com.prism.music.data.ExplicitFilter.plays(explicit, it) && !c.player.sleepBlocks(it.id) }
             // No repeats this session; with nothing else in this answer, the radio still starts.
             val add = if (c.settings.current.behavior.autoplayNoRepeats) all.filter { !c.sessionHeard.has(it) }.ifEmpty { all } else all
             if (add.isEmpty()) return@launch

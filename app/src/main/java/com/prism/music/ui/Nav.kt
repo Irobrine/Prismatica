@@ -56,6 +56,7 @@ object Routes {
     /** The Prism Account: make one (after the welcome screen, or from Settings) or change it. */
     const val ACCOUNT = "prism_account"
     const val EXCLUSIONS = "exclusions"
+    const val SOUNDPROOF = "soundproof"
     /** Settings → Sound analysis → Sleep scores: every analysed song's score, calmest first. */
     const val SLEEP_SCORES = "sleep_scores"
     /** Bring your history (1.8.1): Spotify's data download, Google Takeout, Last.fm. */
