@@ -442,10 +442,15 @@ class CarLyrics(
         if (current == null) { overlay.show(null); shown = null; return }
         if (current.id != songId) load(current)
         shown = null
+        if (!player.isPlaying) {
+            tickJob?.cancel()
+            tickJob = scope.launch { runCatching { tick() } }
+            return
+        }
         if (tickJob?.isActive != true) tickJob = scope.launch {
-            while (isActive) {
+            while (isActive && player.isPlaying) {
                 runCatching { tick() }
-                delay(if (player.isPlaying) 90 else 600)
+                delay(90)
             }
         }
     }

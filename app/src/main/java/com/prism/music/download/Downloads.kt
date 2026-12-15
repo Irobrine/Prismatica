@@ -1465,7 +1465,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
 
 @OptIn(UnstableApi::class)
 class PrismDownloadService : DownloadService(
-    1001, DEFAULT_FOREGROUND_NOTIFICATION_UPDATE_INTERVAL, DOWNLOAD_CHANNEL, R.string.downloads, 0,
+    1001, 3_000L, DOWNLOAD_CHANNEL, R.string.downloads, 0,
 ) {
     override fun getDownloadManager(): DownloadManager = container.downloads.manager
 

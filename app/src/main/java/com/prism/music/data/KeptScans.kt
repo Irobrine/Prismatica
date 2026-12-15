@@ -212,27 +212,8 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
                 if (!canScanOnCurrentNetwork(set)) continue@sets
             }
             // One set at a time: the next waits for this one's end (finished, stopped or given up).
-            // Stop an automatic keep-up if the app stays off-screen on battery past a short grace so it doesn't hold
-            // prism:fullscan and burn CPU in the background while unplugged.
-            coroutineScope {
-                val batteryGuard = launch {
-                    combine(c.visible, chargingFlow()) { vis, chg -> vis || chg }
-                        .distinctUntilChanged()
-                        .collectLatest { allowed ->
-                            if (!allowed) {
-                                delay(BACKGROUND_BATTERY_GRACE_MS)
-                                if (c.fullScan.keepingUp && !c.visible.value && !isCharging()) {
-                                    c.fullScan.stop()
-                                }
-                            }
-                        }
-                }
-                try {
-                    c.fullScan.running.first { !it }
-                } finally {
-                    batteryGuard.cancel()
-                }
-            }
+            // FullScanService owns the off-screen-on-battery guard for the service's full lifetime.
+            c.fullScan.running.first { !it }
         }
     }
 

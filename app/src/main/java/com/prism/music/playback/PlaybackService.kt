@@ -609,7 +609,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 // Prism's screens change, instead of waking the phone every second for nothing. Looked at again now
                 // and then all the same, for a change that comes without any of those.
                 tickWake.tryReceive()
-                if (!tickWanted()) withTimeoutOrNull(TICK_IDLE_LOOK_MS) { tickWake.receive() }
+                if (!tickWanted()) tickWake.receive()
             }
         }
         // The tick wakes for the things its steps follow that the player doesn't report.
@@ -2368,8 +2368,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
      */
     private fun scanAhead(vararg items: MediaItem?) {
         val s = c.settings.current
-        // The waveform progress bar is drawn from the scan too (1.7.4).
-        val wave = s.scrubberStyle == com.prism.music.data.prefs.ScrubberStyle.WAVE
+        // The waveform progress bar is drawn from the scan too (1.7.4); only needed when on screen.
+        val wave = c.visible.value && s.scrubberStyle == com.prism.music.data.prefs.ScrubberStyle.WAVE
         val playingItem = player.currentMediaItem
         val playingMedia = playingItem?.mediaId
         // The audio actually heard is the form scanned ([Loudness.formId]): a queued item armed as its video is scanned
@@ -2390,7 +2390,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // score, tags and similar songs in hand then follow the version that's running, not the one before it. One decode
         // per song, once, and only for songs analysed before (a song never analysed is the walks' work, not a play's).
         // Either of its rows counts (the recording's, or the song's when it was filed there).
-        val staleAnalysis = playing != null && listOfNotNull(playing, playingForm?.first?.id).any { c.analysis.stale(it) }
+        val staleAnalysis = (c.visible.value || isCharging()) && playing != null && listOfNotNull(playing, playingForm?.first?.id).any { c.analysis.stale(it) }
         // A radio tuned calm or energetic goes by what's been scanned, so songs heard are scanned for it too.
         if (!s.mix && !s.normalize && !wave && s.behavior.radioTune.energy == 0f && !staleAnalysis) return
         val network = s.mixTempoOnCellular || getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false
@@ -2497,7 +2497,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 if (after > 0) while (trackedSong?.id == song.id) {
                     val left = after - heardMs()
                     if (left <= 0) break
-                    if (!playingNow.value) withTimeoutOrNull(HISTORY_PAUSED_LOOK_MS) { playingNow.first { it } }
+                    if (!playingNow.value) playingNow.first { it }
                     else delay(left.coerceIn(100, HISTORY_PAUSED_LOOK_MS))
                 }
                 // #296: nothing goes to the account's history while history is paused.

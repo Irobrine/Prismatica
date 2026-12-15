@@ -3,8 +3,11 @@ package com.prism.music.playback
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationChannelCompat
@@ -25,7 +28,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -37,6 +46,7 @@ import kotlinx.coroutines.launch
 class FullScanService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    private var batteryGuard: Job? = null
     @Volatile private var stopRequested = false
     @Volatile private var stopRunId: String? = null
     private var wake: android.os.PowerManager.WakeLock? = null
@@ -82,6 +92,48 @@ class FullScanService : Service() {
                         }
                     }
             }
+            // Keep-up scans (whether started by KeepSetsScanned or restored after process death) must never hold
+            // this foreground service or prism:fullscan indefinitely off-screen on battery.
+            batteryGuard = scope.launch {
+                combine(c.fullScan.running, c.visible, chargingFlow()) { running, vis, chg ->
+                    running && c.fullScan.keepingUp && !vis && !chg
+                }.distinctUntilChanged().collectLatest { shouldStop ->
+                    if (shouldStop) {
+                        delay(KEEP_UP_BG_GRACE_MS)
+                        if (c.fullScan.keepingUp && !c.visible.value && !isCharging()) {
+                            c.fullScan.stop()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isCharging(): Boolean = runCatching {
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }.getOrDefault(false)
+
+    private fun chargingFlow(): Flow<Boolean> = callbackFlow {
+        trySend(isCharging())
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_POWER_CONNECTED -> trySend(true)
+                    Intent.ACTION_POWER_DISCONNECTED -> trySend(false)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(this@FullScanService, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            true
+        }.getOrDefault(false)
+        awaitClose {
+            if (registered) runCatching { unregisterReceiver(receiver) }
         }
     }
 
@@ -91,7 +143,7 @@ class FullScanService : Service() {
             stopRequested = true
             scope.launch { ScanRestoreCoordinator.stopKind(applicationContext, ScanCheckpointStore.FULL_SCAN, stopRunId) }
         }
-        return START_STICKY
+        return if (applicationContext.container.fullScan.keepingUp) START_NOT_STICKY else START_STICKY
     }
 
     /**
@@ -106,6 +158,7 @@ class FullScanService : Service() {
     }
 
     override fun onDestroy() {
+        batteryGuard?.cancel()
         watcher?.cancel()
         scope.cancel()
         wake?.let { runCatching { if (it.isHeld) it.release() } }
@@ -188,3 +241,5 @@ private const val WAKE_MS = 10 * 60_000L
 private const val WAKE_RENEW_MS = 60_000L
 /** Minimum gap between progress notification updates within the same scan step. */
 private const val NOTIFY_MIN_GAP_MS = 2_000L
+/** Grace before stopping an automatic keep-up that went off-screen while unplugged on battery. */
+private const val KEEP_UP_BG_GRACE_MS = 30_000L

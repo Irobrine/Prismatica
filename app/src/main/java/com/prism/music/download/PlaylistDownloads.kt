@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -194,13 +195,21 @@ class KeptPlaylists(private val c: AppContainer) {
         launch {
             combine(c.network.online, c.network.metered, c.settings.flow.map { it.downloadWifiOnly }.distinctUntilChanged()) { on, metered, wifiOnly ->
                 PlaylistDownloads.mayFetch(on, metered, wifiOnly)
-            }.distinctUntilChanged().collectLatest { may -> if (may) { c.quietNetwork(); syncAll() } }
+            }.distinctUntilChanged().collectLatest { may ->
+                if (may) {
+                    if (!c.visible.value && !isCharging()) c.visible.first { it }
+                    c.quietNetwork()
+                    syncAll()
+                }
+            }
         }
         // The player keeps the process (and this) alive for days on a steady network, where nothing else changes:
-        // look again on a timer, since each list is only read once an hour anyway.
+        // look again on a timer, since each list is only read once an hour anyway. Off-screen on battery, wait until
+        // Prism is visible again instead of polling large playlists overnight.
         launch {
             while (true) {
                 delay(PlaylistDownloads.READ_GAP_MS / 2)
+                if (!c.visible.value && !isCharging()) c.visible.first { it }
                 if (mayFetch()) {
                     c.quietNetwork()
                     runCatching { syncAll() }.onFailure { Log.w(TAG, "kept playlists: couldn't check", it) }
@@ -214,6 +223,11 @@ class KeptPlaylists(private val c: AppContainer) {
             }
         }
     }
+
+    private fun isCharging(): Boolean = runCatching {
+        val battery = c.app.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        (battery?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }.getOrDefault(false)
 
     /** Every kept playlist, those on YouTube only when they haven't been read lately. */
     suspend fun syncAll() = withContext(Dispatchers.IO) {

@@ -687,8 +687,15 @@ class MixTempo(
                         // The key pass' spare thread runs at the scan's own priority when that's above background.
                         val passPriority = threadPriority.takeIf { it != android.os.Process.THREAD_PRIORITY_BACKGROUND }
                         val r = try {
-                            runCatching { BackgroundBudget.asJob(scheduled) { scan(id, source, file, describe, tagger, passPriority) } }
-                                .onFailure { if (it !is ScansAbandoned) Log.w(TAG, "scan of $id failed: $it") }
+                            runCatching {
+                                kotlinx.coroutines.runInterruptible {
+                                    BackgroundBudget.asJob(scheduled) { scan(id, source, file, describe, tagger, passPriority) }
+                                }
+                            }.onFailure {
+                                if (it !is ScansAbandoned && it !is kotlinx.coroutines.CancellationException && it !is InterruptedException) {
+                                    Log.w(TAG, "scan of $id failed: $it")
+                                }
+                            }
                         } finally {
                             raised.set(false)
                             android.os.Process.setThreadPriority(before)
@@ -697,6 +704,7 @@ class MixTempo(
                         // A scan the listener stopped (a second tap on the settings' "Measure songs now", or Prism going) isn't
                         // the song's failure: it's measured next time, not set aside as failed for the rest of the run.
                         (r.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { throw it }
+                        if (r.exceptionOrNull() is InterruptedException) throw kotlinx.coroutines.CancellationException("scan interrupted")
                         // Nor is one a walk gave up for the form being heard: nothing is kept of it, and it's walked again.
                         if (r.exceptionOrNull() is ScansAbandoned) return@withContext cached(id)
                         val s = r.getOrNull()
