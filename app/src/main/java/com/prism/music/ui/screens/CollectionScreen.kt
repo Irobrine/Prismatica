@@ -99,6 +99,7 @@ import androidx.compose.material3.pulltorefresh.pullToRefresh
 import coil3.compose.AsyncImage
 import com.prism.music.data.ShareLinks
 import com.prism.music.data.listShown
+import com.prism.music.data.songsByIds
 import com.prism.music.data.innertube.YouTubeMusic
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.CollectionKind
@@ -703,6 +704,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     LaunchedEffect(page.id, page.songs.size, keptNow) { if (keptNow) c.keptPlaylists.fromPage(page.id, page.songs) }
     // "Delete downloads": what's about to go, and Delete to go ahead.
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var showBlockedDownloads by remember { mutableStateOf(false) }
     val toggleDownloads: () -> Unit = {
         if (allDownloaded) {
             // The same button downloads and removes, so removing asks first (#212: a whole playlist's downloads went
@@ -730,7 +732,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
         return listOf(SheetItem(if (out) PrismIcons.Download else PrismIcons.Block, if (out) tr(R.string.include_in_downloads) else tr(R.string.skip_in_downloads)) {
             // Taken back from the id it was marked by, the row's or its song's.
             if (out) { c.downloads.setSkipped(s.id, false); standIns[s.id]?.let { c.downloads.setSkipped(it, false) } }
-            else c.downloads.setSkipped(s.id, true)
+            else c.downloads.setSkipped(s.id, true, s)
         })
     }
     /** The song at [i] and the one after it in the playlist's order, when they may have a transition of their own (1.8.8). */
@@ -814,6 +816,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
             dismissButton = { PrismTextButton(onClick = { confirm = null }) { Text(tr(R.string.cancel)) } },
         )
     }
+    if (showBlockedDownloads) BlockedDownloadsSheet { showBlockedDownloads = false }
     var coverSheet by remember { mutableStateOf(false) }
     if (coverSheet && coverKey != null) CoverSheet(coverKey, page.title, page.songs) { coverSheet = false }
     var albumCover by remember { mutableStateOf(false) }
@@ -1030,7 +1033,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
             ) { with(com.prism.music.ui.components.CountingLazyListScope(this)) {
                 // Counted as it's built (D54): what's above the songs differs by page, and a song's row is found by its place.
                 if (!sideBySide) item("header") { header() }
-                if (type == CollectionType.DOWNLOADS) item { DownloadsInfo(page.songs) { text, action -> confirm = text to action } }
+                if (type == CollectionType.DOWNLOADS) item { DownloadsInfo(page.songs, ask = { text, action -> confirm = text to action }, onShowBlocked = { showBlockedDownloads = true }) }
                 if (type == CollectionType.DOWNLOADS) item("downloaded-collections") {
                     DownloadedCollections(visible, sort, query, filtered = genreFilter != null || query.isNotBlank() || downloadKind != DownloadKind.ALL)
                 }
@@ -1301,7 +1304,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
         // what only the page can do (radio, library, downloads, picture, edit…) in a group of its own.
         if (pageMenu) {
             val excludedLists by c.exclusions.playlists.collectAsState()
-            val downloadsItems = if (type == CollectionType.DOWNLOADS) downloadsSheetItems { text, action -> confirm = text to action } else emptyList()
+            val downloadsItems = if (type == CollectionType.DOWNLOADS) downloadsSheetItems({ text, action -> confirm = text to action }, onShowBlocked = { showBlockedDownloads = true }) else emptyList()
             val items = buildList {
                 // D54: always here while the playing song is one of the songs shown.
                 locate.go?.let { go -> add(SheetItem(PrismIcons.Song, tr(R.string.go_to_the_playing_song)) { go() }) }
@@ -2295,7 +2298,7 @@ private fun sizeText(bytes: Long): String =
 
 /** Under the Downloads header: space used, saved lyrics, and anything still downloading. */
 @Composable
-private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit) {
+private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit, onShowBlocked: () -> Unit = {}) {
     val c = LocalContainer.current
     val scheme = MaterialTheme.colorScheme
     val all by c.downloadState.collectAsState()
@@ -2304,6 +2307,7 @@ private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit) 
     val lyricsPass by c.downloads.lyricsPass.collectAsState()
     val lyricsPaused by c.downloads.lyricsPaused.collectAsState()
     val videos by c.videoState.collectAsState()
+    val skipped by c.downloadSkips.ids.collectAsState()
     val active = remember(all) { all.filter { it.value.state != Download.STATE_COMPLETED && it.value.state != Download.STATE_FAILED } }
     val bytes = remember(all) { all.values.filter { it.state == Download.STATE_COMPLETED }.sumOf { it.bytes } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
@@ -2368,6 +2372,14 @@ private fun DownloadsInfo(songs: List<Song>, ask: (String, () -> Unit) -> Unit) 
         if (showQueue) DownloadingSheet { showQueue = false }
         val unfinished = remember(all) { all.values.filter { it.state != Download.STATE_COMPLETED } }
         if (unfinished.isNotEmpty()) DownloadQueueStatus(unfinished)
+        if (skipped.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                trp(R.plurals.n_downloads_blocked, skipped.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            PrismTextButton(onClick = onShowBlocked) { Text(tr(R.string.see_which)) }
+        }
     }
 }
 
@@ -2445,7 +2457,7 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
                     }
                     IconButton(onClick = { c.downloads.retryFailed(setOf(id)) }) { Icon(PrismIcons.Refresh, tr(R.string.try_again)) }
                     // #221: gone from here, and left out the next time a list it's on downloads.
-                    IconButton(onClick = { c.downloads.setSkipped(id, true) }) { Icon(PrismIcons.Block, tr(R.string.skip_in_downloads)) }
+                    IconButton(onClick = { c.downloads.setSkipped(id, true, d.song) }) { Icon(PrismIcons.Block, tr(R.string.skip_in_downloads)) }
                     IconButton(onClick = { c.downloads.removeMany(setOf(id)) }) { Icon(PrismIcons.Delete, tr(R.string.remove)) }
                 }
             }
@@ -2457,6 +2469,63 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             PrismTextButton(onClick = { close { c.downloads.removeMany(failed.map { it.first }) } }) { Text(tr(R.string.remove_all)) }
             com.prism.music.ui.components.PrismButton(onClick = { close { c.downloads.retryFailed() } }) { Text(tr(R.string.try_all_again)) }
+        }
+    }
+}
+/**
+ * Songs blocked from downloads (#221), each with a way to unblock and retry it, and Unblock all. Songs whose details
+ * can't be found still show by id.
+ */
+@Composable
+fun BlockedDownloadsSheet(onDismiss: () -> Unit) {
+    val c = LocalContainer.current
+    val scheme = MaterialTheme.colorScheme
+    val ui = LocalUi.current
+    val skipped by c.downloadSkips.ids.collectAsState()
+    val ids = remember(skipped) { skipped.toList() }
+    val songs by produceState<Map<String, Song>>(emptyMap(), ids) {
+        value = withContext(Dispatchers.IO) {
+            if (ids.isEmpty()) emptyMap() else {
+                val found = runCatching { c.songsByIds(ids) }.getOrDefault(emptyMap()).toMutableMap()
+                val missing = ids.filter { it !in found }.toSet()
+                if (missing.isNotEmpty()) c.prismLibrary.lists.value.asSequence().flatMap { it.songs.asSequence() }
+                    .filter { it.id in missing }
+                    .forEach { found[it.id] = it }
+                found
+            }
+        }
+    }
+    val rows = remember(ids, songs) {
+        ids.map { it to songs[it] }.sortedWith(
+            compareBy<Pair<String, Song?>> { it.second == null }.thenBy { it.second?.title?.lowercase() ?: it.first },
+        )
+    }
+    LaunchedEffect(ids.isEmpty()) { if (ids.isEmpty()) onDismiss() }
+    ActionSheet(art = null, onDismiss = onDismiss) { close ->
+        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
+            Text(trp(R.plurals.n_downloads_blocked, ids.size), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Light)
+            Text(tr(R.string.blocked_from_downloads_subtitle), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).pane(ui.card)) {
+            rows.take(MAX_FAILED_ROWS).forEachIndexed { i, (id, song) ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp), color = scheme.onSurface.copy(alpha = 0.07f))
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(song?.thumbnail, Modifier.size(46.dp), ui.art, size = 226)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(song?.title ?: tr(R.string.unknown_song), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        song?.let { Text(it.artistText, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    IconButton(onClick = { c.downloads.unblockAndRetry(listOf(id), songs) }) { Icon(PrismIcons.Refresh, tr(R.string.unblock_and_retry)) }
+                }
+            }
+        }
+        if (rows.size > MAX_FAILED_ROWS) Text(
+            tr(R.string.and_more_2, rows.size - MAX_FAILED_ROWS),
+            Modifier.padding(start = 28.dp, top = 8.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+        )
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            com.prism.music.ui.components.PrismButton(onClick = { close { c.downloads.unblockAndRetry(ids, songs) } }) { Text(tr(R.string.unblock_all)) }
         }
     }
 }
@@ -2532,9 +2601,10 @@ private const val MAX_FAILED_ROWS = 60
 
 /** Downloads' ⋯ menu entries: lyrics and bulk deletes. */
 @Composable
-private fun downloadsSheetItems(ask: (String, () -> Unit) -> Unit): List<SheetItem> {
+private fun downloadsSheetItems(ask: (String, () -> Unit) -> Unit, onShowBlocked: () -> Unit = {}): List<SheetItem> {
     val c = LocalContainer.current
     val all by c.downloadState.collectAsState()
+    val skipped by c.downloadSkips.ids.collectAsState()
     var smartIds by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(all.size) {
         smartIds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.db.songs().smartDownloads().map { it.id }.toSet() }
@@ -2554,6 +2624,7 @@ private fun downloadsSheetItems(ask: (String, () -> Unit) -> Unit): List<SheetIt
     return buildList {
         // What's on the phone without having been downloaded (#159).
         add(SheetItem(PrismIcons.DownloadDone, tr(R.string.saved_while_playing)) { nav.go(Routes.SAVED) })
+        if (skipped.isNotEmpty()) add(SheetItem(PrismIcons.Block, tr(R.string.blocked_from_downloads_menu, skipped.size)) { onShowBlocked() })
         // While it runs, the same entry stops it; a stopped one carries on from where it got to (as Measure songs now).
         if (lyricsRunning) add(SheetItem(PrismIcons.Lyrics, tr(R.string.stop_getting_lyrics)) { c.downloads.stopLyrics() })
         else add(SheetItem(PrismIcons.Lyrics, tr(R.string.get_missing_lyrics)) { c.downloads.backfillLyrics(force = true) })

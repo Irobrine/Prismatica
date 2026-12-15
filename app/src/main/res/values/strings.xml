@@ -3947,6 +3947,10 @@
         <item quantity="one">%d download failed</item>
         <item quantity="other">%d downloads failed</item>
     </plurals>
+    <plurals name="n_downloads_blocked">
+        <item quantity="one">%d song blocked from downloads</item>
+        <item quantity="other">%d songs blocked from downloads</item>
+    </plurals>
     <plurals name="folder_n_playlists">
         <item quantity="one">Folder · %d playlist</item>
         <item quantity="other">Folder · %d playlists</item>
@@ -4415,6 +4419,10 @@
     <string name="keep_albums_keywords">album gapless seamless transition crossfade off</string>
     <string name="grid_3x3">3 × 3</string>
     <string name="skip_in_downloads">Skip in downloads</string>
+    <string name="blocked_from_downloads_subtitle">Skipped when playlists or albums download. Unblock a song to try downloading it again.</string>
+    <string name="unblock_and_retry">Unblock and retry</string>
+    <string name="unblock_all">Unblock all</string>
+    <string name="blocked_from_downloads_menu">Blocked from downloads (%1$d)</string>
     <string name="include_in_downloads">Include in downloads</string>
     <string name="skipped_in_downloads">Skipped in downloads</string>
     <string name="n_skipped">%1$d skipped</string>

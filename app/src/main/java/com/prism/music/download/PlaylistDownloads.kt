@@ -90,6 +90,14 @@ class DownloadSkips(context: Context) {
         if (skip) prefs.edit().putBoolean(id, true).apply() else prefs.edit().remove(id).apply()
         _ids.value = if (skip) _ids.value + id else _ids.value - id
     }
+
+    fun removeAll(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val editor = prefs.edit()
+        ids.forEach(editor::remove)
+        editor.apply()
+        _ids.value = _ids.value - ids.toSet()
+    }
 }
 
 /**

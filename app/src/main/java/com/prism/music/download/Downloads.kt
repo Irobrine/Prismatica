@@ -26,6 +26,7 @@ import com.prism.music.data.scan.LyricsScanSnapshot
 import com.prism.music.data.scan.ScanCheckpointStore
 import com.prism.music.data.scan.ScanState
 import com.prism.music.data.scan.scanJson
+import com.prism.music.data.songsByIds
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -990,11 +991,53 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      * Marks a song to skip in lists' downloads, or takes that back (#221). One still to come or failed stops there, so it
      * leaves Failed downloads and isn't tried again; one already here stays, since nothing asked for it to be deleted.
      */
-    fun setSkipped(id: String, skip: Boolean) {
+    fun setSkipped(id: String, skip: Boolean, song: Song? = null) {
         c.downloadSkips.set(id, skip)
+        if (skip && song != null) {
+            c.scope.launch(Dispatchers.IO) { c.db.songs().upsert(song.toEntity(c.db.songs().get(song.id))) }
+        }
         if (!skip) return
         val here = _downloads.value[keptAs(id)] ?: return
         if (here.state != Download.STATE_COMPLETED) removeMany(listOf(id))
+    }
+
+    fun unblockAndRetry(ids: Collection<String>, songs: Map<String, Song> = emptyMap()) {
+        if (ids.isEmpty()) return
+        c.downloadSkips.removeAll(ids)
+        for (id in ids) {
+            val kept = keptAs(id)
+            c.streams.invalidate(id)
+            if (kept != id) c.streams.invalidate(kept)
+            c.downloadSoundOf(id)?.let(c.streams::invalidate)
+            if (kept != id) c.downloadSoundOf(kept)?.let(c.streams::invalidate)
+        }
+        c.scope.launch(Dispatchers.IO) {
+            val resolved = songs.toMutableMap()
+            for (id in ids) {
+                if (id !in resolved) _downloads.value[id]?.song?.let { resolved[id] = it }
+            }
+            val missing = ids.filter { it !in resolved }
+            if (missing.isNotEmpty()) resolved.putAll(c.songsByIds(missing))
+            val stillMissing = ids.filter { it !in resolved }.toSet()
+            if (stillMissing.isNotEmpty()) {
+                c.prismLibrary.lists.value.asSequence().flatMap { it.songs.asSequence() }
+                    .filter { it.id in stillMissing }
+                    .forEach { resolved[it.id] = it }
+            }
+            var anyUnresolved = false
+            for (id in ids) {
+                val song = resolved[id]
+                if (song != null) {
+                    download(song)
+                } else {
+                    anyUnresolved = true
+                    val wanted = setOf(id, keptAs(id)) + rowsKeptAs().filterValues { it == id }.keys
+                    c.keptPlaylists.forgive(wanted)
+                    forgetRemoved(wanted)
+                }
+            }
+            if (anyUnresolved) c.keptPlaylists.checkCached()
+        }
     }
 
     /** Every song with a download of any kind, whatever state it's in, from the download list itself; null if it can't be read. */
