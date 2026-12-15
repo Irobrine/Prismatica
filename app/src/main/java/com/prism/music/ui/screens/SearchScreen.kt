@@ -257,10 +257,27 @@ fun SearchScreen(bottomPadding: Dp) {
     val lyricsMode = com.prism.music.ui.components.rememberLyricsMode()
     val lyricsOn = lyricsMode.active(live)
     val lyricsVersion by c.savedLyricsSearch.version.collectAsState()
-    val phoneSongs by c.localMusic.tracks.collectAsState()
-    val savedLyricHits by produceState(emptyList<com.prism.music.data.lyrics.LyricSearch.Hit>(), live, lyricsOn, onPhone, lyricsVersion, phoneSongs) {
+    val phoneTracks by c.localMusic.tracks.collectAsState()
+    val fileSongs = remember(phoneTracks) { phoneTracks.map { it.song } }
+    val dls by c.downloadState.collectAsState()
+    val completedDownloadIds = remember(dls) {
+        dls.filterValues { it.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED }.keys
+    }
+    val completedDownloads = remember(completedDownloadIds) { c.downloads.completedSongs() }
+    val shownRev = shownRevision()
+    var wantPhoneIndex by remember { mutableStateOf(false) }
+    if (query.isNotBlank() || onPhone) wantPhoneIndex = true
+    val fileIndex by produceState<PhoneSearchIndex?>(null, wantPhoneIndex, fileSongs, shownRev) {
+        if (!wantPhoneIndex) return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { PhoneSearchIndex(fileSongs) }
+    }
+    val downloadIndex by produceState<PhoneSearchIndex?>(null, wantPhoneIndex, completedDownloads, shownRev) {
+        if (!wantPhoneIndex) return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { PhoneSearchIndex(completedDownloads) }
+    }
+    val savedLyricHits by produceState(emptyList<com.prism.music.data.lyrics.LyricSearch.Hit>(), live, lyricsOn, onPhone, lyricsVersion, fileSongs) {
         if (!lyricsOn || onPhone) { value = emptyList(); return@produceState }
-        value = runCatching { savedLyricHits(c, live, phoneSongs.map { it.song }) }
+        value = runCatching { savedLyricHits(c, live, fileSongs) }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
     }
 
@@ -289,11 +306,11 @@ fun SearchScreen(bottomPadding: Dp) {
         }
     }
     // Your music files and downloads that match, a few of them in Top results (all of them under "On this phone").
-    val phoneTracks by c.localMusic.tracks.collectAsState()
-    val onPhoneHits by androidx.compose.runtime.produceState(emptyList<com.prism.music.data.model.Song>(), live, onPhone, phoneTracks) {
-        value = if (live.isBlank() || onPhone) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            (phoneMatches(live, phoneTracks.map { it.song }) + phoneMatches(live, c.downloads.completedSongs()))
-                .distinctBy { it.id }.take(3)
+    val onPhoneHits by androidx.compose.runtime.produceState(emptyList<com.prism.music.data.model.Song>(), live, onPhone, fileIndex, downloadIndex) {
+        val fi = fileIndex
+        val di = downloadIndex
+        value = if (live.isBlank() || onPhone || fi == null || di == null) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (fi.find(live) + di.find(live)).distinctBy { it.id }.take(3)
         }
     }
 
@@ -406,7 +423,7 @@ fun SearchScreen(bottomPadding: Dp) {
             if (loading) com.prism.music.ui.components.PrismProgressBar(null, Modifier.fillMaxWidth())
         }
 
-        if (onPhone) PhoneResults(live, bottomPadding, lyricsMode) { saveQuery(live); focus.clearFocus() }
+        if (onPhone) PhoneResults(live, bottomPadding, lyricsMode, fileSongs, completedDownloads, fileIndex, downloadIndex) { saveQuery(live); focus.clearFocus() }
         else if (filter == SearchFilter.TOP) {
             when (val r = top) {
                 null, Load.Loading -> LoadingState()
@@ -457,27 +474,35 @@ fun SearchScreen(bottomPadding: Dp) {
  * best matches first (titles that start with it, then titles, artists and albums that have it). They play offline.
  */
 @Composable
-private fun PhoneResults(query: String, bottomPadding: Dp, lyrics: com.prism.music.ui.components.LyricsMode, onPlay: () -> Unit) {
+private fun PhoneResults(
+    query: String,
+    bottomPadding: Dp,
+    lyrics: com.prism.music.ui.components.LyricsMode,
+    fileSongs: List<com.prism.music.data.model.Song>,
+    completedDownloads: List<com.prism.music.data.model.Song>,
+    fileIndex: PhoneSearchIndex?,
+    downloadIndex: PhoneSearchIndex?,
+    onPlay: () -> Unit,
+) {
     val c = LocalContainer.current
-    val tracks by c.localMusic.tracks.collectAsState()
-    val dls by c.downloadState.collectAsState()
     val current by c.player.currentSong.collectAsState()
-    // Matched off the main thread: with a few thousand files and downloads, every letter typed went through all of
-    // them while the screen waited (1.7.4). Null until the first answer for this query is in.
-    val found by produceState<Pair<List<com.prism.music.data.model.Song>, List<com.prism.music.data.model.Song>>?>(null, query, tracks, dls) {
+    // Matched off the main thread against the pre-built indexes: null until both indexes and the query result are ready.
+    val found by produceState<Pair<List<com.prism.music.data.model.Song>, List<com.prism.music.data.model.Song>>?>(null, query, fileIndex, downloadIndex) {
+        val fi = fileIndex ?: return@produceState
+        val di = downloadIndex ?: return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            phoneMatches(query, tracks.map { it.song }) to phoneMatches(query, c.downloads.completedSongs())
+            fi.find(query) to di.find(query)
         }
     }
     // Lyrics mode: the files and downloads whose saved lyrics have what's typed, after those found by name.
-    val allSongs = remember(tracks, dls) { tracks.map { it.song } + c.downloads.completedSongs() }
+    val allSongs = remember(fileSongs, completedDownloads) { fileSongs + completedDownloads }
     val allIds = remember(allSongs) { allSongs.mapTo(HashSet()) { it.id } }
     val lyricMatches = com.prism.music.ui.components.rememberLyricMatches(query, lyrics, allIds)
-    val withLyrics = remember(found, lyricMatches, allSongs) {
+    val withLyrics = remember(found, lyricMatches, allSongs, fileSongs) {
         val (f, d) = found ?: return@remember null
         val lines = com.prism.music.ui.components.lyricExtras(f + d, lyricMatches)
         if (lines.isEmpty()) return@remember Triple(f, d, lines)
-        val fileIds = tracks.mapTo(HashSet()) { it.song.id }
+        val fileIds = fileSongs.mapTo(HashSet()) { it.id }
         val byId = allSongs.associateBy { it.id }
         val extra = lines.keys.mapNotNull { byId[it] }
         Triple(f + extra.filter { it.id in fileIds }, d + extra.filter { it.id !in fileIds }, lines)
@@ -486,7 +511,7 @@ private fun PhoneResults(query: String, bottomPadding: Dp, lyrics: com.prism.mus
     if (files.isEmpty() && downloads.isEmpty()) {
         com.prism.music.ui.components.EmptyState(
             PrismIcons.Phone, tr(R.string.nothing_on_this_phone_matches),
-            if (tracks.isEmpty() && !c.localMusic.hasPermission()) tr(R.string.allow_access_to_your_music_files) else tr(R.string.your_music_files_and_downloads_are),
+            if (fileSongs.isEmpty() && !c.localMusic.hasPermission()) tr(R.string.allow_access_to_your_music_files) else tr(R.string.your_music_files_and_downloads_are),
         )
         return
     }
@@ -518,40 +543,102 @@ private fun PhoneResults(query: String, bottomPadding: Dp, lyrics: com.prism.mus
 }
 
 /**
+ * Pre-indexed songs for "On this phone" search: normalizes titles, artists, albums, their Latin spellings (#363) and
+ * space-stripped forms once per song list, so each query only scans precomputed strings with combined-first rejection.
+ */
+internal class PhoneSearchIndex(songs: List<com.prism.music.data.model.Song>) {
+    private class Entry(
+        val song: com.prism.music.data.model.Song,
+        val title: String,
+        val titleJoined: String,
+        val artist: String,
+        val artistJoined: String,
+        val album: String,
+        val albumJoined: String,
+        val combined: String,
+        val combinedJoined: String,
+        val sortTitle: String,
+    )
+
+    private val entries: Array<Entry> = Array(songs.size) { i ->
+        val s = songs[i]
+        val text = SearchTags.textFor(s)
+        val title = withRoman(phoneNorm(text.title), text.titleTags)
+        val titleJoined = title.replace(" ", "")
+        val artist = withRoman(phoneNorm(text.artist), text.artistTags)
+        val artistJoined = artist.replace(" ", "")
+        val album = withRoman(phoneNorm(text.album), text.albumTags)
+        val albumJoined = album.replace(" ", "")
+        Entry(
+            song = s,
+            title = title,
+            titleJoined = titleJoined,
+            artist = artist,
+            artistJoined = artistJoined,
+            album = album,
+            albumJoined = albumJoined,
+            combined = "$title $artist $album",
+            combinedJoined = "$titleJoined$artistJoined$albumJoined",
+            sortTitle = s.title.lowercase(),
+        )
+    }
+
+    fun find(query: String): List<com.prism.music.data.model.Song> {
+        val q = phoneNorm(query)
+        val words = q.split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
+        val joined = q.replace(" ", "")
+        fun matches(hay: String, hayJoined: String): Boolean {
+            var allIn = true
+            for (w in words) {
+                if (w !in hay) { allIn = false; break }
+            }
+            return allIn || joined in hayJoined
+        }
+        val hits = ArrayList<Pair<Int, Entry>>()
+        for (i in entries.indices) {
+            val e = entries[i]
+            // Fast rejection: if the combined fields don't match, no single field can match either.
+            if (!matches(e.combined, e.combinedJoined)) continue
+            val titleMatch = matches(e.title, e.titleJoined)
+            val artistMatch = if (titleMatch) false else matches(e.artist, e.artistJoined)
+            val rank = when {
+                titleMatch && (e.title.startsWith(q) || e.titleJoined.startsWith(joined)) -> 0
+                titleMatch -> 1
+                artistMatch -> 2
+                else -> 3
+            }
+            hits += rank to e
+        }
+        hits.sortWith(compareBy({ it.first }, { it.second.sortTitle }))
+        return hits.map { it.second.song }
+    }
+
+    companion object {
+        private fun withRoman(normal: String, roman: List<String>): String {
+            if (roman.isEmpty()) return normal
+            val sb = StringBuilder(normal.length + roman.size * 16)
+            sb.append(normal)
+            for (i in roman.indices) {
+                val r = phoneNorm(roman[i])
+                if (r.isNotEmpty()) {
+                    if (sb.isNotEmpty()) sb.append(' ')
+                    sb.append(r)
+                }
+            }
+            return sb.toString()
+        }
+    }
+}
+
+/**
  * [songs] (music files or downloads) with every typed word in their title, artist or album, the best first: titles
  * that start with it, then titles, artists and albums that have it. What Prism shows for a song is what it reads, with
  * the listener's metadata edits (1.8.3); local files' indexed Latin spellings (#363) are used, and an edited field's
  * are read now.
  */
-internal fun phoneMatches(query: String, songs: List<com.prism.music.data.model.Song>): List<com.prism.music.data.model.Song> {
-    val q = phoneNorm(query)
-    val words = q.split(' ').filter { it.isNotBlank() }
-    if (words.isEmpty()) return emptyList()
-    val joined = q.replace(" ", "")
-    fun withRoman(normal: String, roman: List<String>): String =
-        if (roman.isEmpty()) normal else "$normal ${roman.joinToString(" ") { phoneNorm(it) }}"
-    fun matches(hay: String) = words.all { it in hay } || joined in hay.replace(" ", "")
-    fun rank(s: com.prism.music.data.model.Song): Int? {
-        // What Prism shows for it, with the listener's metadata edits; an edited field's spellings are read now.
-        val text = SearchTags.textFor(s)
-        val title = withRoman(phoneNorm(text.title), text.titleTags)
-        val artist = withRoman(phoneNorm(text.artist), text.artistTags)
-        val album = withRoman(phoneNorm(text.album), text.albumTags)
-        val titleMatch = matches(title)
-        val artistMatch = matches(artist)
-        val albumMatch = matches(album)
-        // The words can be split across the title, artist and album ("night drive" + "The Band"), as Search always
-        // has; a single field's match still ranks the result above a match across fields.
-        if (!titleMatch && !artistMatch && !albumMatch && !matches("$title $artist $album")) return null
-        return when {
-            titleMatch && (title.startsWith(q) || title.replace(" ", "").startsWith(joined)) -> 0
-            titleMatch -> 1
-            artistMatch -> 2
-            else -> 3
-        }
-    }
-    return songs.mapNotNull { s -> rank(s)?.let { it to s } }.sortedWith(compareBy({ it.first }, { it.second.title.lowercase() })).map { it.second }
-}
+internal fun phoneMatches(query: String, songs: List<com.prism.music.data.model.Song>): List<com.prism.music.data.model.Song> =
+    PhoneSearchIndex(songs).find(query)
 
 /** How many songs "From the lyrics" shows in lyrics mode. */
 private const val LYRICS_MODE_HITS = 10

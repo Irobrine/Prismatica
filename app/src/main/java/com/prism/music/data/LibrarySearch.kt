@@ -44,13 +44,58 @@ class LibEntry(
  * letters for titles in other scripts (#363) once [TitleSpellings] has spelled them.
  */
 object LibrarySearch {
-    private val MARKS = Regex("\\p{Mn}+")
-    // Marks that stay (Hindi's and Bengali's vowel signs) are part of the word, not a gap in it.
-    private val NOT_WORDS = Regex("[^\\p{L}\\p{M}\\p{N}]+")
-
     /** Lower case, accents off, punctuation as spaces ("Beyoncé" → "beyonce", "AC/DC" → "ac dc"). */
-    fun norm(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
-        .replace(MARKS, "").replace(NOT_WORDS, " ").trim()
+    fun norm(s: String): String {
+        var ascii = true
+        for (i in 0 until s.length) {
+            if (s[i].code >= 0x80) { ascii = false; break }
+        }
+        val out = StringBuilder(s.length)
+        if (ascii) {
+            var space = false
+            for (i in 0 until s.length) {
+                val c = s[i]
+                when (c) {
+                    in 'a'..'z', in '0'..'9' -> {
+                        if (space && out.isNotEmpty()) out.append(' ')
+                        space = false
+                        out.append(c)
+                    }
+                    in 'A'..'Z' -> {
+                        if (space && out.isNotEmpty()) out.append(' ')
+                        space = false
+                        out.append((c.code + 32).toChar())
+                    }
+                    else -> space = true
+                }
+            }
+            return out.toString()
+        }
+        // Marks that stay (Hindi's and Bengali's vowel signs) are part of the word, not a gap in it.
+        val d = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+        var space = false
+        var i = 0
+        while (i < d.length) {
+            val cp = d.codePointAt(i)
+            i += Character.charCount(cp)
+            val type = Character.getType(cp)
+            if (type == Character.NON_SPACING_MARK.toInt()) continue
+            if (Character.isLetter(cp) ||
+                type == Character.DECIMAL_DIGIT_NUMBER.toInt() ||
+                type == Character.LETTER_NUMBER.toInt() ||
+                type == Character.OTHER_NUMBER.toInt() ||
+                type == Character.COMBINING_SPACING_MARK.toInt() ||
+                type == Character.ENCLOSING_MARK.toInt()
+            ) {
+                if (space && out.isNotEmpty()) out.append(' ')
+                space = false
+                out.appendCodePoint(cp)
+            } else {
+                space = true
+            }
+        }
+        return out.toString()
+    }
 
     /**
      * The library's songs as entries, each once: [liked], [downloaded] and [files] say where a song is; [others] are

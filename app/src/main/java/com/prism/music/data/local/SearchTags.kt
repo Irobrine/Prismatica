@@ -22,8 +22,9 @@ import com.prism.music.data.lyrics.roman.plainLatin
  * tags (rather than the Chinese pinyin Android's own transliterator would give). Kana alone are always read.
  */
 object SearchTags {
-    private const val CACHE_SIZE = 4_096
+    private const val CACHE_SIZE = 16_384
     private val SPACES = Regex("\\s+")
+    private val transliterator = ThreadLocal<Any?>()
 
     /** Titles are scanned in the thousands: keep the latest answers, and forget the oldest. */
     private val cache = object : LinkedHashMap<String, List<String>>(256, 0.75f, true) {
@@ -32,6 +33,9 @@ object SearchTags {
 
     @Volatile private var models: ModelStore? = null
     @Volatile private var japanese: Japanese? = null
+    /** Incremented when the Japanese kanji reader becomes available, so cached search indexes refresh foreign entries. */
+    @Volatile var readerVersion: Int = 0
+        private set
     /** Kuromoji's dictionary isn't in the APK: without the model, the fallback is only tried once. */
     @Volatile private var triedBundled = false
     private val readerLock = Any()
@@ -150,6 +154,7 @@ object SearchTags {
             }.onFailure { android.util.Log.w("PrismSearchTags", "Couldn't load the Japanese dictionary: $it") }.getOrNull()
             if (reader != null) {
                 japanese = reader
+                readerVersion++
                 // Titles read before the reader was available (and cached without it) may read differently now.
                 synchronized(cache) { cache.clear() }
             }
@@ -161,7 +166,9 @@ object SearchTags {
     private fun transliterate(text: String): String {
         if (Build.VERSION.SDK_INT < 29) return text
         return runCatching {
-            android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII").transliterate(text)
+            val t = (transliterator.get() as? android.icu.text.Transliterator)
+                ?: android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII").also { transliterator.set(it) }
+            t.transliterate(text)
         }.getOrDefault(text)
     }
 }

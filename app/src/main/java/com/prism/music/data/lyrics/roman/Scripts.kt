@@ -39,7 +39,19 @@ enum class Script {
         }
 
         /** The non-Latin scripts in [text] (empty for a line already in Latin letters). */
-        fun foreignIn(text: String): Set<Script> = text.mapNotNullTo(HashSet()) { of(it) }.apply { remove(LATIN) }
+        fun foreignIn(text: String): Set<Script> {
+            var found: java.util.EnumSet<Script>? = null
+            for (i in 0 until text.length) {
+                val c = text[i]
+                if (c.code < 0x0250) continue
+                val s = of(c)
+                if (s != null && s != LATIN) {
+                    val set = found ?: java.util.EnumSet.noneOf(Script::class.java).also { found = it }
+                    set.add(s)
+                }
+            }
+            return found ?: emptySet()
+        }
 
         /**
          * The scripts a reader of the phone's language reads without help, so their lyrics aren't spelled out by
@@ -70,9 +82,26 @@ enum class Script {
 }
 
 /** Accents and marks taken off (ISO-style transliterations are full of them): "mērē" → "mere". */
-fun plainLatin(s: String): String =
-    Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
-        .replace('ʼ', '\'').replace('ʻ', '\'').replace('ʹ', '\'').replace('ʺ', '"')
+fun plainLatin(s: String): String {
+    val d = Normalizer.normalize(s, Normalizer.Form.NFD)
+    val out = StringBuilder(d.length)
+    var i = 0
+    while (i < d.length) {
+        val cp = d.codePointAt(i)
+        i += Character.charCount(cp)
+        val type = Character.getType(cp)
+        if (type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()
+        ) continue
+        when (cp) {
+            'ʼ'.code, 'ʻ'.code, 'ʹ'.code -> out.append('\'')
+            'ʺ'.code -> out.append('"')
+            else -> out.appendCodePoint(cp)
+        }
+    }
+    return out.toString()
+}
 
 /** Cyrillic in Latin letters, the way songs' fans write it ("Я тебя люблю" → "Ya tebya lyublyu"). */
 object Cyrillic {

@@ -605,15 +605,16 @@ fun LibraryScreen(bottomPadding: Dp) {
             val downloadedFilteredSongs = remember(sortedSongs, onlyDownloadedSongs, doneIds, standIns) {
                 if (onlyDownloadedSongs) LibraryDownloaded.songs(sortedSongs, songDone) else sortedSongs
             }
-            // Each song's names as search reads them, normalized once for the list: filtering as the listener types used to
-            // normalize every name of every song on every keystroke, the slowest part of a Library search. Normalizing
-            // them is off the main thread now (a 10,000-song library took most of a frame), and produceState keeps the
-            // last map while a new one is made, so results don't blink as spelling batches land.
-            val songHay by androidx.compose.runtime.produceState(emptyMap<String, String>(), downloadedFilteredSongs, songQuery.isNotBlank(), spellings) {
-                value = if (songQuery.isBlank()) emptyMap() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    downloadedFilteredSongs.associate { s ->
-                        s.id to libraryHaystack(listOf(s.title, s.artistText, s.album?.title.orEmpty()), spellings)
-                    }
+            // Each song's names as search reads them, cached incrementally across queries, sorts and spelling batches:
+            // warming starts as soon as the search field is focused, and Latin-only songs are never recomputed when
+            // background spelling batches arrive.
+            val songHayCache = remember { SongHaystackCache() }
+            var warmedSongHay by remember { mutableStateOf(false) }
+            if (songFocused || songQuery.isNotBlank()) warmedSongHay = true
+            val songHay by androidx.compose.runtime.produceState(emptyMap<String, String>(), downloadedFilteredSongs, warmedSongHay, spellings) {
+                if (!warmedSongHay) return@produceState
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    songHayCache.update(downloadedFilteredSongs, spellings)
                 }
             }
             val hayBuilding = songQuery.isNotBlank() && songHay.isEmpty() && downloadedFilteredSongs.isNotEmpty()
@@ -642,8 +643,8 @@ fun LibraryScreen(bottomPadding: Dp) {
             // two more lists on every Library entry was pure allocation.
             val songsShown = remember(shownSongs, dedup) { if (dedup.enabled) dedup.lines.map { it.song } else shownSongs }
             val songsQueue = remember(shownSongs, dedup) { if (dedup.enabled) dedup.queue(shownSongs) else shownSongs }
-            // A row's place in the queue, worked out once: `indexOf` over 10,000 songs ran on every tap, before playback.
-            val songQueueIndex = remember(songsQueue) { songsQueue.withIndex().associate { it.value.id to it.index } }
+            // A row's place in the queue, worked out lazily only when dedup is enabled: avoids allocating a map on every keystroke.
+            val songQueueIndex = remember(songsQueue) { lazy(LazyThreadSafetyMode.NONE) { songsQueue.withIndex().associate { it.value.id to it.index } } }
             val sortedAlbums = remember(albums, albumSort, albumSongs, downloadedPerAlbum, albumsSeen, savedAlbums) {
                 fun downloaded(a: com.prism.music.data.model.BrowseItem) = downloadedPerAlbum.first[a.id] ?: downloadedPerAlbum.second[a.title.lowercase()] ?: 0
                 when (albumSort) {
@@ -729,14 +730,21 @@ fun LibraryScreen(bottomPadding: Dp) {
             LaunchedEffect(pager.currentPage == page, tab, searchQuery.isNotBlank(), songsBase, albums, artists, myPlaylists, spotifyFollowed, folders) {
                 if (pager.currentPage != page || searchQuery.isBlank()) return@LaunchedEffect
                 val single = tr(R.string.single)
-                c.titleSpellings.want(buildList {
-                    songsBase.forEach { addAll(listOfNotNull(it.title, it.artistText, it.album?.title)) }
-                    albums.forEach { add(it.title); addAll(albumNames(it.subtitle, single)) }
-                    artists.forEach { add(it.title) }
-                    myPlaylists.forEach { add(it.title) }
-                    spotifyFollowed.forEach { add(it.name) }
-                    folders.forEach { add(it.name) }
-                })
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    c.titleSpellings.want(buildList {
+                        when (tab) {
+                            LibTab.SONGS -> songsBase.forEach { addAll(listOfNotNull(it.title, it.artistText, it.album?.title)) }
+                            LibTab.ALBUMS -> albums.forEach { add(it.title); addAll(albumNames(it.subtitle, single)) }
+                            LibTab.ARTISTS -> artists.forEach { add(it.title) }
+                            LibTab.PLAYLISTS -> {
+                                myPlaylists.forEach { add(it.title) }
+                                spotifyFollowed.forEach { add(it.name) }
+                                folders.forEach { add(it.name) }
+                            }
+                            else -> Unit
+                        }
+                    })
+                }
             }
             // Lyrics mode: the plays of songs whose saved lyrics have what's typed, beside those found by name.
             val historyLyrics = com.prism.music.ui.components.rememberLyricsMode()
@@ -1149,7 +1157,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                         items(songsShown.size, key = { "s" + songsShown[it].id }, span = { GridItemSpan(maxLineSpan) }) { i ->
                             val s = songsShown[i]
                             androidx.compose.runtime.CompositionLocalProvider(com.prism.music.ui.components.LocalLyricMatches provides songLyricLines) {
-                                SongRow(s, Modifier.locatePulse(locate, s.id), swipe = settings.behavior.songSwipeLibrary, position = i) { c.player.playTapped(songsQueue, songQueueIndex[s.id] ?: 0, source) }
+                                SongRow(s, Modifier.locatePulse(locate, s.id), swipe = settings.behavior.songSwipeLibrary, position = i) { c.player.playTapped(songsQueue, if (!dedup.enabled) i else songQueueIndex.value[s.id] ?: 0, source) }
                             }
                         }
                         if (songsBase.isNotEmpty() && shownSongs.isEmpty() && songQuery.isNotBlank() && !hayBuilding) nothingFound(tr(R.string.songs), songQuery)

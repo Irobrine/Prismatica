@@ -37,17 +37,97 @@ internal fun libraryWords(query: String): List<String> = phoneNorm(query).split(
  * phone and Local files read, so it works at once) and any [spellings] the background pass has worked out; both with
  * their spaces and without ("tori no uta", "torinouta").
  */
-internal fun libraryHaystack(names: Iterable<String>, spellings: Map<String, String> = emptyMap()): String =
-    names.joinToString(" ") { name ->
-        buildList {
-            add(phoneNorm(name))
-            spellings[name]?.let { spelled ->
-                add(phoneNorm(spelled))
-                add(phoneNorm(spelled).replace(" ", ""))
-            }
-            com.prism.music.data.local.SearchTags.forText(name).forEach { add(phoneNorm(it)) }
-        }.filter { it.isNotBlank() }.distinct().joinToString(" ")
+internal fun libraryHaystack(names: Iterable<String>, spellings: Map<String, String> = emptyMap()): String {
+    val out = StringBuilder(64)
+    fun addPart(s: String) {
+        if (s.isEmpty()) return
+        if (out.isNotEmpty()) out.append(' ')
+        out.append(s)
     }
+    for (name in names) {
+        if (name.isEmpty()) continue
+        addPart(phoneNorm(name))
+        spellings[name]?.let { spelled ->
+            val sp = phoneNorm(spelled)
+            if (sp.isNotEmpty()) {
+                addPart(sp)
+                if (' ' in sp) addPart(sp.replace(" ", ""))
+            }
+        }
+        val tags = com.prism.music.data.local.SearchTags.forText(name)
+        for (i in tags.indices) {
+            addPart(phoneNorm(tags[i]))
+        }
+    }
+    return out.toString()
+}
+
+/**
+ * Incremental haystack cache for Library → Songs: keeps normalized/romanized haystacks per song id across
+ * queries, sort changes, and background [com.prism.music.data.TitleSpellings] batches so only newly added,
+ * edited, or newly spelled songs are recomputed.
+ */
+internal class SongHaystackCache {
+    private class Entry(
+        val title: String,
+        val artist: String,
+        val album: String,
+        val hasForeign: Boolean,
+        val readerVersion: Int,
+        val titleSpelling: String?,
+        val artistSpelling: String?,
+        val albumSpelling: String?,
+        val hay: String,
+    )
+
+    private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    fun update(
+        songs: List<com.prism.music.data.model.Song>,
+        spellings: Map<String, String>,
+        readerVersion: Int = com.prism.music.data.local.SearchTags.readerVersion,
+    ): Map<String, String> {
+        val result = HashMap<String, String>(songs.size * 4 / 3 + 1)
+        for (i in songs.indices) {
+            val s = songs[i]
+            val title = s.title
+            val artist = s.artistText
+            val album = s.album?.title.orEmpty()
+            val existing = entries[s.id]
+            if (existing != null &&
+                existing.title == title &&
+                existing.artist == artist &&
+                existing.album == album &&
+                (!existing.hasForeign || (
+                    existing.readerVersion == readerVersion &&
+                        existing.titleSpelling == spellings[title] &&
+                        existing.artistSpelling == spellings[artist] &&
+                        existing.albumSpelling == spellings[album]
+                    ))
+            ) {
+                result[s.id] = existing.hay
+                continue
+            }
+            val hasForeign = com.prism.music.data.lyrics.roman.Script.foreignIn(title).isNotEmpty() ||
+                com.prism.music.data.lyrics.roman.Script.foreignIn(artist).isNotEmpty() ||
+                com.prism.music.data.lyrics.roman.Script.foreignIn(album).isNotEmpty()
+            val hay = libraryHaystack(listOf(title, artist, album), spellings)
+            entries[s.id] = Entry(
+                title = title,
+                artist = artist,
+                album = album,
+                hasForeign = hasForeign,
+                readerVersion = readerVersion,
+                titleSpelling = if (hasForeign) spellings[title] else null,
+                artistSpelling = if (hasForeign) spellings[artist] else null,
+                albumSpelling = if (hasForeign) spellings[album] else null,
+                hay = hay,
+            )
+            result[s.id] = hay
+        }
+        return result
+    }
+}
 
 /** The names of an album's subtitle, without the kind it starts with ("Album • An artist • 2024": searching "album" shouldn't find them all). */
 internal fun albumNames(subtitle: String, single: String): List<String> =
