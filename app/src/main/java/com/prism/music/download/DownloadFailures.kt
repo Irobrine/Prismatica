@@ -4,6 +4,7 @@ import com.prism.music.R
 import com.prism.music.tr
 import androidx.media3.datasource.HttpDataSource
 import com.prism.music.data.friendlyMessage
+import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -17,6 +18,19 @@ import javax.net.ssl.SSLException
  * of failed downloads.
  */
 object DownloadFailures {
+    fun isPremium(e: Throwable?): Boolean {
+        if (e == null) return false
+        val chain = generateSequence(e) { it.cause }.take(10).toList()
+        if (chain.any { it is YoutubeMusicPremiumContentException }) return true
+        val messages = chain.mapNotNull { it.message?.lowercase() }
+        return messages.any {
+            "music premium" in it || "premium member" in it || "premium-only" in it || "youtube music premium" in it
+        }
+    }
+
+    fun isPremiumReason(reason: String?): Boolean =
+        reason != null && (reason.contains("premium", ignoreCase = true) || reason == tr(R.string.this_song_needs_youtube_music_premium))
+
     fun describe(e: Throwable?): String {
         if (e == null) return tr(R.string.it_stopped_without_saying_why)
         val chain = generateSequence(e) { it.cause }.take(10).toList()
@@ -35,6 +49,7 @@ object DownloadFailures {
             chain.any { it is UnknownHostException || it is ConnectException || it is NoRouteToHostException } -> tr(R.string.the_phone_was_offline)
             chain.any { it is SocketTimeoutException } -> tr(R.string.the_connection_timed_out)
             chain.any { it is SSLException } -> tr(R.string.couldn_t_connect_securely_public_wi)
+            isPremium(e) -> tr(R.string.this_song_needs_youtube_music_premium)
             messages.any { "sign in" in it || "login_required" in it || "age" in it && "restrict" in it } ->
                 tr(R.string.needs_a_signed_in_account_age)
             messages.any { "unavailable" in it || "not available" in it } -> tr(R.string.this_song_isn_t_available_to)

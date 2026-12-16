@@ -5,7 +5,9 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import com.prism.music.download.DownloadFailures
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,5 +38,22 @@ class DownloadFailuresTest {
     @Test fun nothingToGoOn() {
         assertEquals("It stopped without saying why", DownloadFailures.describe(null))
         assertEquals("The connection dropped part-way", DownloadFailures.describe(IOException()))
+    }
+
+    @Test fun premiumClassification() {
+        val direct = YoutubeMusicPremiumContentException()
+        val wrapped = IOException("wrapped", direct)
+        assertTrue(DownloadFailures.isPremium(direct))
+        assertTrue(DownloadFailures.isPremium(wrapped))
+        assertTrue(DownloadFailures.isPremium(IOException("This video is only available to Music Premium members")))
+        assertFalse(DownloadFailures.isPremium(http(403)))
+        assertFalse(DownloadFailures.isPremium(IOException(UnknownHostException("rr1.googlevideo.com"))))
+        assertFalse(DownloadFailures.isPremium(IOException("Sign in to confirm your age")))
+        assertFalse(DownloadFailures.isPremium(null))
+
+        assertTrue(DownloadFailures.describe(direct).contains("Premium", ignoreCase = true))
+        assertTrue(DownloadFailures.isPremiumReason("This song needs YouTube Music Premium: sign in with a Premium account to play it"))
+        assertFalse(DownloadFailures.isPremiumReason("The phone was offline"))
+        assertFalse(DownloadFailures.isPremiumReason(null))
     }
 }

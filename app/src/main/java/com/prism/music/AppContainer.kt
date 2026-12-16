@@ -1542,6 +1542,14 @@ class AppContainer(val app: Application) {
         return true
     }
 
+    private val downloadAccounts = java.util.concurrent.ConcurrentHashMap<String, com.prism.music.data.stream.StreamResolver.AccountOverride>()
+
+    fun downloadAccountOf(id: String): com.prism.music.data.stream.StreamResolver.AccountOverride? = downloadAccounts[id]
+
+    fun setDownloadAccount(id: String, account: com.prism.music.data.stream.StreamResolver.AccountOverride?) {
+        if (account == null) downloadAccounts.remove(id) else downloadAccounts[id] = account
+    }
+
     private fun resolveAudio(spec: DataSpec, useCaches: Boolean): DataSpec {
         val uri = spec.uri
         if (uri.scheme != "prism") return spec
@@ -1569,11 +1577,16 @@ class AppContainer(val app: Application) {
         // The listener's own upload (#101): only their account may play it, so it's asked for that way at once instead of
         // after two refusals.
         if (uri.getQueryParameter("upload") == "1") streams.forAccount(sound ?: song)
+        val altAccount = if (!useCaches) downloadAccountOf(song) else null
         val s = try {
             // The song's id, not its version's: the resolver plays the version for it. A music video's sound beside its
             // picture is looked up as the video's own (#558), so a song of the same id never shares its refusals. Only
             // the video's own id: a sound taken from another id ([soundFrom]) is that song's lookup, as on main.
-            streams.resolve(sound ?: song, videoLeg = uri.getQueryParameter("leg") == "video" && (sound == null || sound == song))
+            streams.resolve(
+                sound ?: song,
+                videoLeg = uri.getQueryParameter("leg") == "video" && (sound == null || sound == song),
+                accountOverride = altAccount,
+            )
         } catch (e: Exception) {
             throw com.prism.music.data.stream.SongStreamException(song, e.message ?: tr(R.string.couldn_t_resolve_stream), e)
         }
@@ -1903,6 +1916,7 @@ class AppContainer(val app: Application) {
         val upstream = DataSource.Factory {
             ForgetOnForbidden(http.createDataSource()) { key, code ->
                 val id = key.removePrefix("video:")
+                if (!key.startsWith("video:") && downloadAccountOf(id) != null) return@ForgetOnForbidden
                 streams.invalidate(if (key.startsWith("video:")) id else downloadSoundOf(id) ?: id, refused = code == 403)
             }
         }

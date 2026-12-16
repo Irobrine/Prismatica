@@ -372,15 +372,32 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private val _failures = MutableStateFlow(failurePrefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
     /** Why each failed download failed, in words ([DownloadFailures], #98); kept until it finishes or is removed. */
     val failures: StateFlow<Map<String, String>> = _failures
+    private val premiumFailurePrefs = context.getSharedPreferences("download_failure_premium", Context.MODE_PRIVATE)
+    private val _premiumFailures = MutableStateFlow(premiumFailurePrefs.all.mapNotNull { (k, v) -> (v as? Boolean)?.let { k to it } }.toMap())
+    /** Whether each failed download failed due to YouTube Music Premium restrictions. */
+    val premiumFailures: StateFlow<Map<String, Boolean>> = _premiumFailures
 
-    private fun noteFailure(id: String, why: String?) {
+    fun isPremiumFailure(
+        id: String,
+        failuresMap: Map<String, String> = _failures.value,
+        premiumMap: Map<String, Boolean> = _premiumFailures.value,
+    ): Boolean = premiumMap[id] ?: DownloadFailures.isPremiumReason(failuresMap[id])
+
+    private fun noteFailure(id: String, why: String?, isPremium: Boolean = false) {
         if (why == null) {
-            if (id !in _failures.value) return
-            _failures.update { it - id }
-            failurePrefs.edit().remove(id).apply()
+            if (id in _failures.value) {
+                _failures.update { it - id }
+                failurePrefs.edit().remove(id).apply()
+            }
+            if (id in _premiumFailures.value) {
+                _premiumFailures.update { it - id }
+                premiumFailurePrefs.edit().remove(id).apply()
+            }
         } else {
             _failures.update { it + (id to why) }
             failurePrefs.edit().putString(id, why).apply()
+            _premiumFailures.update { it + (id to isPremium) }
+            premiumFailurePrefs.edit().putBoolean(id, isPremium).apply()
         }
     }
     /** Bytes each running download had at the last look, and how many looks in a row it hasn't moved. */
@@ -432,11 +449,19 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 if (download.state == Download.STATE_QUEUED && download.request.id in awaitingPlacement) scheduleReorder()
                 when (download.state) {
                     Download.STATE_FAILED -> {
-                        noteFailure(download.request.id, DownloadFailures.describe(finalException))
+                        c.setDownloadAccount(download.request.id, null)
+                        noteFailure(
+                            download.request.id,
+                            DownloadFailures.describe(finalException),
+                            DownloadFailures.isPremium(finalException),
+                        )
                         android.util.Log.w("PrismDownload", "failed ${download.request.id}", finalException)
                         soundOfVideoInstead(download, finalException)
                     }
-                    Download.STATE_COMPLETED -> noteFailure(download.request.id, null)
+                    Download.STATE_COMPLETED -> {
+                        c.setDownloadAccount(download.request.id, null)
+                        noteFailure(download.request.id, null)
+                    }
                 }
                 holdInBackground()
                 // A pick that arrived takes its space from the song cache.
@@ -479,6 +504,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 awaitingPlacement.remove(download.request.id)
                 publish()
                 applyRequirements()
+                c.setDownloadAccount(download.request.id, null)
                 noteFailure(download.request.id, null)
                 c.forgetDownloadFormat(download.request.id)
                 c.setDownloadSound(download.request.id, null)
@@ -719,7 +745,11 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private val autoRetried = context.getSharedPreferences("download_auto_retry", Context.MODE_PRIVATE)
 
     /** Starts failed downloads again: all of them, or only those in [only] (song ids). [auto]: not asked for by the listener. */
-    fun retryFailed(only: Set<String>? = null, auto: Boolean = false) {
+    fun retryFailed(
+        only: Set<String>? = null,
+        auto: Boolean = false,
+        account: com.prism.music.data.model.YtAccount? = null,
+    ) {
         if (!c.network.isOnline()) return
         val now = System.currentTimeMillis()
         val failed = runCatching {
@@ -735,7 +765,16 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         if (failed.isEmpty()) return
         mainHandler.post {
             for (d in failed) {
-                streamOf(d)?.let(c.streams::invalidate)
+                if (account != null) {
+                    c.setDownloadAccount(
+                        d.request.id,
+                        com.prism.music.data.stream.StreamResolver.AccountOverride(account.authUser, account.dataSyncId),
+                    )
+                    c.setDownloadSound(d.request.id, null)
+                } else {
+                    c.setDownloadAccount(d.request.id, null)
+                    streamOf(d)?.let(c.streams::invalidate)
+                }
                 // Out of sight, the service would drop the intent (#631), so the manager takes it as [add] does.
                 if (c.visible.value) runCatching { DownloadService.sendAddDownload(context, PrismDownloadService::class.java, d.request, false) }
                 else manager.addDownload(d.request)

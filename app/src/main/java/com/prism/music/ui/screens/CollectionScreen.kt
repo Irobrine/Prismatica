@@ -2421,6 +2421,11 @@ fun DownloadQueueStatus(unfinished: Collection<com.prism.music.download.Download
     if (showFailed) FailedDownloadsSheet { showFailed = false }
 }
 
+private sealed interface AltAccountTarget {
+    data class Single(val id: String, val title: String?) : AltAccountTarget
+    data object Batch : AltAccountTarget
+}
+
 /**
  * The downloads that failed, each with why (GitHub #98), and a way to try each again or remove it. Songs that failed
  * before Prism kept the reason say so.
@@ -2428,14 +2433,35 @@ fun DownloadQueueStatus(unfinished: Collection<com.prism.music.download.Download
 @Composable
 fun FailedDownloadsSheet(onDismiss: () -> Unit) {
     val c = LocalContainer.current
+    val nav = LocalNavigator.current
     val scheme = MaterialTheme.colorScheme
     val ui = LocalUi.current
     val all by c.downloadState.collectAsState()
     val why by c.downloads.failures.collectAsState()
+    val premiumMap by c.downloads.premiumFailures.collectAsState()
     val failed = remember(all) { all.filter { it.value.state == Download.STATE_FAILED }.toList().sortedByDescending { it.second.addedAt } }
+    val allFailedIds = remember(failed) { failed.map { it.first }.toSet() }
+    val premiumFailedIds = remember(failed, why, premiumMap) {
+        failed.map { it.first }.filter { c.downloads.isPremiumFailure(it, why, premiumMap) }.toSet()
+    }
     var versionTarget by remember { mutableStateOf<Pair<String, Song>?>(null) }
+    var altAccountTarget by remember { mutableStateOf<AltAccountTarget?>(null) }
     // Everything tried again or removed: nothing left to show.
     LaunchedEffect(failed.isEmpty()) { if (failed.isEmpty()) onDismiss() }
+    altAccountTarget?.let { target ->
+        FailedAltAccountSheet(
+            target = target,
+            allFailedIds = allFailedIds,
+            premiumFailedIds = premiumFailedIds,
+            onDismiss = { altAccountTarget = null },
+            onNavigateLogin = { route ->
+                altAccountTarget = null
+                onDismiss()
+                nav.go(route)
+            },
+        )
+        return
+    }
     versionTarget?.let { (id, song) ->
         com.prism.music.ui.components.SongVersionsSheet(
             song = song,
@@ -2508,6 +2534,12 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
                             Spacer(Modifier.width(1.dp))
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (song == null || (!song.isLocal && !song.isRss)) {
+                                IconButton(
+                                    onClick = { altAccountTarget = AltAccountTarget.Single(id, shown?.title) },
+                                    modifier = Modifier.testTag("failed:alt_account:$id"),
+                                ) { Icon(PrismIcons.Person, tr(R.string.download_with_another_account)) }
+                            }
                             IconButton(onClick = { c.downloads.retryFailed(setOf(id)) }) { Icon(PrismIcons.Refresh, tr(R.string.try_again)) }
                             // #221: gone from here, and left out the next time a list it's on downloads.
                             IconButton(onClick = { c.downloads.setSkipped(id, true, song) }) { Icon(PrismIcons.Block, tr(R.string.skip_in_downloads)) }
@@ -2521,10 +2553,186 @@ fun FailedDownloadsSheet(onDismiss: () -> Unit) {
             tr(R.string.and_more_2, failed.size - MAX_FAILED_ROWS),
             Modifier.padding(start = 28.dp, top = 8.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
         )
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        com.prism.music.ui.components.PrismOutlinedButton(
+            onClick = { altAccountTarget = AltAccountTarget.Batch },
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp).testTag("failed:alt_account_batch"),
+        ) {
+            Icon(PrismIcons.Person, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(tr(R.string.download_with_another_account))
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             PrismTextButton(onClick = { close { c.downloads.removeMany(failed.map { it.first }) } }) { Text(tr(R.string.remove_all)) }
             com.prism.music.ui.components.PrismButton(onClick = { close { c.downloads.retryFailed() } }) { Text(tr(R.string.try_all_again)) }
         }
+    }
+}
+
+@Composable
+private fun FailedAltAccountSheet(
+    target: AltAccountTarget,
+    allFailedIds: Set<String>,
+    premiumFailedIds: Set<String>,
+    onDismiss: () -> Unit,
+    onNavigateLogin: (String) -> Unit,
+) {
+    val c = LocalContainer.current
+    val settings = LocalAppSettings.current
+    val scheme = MaterialTheme.colorScheme
+    val ui = LocalUi.current
+    val context = LocalContext.current
+    var premiumOnly by remember(premiumFailedIds) { mutableStateOf(premiumFailedIds.isNotEmpty()) }
+    val chosenIds = when (target) {
+        is AltAccountTarget.Single -> setOf(target.id)
+        AltAccountTarget.Batch -> if (premiumOnly) premiumFailedIds else allFailedIds
+    }
+    val accounts by produceState<List<com.prism.music.data.model.YtAccount>?>(null, settings.isLoggedIn) {
+        value = if (settings.isLoggedIn) runCatching { c.ytm.accounts() }.getOrDefault(emptyList()) else emptyList()
+    }
+    ActionSheet(art = null, onDismiss = onDismiss) { close ->
+        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
+            Text(tr(R.string.download_with_another_account), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Light)
+            if (target is AltAccountTarget.Single && !target.title.isNullOrBlank()) {
+                Text(target.title, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (target is AltAccountTarget.Batch) {
+            Text(
+                tr(R.string.failed_alt_account_which_songs),
+                Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.onSurfaceVariant,
+            )
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).pane(ui.card)) {
+                val hasPremium = premiumFailedIds.isNotEmpty()
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = hasPremium) { premiumOnly = true }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            tr(R.string.failed_alt_account_premium_only, premiumFailedIds.size),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (hasPremium) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        )
+                        if (!hasPremium) {
+                            Text(
+                                tr(R.string.failed_alt_account_no_premium),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                        }
+                    }
+                    if (premiumOnly && hasPremium) Icon(PrismIcons.Check, null, tint = scheme.primary)
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = scheme.onSurface.copy(alpha = 0.07f))
+                val hasAll = allFailedIds.isNotEmpty()
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = hasAll) { premiumOnly = false }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        tr(R.string.failed_alt_account_all_failed, allFailedIds.size),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (hasAll) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    )
+                    if (!premiumOnly && hasAll) Icon(PrismIcons.Check, null, tint = scheme.primary)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        Text(
+            tr(R.string.failed_alt_account_choose_account),
+            Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = scheme.onSurfaceVariant,
+        )
+        if (!settings.isLoggedIn) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                Text(tr(R.string.failed_alt_account_sign_in_first), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                com.prism.music.ui.components.PrismButton(onClick = { close { onNavigateLogin(Routes.LOGIN) } }) {
+                    Text(tr(R.string.sign_in))
+                }
+            }
+        } else {
+            val list = accounts
+            when {
+                list == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    com.prism.music.ui.components.PrismSpinner(Modifier.size(30.dp))
+                }
+                else -> {
+                    fun isCurrent(a: com.prism.music.data.model.YtAccount) =
+                        a.authUser == settings.authUser && a.dataSyncId.substringBefore("||") == settings.dataSyncId.substringBefore("||")
+                    val hasOther = list.any { !isCurrent(it) }
+                    if (!hasOther) {
+                        Text(
+                            tr(R.string.failed_alt_account_no_other),
+                            Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    } else {
+                        list.groupBy { it.email }.forEach { (email, channels) ->
+                            if (email != null) Text(
+                                email, Modifier.padding(start = 24.dp, top = 10.dp, bottom = 4.dp),
+                                style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant,
+                            )
+                            channels.forEach { a ->
+                                val current = isCurrent(a)
+                                val enabled = !current && chosenIds.isNotEmpty()
+                                Row(
+                                    Modifier.fillMaxWidth().clickable(enabled = enabled) {
+                                        close {
+                                            c.downloads.retryFailed(only = chosenIds, account = a)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                trp(R.plurals.retrying_n_with_account, chosenIds.size, chosenIds.size, a.name),
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }.padding(horizontal = 24.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(40.dp).clip(CircleShape).background(com.prism.music.ui.components.glassFill(2f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (a.avatar != null) AsyncImage(a.avatar, null, Modifier.fillMaxSize()) else Icon(PrismIcons.Person, null)
+                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            a.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (current) scheme.onSurfaceVariant else scheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        a.byline?.let {
+                                            Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
+                                        }
+                                    }
+                                    if (current) Icon(PrismIcons.Check, tr(R.string.in_use), tint = scheme.primary)
+                                }
+                            }
+                        }
+                    }
+                    PrismTextButton(
+                        onClick = { close { onNavigateLogin(Routes.LOGIN_ADD) } },
+                        modifier = Modifier.padding(start = 16.dp, top = 6.dp),
+                    ) {
+                        Icon(PrismIcons.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr(R.string.add_a_google_account))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 /**

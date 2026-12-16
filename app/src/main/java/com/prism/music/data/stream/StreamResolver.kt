@@ -1104,7 +1104,11 @@ class StreamResolver(
                     signedInFormats(videoId).also { if (restricted) needsAccount += videoId }
                 } catch (signed: StreamException) {
                     Log.w("StreamResolver", "Signed-in playback of $videoId failed too: ${signed.message}")
-                    throw if (restricted) signed else StreamException(why, e)
+                    throw when {
+                        e is YoutubeMusicPremiumContentException -> StreamException(signed.message ?: tr(R.string.this_song_needs_youtube_music_premium), e)
+                        restricted -> signed
+                        else -> StreamException(why, e)
+                    }
                 }
                 e is AgeRestrictedContentException -> throw StreamException(tr(R.string.sign_in_to_play_age_restricted), e)
                 e is YoutubeMusicPremiumContentException -> throw StreamException(tr(R.string.this_song_needs_youtube_music_premium), e)
@@ -1330,6 +1334,7 @@ class StreamResolver(
         videoId: String, order: List<InnerTube.PlayerClient> = AccountClients.order,
         wanted: ((Formats) -> Boolean)? = null, answers: MutableList<String>? = null, ipv4: Boolean = false,
         signedOut: Boolean = false, song: Boolean = true,
+        authUser: Int? = null, dataSyncId: String? = null,
     ): Formats {
         val player = try {
             solver.currentPlayer()
@@ -1346,12 +1351,12 @@ class StreamResolver(
         if (player == null) answers?.add("no player JS, so no signature timestamp")
         for (client in order) {
             val res = try {
-                var answer = innerTube.signedInPlayer(client, videoId, player?.second, api(ipv4))
+                var answer = innerTube.signedInPlayer(client, videoId, player?.second, api(ipv4), authUser, dataSyncId)
                 // "The page needs to be reloaded" (GitHub #260) is often gone on the next ask.
                 repeat(AccountClients.retries(client)) {
                     if (answer.str("playabilityStatus", "status") != "UNPLAYABLE") return@repeat
                     Thread.sleep(AccountClients.RETRY_PAUSE_MS)
-                    answer = innerTube.signedInPlayer(client, videoId, player?.second, api(ipv4))
+                    answer = innerTube.signedInPlayer(client, videoId, player?.second, api(ipv4), authUser, dataSyncId)
                 }
                 answer
             } catch (e: Exception) {
@@ -1375,7 +1380,12 @@ class StreamResolver(
                 parsePlayer(res, player?.first, via = "signed out (${client.name})", client = client) { url ->
                     if (waited.compareAndSet(false, true)) awaitServed(videoId, url)
                 }
-            } else parsePlayer(res, player?.first, via = "account (${client.name})", client = client)
+            } else parsePlayer(
+                res,
+                player?.first,
+                via = if (authUser != null || dataSyncId != null) "alt-account (${client.name})" else "account (${client.name})",
+                client = client,
+            )
             if (f.live && f.hlsUrl == null) { liveWithoutHls = liveWithoutHls ?: f; continue }
             answers?.add("${client.name}: ${describePlayerAnswer(res)}")
             if (f.live && f.hlsUrl != null) return f
@@ -1649,16 +1659,33 @@ class StreamResolver(
     /** What [videoId]'s picture was last streamed as ([resolve] with its video), or null when it hasn't been. */
     fun pictureOf(videoId: String): String? = pictures[videoId]
 
+    data class AccountOverride(val authUser: Int, val dataSyncId: String)
+
     /**
      * [videoLeg] (#558): the sound beside a music video's picture (`prism://audio/<id>?leg=video`), a music video's lookup,
      * but only when the id looked up is the video's own: a version picked for it ([versionOf]) is a song, looked up as
      * main looks up a song.
      */
-    fun resolve(songId: String, withVideo: Boolean = false, videoLeg: Boolean = false): ResolvedStream {
+    fun resolve(
+        songId: String,
+        withVideo: Boolean = false,
+        videoLeg: Boolean = false,
+        accountOverride: AccountOverride? = null,
+    ): ResolvedStream {
         // A picked version's sound plays under the song's own key (a song's video keeps its own picture).
         val videoId = if (withVideo) songId else versionOf(songId) ?: songId
         val leg = videoLeg && videoId == songId
-        val f = formats(videoId, forVideo = withVideo, videoLeg = leg)
+        val f = if (accountOverride != null) {
+            signedInFormats(
+                videoId,
+                order = AccountClients.order,
+                song = false,
+                authUser = accountOverride.authUser,
+                dataSyncId = accountOverride.dataSyncId,
+            )
+        } else {
+            formats(videoId, forVideo = withVideo, videoLeg = leg)
+        }
         // A live stream's "file" is only its newest few seconds: the player has to take it as HLS instead.
         if (f.live) throw LiveStreamException(videoId)
         // Premium quality on and its formats here (#373 #179 #148): on Wi-Fi the best of them, whatever the quality
@@ -1672,7 +1699,7 @@ class StreamResolver(
         try {
             audio.url
         } catch (e: StreamException) {
-            if (!f.via.startsWith("account") || videoId in needsAccount || !accountRefused.add(videoId)) throw e
+            if (accountOverride != null || !f.via.startsWith("account") || videoId in needsAccount || !accountRefused.add(videoId)) throw e
             cache.remove(videoId)
             Log.i("PrismStream", "$videoId: the account's link couldn't be unlocked (${e.message}); playing the usual stream")
             runCatching { com.prism.music.playback.AudioDiagnostics.log("stream", "$videoId: the account's link couldn't be unlocked; playing the usual stream instead") }
@@ -1690,7 +1717,7 @@ class StreamResolver(
         val uri = Uri.parse(audio.url)
         return ResolvedStream(
             videoId = videoId,
-            audioUrl = handOut(videoId, f, audio.url),
+            audioUrl = if (accountOverride != null) audio.url else handOut(videoId, f, audio.url),
             itag = audio.itag,
             mimeType = audio.mime,
             codec = audio.codec,
@@ -1700,7 +1727,7 @@ class StreamResolver(
             contentLength = audio.contentLength.takeIf { it > 0 } ?: uri.getQueryParameter("clen")?.toLongOrNull() ?: -1,
             client = uri.getQueryParameter("c"),
             expiresAtMs = f.expiresAtMs,
-            videoUrl = video?.url?.let { handOut(videoId, f, it) },
+            videoUrl = video?.url?.let { if (accountOverride != null) it else handOut(videoId, f, it) },
             videoHeight = video?.height ?: 0,
             videoCodec = video?.codec,
             videoFps = video?.fps ?: 0,

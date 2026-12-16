@@ -93,9 +93,9 @@ class InnerTube(
             ?: locale.country.uppercase().takeIf { it.matches(REGION) } ?: "US"
 
     /** A brand account's id when the signed-in session is one (DATASYNC_ID "brand||user"), else null. */
-    private fun onBehalfOfUser(): String? {
+    private fun onBehalfOfUser(dataSyncId: String = current.dataSyncId): String? {
         if (plainContext) return null
-        val parts = current.dataSyncId.split("||")
+        val parts = dataSyncId.split("||")
         return parts[0].takeIf { parts.size > 1 && parts[1].isNotBlank() && it.isNotBlank() }
     }
 
@@ -453,7 +453,14 @@ class InnerTube(
      * ExoPlayer's loader threads. [signatureTimestamp] is the current player JS's, so its ciphered
      * stream URLs can be deciphered.
      */
-    fun signedInPlayer(client: PlayerClient, videoId: String, signatureTimestamp: Int?, via: OkHttpClient? = null): JsonObject {
+    fun signedInPlayer(
+        client: PlayerClient,
+        videoId: String,
+        signatureTimestamp: Int?,
+        via: OkHttpClient? = null,
+        authUser: Int? = null,
+        dataSyncId: String? = null,
+    ): JsonObject {
         val s = current
         val version = client.version ?: clientVersion
         val payload = buildJsonObject {
@@ -468,7 +475,7 @@ class InnerTube(
                     if (visitorData.isNotBlank()) put("visitorData", visitorData)
                 }
                 putJsonObject("user") {
-                    onBehalfOfUser()?.let { put("onBehalfOfUser", it) }
+                    onBehalfOfUser(dataSyncId ?: s.dataSyncId)?.let { put("onBehalfOfUser", it) }
                 }
             }
             put("videoId", videoId)
@@ -495,7 +502,7 @@ class InnerTube(
                 if (visitorData.isNotBlank()) header("X-Goog-Visitor-Id", visitorData)
                 header("Cookie", s.cookie)
                 authorization(client.origin)?.let { header("Authorization", it) }
-                header("X-Goog-AuthUser", s.authUser.toString())
+                header("X-Goog-AuthUser", (authUser ?: s.authUser).toString())
             }
             .build()
         (via ?: http).newCall(req).execute().use { resp ->

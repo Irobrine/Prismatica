@@ -6866,4 +6866,16 @@
     <string name="cap_90_notif_body">You have used 90%% of your %1$d MB monthly mobile data cap.</string>
     <string name="cap_reached_notif_title">Monthly mobile data cap reached</string>
     <string name="cap_reached_notif_body">Your monthly mobile data cap has been reached.</string>
+    <string name="download_with_another_account">Download with another account</string>
+    <string name="failed_alt_account_which_songs">Which songs</string>
+    <string name="failed_alt_account_premium_only">Only Premium-restricted (%1$d)</string>
+    <string name="failed_alt_account_all_failed">All failed downloads (%1$d)</string>
+    <string name="failed_alt_account_no_premium">None of the failed downloads are Premium-restricted</string>
+    <string name="failed_alt_account_choose_account">Choose account</string>
+    <string name="failed_alt_account_no_other">No other Google accounts are signed in yet. Add another Google account to download with it.</string>
+    <string name="failed_alt_account_sign_in_first">Sign in to YouTube Music to download with another account.</string>
+    <plurals name="retrying_n_with_account">
+        <item quantity="one">Retrying 1 download with %2$s</item>
+        <item quantity="other">Retrying %1$d downloads with %2$s</item>
+    </plurals>
 </resources>
