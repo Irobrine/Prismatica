@@ -4390,6 +4390,14 @@
     <string name="the_one_you_pick_plays_for">The one you pick plays for this song from now on</string>
     <!-- Marks the song's own recording among its other versions. -->
     <string name="version_original">Original</string>
+    <string name="song_versions">Song versions</string>
+    <string name="replaced_versions">Replaced versions</string>
+    <string name="replaced_versions_info">Songs you chose a different version for with \"Play a different version\". Revert any song to its original or pick another version.</string>
+    <string name="replaced_versions_keywords">play a different version replacement song versions revert original swap</string>
+    <string name="replaced_versions_empty">No replaced versions yet</string>
+    <string name="replaced_versions_empty_detail">When you use \"Play a different version\" on a song, the original and replacement will appear here.</string>
+    <string name="version_replacement">Replacement</string>
+    <string name="revert">Revert</string>
     <string name="couldn_t_look_for_other_versions">Couldn\'t look for other versions. Check your connection.</string>
     <string name="youtube_has_no_other_version_of">YouTube has no other version of this song.</string>
     <string name="plays_as_this_version_from_now">Plays as this version from now on</string>

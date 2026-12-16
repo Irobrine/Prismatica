@@ -35,7 +35,7 @@ class SongVersions(private val prefs: SharedPreferences) {
      * A picked version: its id, what the menu shows for it ("Artist · Album · 3:41") and, picked since 1.8.1.1, the
      * version itself, whose details the song then shows (#328). Picks kept before that have none and show as the song.
      */
-    data class Pick(val id: String, val label: String, val song: Song? = null)
+    data class Pick(val id: String, val label: String, val song: Song? = null, val original: Song? = null)
 
     private val _picks = MutableStateFlow(read())
     val picks: StateFlow<Map<String, Pick>> = _picks
@@ -150,15 +150,20 @@ class SongVersions(private val prefs: SharedPreferences) {
         return v.title.ifBlank { song.title } to v.artistText
     }
 
-    private fun encode(pick: Pick): String = listOfNotNull(
-        pick.id, pick.label,
-        pick.song?.let { com.prism.music.data.innertube.InnerTube.json.encodeToString(Song.serializer(), it) },
-    ).joinToString("\t")
+    private fun encode(pick: Pick): String {
+        val songJson = pick.song?.let { com.prism.music.data.innertube.InnerTube.json.encodeToString(Song.serializer(), it) }
+        val originalJson = pick.original?.let { com.prism.music.data.innertube.InnerTube.json.encodeToString(Song.serializer(), it) }
+        if (originalJson != null) return listOf(pick.id, pick.label, songJson.orEmpty(), originalJson).joinToString("\t")
+        return listOfNotNull(pick.id, pick.label, songJson).joinToString("\t")
+    }
 
     private fun read(now: Map<String, Pick>? = null): Map<String, Pick> = now ?: prefs.all.mapNotNull { (k, v) ->
-        val parts = (v as? String)?.split('\t', limit = 3) ?: return@mapNotNull null
-        val version = parts.getOrNull(2)?.let { runCatching { com.prism.music.data.innertube.InnerTube.json.decodeFromString(Song.serializer(), it) }.getOrNull() }
-        parts[0].takeIf { it.isNotBlank() }?.let { k to Pick(it, parts.getOrElse(1) { "" }, version?.takeIf { s -> s.id == it }) }
+        val parts = (v as? String)?.split('\t', limit = 4) ?: return@mapNotNull null
+        val version = parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { runCatching { com.prism.music.data.innertube.InnerTube.json.decodeFromString(Song.serializer(), it) }.getOrNull() }
+        val original = parts.getOrNull(3)?.takeIf { it.isNotBlank() }?.let { runCatching { com.prism.music.data.innertube.InnerTube.json.decodeFromString(Song.serializer(), it) }.getOrNull() }
+        parts[0].takeIf { it.isNotBlank() }?.let { id ->
+            k to Pick(id, parts.getOrElse(1) { "" }, version?.takeIf { s -> s.id == id }, original?.takeIf { s -> s.id == k })
+        }
     }.toMap()
 
     companion object {

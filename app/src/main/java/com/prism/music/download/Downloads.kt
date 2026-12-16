@@ -754,11 +754,33 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         if (d.state != Download.STATE_COMPLETED && !(unfinished && d.state in UNFINISHED)) return false
         mainHandler.post {
             streamOf(d)?.let(c.streams::invalidate)
+            c.versions.streamedOf(id)?.let(c.streams::invalidate)
             c.setDownloadSound(id, null)
             manager.removeDownload(id)
             c.forgetDownloadFormat(id)
             add(d.request)
         }
+        return true
+    }
+
+    fun isDownloadedOrQueued(id: String): Boolean {
+        val kept = keptAs(id)
+        val state = _downloads.value[kept]?.state
+        return state == Download.STATE_COMPLETED ||
+            state == Download.STATE_DOWNLOADING ||
+            state == Download.STATE_QUEUED
+    }
+
+    fun redownloadVersion(song: Song, previousPickId: String?): Boolean {
+        if (redownload(song.id, unfinished = true)) return true
+        val wasDownloaded = isDownloadedOrQueued(song.id) || (previousPickId != null && isDownloadedOrQueued(previousPickId))
+        if (!wasDownloaded) return false
+        if (song.id in _standIns.value) {
+            _standIns.value = _standIns.value - song.id
+            standInPrefs.edit().remove(song.id).apply()
+            publish()
+        }
+        download(song, asIs = true)
         return true
     }
 

@@ -221,6 +221,65 @@ class SongVersionsTest {
         }
     }
 
+    @Test
+    fun aPickKeepsItsOriginalAcrossRestarts() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("song_versions_test", 0)
+        prefs.edit().clear().commit()
+        val v = SongVersions(prefs)
+        val mine = song("a", "Night Drive", "The Band", album = "Roads")
+        val picked = song("c", "Night Drive (Live)", "Another Band", album = "Roads Live")
+        try {
+            v.set("a", SongVersions.Pick("c", "Another Band · Roads Live · 4:00", picked, mine))
+            val kept = SongVersions(prefs).picks.value["a"]
+            assertEquals("c", kept?.id)
+            assertEquals(picked, kept?.song)
+            assertEquals(mine, kept?.original)
+        } finally {
+            v.set("a", null)
+        }
+    }
+
+    @Test
+    fun olderTwoAndThreeColumnPicksStillDecode() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("song_versions_test", 0)
+        val version = song("c", "Night Drive (Live)", "Another Band")
+        val json = com.prism.music.data.innertube.InnerTube.json.encodeToString(Song.serializer(), version)
+        prefs.edit().clear()
+            .putString("a", "c\tThe Band")
+            .putString("b", "c\tThe Band\t$json")
+            .commit()
+        val v = SongVersions(prefs)
+        try {
+            assertEquals("c", v.picks.value["a"]?.id)
+            assertEquals("The Band", v.picks.value["a"]?.label)
+            assertNull(v.picks.value["a"]?.song)
+            assertNull(v.picks.value["a"]?.original)
+            assertEquals("c", v.picks.value["b"]?.id)
+            assertEquals(version, v.picks.value["b"]?.song)
+            assertNull(v.picks.value["b"]?.original)
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun aPickWithoutSongKeepsItsOriginalAcrossRestarts() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("song_versions_test", 0)
+        prefs.edit().clear().commit()
+        val v = SongVersions(prefs)
+        val mine = song("a", "Night Drive", "The Band", album = "Roads")
+        try {
+            v.set("a", SongVersions.Pick("c", "The Band", song = null, original = mine))
+            val kept = SongVersions(prefs).picks.value["a"]
+            assertEquals("c", kept?.id)
+            assertEquals("The Band", kept?.label)
+            assertNull(kept?.song)
+            assertEquals(mine, kept?.original)
+        } finally {
+            v.set("a", null)
+        }
+    }
+
     /** #328's comment: a video playing as its own sound gets its song's cover and, when it has none, its album. */
     @Test
     fun aVideoPlayingAsItselfGetsItsSongsCoverAndAlbum() {

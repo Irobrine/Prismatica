@@ -41,6 +41,9 @@ import com.prism.music.playback.MixRefusal
 import com.prism.music.playback.MixWhy
 import com.prism.music.playback.PlaybackGuard
 import com.prism.music.tr
+import com.prism.music.trp
+import com.prism.music.ui.LocalNavigator
+import com.prism.music.ui.Routes
 import com.prism.music.ui.components.PrismSheet
 import com.prism.music.ui.screens.Crossfade
 import com.prism.music.ui.screens.CrossfadeSample
@@ -75,6 +78,8 @@ private val page = SettingsPageId.PLAYBACK
 fun PlaybackPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = true, onSearch: (() -> Unit)? = null) {
     val c = LocalContainer.current
     val s = LocalAppSettings.current
+    val nav = LocalNavigator.current
+    val replacedCount = c.versions.picks.collectAsState().value.size
     val prefs = c.settings
     val d = remember { AppSettings() }
     val reset = ListeningResets()
@@ -173,6 +178,13 @@ fun PlaybackPage(bottomPadding: Dp, find: String? = null, showBack: Boolean = tr
                 tr(R.string.explicit_songs), ExplicitContent.entries, s.behavior.explicitContent, { it.label },
                 info = tr(R.string.explicit_songs_info), changed = explicitChanged,
             ) { prefs.setExplicitContent(it) }
+        }
+        group(tr(R.string.song_versions)) {
+            LinkRow(
+                tr(R.string.replaced_versions),
+                value = if (replacedCount == 0) tr(R.string.none_chosen) else trp(R.plurals.n_songs, replacedCount),
+                info = tr(R.string.replaced_versions_info),
+            ) { nav.go(Routes.SONG_VERSIONS) }
         }
         // D57, #416 (1.8.4); Q1, Q2 (1.8.8.5): what the listener's own taps and adds do to the queue.
         group(tr(R.string.playback_queue_and_shuffle)) {
@@ -459,6 +471,7 @@ val playbackIndex: List<SettingEntry> by lazy {
             SettingEntry(page, next, tr(R.string.music_videos_label), tr(R.string.music_videos_audio) + " " + tr(R.string.songs_not_videos) + " " + tr(R.string.songs_not_videos_everywhere)),
             SettingEntry(page, next, tr(R.string.keep_playing_videos), tr(R.string.music_video_2)),
             SettingEntry(page, next, tr(R.string.explicit_songs), tr(R.string.explicit_songs_keywords)),
+            SettingEntry(page, tr(R.string.song_versions), tr(R.string.replaced_versions), tr(R.string.replaced_versions_keywords)),
             // 1.8.8.5: Q1, Q2.
             SettingEntry(page, shuffle, tr(R.string.add_to_queue_puts), tr(R.string.add_to_queue_keywords) + " " + tr(R.string.add_to_queue_at_the_end) + " " + tr(R.string.add_to_queue_next_in_order)),
             SettingEntry(page, shuffle, tr(R.string.tap_song_title), tr(R.string.tap_song_keywords) + " " + tr(R.string.tap_song_plays_the_list) + " " + tr(R.string.tap_song_keeps_the_queue)),

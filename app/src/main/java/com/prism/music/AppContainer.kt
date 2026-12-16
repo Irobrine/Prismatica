@@ -1460,8 +1460,15 @@ class AppContainer(val app: Application) {
      * where it was.
      */
     fun pickVersion(song: com.prism.music.data.model.Song, pick: com.prism.music.data.SongVersions.Pick?): Boolean {
-        if (versions.of(song.id) == pick?.id?.takeIf { it != song.id }) return false
-        versions.set(song.id, pick)
+        val previousPick = versions.picks.value[song.id]
+        val previousPickId = previousPick?.id
+        if (previousPickId == pick?.id?.takeIf { it != song.id }) return false
+        if (pick != null) {
+            val storedPick = pick.copy(original = pick.original ?: previousPick?.original ?: song)
+            versions.set(song.id, storedPick)
+        } else {
+            versions.set(song.id, null)
+        }
         // The lyrics are looked up under the version's own title and artist from now on (the song's own again when no
         // version is picked); a lyrics page open on it asks again, its state noticing the pick. A pick kept before
         // versions carried their details has no name to search under, so the listener's own stays.
@@ -1479,8 +1486,10 @@ class AppContainer(val app: Application) {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     mixTempo.forget(song.id)
                     waves.forget(song.id)
+                    streams.invalidate(song.id)
+                    pick?.id?.let(streams::invalidate)
                     // A file on the phone (1.8.3) is there already: a download stays the song's own.
-                    if (pick?.id?.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) != true) downloads.redownload(song.id, unfinished = true)
+                    if (pick?.id?.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) != true) downloads.redownloadVersion(song, previousPickId)
                 }
             }
         }
