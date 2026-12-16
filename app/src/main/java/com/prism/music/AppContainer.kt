@@ -96,6 +96,7 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
                 // #520: local albums' covers sharp on the player and album page (lists keep the small one).
                 add(com.prism.music.data.local.LocalFullArtInterceptor { if (::container.isInitialized) container.localMusic else null })
                 add(com.prism.music.data.DataSaverInterceptor { ::container.isInitialized && container.dataSaving() })
+                add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { if (::container.isInitialized) container.artworkHttp else OkHttpClient() }))
             }
             .diskCache { imageDiskCache.value }
             .build()
@@ -447,9 +448,39 @@ class AppContainer(val app: Application) {
     /** "Customize this" (1.7.3): with it on, the mini player, tab bar, player and Home's sections open their own settings. */
     val customizing = MutableStateFlow(false)
 
+    val dataUsage: com.prism.music.data.DataUsageTracker by lazy {
+        com.prism.music.data.DataUsageTracker(
+            context = app,
+            prefs = app.getSharedPreferences("data_usage", android.content.Context.MODE_PRIVATE),
+            isMetered = { network.metered.value },
+            getCapMb = { settings.current.mobileDataCapMb },
+            getResetDay = { settings.current.capResetDay },
+            getCapAction = { settings.current.capAction },
+            getDataSaver = { settings.current.dataSaver },
+            getOfflineFirstMobile = { settings.current.offlineFirstMobile },
+            getDataSaverByCap = { settings.current.dataSaverByCap },
+            setDataSaver = { settings.setDataSaver(it) },
+            setOfflineFirstMobile = { settings.setOfflineFirstMobile(it) },
+            setDataSaverByCap = { settings.setDataSaverByCap(it) },
+        )
+    }
+
+    private fun usageEventListener(fixed: com.prism.music.data.UsageCategory? = null): okhttp3.EventListener.Factory =
+        okhttp3.EventListener.Factory {
+            object : okhttp3.EventListener() {
+                override fun responseBodyEnd(call: okhttp3.Call, byteCount: Long) {
+                    if (byteCount > 0L) {
+                        val cat = fixed ?: com.prism.music.data.DataUsageLogic.categorizeUrl(call.request().url.toString())
+                        dataUsage.record(cat, byteCount)
+                    }
+                }
+            }
+        }
+
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .eventListenerFactory(usageEventListener())
         .apply { TestHooks.network?.let(::addInterceptor) }
         // A redirect to another host is answered without the first host's credentials: OkHttp drops Authorization itself,
         // but not a Cookie header set by hand (InnerTube's sign-in).
@@ -557,7 +588,12 @@ class AppContainer(val app: Application) {
     }
     /** Spotify's canvas through the session's reads; built on the first ask. */
     private val spotifyCanvasFinder by lazy { com.prism.music.data.spotify.SpotifyCanvas { op, vars -> spotify.web.read(op, vars) } }
-    val canvas = com.prism.music.data.canvas.CanvasRepository(http).apply {
+    /** Artwork fetches (Coil): always counted under [com.prism.music.data.UsageCategory.ARTWORK]. */
+    val artworkHttp: OkHttpClient = http.newBuilder().eventListenerFactory(usageEventListener(com.prism.music.data.UsageCategory.ARTWORK)).build()
+    /** Canvas fetches: always counted under [com.prism.music.data.UsageCategory.CANVAS]. */
+    private val canvasHttp: OkHttpClient = http.newBuilder().eventListenerFactory(usageEventListener(com.prism.music.data.UsageCategory.CANVAS)).build()
+
+    val canvas = com.prism.music.data.canvas.CanvasRepository(canvasHttp).apply {
         hiddenPrefs = app.getSharedPreferences("canvas_hidden", android.content.Context.MODE_PRIVATE)
         savedPrefs = app.getSharedPreferences("canvas_saved", android.content.Context.MODE_PRIVATE)
         useIndex(File(app.filesDir, "canvas_index.json"))
@@ -1802,7 +1838,11 @@ class AppContainer(val app: Application) {
      * [com.prism.music.data.podcast.RssGuard]'s client, which holds nothing of YouTube's.
      */
     private fun rssDataSourceFactory(): DataSource.Factory {
-        val feedHttp = OkHttpDataSource.Factory(com.prism.music.data.podcast.RssGuard.audioClient(TestHooks.network))
+        val feedHttp = OkHttpDataSource.Factory(
+            com.prism.music.data.podcast.RssGuard.audioClient(TestHooks.network).newBuilder()
+                .eventListenerFactory(usageEventListener(com.prism.music.data.UsageCategory.AUDIO))
+                .build(),
+        )
             .setUserAgent(com.prism.music.data.podcast.RssGuard.userAgent)
         val cached = CacheDataSource.Factory()
             .setCache(playerCache)
@@ -1891,7 +1931,7 @@ class AppContainer(val app: Application) {
     }
 
     /** Animated-cover clips on the phone: recently played, and saved (from the player, by album, or with downloads). */
-    val canvasStore by lazy { com.prism.music.data.canvas.CanvasStore(app, http, canvas, ytm, databaseProvider, scope, recentMaxBytes = canvasRecentBytes) }
+    val canvasStore by lazy { com.prism.music.data.canvas.CanvasStore(app, canvasHttp, canvas, ytm, databaseProvider, scope, recentMaxBytes = canvasRecentBytes) }
     /** 1.8.6: Canvas loops cut from music videos, kept as small files (recent ones in the cache, downloads' for good). */
     val clipFiles by lazy {
         com.prism.music.data.canvas.ClipFiles(File(app.cacheDir, "canvas_clips"), File(app.filesDir, "canvas_clips")) {

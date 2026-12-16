@@ -6844,4 +6844,26 @@
     <string name="soundproof_settings_action">Settings</string>
     <string name="soundproof_menu_action">SoundProof · Vote</string>
     <string name="soundproof_keywords">soundproof ai music filter slop vote human cutoff autoplay mixes quick picks smart downloads</string>
+    <!-- Data usage & monthly cap -->
+    <string name="data_usage">Data usage</string>
+    <string name="data_usage_mobile">Mobile data</string>
+    <string name="data_usage_wifi">Wi-Fi</string>
+    <string name="data_usage_breakdown">Audio %1$s · Video %2$s · Artwork %3$s · Canvas %4$s · Other %5$s</string>
+    <string name="data_usage_reset">Reset usage</string>
+    <string name="data_usage_reset_done">Data usage counters reset</string>
+    <string name="mobile_data_cap">Mobile data cap</string>
+    <string name="mobile_data_cap_off">Off</string>
+    <string name="mobile_data_cap_keywords">limit quota monthly cap warning</string>
+    <string name="cap_reset_day">Reset day</string>
+    <string name="cap_reset_day_value">Day %1$d</string>
+    <string name="cap_action">When cap is reached</string>
+    <string name="cap_action_data_saver">Turn on Data saver</string>
+    <string name="cap_action_offline_first">Turn on Offline-first</string>
+    <string name="cap_action_notify_only">Notify only</string>
+    <string name="data_saver_on_cap_reached">Data saver on: monthly cap reached</string>
+    <string name="offline_first_on_cap_reached">Offline-first on: monthly cap reached</string>
+    <string name="cap_90_notif_title">Mobile data cap at 90%</string>
+    <string name="cap_90_notif_body">You have used 90%% of your %1$d MB monthly mobile data cap.</string>
+    <string name="cap_reached_notif_title">Monthly mobile data cap reached</string>
+    <string name="cap_reached_notif_body">Your monthly mobile data cap has been reached.</string>
 </resources>

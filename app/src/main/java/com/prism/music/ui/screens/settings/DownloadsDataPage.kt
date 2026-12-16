@@ -378,6 +378,70 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
                 info = usesInfo(shown), changed = usesChanged,
             )
         }
+        group(tr(R.string.data_usage)) {
+            val usage by c.dataUsage.snapshot.collectAsState()
+            val fmt = com.prism.music.data.DataUsageLogic::formatBytes
+            val capStatus = when {
+                s.dataSaverByCap && s.capAction == com.prism.music.data.prefs.CapAction.OFFLINE_FIRST -> tr(R.string.offline_first_on_cap_reached)
+                s.dataSaverByCap -> tr(R.string.data_saver_on_cap_reached)
+                else -> null
+            }
+            LinkRow(
+                tr(R.string.data_usage_mobile),
+                value = fmt(usage.mobile.total),
+                info = listOfNotNull(
+                    tr(
+                        R.string.data_usage_breakdown,
+                        fmt(usage.mobile.audio), fmt(usage.mobile.video), fmt(usage.mobile.artwork), fmt(usage.mobile.canvas), fmt(usage.mobile.other),
+                    ),
+                    capStatus,
+                ).joinToString("\n"),
+            ) {}
+            LinkRow(
+                tr(R.string.data_usage_wifi),
+                value = fmt(usage.wifi.total),
+                info = tr(
+                    R.string.data_usage_breakdown,
+                    fmt(usage.wifi.audio), fmt(usage.wifi.video), fmt(usage.wifi.artwork), fmt(usage.wifi.canvas), fmt(usage.wifi.other),
+                ),
+            ) {}
+            val capOptions = listOf(0, 500, 1024, 2048, 5120, 10240, 20480)
+            ChoiceRow(
+                tr(R.string.mobile_data_cap),
+                capOptions,
+                s.mobileDataCapMb,
+                { mb ->
+                    when {
+                        mb <= 0 -> tr(R.string.mobile_data_cap_off)
+                        mb < 1024 -> "$mb MB"
+                        else -> "${mb / 1024} GB"
+                    }
+                },
+            ) { prefs.setMobileDataCapMb(it) }
+            if (s.mobileDataCapMb > 0) {
+                ChoiceRow(
+                    tr(R.string.cap_reset_day),
+                    (1..28).toList(),
+                    s.capResetDay,
+                    { day -> tr(R.string.cap_reset_day_value, day) },
+                ) { prefs.setCapResetDay(it) }
+                ChoiceRow(
+                    tr(R.string.cap_action),
+                    com.prism.music.data.prefs.CapAction.entries,
+                    s.capAction,
+                    { action ->
+                        when (action) {
+                            com.prism.music.data.prefs.CapAction.DATA_SAVER -> tr(R.string.cap_action_data_saver)
+                            com.prism.music.data.prefs.CapAction.OFFLINE_FIRST -> tr(R.string.cap_action_offline_first)
+                            com.prism.music.data.prefs.CapAction.NOTIFY_ONLY -> tr(R.string.cap_action_notify_only)
+                        }
+                    },
+                ) { prefs.setCapAction(it) }
+            }
+            LinkRow(tr(R.string.data_usage_reset), action = true) {
+                c.dataUsage.reset()
+            }
+        }
     }
 }
 
@@ -584,6 +648,8 @@ val downloadsDataIndex: List<SettingEntry> by lazy {
             SettingEntry(page, data, tr(R.string.data_saver), tr(R.string.cellular_low_data)),
             SettingEntry(page, data, tr(R.string.offline_first_on_mobile_data), tr(R.string.offline_first_on_mobile_data_keywords)),
             SettingEntry(page, data, tr(R.string.dd_use_mobile_data_for), MobileUse.entries.joinToString(" ") { it.label } + " " + useWords),
+            SettingEntry(page, tr(R.string.data_usage), tr(R.string.mobile_data_cap), tr(R.string.mobile_data_cap_keywords)),
+            SettingEntry(page, tr(R.string.data_usage), tr(R.string.data_usage_reset), tr(R.string.data_usage)),
         )
     }
 }

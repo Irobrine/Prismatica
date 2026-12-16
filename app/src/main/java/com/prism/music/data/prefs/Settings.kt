@@ -2138,6 +2138,12 @@ data class SoundProofPrefs(
     }
 }
 
+enum class CapAction {
+    DATA_SAVER,
+    OFFLINE_FIRST,
+    NOTIFY_ONLY,
+}
+
 data class AppSettings(
     val onboarded: Boolean = false,
     // Account
@@ -2296,6 +2302,10 @@ data class AppSettings(
      * Offline-first on mobile data: only play songs on the phone over mobile data,
      * dimming and skipping unavailable songs unless the user confirms "Play once".
      */
+    val mobileDataCapMb: Int = 0,
+    val capResetDay: Int = 1,
+    val capAction: CapAction = CapAction.DATA_SAVER,
+    val dataSaverByCap: Boolean = false,
     val offlineFirstMobile: Boolean = false,
     /** With a music video showing, the next song plays as its video too (until switched back to the song). */
     val videoContinues: Boolean = true,
@@ -2738,6 +2748,10 @@ class SettingsRepository(
         val doubleTapSeekSeconds = intPreferencesKey("double_tap_seek_seconds")
         val stopOnSwipeAway = booleanPreferencesKey("stop_on_swipe_away")
         val dataSaver = booleanPreferencesKey("data_saver")
+        val mobileDataCapMb = intPreferencesKey("mobile_data_cap_mb")
+        val capResetDay = intPreferencesKey("cap_reset_day")
+        val capAction = stringPreferencesKey("cap_action")
+        val dataSaverByCap = booleanPreferencesKey("data_saver_by_cap")
         val offlineFirstMobile = booleanPreferencesKey("offline_first_mobile")
         val videoContinues = booleanPreferencesKey("video_continues")
         val lossless = booleanPreferencesKey("lossless")
@@ -3252,6 +3266,7 @@ class SettingsRepository(
                 "hold_seek_seconds", "previous_always_back", "canvas_with_downloads", "canvas_with_downloads_cellular", "audio_quality", "cellular_quality",
                 "premium_stream", "autoplay", "autoplay_source", "radio_songs_only", "songs_everywhere", "show_track_length",
                 "audio_diagnostics", "search_keyboard", "search_keyboard_second_tap", "double_tap_seek_seconds", "stop_on_swipe_away", "data_saver", "offline_first_mobile",
+                "mobile_data_cap_mb", "cap_reset_day", "cap_action", "data_saver_by_cap",
                 "video_continues", "lossless", "lossless_local", "normalize", "skip_silence", "mix", "mix_seconds", "mix_auto",
                 "mix_beat_match", "mix_tempo_cellular", "content_country", "video_max_height", "cache_size_mb", "download_wifi_only",
                 "download_likes", "download_on_stream", "download_video_on_stream", "download_video_songs", "keep_sets_scanned", "download_queue_ahead", "smart_downloads", "smart_download_gb", "offline_gb", "smart_downloads_cellular", "eq",
@@ -3491,6 +3506,10 @@ class SettingsRepository(
             doubleTapSeekSeconds = p[K.doubleTapSeekSeconds] ?: d.doubleTapSeekSeconds,
             stopOnSwipeAway = p[K.stopOnSwipeAway] ?: d.stopOnSwipeAway,
             dataSaver = p[K.dataSaver] ?: d.dataSaver,
+            mobileDataCapMb = p[K.mobileDataCapMb] ?: d.mobileDataCapMb,
+            capResetDay = (p[K.capResetDay] ?: d.capResetDay).coerceIn(1, 28),
+            capAction = runCatching { p[K.capAction]?.let(CapAction::valueOf) }.getOrNull() ?: d.capAction,
+            dataSaverByCap = p[K.dataSaverByCap] ?: d.dataSaverByCap,
             offlineFirstMobile = p[K.offlineFirstMobile] ?: d.offlineFirstMobile,
             videoContinues = p[K.videoContinues] ?: d.videoContinues,
             lossless = p[K.lossless] ?: d.lossless,
@@ -4422,8 +4441,18 @@ class SettingsRepository(
     fun setSearchKeyboardOnSecondTap(v: Boolean) = edit { it[K.searchKeyboardOnSecondTap] = v }
     fun setDoubleTapSeekSeconds(v: Int) = edit { it[K.doubleTapSeekSeconds] = v }
     fun setStopOnSwipeAway(v: Boolean) = edit { it[K.stopOnSwipeAway] = v }
-    fun setDataSaver(v: Boolean) = edit { it[K.dataSaver] = v }
-    fun setOfflineFirstMobile(v: Boolean) = edit { it[K.offlineFirstMobile] = v }
+    fun setDataSaver(v: Boolean) = edit {
+        it[K.dataSaver] = v
+        if (!v) it[K.dataSaverByCap] = false
+    }
+    fun setMobileDataCapMb(v: Int) = edit { it[K.mobileDataCapMb] = v.coerceAtLeast(0) }
+    fun setCapResetDay(v: Int) = edit { it[K.capResetDay] = v.coerceIn(1, 28) }
+    fun setCapAction(v: CapAction) = edit { it[K.capAction] = v.name }
+    fun setDataSaverByCap(v: Boolean) = edit { it[K.dataSaverByCap] = v }
+    fun setOfflineFirstMobile(v: Boolean) = edit {
+        it[K.offlineFirstMobile] = v
+        if (!v) it[K.dataSaverByCap] = false
+    }
     fun setVideoContinues(v: Boolean) = edit { it[K.videoContinues] = v }
     fun setLossless(v: Boolean) = edit { it[K.lossless] = v }
     fun setLosslessLocal(v: Boolean) = edit { it[K.losslessLocal] = v }
