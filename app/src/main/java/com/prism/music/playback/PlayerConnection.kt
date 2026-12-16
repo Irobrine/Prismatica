@@ -1813,7 +1813,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         val end = length.takeIf { it > 0 } ?: Long.MAX_VALUE
         return ms.coerceIn(0, (end - 1_000).coerceAtLeast(0))
     }
-    fun skipTo(picked: Int) = withPlayer { p ->
+    fun skipTo(picked: Int): Unit = withPlayer { p ->
         val tappedSong = if (picked in 0 until p.mediaItemCount) p.getMediaItemAt(picked).toSong() else null
         if (tappedSong != null && c.offlineFirst() && !c.availableOffline(tappedSong.id) && c.playOnceSongId != tappedSong.id) {
             confirmMobilePlay.value = {
