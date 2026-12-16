@@ -11,6 +11,9 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,5 +154,48 @@ class LibraryFindTest {
         compose.onRoot().performTouchInput { swipeUp(startY = centerY + 200f, endY = centerY - 200f) }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(description).assertDoesNotExist()
+    }
+
+    @Test fun diagonalDragOnTheGripDoesntSwitchTabs() {
+        val state = LazyGridState()
+        lateinit var pager: PagerState
+        compose.setContent {
+            pager = rememberPagerState(initialPage = 1) { 3 }
+            HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+                if (page == 1) {
+                    Box(Modifier.fillMaxSize()) {
+                        LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), state = state) {
+                            items(400) { i -> Text("Item $i", Modifier.fillMaxWidth().height(80.dp)) }
+                        }
+                        FastScroller(state, Modifier.align(Alignment.CenterEnd), description = description, thumbOnly = true) { null }
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize())
+                }
+            }
+        }
+        compose.onRoot().performTouchInput { swipeUp(startY = centerY + 200f, endY = centerY - 200f) }
+        compose.waitForIdle()
+        val before = state.firstVisibleItemIndex
+        compose.onNodeWithContentDescription(description).performTouchInput {
+            swipe(
+                start = center,
+                end = androidx.compose.ui.geometry.Offset(centerX - 350f, centerY + 250f),
+                durationMillis = 300,
+            )
+        }
+        compose.waitForIdle()
+        assertEquals(1, pager.currentPage)
+        assertTrue("diagonal drag still scrolled the list: $before -> ${state.firstVisibleItemIndex}", state.firstVisibleItemIndex > before + 20)
+        // Swiping horizontally away from the thumb still switches tabs.
+        compose.onRoot().performTouchInput {
+            swipe(
+                start = androidx.compose.ui.geometry.Offset(centerX + 200f, centerY),
+                end = androidx.compose.ui.geometry.Offset(centerX - 200f, centerY),
+                durationMillis = 300,
+            )
+        }
+        compose.waitForIdle()
+        assertTrue("horizontal swipe away from thumb should switch tabs", pager.currentPage != 1)
     }
 }

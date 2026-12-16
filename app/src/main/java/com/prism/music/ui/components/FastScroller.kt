@@ -4,7 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -125,13 +125,14 @@ private fun Scroller(list: ScrolledList, modifier: Modifier, minItems: Int, desc
                 Modifier.align(Alignment.TopEnd).offset { IntOffset(0, y) }.size(width = 48.dp, height = thumbHeight)
                     .semantics { contentDescription = description }
                     .pointerInput(travel) {
-                        detectVerticalDragGestures(
+                        detectDragGestures(
                             onDragStart = { dragFraction = fraction; dragging = true },
                             onDragEnd = { dragging = false },
                             onDragCancel = { dragging = false },
                         ) { change, amount ->
                             change.consume()
-                            dragFraction = (dragFraction + amount / travel).coerceIn(0f, 1f)
+                            if (travel <= 0f) return@detectDragGestures
+                            dragFraction = (dragFraction + amount.y / travel).coerceIn(0f, 1f)
                             // As the thumb reads the list, so it doesn't jump when the finger first moves or lifts.
                             // Not below 0: the list can be emptied under the finger.
                             val target = if (dragFraction >= 0.999f) list.total() - 1
@@ -148,12 +149,13 @@ private fun Scroller(list: ScrolledList, modifier: Modifier, minItems: Int, desc
                 Modifier.align(Alignment.TopEnd).fillMaxHeight().width(36.dp)
                     .semantics { contentDescription = description }
                     .pointerInput(travel) {
-                        detectVerticalDragGestures(
-                            onDragStart = { o -> dragging = true; dragFraction = (o.y / travel).coerceIn(0f, 1f) },
+                        detectDragGestures(
+                            onDragStart = { o -> dragging = true; if (travel > 0f) dragFraction = (o.y / travel).coerceIn(0f, 1f) },
                             onDragEnd = { dragging = false },
                             onDragCancel = { dragging = false },
                         ) { change, _ ->
                             change.consume()
+                            if (travel <= 0f) return@detectDragGestures
                             dragFraction = (change.position.y / travel).coerceIn(0f, 1f)
                             val target = (dragFraction * (list.total() - 1).coerceAtLeast(0)).roundToInt()
                             scope.launch { list.jump(target) }
