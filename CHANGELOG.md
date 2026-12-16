@@ -2,6 +2,42 @@
 
 What changed in each release. Older releases are described on the [Releases page](https://github.com/Yigder/Prism/releases).
 
+## 1.8.9.5
+
+Includes almost everything from upstream Prism 1.8.9.5, plus SoundProof AI music filter, mobile data usage meter and Offline-first mode, blocked/failed download controls and Replaced versions, offline artwork and playback fixes, and scan/battery improvements.
+
+### SoundProof AI music filter
+
+- **SoundProof**: integrated AI music filtering with community voting and score cutoff filtering.
+
+### Mobile data & Data Saver
+
+- **Data usage meter and monthly cap**: track mobile data usage and set a monthly cap.
+- **Offline-first on mobile data**: new toggle with playback and UI gating, pausing background network work and capping load-ahead when saving data.
+- **Unified metered checks**: all metered network checks route through `NetworkState`.
+
+### Downloads & Replaced versions
+
+- **Blocked songs**: view and unblock songs blocked from downloads, with **Unblock all** at the top of the list.
+- **Failed downloads**: added **Play a different version** and alternative account download options in the Failed Downloads sheet, with stand-in video rows reflecting picked versions.
+- **Replaced versions**: new **Replaced versions** settings menu with automatic redownload when a version is changed or reverted.
+
+### Library, search & offline playback
+
+- **Songs from**: separated **Downloads** and **Smart Downloads**, added optional **Downloads** and **Local songs**, and simplified the Library Songs source chip to **From…**.
+- **Faster search & lyrics mode**: sped up Library Songs and Search On this phone, and kept lyrics mode active after closing the keyboard until cleared or toggled off.
+- **Offline reliability**: fall back to cached cover sizes in Coil disk cache when offline, keep local files visible when the Downloaded filter is on, and fix offline tap shuffle, `addToQueue` order/persistence, shuffled `skipTo`, and wave population stability.
+- **Scrollbars**: fixed diagonal scrollbar drags accidentally switching Library tabs.
+
+### Scans, battery & backup
+
+- **Battery & scans**: stopped the overnight `FullScanService` foreground service, interrupted scans cleanly, throttled background scan CPU on battery, and eliminated idle wakeups.
+- **Backup & restore**: fixed a backup/restore crash loop for Accounts + Downloads backups, and excluded `stems-quick` while including `canvas_clips` in Canvas storage settings.
+
+### Under the hood
+
+- Merged `main` (Prismatica 1.8.9.5), including Android Auto queue restoration, Smart Shuffle persistence, floating lyrics and accessibility fixes, and updated unit tests.
+
 ## 1.7.0
 
 Mix (Automix, Blend when I skip, Transition Editor), Prism Canvas and Spotify Canvas, Spotify sign-in, gapless audio and playback diagnostics, lyrics match verification, and backup, scan, battery and player improvements.
