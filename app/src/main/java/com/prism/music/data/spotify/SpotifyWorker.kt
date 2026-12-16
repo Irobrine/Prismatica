@@ -1,7 +1,6 @@
 package com.prism.music.data.spotify
 
 import android.content.Context
-import android.net.ConnectivityManager
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -21,9 +20,7 @@ class SpotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val c = applicationContext.container
         // Not connected (any more): nothing to do, and no reason to come back.
         if (!c.spotify.connected) { cancel(applicationContext); return Result.success() }
-        val unmetered = runCatching {
-            !(applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
-        }.getOrDefault(false)
+        val unmetered = !c.network.isMeteredNow()
         for (f in SpotifyFeature.entries) {
             if (isStopped) break
             c.spotify.run(f, scheduled = true, unmetered = unmetered)

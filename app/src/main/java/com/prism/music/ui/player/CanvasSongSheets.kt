@@ -129,7 +129,7 @@ fun CanvasPartsSheet(song: Song, onDismiss: () -> Unit) {
         val p = parts ?: return@produceState
         // The same rule the player fetches loops by: on mobile data only with "Canvas from videos", never with Data saver.
         val s = c.settings.current
-        val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        val metered = c.network.isMeteredNow()
         if (!videoNetworkAllowed(metered, s.behavior.canvas.videosOnCellular, s.dataSaver)) return@produceState
         value = loadPartStills(c.http, { id -> c.innerTube.visionOsPlayer(id) }, p.videoId, p.all).mapValues { it.value.asImageBitmap() }
     }

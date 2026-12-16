@@ -984,7 +984,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         val videos = c.library.liked.first { it.isNotEmpty() }
             .filter { it.isVideo && !it.isLive && !it.isEpisode && !it.isLocal && !it.isRss }
         if (videos.isEmpty() || c.videoWalk.running.value) return
-        val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+        val metered = c.network.isMeteredNow()
         if (metered && !c.settings.current.preloadCellular) return
         if (System.currentTimeMillis() - videoPreparePrefs.getLong("preparedAt", 0L) < VIDEO_PREPARE_EVERY_MS) return
         // A walk of the listener's, running or stopped part-way, is theirs: a start now would take its place (and its count).

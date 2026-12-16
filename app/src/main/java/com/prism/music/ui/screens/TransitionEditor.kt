@@ -199,7 +199,7 @@ fun TransitionEditorScreen(pair: TransitionPair, onClose: () -> Unit) {
         // on mobile data when the listener allows it, the same rule as every scan); otherwise asked first.
         val unmeasured = listOf(pair.from, pair.to).filter { !c.waves.has(it.id) || c.mixTempo.cached(it.id) == null }
         if (unmeasured.isEmpty()) return@LaunchedEffect
-        val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+        val metered = c.network.isMeteredNow()
         val network = measureAsk > 0 || c.settings.current.mix.tempoOnCellular || !metered
         measuring = true
         for (s in unmeasured) runCatching { c.mixTempo.measure(s.id, network = network, edges = true, key = true, wave = true) }

@@ -2627,7 +2627,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val staleAnalysis = (c.visible.value || isCharging()) && playing != null && listOfNotNull(playing, playingForm?.first?.id).any { c.analysis.stale(it) }
         // A radio tuned calm or energetic goes by what's been scanned, so songs heard are scanned for it too.
         if (!s.mix.on && !s.normalize && !wave && s.behavior.radioTune.energy == 0f && !staleAnalysis) return
-        val network = s.mix.tempoOnCellular || getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false
+        val network = s.mix.tempoOnCellular || !c.network.isMeteredNow()
         // With nothing named, the playing song and what's next: the player's own item is always one of them.
         val targets = if (items.isNotEmpty()) items.toList()
             else listOf(playingItem) + upcoming(QUEUE_AHEAD)
@@ -2943,7 +2943,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             // Not alongside the song's own start: it was one of the resolves slowing that down.
             c.yieldToPlaying(null)
             runCatching { c.streams.resolve(videoId, withVideo = true) }.onFailure { prefetched -= videoId }
-            val metered = getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+            val metered = c.network.isMeteredNow()
             if (!watches || metered || videoId == song.id || c.videoSync.cached(song.id, videoId) != null) return@launch
             // Measured once the song is under way: a long video ("Alright" runs three minutes past its song) means
             // minutes of audio to fetch and analyse, which slowed the song's own start when it ran at once.
@@ -3667,8 +3667,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         if (player.shuffleModeEnabled) player.shuffleModeEnabled = false
         djJob = scope.launch {
             val s = c.settings.current
-            val network = c.dj.dataAllowed || s.mix.tempoOnCellular ||
-                getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false
+            val network = c.dj.dataAllowed || s.mix.tempoOnCellular || !c.network.isMeteredNow()
             resequence()
             val cur = player.currentMediaItemIndex
             // The songs after the playing one, in queue order (the next ones matter first); the playing one last.

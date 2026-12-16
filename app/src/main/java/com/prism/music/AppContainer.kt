@@ -935,7 +935,7 @@ class AppContainer(val app: Application) {
         com.prism.music.data.SmartMeasure(
             scope,
             { id, network -> mixTempo.measure(id, network = network, key = true, deferToPlaying = true) },
-            { app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
+            { !network.isMeteredNow() },
             cellular = { settings.current.mix.tempoOnCellular },
             checkpoints = scanCheckpoints,
         )
@@ -963,7 +963,7 @@ class AppContainer(val app: Application) {
             // Two at once on a phone that can spare them: one song's decoding overlaps the other's analysis (1.9).
             // As many at once as the phone has the cores and memory for (1.4.2: up to 4 with the large heap).
             { mixTempo.walkWidth() },
-            unmetered = { app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
+            unmetered = { !network.isMeteredNow() },
             // A song that couldn't be measured (a stream that can't play) can be kept from being scanned again, and let back.
             skipped = { id -> mixTempo.skipped(id) },
             skip = { ids -> mixTempo.skip(ids) },
@@ -1003,7 +1003,7 @@ class AppContainer(val app: Application) {
             { id -> loudnessIndex.formId(id, null) },
             // As many at once as the phone has the cores and memory for (1.4.2: up to 4 with the large heap).
             { mixTempo.walkWidth() },
-            unmetered = { app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
+            unmetered = { !network.isMeteredNow() },
             skipped = { id -> mixTempo.skipped(id) },
             skip = { ids -> mixTempo.skip(ids) },
             unskipAll = { mixTempo.unskipAll() },
@@ -1694,7 +1694,7 @@ class AppContainer(val app: Application) {
         if (downloadCache.fullyCached(id, 0, C.LENGTH_UNSET.toLong())) return
         yieldToPlaying(if (forSing) null else id)
         val s = runCatching { streams.resolve(id) }.getOrNull() ?: return // live streams and failures: nothing to save
-        val metered = app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+        val metered = network.isMeteredNow()
         // On mobile data only when allowed (Settings → Load ahead on mobile data).
         if (metered && !cellular) return
         // [whole] (Settings → Load ahead): the whole song, so it plays without buffering; it needs the stream's size.
@@ -1903,7 +1903,7 @@ class AppContainer(val app: Application) {
     val canvasAhead by lazy {
         com.prism.music.data.canvas.CanvasAhead(scope, object : com.prism.music.data.canvas.CanvasAhead.Facts {
             override fun settings() = settings.current
-            override fun metered() = app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+            override fun metered() = network.isMeteredNow()
             // The song's loop switched off (its animated cover's own switch is read in hasCover).
             override fun hidden(songId: String) = songId in canvas.hiddenLoops.value
             override fun saved(song: com.prism.music.data.model.Song) = canvas.isSaved(song)

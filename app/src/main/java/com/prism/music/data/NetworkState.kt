@@ -27,11 +27,7 @@ class NetworkState(context: Context) {
      */
     private fun read(): Pair<Boolean, Boolean> = of(cm?.getNetworkCapabilities(cm.activeNetwork))
 
-    private fun of(caps: NetworkCapabilities?): Pair<Boolean, Boolean> {
-        caps ?: return false to true
-        return (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) to
-            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-    }
+    private fun of(caps: NetworkCapabilities?): Pair<Boolean, Boolean> = networkStateOf(caps)
 
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
@@ -73,6 +69,9 @@ class NetworkState(context: Context) {
 
     /** True when it's worth trying the network (a fresh check, as the callback can lag a moment behind). */
     fun isOnline(): Boolean = read().first
+
+    /** True when the active network is metered, or when network/capabilities are unknown (conservative). */
+    fun isMeteredNow(): Boolean = read().second
 }
 
 /**
@@ -90,4 +89,10 @@ internal class NetworkSwitch {
         current = if (online) network else null
         return online && wasKnown && was != network
     }
+}
+
+internal fun networkStateOf(caps: NetworkCapabilities?): Pair<Boolean, Boolean> {
+    caps ?: return false to true
+    return (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) to
+        !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 }

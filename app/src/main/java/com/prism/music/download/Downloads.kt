@@ -498,7 +498,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 }
                 publish()
                 // Lyrics come with synced songs too, like with any download (same Wi-Fi-only rule).
-                val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+                val metered = c.network.isMeteredNow()
                 if (!metered || !c.settings.current.downloadWifiOnly) {
                     // One song at a time (#621): a launch per song started every synced song's look at its file at
                     // once, at every start (the first list counts them all as new).
@@ -1480,7 +1480,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 inOrder(synchronized(lyricTries) { lyricsLeft.values.toList() }, lookWidth) { s -> if (stop.get()) null else passItem(s, skipWait, levels) } to lyricsTotal
             } else {
                 // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
-                val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+                val metered = c.network.isMeteredNow()
                 if (metered && c.settings.current.downloadWifiOnly && !force) {
                     c.lyrics.savedLevels(completedSongs(), fresh = false) { found -> _lyricLevels.update { it + found } }
                     return
@@ -1584,7 +1584,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private fun saveCanvas(song: Song): Boolean {
         val s = c.settings.current
         if (!s.behavior.canvas.enabled || !s.behavior.canvas.withDownloads || song.isLocal || c.canvas.saved.value.has(song.id, null)) return true
-        val metered = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+        val metered = c.network.isMeteredNow()
         if (metered && !s.behavior.canvas.withDownloadsCellular) return false
         c.canvasStore.saveWithDownload(song)
         // 1.8.6: and its loop from the music video, where one is wanted for it (the player's rule).

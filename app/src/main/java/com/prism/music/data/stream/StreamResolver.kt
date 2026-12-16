@@ -1,6 +1,7 @@
 package com.prism.music.data.stream
 
 import com.prism.music.R
+import com.prism.music.container
 import com.prism.music.tr
 import android.content.Context
 import android.net.ConnectivityManager
@@ -630,10 +631,7 @@ class StreamResolver(
         )
     }
 
-    private fun isMetered(): Boolean {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
-        return cm.isActiveNetworkMetered
-    }
+    private fun isMetered(): Boolean = context.container.network.isMeteredNow()
 
     /** Which network this is, for telling one from another (Wi-Fi to another Wi-Fi too). An opaque id (tests set their own). */
     @Volatile internal var networkNow: () -> String = {
