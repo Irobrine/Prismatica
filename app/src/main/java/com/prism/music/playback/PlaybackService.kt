@@ -1324,7 +1324,15 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // goes and then cut to the next song. C5 (I124, I177): on Next and Previous too, each the way it was going.
         val before = lastWindow
         lastWindow = player.currentMediaItemIndex
-        if (!restoring && !song.isLive && !c.queue.followingHost && !c.network.isOnline() && !c.availableOfflineOrUnknown(song.id)) {
+        if (!restoring && OfflineQueue.shouldSkipSong(
+                online = c.network.isOnline(),
+                offlineFirst = c.offlineFirst(),
+                isLive = song.isLive,
+                followingHost = c.queue.followingHost,
+                availableOffline = c.availableOfflineOrUnknown(song.id),
+                songId = song.id,
+                playOnceId = c.playOnceSongId,
+            )) {
             val tl = player.currentTimeline
             val shuffled = player.shuffleModeEnabled
             val back = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && before >= 0 && before < tl.windowCount &&
@@ -1339,6 +1347,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             return
         }
         trackedSong = song
+        if (c.playOnceSongId != null && c.playOnceSongId != song.id) c.playOnceSongId = null
         // For "No repeats this session": heard, however briefly (a quick skip never reaches the history).
         if (!song.isEpisode) c.sessionHeard.note(song, c.queue.counterparts[song.id] ?: c.plays.videoOf(song.id))
         trackedSource = sourceOf(mediaItem)
@@ -1830,7 +1839,15 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         }
         // Pressing Play while offline on a song that isn't on the phone: the next one that is plays instead (a queue
         // restored from last time comes back paused, so this is the first press after opening Prism with no connection).
-        if (!c.queue.followingHost && !song.isLive && !c.network.isOnline() && !c.availableOfflineOrUnknown(song.id)) {
+        if (OfflineQueue.shouldSkipSong(
+                online = c.network.isOnline(),
+                offlineFirst = c.offlineFirst(),
+                isLive = song.isLive,
+                followingHost = c.queue.followingHost,
+                availableOffline = c.availableOfflineOrUnknown(song.id),
+                songId = song.id,
+                playOnceId = c.playOnceSongId,
+            )) {
             val next = nextOfflineSong(player.currentMediaItemIndex)
             if (next != C.INDEX_UNSET) player.seekTo(next, 0) else {
                 player.pause()
@@ -2781,7 +2798,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // Where the songs come from (Settings → Playback & sound → Autoplay from): your own music (Prism's radio, made on
         // the phone from your plays, likes, downloads and files), YouTube Music's radio, or both. A song's radio (Quick
         // picks, "Radio") is YouTube's; with no connection, or after a file on the phone, only your own music can follow.
-        val offline = !c.network.isOnline()
+        val offline = !c.network.isOnline() || c.offlineFirst()
         val mode = c.settings.current.autoplaySource
         val seedLocal = seed.startsWith(Song.LOCAL_PREFIX)
         // Tuned towards the familiar, a song's radio takes in your own music too.
@@ -3615,7 +3632,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val recent = c.library.recent.value.take(50).map { it.id }.toSet()
         // Offline, YouTube's radios have nowhere to go: Smart Shuffle's picks come from the phone, as Autoplay's do
         // (#55), rather than a few requests that can only time out.
-        if (!c.network.isOnline()) {
+        if (!c.network.isOnline() || c.offlineFirst()) {
             val phone = runCatching { withContext(Dispatchers.IO) { c.yourMusic.offlinePicks() } }.getOrDefault(emptyList())
             phone.filter { s ->
                 s.id !in inQueue && !c.snoozes.isSnoozed(s) && !s.isVideo && !s.isLive && !c.library.isDisliked(s.id) &&
@@ -4164,7 +4181,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
      * (#55). A shuffle offline mustn't start on a stream it can't reach, any more than a tap may.
      */
     private suspend fun playableOffline(songs: List<Song>): List<Song> =
-        if (c.network.isOnline()) songs
+        if (c.network.isOnline() && !c.offlineFirst()) songs
         // Off the main thread: a library can be thousands of songs, each a cache lookup.
         else withContext(Dispatchers.IO) { songs.filter { c.availableOfflineOrUnknown(it.id) } }
 
@@ -4176,7 +4193,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private suspend fun makeQuickPicks(owner: String, whose: String, day: String): List<Song> {
         // Offline there's no feed to ask: the phone's own picks start at once, rather than two requests that can only
         // time out (20 s then 25 s) before the same answer.
-        if (!c.network.isOnline()) return runCatching { c.yourMusic.offlinePicks() }.getOrDefault(emptyList())
+        if (!c.network.isOnline() || c.offlineFirst()) return runCatching { c.yourMusic.offlinePicks() }.getOrDefault(emptyList())
         val shelves = withTimeoutOrNull(20_000) {
             runCatching {
                 c.ytm.fullHomePages(pages = 1, maxPages = 8) { got -> got.quickPicks(owner) != null }.first

@@ -185,7 +185,9 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
     val onSong: (SongItem) -> Unit = { c.player.playTappedSingle(it.song) }
     // Without a network (1.8.2): what's on the phone plays and opens; the rest is dimmed, as on album pages.
     val online by c.network.online.collectAsState()
-    val offline = !online || opened.kept
+    val metered by c.network.metered.collectAsState()
+    val artistSettings by c.settings.flow.collectAsState()
+    val offline = !online || opened.kept || com.prism.music.playback.OfflineQueue.isOfflineFirst(artistSettings.offlineFirstMobile, online, metered)
     val dls by c.downloadState.collectAsState()
     val onPhone by produceState(emptyList<Song>(), page.id, offline) { value = if (offline) c.artistSongsOnPhone(page.id, page.name) else emptyList() }
     val phoneReady = remember(onPhone, dls) { onPhone.filter { c.availableOffline(it.id) } }
@@ -754,7 +756,7 @@ private fun TopSongsGrid(songs: List<Song>, title: String, ready: Set<String>? =
                     // Offline: only what's on the phone plays, and only that goes in the queue; the rest is dimmed.
                     val out = ready != null && s.id !in ready
                     val play: () -> Unit = {
-                        if (ready == null) c.player.playTapped(songs, index, QueueSource(QueueKind.OTHER, title))
+                        if (ready == null || (out && c.network.online.value)) c.player.playTapped(songs, index, QueueSource(QueueKind.OTHER, title))
                         else if (out) android.widget.Toast.makeText(context, tr(R.string.you_re_offline_and_this_song), android.widget.Toast.LENGTH_SHORT).show()
                         else songs.filter { it.id in ready }.let { q -> c.player.playTapped(q, q.indexOfFirst { it.id == s.id }.coerceAtLeast(0), QueueSource(QueueKind.OTHER, title)) }
                     }

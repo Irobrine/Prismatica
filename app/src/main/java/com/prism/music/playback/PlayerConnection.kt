@@ -639,7 +639,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         // land on a song that would wait for a stream that can't come. Later pages of a long list are filtered the same way.
         // When none of them is on the phone the queue starts as it always did (the player says it's offline), rather
         // than not starting at all.
-        if (songs.any { !c.availableOffline(it.id) } && songs.any { c.availableOffline(it.id) } && !c.network.isOnline()) {
+        if (songs.any { !c.availableOffline(it.id) } && songs.any { c.availableOffline(it.id) } && (!c.network.isOnline() || (c.offlineFirst() && songs.getOrNull(startIndex)?.id != c.playOnceSongId))) {
             val (kept, at) = OfflineQueue.playable(songs, startIndex) { c.availableOffline(it.id) } ?: return
             val offlineRest = rest?.let { r -> suspend { r()?.filter { c.availableOffline(it.id) } } }
             startFiltered(kept, at, source, shuffle, offlineRest)
@@ -1155,8 +1155,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
             // queue starts on the nearest one that is, so the first sound isn't a request that can't go anywhere; the
             // queue keeps every song, and [PlaybackService] passes over the rest as they come. Tests drive a bare
             // player with no service attached, and start exactly where they ask.
-            val offlineStart = if ((service != null && !c.network.isOnline()) || testOffline)
-                OfflineQueue.start(queue, first, shuffle, playable = { c.availableOfflineOrUnknown(it.id) }) else first
+            val offlineStart = if ((service != null && (!c.network.isOnline() || c.offlineFirst())) || testOffline)
+                OfflineQueue.start(queue, first, shuffle, playable = { c.availableOfflineOrUnknown(it.id) || it.id == c.playOnceSongId }) else first
             if (offlineStart == null) {
                 // Nothing in the list is on the phone: the queue playing (if any) carries on as it was, with its own
                 // source back, rather than this failed start leaving its name on it.
@@ -1403,8 +1403,18 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      * A song tapped in a list (Q2, 1.8.8.5, #453). As Prism comes, the list plays from it ([playQueue]); with "Plays it
      * now, keeps your queue" and something playing, it plays now and what was coming carries on after it.
      */
+    /** Pending one-time mobile-data play confirmation when offline-first is effective. */
+    val confirmMobilePlay = MutableStateFlow<(() -> Unit)?>(null)
+
     fun playTapped(songs: List<Song>, index: Int, source: QueueSource) {
         val song = songs.getOrNull(index)?.let { c.localMusic.relinked(listOf(it)).first() }
+        if (song != null && c.offlineFirst() && !c.availableOffline(song.id) && c.playOnceSongId != song.id) {
+            confirmMobilePlay.value = {
+                c.playOnceSongId = song.id
+                playTapped(songs, index, source)
+            }
+            return
+        }
         val p = player
         val keeps = c.settings.current.behavior.tapSong == com.prism.music.data.prefs.TapSong.KEEPS_THE_QUEUE
         // Nothing playing (or the player not up yet): there's no queue to keep, so the list plays as it always did.
@@ -1804,6 +1814,14 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         return ms.coerceIn(0, (end - 1_000).coerceAtLeast(0))
     }
     fun skipTo(picked: Int) = withPlayer { p ->
+        val tappedSong = if (picked in 0 until p.mediaItemCount) p.getMediaItemAt(picked).toSong() else null
+        if (tappedSong != null && c.offlineFirst() && !c.availableOffline(tappedSong.id) && c.playOnceSongId != tappedSong.id) {
+            confirmMobilePlay.value = {
+                c.playOnceSongId = tappedSong.id
+                skipTo(picked)
+            }
+            return@withPlayer
+        }
         var index = picked
         // Shuffled, the song picked plays next in the order, so Previous comes back to the one playing now (and the
         // listener's queued songs, after the playing one, follow it).

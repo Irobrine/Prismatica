@@ -77,4 +77,23 @@ object OfflineQueue {
         }
         return null
     }
+
+    /** Offline-first on mobile data is effective only when the toggle is on, the phone is online, and the network is metered. */
+    fun isOfflineFirst(offlineFirstMobile: Boolean, online: Boolean, metered: Boolean): Boolean =
+        offlineFirstMobile && online && metered
+
+    /**
+     * Whether playback should skip a song because it's not on the phone:
+     * true when offline or offline-first is effective, unless the song is live, following a host,
+     * available offline, or explicitly allowed for a one-time play ([playOnceId]).
+     */
+    fun shouldSkipSong(
+        online: Boolean,
+        offlineFirst: Boolean,
+        isLive: Boolean,
+        followingHost: Boolean,
+        availableOffline: Boolean,
+        songId: String,
+        playOnceId: String?,
+    ): Boolean = (!online || offlineFirst) && !isLive && !followingHost && !availableOffline && songId != playOnceId
 }

@@ -193,8 +193,11 @@ fun UploadsScreen(bottomPadding: Dp) {
 
     // Without a network only what's on the phone plays or opens; the rest is dimmed, as on album pages.
     val online by c.network.online.collectAsState()
+    val metered by c.network.metered.collectAsState()
+    val upSettings by c.settings.flow.collectAsState()
+    val offlineMode = !online || com.prism.music.playback.OfflineQueue.isOfflineFirst(upSettings.offlineFirstMobile, online, metered)
     val dls by c.downloadState.collectAsState()
-    val ready = remember(lists.songs, dls, online) { if (online) null else lists.songs.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
+    val ready = remember(lists.songs, dls, offlineMode) { if (!offlineMode) null else lists.songs.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
     val opens by produceState<Set<String>?>(null, lists, online) {
         value = if (online) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             (lists.albums + lists.artists).filter { c.opensOffline(it, lists.songs) }.map { it.id }.toSet()

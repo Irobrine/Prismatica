@@ -1381,8 +1381,18 @@ class AppContainer(val app: Application) {
         }
     }
 
-    /** Data saver is on and the phone is on mobile data (#40): smaller pictures, no artist photos or animated covers. */
-    fun dataSaving(): Boolean = settings.current.dataSaver && network.metered.value
+    /** Song id explicitly allowed to stream once while offline-first on mobile data is effective. */
+    @Volatile var playOnceSongId: String? = null
+
+    /** Offline-first on mobile data is on, the phone is online, and the active network is metered. */
+    fun offlineFirst(): Boolean = com.prism.music.playback.OfflineQueue.isOfflineFirst(
+        offlineFirstMobile = settings.current.offlineFirstMobile,
+        online = network.online.value,
+        metered = network.metered.value,
+    )
+
+    /** Data saver is on and the phone is on mobile data (#40), or offline-first on mobile data is effective. */
+    fun dataSaving(): Boolean = (settings.current.dataSaver && network.metered.value) || offlineFirst()
 
     /**
      * Whether a song plays without the network: a file on the phone, a finished download, or a song cached whole.

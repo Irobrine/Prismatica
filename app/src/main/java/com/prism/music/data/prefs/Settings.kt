@@ -2292,6 +2292,11 @@ data class AppSettings(
      * and lyrics only fetched for what's on screen. Wi-Fi is unaffected.
      */
     val dataSaver: Boolean = false,
+    /**
+     * Offline-first on mobile data: only play songs on the phone over mobile data,
+     * dimming and skipping unavailable songs unless the user confirms "Play once".
+     */
+    val offlineFirstMobile: Boolean = false,
     /** With a music video showing, the next song plays as its video too (until switched back to the song). */
     val videoContinues: Boolean = true,
     /** Lossless playback: always the best stream, hi-res output, and the lossless add-on when it's on. */
@@ -2733,6 +2738,7 @@ class SettingsRepository(
         val doubleTapSeekSeconds = intPreferencesKey("double_tap_seek_seconds")
         val stopOnSwipeAway = booleanPreferencesKey("stop_on_swipe_away")
         val dataSaver = booleanPreferencesKey("data_saver")
+        val offlineFirstMobile = booleanPreferencesKey("offline_first_mobile")
         val videoContinues = booleanPreferencesKey("video_continues")
         val lossless = booleanPreferencesKey("lossless")
         val losslessLocal = booleanPreferencesKey("lossless_local")
@@ -3245,7 +3251,7 @@ class SettingsRepository(
                 "show_quality", "square_video_covers", "lyrics_on_mobile_data", "best_part_button", "show_video_switch",
                 "hold_seek_seconds", "previous_always_back", "canvas_with_downloads", "canvas_with_downloads_cellular", "audio_quality", "cellular_quality",
                 "premium_stream", "autoplay", "autoplay_source", "radio_songs_only", "songs_everywhere", "show_track_length",
-                "audio_diagnostics", "search_keyboard", "search_keyboard_second_tap", "double_tap_seek_seconds", "stop_on_swipe_away", "data_saver",
+                "audio_diagnostics", "search_keyboard", "search_keyboard_second_tap", "double_tap_seek_seconds", "stop_on_swipe_away", "data_saver", "offline_first_mobile",
                 "video_continues", "lossless", "lossless_local", "normalize", "skip_silence", "mix", "mix_seconds", "mix_auto",
                 "mix_beat_match", "mix_tempo_cellular", "content_country", "video_max_height", "cache_size_mb", "download_wifi_only",
                 "download_likes", "download_on_stream", "download_video_on_stream", "download_video_songs", "keep_sets_scanned", "download_queue_ahead", "smart_downloads", "smart_download_gb", "offline_gb", "smart_downloads_cellular", "eq",
@@ -3485,6 +3491,7 @@ class SettingsRepository(
             doubleTapSeekSeconds = p[K.doubleTapSeekSeconds] ?: d.doubleTapSeekSeconds,
             stopOnSwipeAway = p[K.stopOnSwipeAway] ?: d.stopOnSwipeAway,
             dataSaver = p[K.dataSaver] ?: d.dataSaver,
+            offlineFirstMobile = p[K.offlineFirstMobile] ?: d.offlineFirstMobile,
             videoContinues = p[K.videoContinues] ?: d.videoContinues,
             lossless = p[K.lossless] ?: d.lossless,
             losslessLocal = p[K.losslessLocal] ?: d.losslessLocal,
@@ -4416,6 +4423,7 @@ class SettingsRepository(
     fun setDoubleTapSeekSeconds(v: Int) = edit { it[K.doubleTapSeekSeconds] = v }
     fun setStopOnSwipeAway(v: Boolean) = edit { it[K.stopOnSwipeAway] = v }
     fun setDataSaver(v: Boolean) = edit { it[K.dataSaver] = v }
+    fun setOfflineFirstMobile(v: Boolean) = edit { it[K.offlineFirstMobile] = v }
     fun setVideoContinues(v: Boolean) = edit { it[K.videoContinues] = v }
     fun setLossless(v: Boolean) = edit { it[K.lossless] = v }
     fun setLosslessLocal(v: Boolean) = edit { it[K.losslessLocal] = v }

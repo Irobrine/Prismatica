@@ -350,6 +350,10 @@ internal fun InlineQueue(
         // A dropped song shows where it was dropped until the queue comes back with it moved (or a moment has passed).
         LaunchedEffect(queue, upNext, userQueued) { if (dragging.value?.settled == true) dragging.value = null }
         LaunchedEffect(dragging.value) { if (dragging.value?.settled == true) { kotlinx.coroutines.delay(1_000); dragging.value = null } }
+        val online by c.network.online.collectAsState()
+        val metered by c.network.metered.collectAsState()
+        val offlineDim = !online || com.prism.music.playback.OfflineQueue.isOfflineFirst(settings.offlineFirstMobile, online, metered)
+        val dimRow: (Song) -> Boolean = { offlineDim && !c.availableOffline(it.id) }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().nestedScroll(controlsOnScroll)
@@ -357,7 +361,7 @@ internal fun InlineQueue(
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             if (!headings) item(key = "h-gap") { Spacer(Modifier.height(8.dp)) }
-            val rows = SectionRows(selected, toggle, startSelecting, { menuFor = it }, locked, onDragStart = onHidePlayer, settings.view.queueLengths, settings.view.queueTidy, dragging, listState)
+            val rows = SectionRows(selected, toggle, startSelecting, { menuFor = it }, locked, onDragStart = onHidePlayer, settings.view.queueLengths, settings.view.queueTidy, dragging, listState, dimRow)
             if (played.isNotEmpty()) {
                 if (headings) item(key = "h-played") { Heading(tr(R.string.played), Modifier.padding(top = 12.dp, bottom = 6.dp)) }
                 // #294, #331: "Move songs you've played": handles here too, moving only among themselves.
@@ -366,7 +370,7 @@ internal fun InlineQueue(
                     QueueRow(
                         entry.song, isCurrent = false, onClick = { if (selecting) toggle(entry) else pc.skipTo(entry.index) },
                         onRemove = if (selecting) null else { { remove(entry) } },
-                        modifier = Modifier.alpha(0.6f),
+                        modifier = Modifier.alpha(if (dimRow(entry.song)) 0.4f else 0.6f),
                         pick = selected?.let { entry.uid in it }, onLongClick = { startSelecting(entry) }, onMore = { menuFor = entry }, swipeable = !locked,
                         showLength = rows.lengths, removeButton = !rows.tidy,
                     )
@@ -476,6 +480,7 @@ private class SectionRows(
     val drag: androidx.compose.runtime.MutableState<com.prism.music.playback.QueueDrag?>,
     /** I116 (1.8.9): the queue's list, scrolled while a row is held at its top or bottom. */
     val list: androidx.compose.foundation.lazy.LazyListState,
+    val dimmed: (Song) -> Boolean = { false },
 )
 
 /** The "Next from" heading's place among the rows being dragged (I113). */
@@ -599,7 +604,7 @@ private fun LazyListScope.queueSection(
             onClick = { if (selecting) rows.toggle(entry) else pc.skipTo(entry.index) },
             onRemove = if (selecting) null else { { onRemove(entry) } },
             badge = badge(entry.song),
-            modifier = Modifier.offset { IntOffset(0, drag.roundToInt()) }.then(if (played) Modifier.alpha(0.6f) else Modifier),
+            modifier = Modifier.offset { IntOffset(0, drag.roundToInt()) }.then(if (rows.dimmed(entry.song)) Modifier.alpha(0.4f) else if (played) Modifier.alpha(0.6f) else Modifier),
             pick = rows.selected?.let { entry.uid in it },
             onLongClick = { rows.startSelecting(entry) },
             onMore = { rows.onMore(entry) },

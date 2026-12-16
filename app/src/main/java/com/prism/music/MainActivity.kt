@@ -233,6 +233,24 @@ open class MainActivity : ComponentActivity() {
                 com.prism.music.ui.theme.LocalWindowLayout provides com.prism.music.ui.theme.rememberWindowLayout(),
             ) {
                 PrismRoot(deepLink, launchFresh = fresh)
+                val pendingMobilePlay by c.player.confirmMobilePlay.collectAsState()
+                pendingMobilePlay?.let { onConfirm ->
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { c.player.confirmMobilePlay.value = null },
+                        title = { androidx.compose.material3.Text(tr(R.string.play_over_mobile_data_q)) },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                c.player.confirmMobilePlay.value = null
+                                onConfirm()
+                            }) { androidx.compose.material3.Text(tr(R.string.play_once)) }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                c.player.confirmMobilePlay.value = null
+                            }) { androidx.compose.material3.Text(tr(R.string.cancel)) }
+                        },
+                    )
+                }
             }
         }
         quietGraphicsLayers()

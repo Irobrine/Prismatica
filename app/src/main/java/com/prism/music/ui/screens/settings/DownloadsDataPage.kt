@@ -263,6 +263,7 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
     val canvasSaveChanged = reset.add(tr(R.string.save_with_downloads), s.behavior.canvas.withDownloads, d.behavior.canvas.withDownloads, onOff, setCanvasSave)
     val preloadChanged = reset.add(tr(R.string.load_ahead), s.preload, d.preload, { it.label }) { prefs.setPreload(it) }
     val saverChanged = reset.add(tr(R.string.data_saver), s.dataSaver, d.dataSaver, onOff) { prefs.setDataSaver(it) }
+    val offlineFirstChanged = reset.add(tr(R.string.offline_first_on_mobile_data), s.offlineFirstMobile, d.offlineFirstMobile, onOff) { prefs.setOfflineFirstMobile(it) }
     val usesChanged = reset.add(tr(R.string.dd_use_mobile_data_for), uses, mobileDataToMerged(MobileDataStored.of(d)), ::usesText) { back ->
         MobileUse.entries.forEach { use -> if ((use in back) != (use in uses)) setUse(use, use in back) }
     }
@@ -370,6 +371,7 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
                 changed = preloadChanged,
             ) { prefs.setPreload(it) }
             SwitchRow(tr(R.string.data_saver), s.dataSaver, info = tr(R.string.on_mobile_data_pictures_at_the), changed = saverChanged) { prefs.setDataSaver(it) }
+            SwitchRow(tr(R.string.offline_first_on_mobile_data), s.offlineFirstMobile, info = tr(R.string.offline_first_on_mobile_data_info), changed = offlineFirstChanged) { prefs.setOfflineFirstMobile(it) }
             val shown = mobileUsesShown(s)
             ShowChipsRow(
                 tr(R.string.dd_use_mobile_data_for), shown.map { use -> ShowOption(use.label, use in uses) { setUse(use, it) } },
@@ -580,6 +582,7 @@ val downloadsDataIndex: List<SettingEntry> by lazy {
             SettingEntry(page, covers, tr(R.string.recently_played_covers), tr(R.string.canvas_storage_cache), needs = canvas),
             SettingEntry(page, data, tr(R.string.load_ahead), tr(R.string.preload_buffer)),
             SettingEntry(page, data, tr(R.string.data_saver), tr(R.string.cellular_low_data)),
+            SettingEntry(page, data, tr(R.string.offline_first_on_mobile_data), tr(R.string.offline_first_on_mobile_data_keywords)),
             SettingEntry(page, data, tr(R.string.dd_use_mobile_data_for), MobileUse.entries.joinToString(" ") { it.label } + " " + useWords),
         )
     }

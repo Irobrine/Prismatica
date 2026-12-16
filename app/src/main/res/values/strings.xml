@@ -1898,6 +1898,11 @@
     <string name="sign_in_to_youtube_music_first">Sign in to YouTube Music first</string>
     <string name="data_saver">Data saver</string>
     <string name="cellular_low_data">cellular low data</string>
+    <string name="offline_first_on_mobile_data">Offline-first on mobile data</string>
+    <string name="offline_first_on_mobile_data_info">Only play songs on your phone over mobile data; ask before streaming others</string>
+    <string name="offline_first_on_mobile_data_keywords">offline first mobile data cellular downloaded cached</string>
+    <string name="play_over_mobile_data_q">Play over mobile data?</string>
+    <string name="play_once">Play once</string>
     <string name="sound">Sound</string>
     <string name="normalize_volume">Same loudness for every song</string>
     <string name="loudness_lufs_level">loudness lufs level</string>

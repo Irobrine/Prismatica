@@ -579,12 +579,15 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     var transitionOpen by remember { mutableStateOf<TransitionPair?>(null) }
     // Offline (#55): only songs on the phone (downloaded, cached whole, or files) play; the rest show greyed out.
     val online by c.network.online.collectAsState()
-    val ready = remember(songs, downloads, online) { if (online) null else songs.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
+    val metered by c.network.metered.collectAsState()
+    val colSettings by c.settings.flow.collectAsState()
+    val offlineMode = !online || com.prism.music.playback.OfflineQueue.isOfflineFirst(colSettings.offlineFirstMobile, online, metered)
+    val ready = remember(songs, downloads, offlineMode) { if (!offlineMode) null else songs.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
     // A collection queue carries one version per group; a direct tap on a song still plays that exact version below.
     val playable = remember(visible, ready, dedup) { dedup.queue(playableCollectionSongs(visible, ready)) }
     val playFrom: (List<Song>, Song, QueueSource) -> Unit = { list, s, src ->
         when {
-            ready != null && s.id !in ready -> Toast.makeText(context, tr(R.string.you_re_offline_and_this_song), Toast.LENGTH_SHORT).show()
+            ready != null && s.id !in ready && !online -> Toast.makeText(context, tr(R.string.you_re_offline_and_this_song), Toast.LENGTH_SHORT).show()
             else -> {
                 // A tap on a greyed row still tries it (the stream resolver can often play it); the other greyed ones stay out.
                 val q = playableCollectionSongs(list, ready, keep = s)
@@ -2714,7 +2717,7 @@ internal fun offlineStatusLine(base: String, tail: String): String {
 }
 /** Songs from [songs] that may enter the queue from a collection page (leaving out greyed tracks, except the one tapped ([keep]), and offline-missing ones). */
 internal fun playableCollectionSongs(songs: List<Song>, ready: Set<String>?, keep: Song? = null): List<Song> =
-    songs.filter { (!it.unavailable || it.id == keep?.id) && (ready == null || it.id in ready) }
+    songs.filter { (!it.unavailable || it.id == keep?.id) && (ready == null || it.id in ready || it.id == keep?.id) }
 
 /** Whether a collection row should be drawn dimmed (unreleased / unavailable, or not on the phone while offline). */
 internal fun isCollectionRowDimmed(song: Song, ready: Set<String>?): Boolean =
