@@ -2469,7 +2469,7 @@
     <string name="a_downloaded_song_s_animated_cover">A downloaded song\'s animated cover is kept on the phone too, so it plays offline. An album\'s songs share one copy.</string>
     <string name="what_prism_may_use_mobile_data">What Prism may use mobile data for. On Wi-Fi none of these change anything.</string>
     <string name="uses_much_less_data_off_wi">Uses much less data off Wi-Fi</string>
-    <string name="on_mobile_data_pictures_at_the">On mobile data: pictures at the size they\'re shown, no artist photos for lists, no animated covers (saved ones still play), songs at your mobile data quality and at most Normal (even with lossless on), and videos at 480p at most. Wi-Fi is unaffected.</string>
+    <string name="on_mobile_data_pictures_at_the">On mobile data: pictures at the size they\'re shown, no artist photos for lists, no animated covers (saved ones still play), no heatmaps, Premium-only features skipped, background syncs and prefetches paused, songs at your mobile data quality and at most Normal (even with lossless on), and videos at 480p at most. Wi-Fi is unaffected.</string>
     <string name="the_next_song_s_start_about">The next song\'s start, about 0.3 MB</string>
     <string name="whole_songs_about_3_8_mb">Whole songs, about 3–8 MB each</string>
     <string name="off_songs_are_only_loaded_ahead">Off, songs are only loaded ahead on Wi-Fi (Playback &amp; sound → Load ahead). Whole songs loaded ahead count toward Smart Downloads\' space.</string>

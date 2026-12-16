@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -15,6 +17,15 @@ class SoundProofSyncWorker(context: Context, params: WorkerParameters) : Corouti
     override suspend fun doWork(): Result {
         val c = applicationContext.container
         if (!c.settings.current.soundProof.enabled) return Result.success()
+        if (c.dataSaving()) {
+            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                "soundproof_sync_resume",
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<SoundProofSyncWorker>().setConstraints(net).build(),
+            )
+            return Result.success()
+        }
         return c.soundProof.syncDump(forceFull = false).fold(
             onSuccess = { Result.success() },
             onFailure = { Result.retry() },

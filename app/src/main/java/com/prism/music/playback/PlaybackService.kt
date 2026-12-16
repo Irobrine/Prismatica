@@ -3000,14 +3000,17 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val next = player.getMediaItemAt(i).mediaId.takeIf { it.isNotBlank() } ?: return
         warmedNext = next
         // Settings → Load ahead: the next song or three loaded whole, once this one is under way.
-        val preload = c.settings.current.preload
+        val preload = com.prism.music.data.prefs.effectivePreload(c.settings.current.preload, c.dataSaving())
         preloadJob?.cancel()
         if (preload.songs > 0) {
             val playing = player.currentMediaItem?.mediaId
             val ids = upcoming(preload.songs).map { it.mediaId }.filter { it.isNotBlank() && !c.downloads.isDownloaded(it) }
             preloadJob = scope.launch {
                 if (playing != null) untilUnderWay(playing, UNDER_WAY_MS)
-                for (id in ids) withContext(Dispatchers.IO) { c.warmUp(id, whole = true, cellular = c.settings.current.preloadCellular) }
+                for (id in ids) {
+                    if (c.dataSaving()) break
+                    withContext(Dispatchers.IO) { c.warmUp(id, whole = true, cellular = c.settings.current.preloadCellular) }
+                }
             }
         }
         // Settings → Downloads → Download songs ahead: the next few in the queue saved for offline too.
@@ -3023,7 +3026,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             ?.takeIf { it.isNotBlank() && !it.startsWith(Song.LOCAL_PREFIX) && !it.startsWith(Song.RSS_PREFIX) && !c.downloads.isDownloaded(it) }
         scope.launch(Dispatchers.IO) {
             c.warmUp(next, cellular = c.settings.current.preloadCellular)
-            afterNext?.let { c.streams.prefetch(it) }
+            if (!c.dataSaving()) afterNext?.let { c.streams.prefetch(it) }
             // A live stream coming up is lined up as one, so it starts without a failed attempt first.
             if (runCatching { c.streams.isLive(next) }.getOrDefault(false)) withContext(Dispatchers.Main) {
                 val at = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == next && it != player.currentMediaItemIndex }

@@ -114,8 +114,20 @@ class KeptScans(private val prefs: SharedPreferences) {
  * unmetered network unless mobile-data scanning is allowed. One set at a time.
  */
 class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineScope) {
+    @Volatile private var activeSet: MeasureScope? = null
+
     @OptIn(FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun watch() {
+        scope.launch {
+            combine(c.settings.flow.map { it.dataSaver }, c.network.metered) { _, _ -> c.dataSaving() }
+                .distinctUntilChanged()
+                .collect { saving ->
+                    val current = activeSet
+                    if (saving && c.fullScan.keepingUp && current != MeasureScope.DOWNLOADED && current != MeasureScope.PHONE) {
+                        c.fullScan.stop()
+                    }
+                }
+        }
         scope.launch {
             combine(c.settings.flow.map { it.behavior.keepSetsScanned }, c.keptScans.marked) { on, marked -> on && marked.isNotEmpty() }
                 .distinctUntilChanged()
@@ -142,6 +154,7 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
         c.db.songs().recentFlow(1).map { it.firstOrNull()?.id }.distinctUntilChanged().drop(1).map { },
         c.visible.drop(1).filter { it }.map { },
         c.network.metered.drop(1).filter { !it }.map { },
+        c.settings.flow.map { it.dataSaver }.distinctUntilChanged().drop(1).filter { !it }.map { },
         c.settings.flow.map { it.mixTempoOnCellular }.distinctUntilChanged().drop(1).filter { it }.map { },
         chargingFlow().distinctUntilChanged().drop(1).filter { it }.map { },
     )
@@ -184,7 +197,7 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
      */
     private fun canScanOnCurrentNetwork(set: MeasureScope): Boolean =
         set == MeasureScope.DOWNLOADED || set == MeasureScope.PHONE ||
-            c.analyseSongs.network(c.settings.current.mixTempoOnCellular)
+            (!c.dataSaving() && c.analyseSongs.network(c.settings.current.mixTempoOnCellular))
 
     /** Each marked set's new songs, each through a keep-up of its own once nothing stands in the way. */
     private suspend fun keepUp() {
@@ -203,6 +216,7 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
             // Started once nothing stands in the way; refused when something slipped in between, then tried again.
             while (true) {
                 if (c.fullScan.keepUp(set, new)) {
+                    activeSet = set
                     FullScanService.start(c.app)
                     break
                 }
@@ -213,7 +227,11 @@ class KeepSetsScanned(private val c: AppContainer, private val scope: CoroutineS
             }
             // One set at a time: the next waits for this one's end (finished, stopped or given up).
             // FullScanService owns the off-screen-on-battery guard for the service's full lifetime.
-            c.fullScan.running.first { !it }
+            try {
+                c.fullScan.running.first { !it }
+            } finally {
+                activeSet = null
+            }
         }
     }
 

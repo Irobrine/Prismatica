@@ -95,6 +95,18 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val c = applicationContext.container
         val s = c.settings.current
         if (!runs(s.smartDownloads, c.isTv)) return Result.success()
+        fun enqueueResume() {
+            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                "smart_downloads_resume",
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<SmartDownloadWorker>().setConstraints(net).build(),
+            )
+        }
+        if (c.dataSaving()) {
+            enqueueResume()
+            return Result.success()
+        }
         val quality = s.audioQuality
         val now = System.currentTimeMillis()
         val downloads = c.downloads.downloads.value
@@ -181,7 +193,12 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 st == Download.STATE_COMPLETED && id !in target && rotated < 25 -> { c.downloads.remove(id, byListener = false); rotated++ }
             }
         }
-        toAdd.forEach { song ->
+        for (song in toAdd) {
+            if (c.dataSaving()) {
+                c.downloads.refreshSmartIds()
+                enqueueResume()
+                return Result.success()
+            }
             c.db.songs().upsert(song.toEntity(c.db.songs().get(song.id)).copy(smartDownload = true))
             c.downloads.download(song)
         }

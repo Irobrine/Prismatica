@@ -293,7 +293,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         val s = c.settings.current
         val waiting = { d: DownloadInfo -> d.state == Download.STATE_QUEUED || d.state == Download.STATE_DOWNLOADING }
         val smart = _smartIds.value
-        val picksOnly = s.smartDownloads && s.smartDownloadsCellular &&
+        val picksOnly = s.smartDownloads && s.smartDownloadsCellular && !c.dataSaving() &&
             _media.value.any { (id, d) -> id in smart && waiting(d) } &&
             _media.value.none { (id, d) -> id !in smart && waiting(d) } &&
             _videoParts.value.values.none { it.state == Download.STATE_QUEUED || it.state == Download.STATE_DOWNLOADING }
@@ -519,7 +519,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             )
         }
         scope.launch {
-            c.settings.flow.collect { applyRequirements() }
+            kotlinx.coroutines.flow.combine(c.settings.flow, c.network.metered) { _, _ -> Unit }.collect { applyRequirements() }
         }
         scope.launch(Dispatchers.Main) { c.visible.collect { holdInBackground() } }
     }

@@ -1603,6 +1603,12 @@ enum class CoverSize(val label: String, val extra: Float) { STANDARD(tr(R.string
 /** How much of the queue is loaded ahead while a song plays: the next song's first seconds, or whole songs. */
 enum class Preload(val label: String, val songs: Int) { START(tr(R.string.next_song_s_start), 0), NEXT(tr(R.string.next_song), 1), NEXT3(tr(R.string.next_3_songs), 3) }
 
+/** Effective load-ahead mode: Data saver on mobile data caps it to [Preload.START] without changing the stored setting. */
+fun effectivePreload(stored: Preload, dataSaving: Boolean): Preload = if (dataSaving) Preload.START else stored
+
+/** Whether background network work should run right now (paused while Data saver on metered/offline-first is active). */
+fun shouldRunBackgroundWork(dataSaving: Boolean): Boolean = !dataSaving
+
 /** Where immersive mode's lyrics go: a line at a time high, in the middle or low on the screen, or all of them over it. */
 enum class ImmersiveLyrics(val label: String) { HIGH(tr(R.string.high)), MIDDLE(tr(R.string.middle)), LOW(tr(R.string.low)), FULL(tr(R.string.full_screen)) }
 enum class ImmersiveArt(val label: String, val zoom: Float) { FILL(tr(R.string.fill_the_screen), 1f), ZOOMED(tr(R.string.zoomed_out), 0.4f), WHOLE(tr(R.string.whole_cover), 0f) }

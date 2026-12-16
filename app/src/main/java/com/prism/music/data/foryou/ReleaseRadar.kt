@@ -69,7 +69,7 @@ class ReleaseRadar(private val c: AppContainer) {
     }
 
     /** Looks round the listener's artists (if it hasn't for [minHours]), finds new releases, and updates the playlist. */
-    suspend fun refresh(minHours: Int = 0): Int = lock.withLock {
+    suspend fun refresh(minHours: Int = 0, stopWhenDataSaving: Boolean = false): Int = lock.withLock {
         val now = System.currentTimeMillis()
         if (minHours > 0 && now - prefs.getLong(LAST_RUN, 0) < minHours * 3_600_000L) return@withLock 0
         _running.value = true
@@ -80,6 +80,10 @@ class ReleaseRadar(private val c: AppContainer) {
             val today = LocalDate.now()
             var found = 0
             for ((i, a) in artists.withIndex()) {
+                if (stopWhenDataSaving && c.dataSaving()) {
+                    prefs.edit().putStringSet(CHECKED, HashSet(checked)).apply()
+                    return@withLock found
+                }
                 if (i > 0) delay(PAGE_GAP_MS)
                 val page = runCatching { withContext(Dispatchers.IO) { c.ytm.artist(a.id) } }.getOrNull() ?: continue
                 val known = c.db.releases().idsFor(a.id).toSet()
@@ -351,6 +355,24 @@ class ReleaseRadar(private val c: AppContainer) {
 class ReleaseRadarWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext.container
-        return runCatching { c.releaseRadar.refresh(minHours = 12) }.fold({ Result.success() }, { Result.retry() })
+        fun enqueueResume() {
+            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                "release_radar_resume",
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<ReleaseRadarWorker>().setConstraints(net).build(),
+            )
+        }
+        if (c.dataSaving()) {
+            enqueueResume()
+            return Result.success()
+        }
+        return runCatching { c.releaseRadar.refresh(minHours = 12, stopWhenDataSaving = true) }.fold(
+            {
+                if (c.dataSaving()) enqueueResume()
+                Result.success()
+            },
+            { Result.retry() },
+        )
     }
 }
