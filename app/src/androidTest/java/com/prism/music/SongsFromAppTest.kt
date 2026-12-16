@@ -72,7 +72,7 @@ class SongsFromAppTest {
         compose.clickWhenFound(hasTestTag("fromDone"))
 
         compose.waitUntil(10_000) { has("Test song 1") && has("Test song 3") }
-        compose.waitUntil(5_000) { has("1 playlist") && has("Original order") }
+        compose.waitUntil(5_000) { has("From…") && has("Original order") }
         Fixture.screenshot("songs-from")
         assertEquals(SongsFrom(false, listOf(id)), SongsFrom.decode(c.library.sortOf(SongsFrom.KEY)))
         assertEquals("nothing was liked", 0, c.library.likedShown.value.count { s -> songs.any { it.id == s.id } })

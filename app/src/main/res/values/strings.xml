@@ -5402,6 +5402,7 @@
     <string name="smart_info_never_played">Songs of yours you\'ve never played in Prism, like ones you liked or downloaded and haven\'t got to. Isn\'t: the ones you\'ve played.</string>
     <!-- 1.8.3 Songs from -->
     <string name="songs_from">Songs from</string>
+    <string name="songs_from_button">From…</string>
     <string name="your_likes_stay_as_they_are">Only what this tab shows changes. Your likes stay as they are.</string>
     <string name="search_these_songs">Search these songs</string>
     <!-- 1.8.3 Search your library -->

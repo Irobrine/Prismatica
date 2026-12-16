@@ -1104,8 +1104,8 @@ fun LibraryScreen(bottomPadding: Dp) {
                         item(span = { GridItemSpan(maxLineSpan) }, key = "songsFrom") {
                             Row(Modifier.fillMaxWidth().keepsTouchRoom().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 com.prism.music.ui.components.PrismChip(
-                                    !activeSongsFrom.isDefault, { choosingFrom = true }, songsFromLabel(activeSongsFrom),
-                                    (if (songsBase.isNotEmpty()) Modifier.weight(1f) else Modifier).testTag("songsFrom"), icon = PrismIcons.QueueMusic,
+                                    !activeSongsFrom.isDefault, { choosingFrom = true }, tr(R.string.songs_from_button),
+                                    Modifier.testTag("songsFrom"), icon = PrismIcons.QueueMusic,
                                 )
                                 // #537: only the downloaded ones, in the same order.
                                 if (anyDownloads) {
@@ -1120,6 +1120,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                     androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 }
                                 if (songsBase.isNotEmpty()) {
+                                    Spacer(Modifier.weight(1f))
                                     Spacer(Modifier.width(8.dp))
                                     com.prism.music.ui.components.DedupToggle(com.prism.music.data.dedup.DedupScope.SONGS, dedup.enabled) { dedupSheet = true }
                                     Spacer(Modifier.width(8.dp))
@@ -1662,7 +1663,7 @@ private fun OpenPlaylistLinkDialog(onDismiss: () -> Unit, onOpen: (String) -> Un
     )
 }
 
-/** Songs' "From" chip and picker summary: "Liked songs", "Liked songs + Downloads + 2 playlists", "3 playlists", or "None chosen". */
+/** Songs' picker summary: "Liked songs", "Liked songs + Downloads + 2 playlists", "3 playlists", or "None chosen". */
 internal fun songsFromLabel(from: com.prism.music.data.SongsFrom): String = listOfNotNull(
     tr(R.string.liked_songs).takeIf { from.liked },
     tr(R.string.downloads).takeIf { from.downloads },
