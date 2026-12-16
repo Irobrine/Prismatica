@@ -411,12 +411,14 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         scope.launch(Dispatchers.IO) {
             val map = mutableMapOf<String, DownloadInfo>()
             val parts = mutableMapOf<String, Download>()
-            manager.downloadIndex.getDownloads().use { cursor ->
-                while (cursor.moveToNext()) {
-                    val d = cursor.download
-                    if (isVideoPart(d.request.id)) parts[d.request.id] = d else map[d.request.id] = d.info()
+            runCatching {
+                manager.downloadIndex.getDownloads().use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val d = cursor.download
+                        if (isVideoPart(d.request.id)) parts[d.request.id] = d else map[d.request.id] = d.info()
+                    }
                 }
-            }
+            }.onFailure { android.util.Log.e("PrismDownload", "failed to read download index", it) }
             _media.value = map
             _videoParts.value = parts
             publish()

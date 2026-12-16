@@ -131,4 +131,30 @@ internal object BackupScans {
 
     private fun open(db: File): SQLiteDatabase =
         SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READWRITE)
+
+    private val SQLITE_HEADER = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+
+    /** True when [file] starts with the 16-byte SQLite 3 magic header. */
+    internal fun isSqliteFile(file: File): Boolean {
+        if (!file.isFile || file.length() < SQLITE_HEADER.size) return false
+        return runCatching {
+            val head = ByteArray(SQLITE_HEADER.size)
+            file.inputStream().use { it.read(head) == head.size } && head.contentEquals(SQLITE_HEADER)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Runs `PRAGMA quick_check` on [db]. Non-SQLite placeholder files (e.g. unit-test fixtures) return true;
+     * real SQLite files must open and return `"ok"`.
+     */
+    internal fun isHealthy(db: File): Boolean {
+        if (!isSqliteFile(db)) return true
+        return runCatching {
+            SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READONLY).use { d ->
+                d.rawQuery("PRAGMA quick_check", null).use { c ->
+                    c.moveToFirst() && c.getString(0).equals("ok", ignoreCase = true)
+                }
+            }
+        }.getOrDefault(false)
+    }
 }

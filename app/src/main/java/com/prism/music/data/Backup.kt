@@ -135,6 +135,7 @@ class Backup(private val c: AppContainer) {
         // Fold Room's write-ahead log into the main file so the copy is complete.
         runCatching { c.db.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA wal_checkpoint(FULL)")).close() }
         c.checkpointDedup()
+        if (BackupPart.DOWNLOADS in parts) c.checkpointExoDb()
         val withDownloads = BackupPart.DOWNLOADS in parts
         val manifest = BackupManifest(
             format = FORMAT, app = ctx.packageName, versionCode = BuildConfig.VERSION_CODE, versionName = BuildConfig.VERSION_NAME,
@@ -203,13 +204,22 @@ class Backup(private val c: AppContainer) {
                 zip.closeEntry()
                 sums[name] = hex(digest.digest())
             }
-            // History or Scan results, not both: each database goes as a copy holding only that part's rows.
-            if (onlyOneOf(parts)) {
+            // Snapshot databases cleanly (main + -wal folded into one DELETE-mode file, no -shm).
+            val dbsToSnapshot = buildList {
+                if (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) {
+                    add(DB)
+                    add(DEDUP_DB)
+                }
+                if (BackupPart.DOWNLOADS in parts) add(EXO_DB)
+            }
+            if (dbsToSnapshot.isNotEmpty()) {
                 val scratch = File(ctx.cacheDir, "backup_db").apply { deleteRecursively(); mkdirs() }
                 try {
-                    for (db in listOf(DB, DEDUP_DB)) {
+                    for (db in dbsToSnapshot) {
                         val copy = BackupScans.copyOf(File(data, "databases"), db, scratch) ?: continue
-                        BackupScans.strip(copy, BackupScans.tablesOf(db), keepScans = BackupPart.SCANS in parts)
+                        if ((db == DB || db == DEDUP_DB) && onlyOneOf(parts)) {
+                            BackupScans.strip(copy, BackupScans.tablesOf(db), keepScans = BackupPart.SCANS in parts)
+                        }
                         val name = "databases/$db"
                         sums[name] = putStreamedEntry(zip, name) { dst ->
                             copy.inputStream().use { src ->
@@ -271,19 +281,19 @@ class Backup(private val c: AppContainer) {
     suspend fun estimate(parts: Set<BackupPart>): Long = withContext(Dispatchers.IO) { estimateNow(parts) }
 
     private fun estimateNow(parts: Set<BackupPart>): Long {
-        val copies = if (onlyOneOf(parts)) {
-            File(data, "databases").listFiles().orEmpty().filter { it.name.startsWith(DB) || it.name.startsWith(DEDUP_DB) }.sumOf { it.length() }
+        val hasHistoryOrScans = BackupPart.HISTORY in parts || BackupPart.SCANS in parts
+        val hasDownloads = BackupPart.DOWNLOADS in parts
+        val copies = if (hasHistoryOrScans || hasDownloads) {
+            File(data, "databases").listFiles().orEmpty().filter {
+                (hasHistoryOrScans && (it.name.startsWith(DB) || it.name.startsWith(DEDUP_DB))) ||
+                    (hasDownloads && it.name.startsWith(EXO_DB))
+            }.sumOf { it.length() }
         } else 0L
         return filesToBackUp(parts).sumOf { it.length() } + copies
     }
 
     private fun filesToBackUp(parts: Set<BackupPart>): List<File> {
         val keep = mutableListOf<File>()
-        // The databases go as they are only with History and Scan results both; one of them goes as a copy (see export).
-        val wholeDbs = BackupPart.HISTORY in parts && BackupPart.SCANS in parts
-        File(data, "databases").listFiles()?.forEach { f ->
-            if ((wholeDbs && (f.name.startsWith(DB) || f.name.startsWith(DEDUP_DB))) || (BackupPart.DOWNLOADS in parts && f.name.startsWith(EXO_DB))) keep += f
-        }
         File(data, "shared_prefs").listFiles()?.forEach { f ->
             if (!f.name.endsWith(".xml")) return@forEach
             if (prefsPart(f.name.removeSuffix(".xml")) in parts) keep += f
@@ -608,7 +618,7 @@ class Backup(private val c: AppContainer) {
         internal fun filesToBackUp(data: File, filesDir: File, parts: Set<BackupPart>): List<File> {
             val keep = mutableListOf<File>()
             File(data, "databases").listFiles()?.forEach { f ->
-                if ((BackupPart.HISTORY in parts && f.name.startsWith(DB)) || (BackupPart.DOWNLOADS in parts && f.name.startsWith(EXO_DB))) keep += f
+                if (!f.name.endsWith("-shm") && ((BackupPart.HISTORY in parts && f.name.startsWith(DB)) || (BackupPart.DOWNLOADS in parts && f.name.startsWith(EXO_DB)))) keep += f
             }
             File(data, "shared_prefs").listFiles()?.forEach { f -> if (prefsPart(f.name.removeSuffix(".xml")) in parts) keep += f }
             filesDir.walkTopDown()
@@ -1152,6 +1162,31 @@ class Backup(private val c: AppContainer) {
                 }
                 // Every staged file is checked again against the backup's hashes before a single thing is replaced.
                 val staged = (stagedFiles(staging, m, whole, parts, split, reused.keys) ?: error(tr(R.string.that_file_isn_t_a_prism_2))).toMutableList()
+                // Strip process-local -shm files and settle any WAL/journal sidecars from older backups after hash verification.
+                staged.filter { it.startsWith("databases/") && it.endsWith("-shm") }.forEach { rel ->
+                    File(staging, rel).delete()
+                }
+                staged.removeAll { it.startsWith("databases/") && it.endsWith("-shm") }
+                for (db in listOf(DB, DEDUP_DB, EXO_DB)) {
+                    if ((db == DB || db == DEDUP_DB) && split && onlyOneOf(parts)) continue
+                    val dbFile = File(staging, "databases/$db")
+                    if (dbFile.isFile && BackupScans.isSqliteFile(dbFile)) {
+                        if (File(dbFile.path + "-wal").isFile || File(dbFile.path + "-journal").isFile) {
+                            runCatching { BackupScans.settle(dbFile) }
+                            listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                                File(dbFile.path + suffix).delete()
+                                staged.remove("databases/$db$suffix")
+                            }
+                        }
+                    }
+                }
+                var exoDropped = false
+                val exoFile = File(staging, "databases/$EXO_DB")
+                if (exoFile.isFile && BackupScans.isSqliteFile(exoFile) && !BackupScans.isHealthy(exoFile)) {
+                    listOf("", "-wal", "-shm", "-journal").forEach { File(exoFile.path + it).delete() }
+                    staged.removeAll { it.startsWith("databases/$EXO_DB") }
+                    exoDropped = true
+                }
                 // History or Scan results alone: each database is the backup's part with this phone's other part, put
                 // together here (in the staging) so the moves below replace it as one file, journal and all.
                 if (split && onlyOneOf(parts)) {
@@ -1183,7 +1218,7 @@ class Backup(private val c: AppContainer) {
                     val values = if (settingsFile.exists()) InnerTube.json.decodeFromString(SETTINGS_MAP, settingsFile.readText()) else emptyMap()
                     InnerTube.json.encodeToString(RestoredSettings.serializer(), RestoredSettings(m.parts.orEmpty(), values))
                 } else null
-                val redownload = !m.withDownloads && m.downloads.isNotEmpty()
+                val redownload = (!m.withDownloads || exoDropped) && m.downloads.isNotEmpty()
                 // The data downloads the backed-up phone had: offered once Prism is up ([dataDownloadsOffered]).
                 val dataOffer = m.dataDownloads.distinct().take(MAX_DATA_DOWNLOADS).filter { it.length <= MAX_NAME }
                 // A pending offer from an earlier restore is this one's to replace.

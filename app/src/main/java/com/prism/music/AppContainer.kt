@@ -824,7 +824,27 @@ class AppContainer(val app: Application) {
     }
     @Volatile var onStreamResolved: ((String) -> Unit)? = null
 
-    val databaseProvider by lazy { StandaloneDatabaseProvider(app) }
+    private val databaseProviderLazy = lazy {
+        runCatching {
+            val dbFile = app.getDatabasePath("exoplayer_internal.db")
+            if (!File(dbFile.path + "-wal").exists()) {
+                File(dbFile.path + "-shm").takeIf { it.exists() }?.delete()
+            }
+            if (dbFile.isFile && (!com.prism.music.data.BackupScans.isSqliteFile(dbFile) || !com.prism.music.data.BackupScans.isHealthy(dbFile))) {
+                android.util.Log.w("PrismDownload", "Deleting corrupt exoplayer_internal.db before opening")
+                listOf("", "-wal", "-shm", "-journal").forEach { File(dbFile.path + it).delete() }
+            }
+        }
+        StandaloneDatabaseProvider(app)
+    }
+    val databaseProvider get() = databaseProviderLazy.value
+
+    internal fun checkpointExoDb() {
+        if (!databaseProviderLazy.isInitialized()) return
+        runCatching {
+            databaseProviderLazy.value.writableDatabase.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
+        }
+    }
     /** Bytes Smart Downloads' picks take up (kept current by [DownloadRepository]); the song cache has the rest of its space. */
     @Volatile var smartPickBytes = 0L
     /** The song cache keeps within Smart Downloads' space, less what its picks use. */
