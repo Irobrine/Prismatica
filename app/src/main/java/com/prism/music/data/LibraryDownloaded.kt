@@ -10,7 +10,9 @@ import com.prism.music.download.PlaylistDownloads
  * songs of Prism's own playlists and of the pages kept for offline).
  */
 object LibraryDownloaded {
-    fun songs(list: List<Song>, done: (String) -> Boolean): List<Song> = list.filter { done(it.id) }
+    /** Songs that are downloaded, plus local files when [includeLocal] is true. */
+    fun songs(list: List<Song>, done: (String) -> Boolean, includeLocal: Boolean = false): List<Song> =
+        list.filter { done(it.id) || (includeLocal && it.isLocal) }
 
     /** An album with at least one downloaded song, by its id or (another edition's id) by its title. */
     fun <T : BrowseItem> albums(list: List<T>, perId: Map<String, Int>, perTitle: Map<String, Int>, keptWithDownloads: Set<String> = emptySet()): List<T> =

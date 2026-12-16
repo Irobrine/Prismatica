@@ -9,6 +9,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download
 import com.prism.music.data.LibraryDownloaded
+import com.prism.music.data.SongsFrom
+import com.prism.music.data.local.LocalMusic
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.PlaylistItem
@@ -43,6 +45,13 @@ class LibraryDownloadedTest {
     @Test fun songsKeepTheirOrder() {
         val list = listOf(song("a", "A"), song("b", "B"), song("c", "C"))
         assertEquals(listOf("c", "a"), LibraryDownloaded.songs(list.reversed(), setOf("a", "c")::contains).map { it.id })
+    }
+
+    @Test fun songsIncludeLocalOnlyWhenRequested() {
+        val list = listOf(song("a", "A"), song("b", "B"), song("${Song.LOCAL_PREFIX}1", "Local"), song("c", "C"))
+        val done = setOf("a", "c")::contains
+        assertEquals(listOf("a", "c"), LibraryDownloaded.songs(list, done).map { it.id })
+        assertEquals(listOf("a", "${Song.LOCAL_PREFIX}1", "c"), LibraryDownloaded.songs(list, done, includeLocal = true).map { it.id })
     }
 
     @Test fun albumsWithADownloadedSong() {
@@ -82,5 +91,40 @@ class LibraryDownloadedTest {
         compose.onNodeWithTag("downloadedSongs").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Online Tune").fetchSemanticsNodes().isEmpty() }
         assert(compose.onAllNodesWithText("Downloaded Tune").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun theSongsTabsChipKeepsLocalFilesWhenSelectedInSongsFrom() {
+        val kept = song("dl1", "Downloaded Tune")
+        val online = song("on1", "Online Tune")
+        val local = song("${Song.LOCAL_PREFIX}1", "Local File")
+        c.library.setLiked(online, true)
+        c.library.setLiked(kept, true)
+        c.library.setSort(SongsFrom.KEY, SongsFrom(listOf(SongsFrom.Source.Liked, SongsFrom.Source.Local)).encode())
+        c.localMusic.putTracksForTests(listOf(
+            LocalMusic.Track(
+                song = local,
+                uri = android.net.Uri.parse("content://media/external/audio/media/1"),
+                albumId = 0, trackNumber = 0, year = 0, addedAt = 0, mime = "audio/mpeg", size = 1,
+            ),
+        ))
+        val s = AppSettings().let { it.copy(library = it.library.copy(startTab = "SONGS")) }
+        compose.setContent {
+            val nav = Navigator(androidx.navigation.compose.rememberNavController(), openPlayer = {})
+            PrismTheme(s, artworkColor = null) {
+                CompositionLocalProvider(LocalContainer provides c, LocalNavigator provides nav) { LibraryScreen(bottomPadding = 0.dp) }
+            }
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Online Tune").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Local File").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitUntil(10_000) {
+            c.downloadState.value = mapOf(kept.id to DownloadInfo(kept, Download.STATE_COMPLETED, 100f, 1L))
+            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("downloadedSongs")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("downloadedSongs").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Online Tune").fetchSemanticsNodes().isEmpty() }
+        assert(compose.onAllNodesWithText("Downloaded Tune").fetchSemanticsNodes().isNotEmpty())
+        assert(compose.onAllNodesWithText("Local File").fetchSemanticsNodes().isNotEmpty())
     }
 }

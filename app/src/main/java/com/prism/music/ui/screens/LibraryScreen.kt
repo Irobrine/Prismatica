@@ -602,8 +602,8 @@ fun LibraryScreen(bottomPadding: Dp) {
                     SongSort.ALBUM -> songsBase.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
                 }
             }
-            val downloadedFilteredSongs = remember(sortedSongs, onlyDownloadedSongs, doneIds, standIns) {
-                if (onlyDownloadedSongs) LibraryDownloaded.songs(sortedSongs, songDone) else sortedSongs
+            val downloadedFilteredSongs = remember(sortedSongs, onlyDownloadedSongs, doneIds, standIns, songsFrom.local) {
+                if (onlyDownloadedSongs) LibraryDownloaded.songs(sortedSongs, songDone, includeLocal = songsFrom.local) else sortedSongs
             }
             // Each song's names as search reads them, cached incrementally across queries, sorts and spelling batches:
             // warming starts as soon as the search field is focused, and Latin-only songs are never recomputed when
