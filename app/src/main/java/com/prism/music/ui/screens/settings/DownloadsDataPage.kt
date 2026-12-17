@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,6 +31,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
+import com.prism.music.data.StorageBreakdown
+import com.prism.music.data.StorageCategory
+import com.prism.music.data.StorageResources
 import com.prism.music.data.local.LocalLossless
 import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.songCount
@@ -60,6 +64,7 @@ import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.LocalUi
 import com.prism.music.ui.theme.PrismIcons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -442,6 +447,9 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
                 c.dataUsage.reset()
             }
         }
+        group(tr(R.string.resource_management)) {
+            DdResourceManagement()
+        }
     }
 }
 
@@ -484,23 +492,143 @@ private fun DdOwnSongFiles(changed: Boolean) {
 /**
  * I220 (#757): a Clear row that asks first. A tap opens a dialog naming what goes ([what]); Cancel keeps it all, and only
  * Clear runs [onClear]. A wrong tap on a row of this page used to lose downloads or cache at once.
+ * When [confirmDelaySeconds] > 0, the Clear button stays disabled while counting down before allowing confirmation.
  */
 @Composable
-internal fun ClearRow(title: String, value: String?, info: String?, what: String, enabled: Boolean = true, onClear: () -> Unit) {
+internal fun ClearRow(
+    title: String,
+    value: String?,
+    info: String?,
+    what: String,
+    enabled: Boolean = true,
+    confirmDelaySeconds: Int = 0,
+    onClear: () -> Unit,
+) {
     var asking by remember { mutableStateOf(false) }
     LinkRow(title, value = value, info = info, enabled = enabled, action = true) { asking = true }
     if (asking) {
+        var remaining by remember(confirmDelaySeconds) { mutableIntStateOf(confirmDelaySeconds.coerceAtLeast(0)) }
+        LaunchedEffect(asking, confirmDelaySeconds) {
+            remaining = confirmDelaySeconds.coerceAtLeast(0)
+            while (remaining > 0) {
+                delay(1_000L)
+                remaining--
+            }
+        }
         com.prism.music.ui.components.CountsAsOpenWindow()
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { asking = false },
             title = { Text(title) },
             text = { Text(what) },
             confirmButton = {
-                com.prism.music.ui.components.PrismTextButton(onClick = { asking = false; onClear() }) { Text(tr(R.string.clear)) }
+                com.prism.music.ui.components.PrismTextButton(
+                    onClick = { asking = false; onClear() },
+                    enabled = remaining <= 0,
+                ) {
+                    Text(if (remaining > 0) tr(R.string.rm_clear_in_seconds, remaining) else tr(R.string.clear))
+                }
             },
             dismissButton = { com.prism.music.ui.components.PrismTextButton(onClick = { asking = false }) { Text(tr(R.string.cancel)) } },
         )
     }
+}
+
+internal const val RESOURCE_CLEAR_DELAY_SECONDS = 5
+
+/** Storage breakdown across Prismatica's resource categories, each clearable after a 5-second confirmation delay. */
+@Composable
+private fun DdResourceManagement() {
+    val c = LocalContainer.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val downloads by c.downloadState.collectAsState()
+    val smartIds by c.downloads.smartIds.collectAsState()
+    val modelStates by c.models.states.collectAsState()
+    val savedCanvas by c.canvas.saved.collectAsState()
+    var version by remember { mutableIntStateOf(0) }
+    val fmt = com.prism.music.data.DataUsageLogic::formatBytes
+
+    val breakdown by produceState(StorageBreakdown(), version, downloads, smartIds, modelStates, savedCanvas) {
+        value = withContext(Dispatchers.IO) { StorageResources.measure(c) }
+    }
+    val freeBytes = remember(version, breakdown) { runCatching { context.filesDir.usableSpace }.getOrDefault(0L) }
+
+    fun sizeValue(bytes: Long): String = if (bytes > 0L) tr(R.string.tap_to_clear, fmt(bytes)) else tr(R.string.rm_empty)
+
+    fun clearCategory(category: StorageCategory) {
+        scope.launch {
+            StorageResources.clear(c, category)
+            version++
+        }
+    }
+
+    LinkRow(
+        tr(R.string.rm_storage_used),
+        value = fmt(breakdown.total),
+        info = tr(
+            R.string.rm_storage_breakdown,
+            fmt(breakdown.downloads),
+            fmt(breakdown.smartDownloads),
+            fmt(breakdown.modelsAndDictionaries),
+            fmt(breakdown.animatedCovers),
+            fmt(breakdown.vocalsAndStems),
+            fmt(breakdown.imageAndAppCache),
+        ) + "\n" + tr(R.string.rm_device_free, fmt(freeBytes)),
+    ) {}
+
+    ClearRow(
+        tr(R.string.rm_downloads),
+        value = sizeValue(breakdown.downloads),
+        info = tr(R.string.rm_downloads_info),
+        what = tr(R.string.rm_downloads_clear_what),
+        enabled = breakdown.downloads > 0L,
+        confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+    ) { clearCategory(StorageCategory.DOWNLOADS) }
+
+    ClearRow(
+        tr(R.string.rm_smart_downloads),
+        value = sizeValue(breakdown.smartDownloads),
+        info = tr(R.string.rm_smart_downloads_info),
+        what = tr(R.string.rm_smart_downloads_clear_what),
+        enabled = breakdown.smartDownloads > 0L,
+        confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+    ) { clearCategory(StorageCategory.SMART_DOWNLOADS) }
+
+    ClearRow(
+        tr(R.string.rm_models_dictionaries),
+        value = sizeValue(breakdown.modelsAndDictionaries),
+        info = tr(R.string.rm_models_dictionaries_info),
+        what = tr(R.string.rm_models_dictionaries_clear_what),
+        enabled = breakdown.modelsAndDictionaries > 0L,
+        confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+    ) { clearCategory(StorageCategory.MODELS_AND_DICTIONARIES) }
+
+    ClearRow(
+        tr(R.string.rm_animated_covers),
+        value = sizeValue(breakdown.animatedCovers),
+        info = tr(R.string.rm_animated_covers_info),
+        what = tr(R.string.rm_animated_covers_clear_what),
+        enabled = breakdown.animatedCovers > 0L,
+        confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+    ) { clearCategory(StorageCategory.ANIMATED_COVERS) }
+
+    ClearRow(
+        tr(R.string.rm_vocals_stems),
+        value = sizeValue(breakdown.vocalsAndStems),
+        info = tr(R.string.rm_vocals_stems_info),
+        what = tr(R.string.rm_vocals_stems_clear_what),
+        enabled = breakdown.vocalsAndStems > 0L,
+        confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+    ) { clearCategory(StorageCategory.VOCALS_AND_STEMS) }
+
+    ClearRow(
+        tr(R.string.rm_image_app_cache),
+        value = sizeValue(breakdown.imageAndAppCache),
+        info = tr(R.string.rm_image_app_cache_info),
+        what = tr(R.string.rm_image_app_cache_clear_what),
+        enabled = breakdown.imageAndAppCache > 0L,
+        confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+    ) { clearCategory(StorageCategory.IMAGE_AND_APP_CACHE) }
 }
 
 /** Animated covers kept on the phone: the ones saved from the player, and the recently played ones. A tap empties one. */
@@ -650,6 +778,13 @@ val downloadsDataIndex: List<SettingEntry> by lazy {
             SettingEntry(page, data, tr(R.string.dd_use_mobile_data_for), MobileUse.entries.joinToString(" ") { it.label } + " " + useWords),
             SettingEntry(page, tr(R.string.data_usage), tr(R.string.mobile_data_cap), tr(R.string.mobile_data_cap_keywords)),
             SettingEntry(page, tr(R.string.data_usage), tr(R.string.data_usage_reset), tr(R.string.data_usage)),
+            SettingEntry(page, tr(R.string.resource_management), tr(R.string.rm_storage_used), tr(R.string.rm_keywords)),
+            SettingEntry(page, tr(R.string.resource_management), tr(R.string.rm_downloads), tr(R.string.rm_keywords)),
+            SettingEntry(page, tr(R.string.resource_management), tr(R.string.rm_smart_downloads), tr(R.string.rm_keywords)),
+            SettingEntry(page, tr(R.string.resource_management), tr(R.string.rm_models_dictionaries), tr(R.string.rm_keywords)),
+            SettingEntry(page, tr(R.string.resource_management), tr(R.string.rm_animated_covers), tr(R.string.rm_keywords)),
+            SettingEntry(page, tr(R.string.resource_management), tr(R.string.rm_vocals_stems), tr(R.string.rm_keywords)),
+            SettingEntry(page, tr(R.string.resource_management), tr(R.string.rm_image_app_cache), tr(R.string.rm_keywords)),
         )
     }
 }

@@ -2,6 +2,8 @@ package com.prism.music
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,11 +31,17 @@ class ClearConfirmTest {
 
     private var cleared = 0
 
-    private fun show() {
+    private fun show(delaySeconds: Int = 0) {
         compose.setContent {
             PrismTheme(AppSettings(), artworkColor = null) {
                 CompositionLocalProvider(LocalContainer provides c) {
-                    ClearRow("Clear Smart Downloads", value = "5 MB used", info = null, what = "This removes the songs it saved ahead.") { cleared++ }
+                    ClearRow(
+                        "Clear Smart Downloads",
+                        value = "5 MB used",
+                        info = null,
+                        what = "This removes the songs it saved ahead.",
+                        confirmDelaySeconds = delaySeconds,
+                    ) { cleared++ }
                 }
             }
         }
@@ -63,6 +71,40 @@ class ClearConfirmTest {
         compose.onNodeWithText("Clear").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("This removes the songs it saved ahead.").assertDoesNotExist()
+        assertEquals(1, cleared)
+    }
+
+    @Test fun delayedConfirmWaitsFiveSecondsBeforeEnablingClear() {
+        show(delaySeconds = 5)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Clear Smart Downloads").performClick()
+        repeat(3) {
+            compose.mainClock.advanceTimeBy(50L)
+            compose.waitForIdle()
+        }
+
+        compose.onNodeWithText("This removes the songs it saved ahead.").assertExists()
+        compose.onNodeWithText("Clear (5s)").assertIsNotEnabled()
+        compose.onNodeWithText("Clear (5s)").performClick()
+        repeat(2) {
+            compose.mainClock.advanceTimeBy(50L)
+            compose.waitForIdle()
+        }
+        assertEquals(0, cleared)
+
+        compose.mainClock.advanceTimeBy(4_000L)
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear (1s)").assertIsNotEnabled()
+        assertEquals(0, cleared)
+
+        compose.mainClock.advanceTimeBy(1_000L)
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear").assertIsEnabled()
+        compose.onNodeWithText("Clear").performClick()
+        repeat(2) {
+            compose.mainClock.advanceTimeBy(50L)
+            compose.waitForIdle()
+        }
         assertEquals(1, cleared)
     }
 }

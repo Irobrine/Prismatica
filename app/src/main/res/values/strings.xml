@@ -6878,4 +6878,30 @@
         <item quantity="one">Retrying 1 download with %2$s</item>
         <item quantity="other">Retrying %1$d downloads with %2$s</item>
     </plurals>
+    <!-- Resource management (Settings → Downloads & data) -->
+    <string name="resource_management">Resource management</string>
+    <string name="rm_storage_used">Storage used</string>
+    <string name="rm_storage_breakdown">Downloads %1$s · Smart downloads %2$s · Models &amp; dictionaries %3$s · Animated covers %4$s · Vocals &amp; stems %5$s · Cache %6$s</string>
+    <string name="rm_device_free">%1$s available on device</string>
+    <string name="rm_downloads">Downloaded music</string>
+    <string name="rm_downloads_info">Songs and videos you downloaded yourself, excluding Smart Downloads.</string>
+    <string name="rm_downloads_clear_what">This permanently removes all songs and videos you downloaded yourself and turns off kept playlists. Smart Downloads stay.</string>
+    <string name="rm_smart_downloads">Smart downloads &amp; cache</string>
+    <string name="rm_smart_downloads_info">Songs picked by Smart Downloads and songs cached while streaming.</string>
+    <string name="rm_smart_downloads_clear_what">This removes all Smart Downloads picks and cached streamed songs. Your own downloads stay.</string>
+    <string name="rm_models_dictionaries">Models &amp; dictionaries</string>
+    <string name="rm_models_dictionaries_info">Japanese kanji dictionaries, Sing voice separation, audio tagging, and lyrics enhancement models.</string>
+    <string name="rm_models_dictionaries_clear_what">This removes all downloaded dictionaries and AI models. Features that rely on them will need to download them again.</string>
+    <string name="rm_animated_covers">Animated covers storage</string>
+    <string name="rm_animated_covers_info">Saved animated covers, recently played covers, and video loops.</string>
+    <string name="rm_animated_covers_clear_what">This removes all saved and cached animated covers and video loops from your phone.</string>
+    <string name="rm_vocals_stems">Vocals &amp; stems</string>
+    <string name="rm_vocals_stems_info">Separated vocals for Sing and generated enhancement stems.</string>
+    <string name="rm_vocals_stems_clear_what">This removes all separated vocal tracks and enhancement stems. They can be generated again when needed.</string>
+    <string name="rm_image_app_cache">Image &amp; app cache</string>
+    <string name="rm_image_app_cache_info">Cached artwork, shared pictures, waveforms, and temporary update files.</string>
+    <string name="rm_image_app_cache_clear_what">This clears cached artwork, shared images, waveforms, and temporary files. They will be rebuilt automatically as needed.</string>
+    <string name="rm_empty">Empty</string>
+    <string name="rm_clear_in_seconds">Clear (%1$ds)</string>
+    <string name="rm_keywords">storage breakdown space clear delete free cache models dictionaries downloads stems</string>
 </resources>

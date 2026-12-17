@@ -1205,6 +1205,14 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         c.clearSongCache()
     }
 
+    /** Removes songs and videos downloaded by the user, leaving Smart Downloads' picks and the song cache intact. */
+    fun clearManualDownloads() {
+        c.keptPlaylists.stopAll()
+        val smart = _smartIds.value
+        val manualIds = (_media.value.keys + _videos.value.keys).filter { it !in smart }.distinct()
+        if (manualIds.isNotEmpty()) removeMany(manualIds)
+    }
+
     // ------------------------------------------------------------ Lyrics for downloads
 
 
@@ -1652,6 +1660,22 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     fun completedSmartSongs(): List<Song> {
         val smart = _smartIds.value
         return completedSongs().filter { it.id in smart }
+    }
+
+    /** Bytes used by songs and videos downloaded by the user (excluding Smart Downloads' picks and local lossless files). */
+    fun manualBytes(): Long {
+        val smart = _smartIds.value
+        val audio = _media.value.filterKeys { it !in smart }.values.sumOf { it.bytes }
+        val video = _videos.value.filterKeys { it !in smart }.values.sumOf { it.bytes }
+        return audio + video
+    }
+
+    /** Bytes used by Smart Downloads' picks. */
+    fun smartPickBytes(): Long {
+        val smart = _smartIds.value
+        val audio = _media.value.filterKeys { it in smart }.values.sumOf { it.bytes }
+        val video = _videos.value.filterKeys { it in smart }.values.sumOf { it.bytes }
+        return audio + video
     }
 
     val totalBytes: Long get() = _downloads.value.values.sumOf { it.bytes } + _videos.value.values.sumOf { it.bytes }
