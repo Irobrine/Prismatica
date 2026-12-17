@@ -494,7 +494,25 @@ fun LibraryScreen(bottomPadding: Dp) {
     val activeSongsFrom = remember(songsFrom, knownPlaylistIds, syncState) {
         if (knownPlaylistIds.isNotEmpty()) songsFrom.onlyIn(knownPlaylistIds) else songsFrom
     }
-    if (choosingFrom) SongsFromSheet(activeSongsFrom, myPlaylists, { choosingFrom = false }) { chosen ->
+    if (choosingFrom) SongsFromSheet(
+        activeSongsFrom, myPlaylists, { choosingFrom = false },
+        onRepopulate = { id ->
+            val context = c.app
+            val title = myPlaylists.firstOrNull { it.id == id }?.title ?: id
+            scope.launch {
+                val songs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { c.playlistSongs.songs(id) }.getOrNull()?.also { songs ->
+                        c.playlistAdded.repopulate(id, songs.map { it.id })
+                    }
+                }
+                if (songs == null) {
+                    android.widget.Toast.makeText(context, tr(R.string.couldn_t_update_the_playlist), android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    android.widget.Toast.makeText(context, tr(R.string.repopulated_times, title), android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+    ) { chosen ->
         // Opened again: a YouTube playlist picked anew is read afresh.
         chosen.playlists.filter { it !in activeSongsFrom.playlists }.forEach { c.playlistSongs.refresh(it) }
         songsFrom = chosen
@@ -1708,6 +1726,7 @@ internal fun SongsFromSheet(
     current: com.prism.music.data.SongsFrom,
     playlists: List<com.prism.music.data.model.BrowseItem>,
     onDismiss: () -> Unit,
+    onRepopulate: (String) -> Unit = {},
     onDone: (com.prism.music.data.SongsFrom) -> Unit,
 ) {
     val validIds = playlists.mapTo(HashSet()) { it.id }
@@ -1716,6 +1735,7 @@ internal fun SongsFromSheet(
             addAll(current.onlyIn(validIds).sources)
         }
     }
+    var repopulating by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Pair<String, String>?>(null) }
     val offered = buildList {
         add(com.prism.music.data.SongsFrom.Source.Liked)
         add(com.prism.music.data.SongsFrom.Source.Downloads)
@@ -1752,6 +1772,14 @@ internal fun SongsFromSheet(
                 Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 playlist?.subtitle?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
+            if (playlist != null && !com.prism.music.data.PrismLibrary.isPrismList(source.id)) {
+                androidx.compose.material3.IconButton(
+                    onClick = { repopulating = source.id to label },
+                    modifier = Modifier.testTag("fromRepopulate:${source.id}"),
+                ) {
+                    Icon(PrismIcons.Refresh, tr(R.string.repopulate_times))
                 }
             }
             if (grip != null) com.prism.music.ui.components.DragGrip(grip.padding(horizontal = 4.dp), tr(R.string.drag, label))
@@ -1803,6 +1831,20 @@ internal fun SongsFromSheet(
                 }
             }
         }
+    }
+    repopulating?.let { (id, title) ->
+        AlertDialog(
+            onDismissRequest = { repopulating = null },
+            title = { Text(tr(R.string.repopulate_times)) },
+            text = { Text(tr(R.string.repopulate_times_detail, title)) },
+            confirmButton = {
+                PrismTextButton(
+                    onClick = { repopulating = null; onRepopulate(id) },
+                    modifier = Modifier.testTag("confirmRepopulateTimes"),
+                ) { Text(tr(R.string.repopulate_times)) }
+            },
+            dismissButton = { PrismTextButton(onClick = { repopulating = null }) { Text(tr(R.string.cancel)) } },
+        )
     }
 }
 

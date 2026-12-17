@@ -60,6 +60,31 @@ class PlaylistAdded(
         }
     }
 
+    /**
+     * Rebuilds [playlistId]'s added times from its order ([ids] top to bottom): starts at the bottom with the earliest
+     * time and moves up 1 ms per song with no waiting, so the topmost song is the latest. Current times for the
+     * playlist are replaced; later playlist reads keep these times for songs that stay.
+     */
+    fun repopulate(playlistId: String, ids: Collection<String>) {
+        val ordered = ids.distinct()
+        val key = PlaylistMembership.key(playlistId)
+        synchronized(lock) {
+            if (ordered.isEmpty()) {
+                if (key !in kept) return
+                publish(kept - key)
+                return
+            }
+            val now = clock()
+            val next = LinkedHashMap<String, Long>()
+            var at = now - (ordered.size - 1L)
+            for (id in ordered.asReversed()) {
+                next[id] = at
+                at += 1L
+            }
+            publish(kept + (key to next))
+        }
+    }
+
     /** [ids] went into [playlistId] here: songs not already known get this moment (an existing one keeps its time). */
     fun noteAdded(playlistId: String, ids: Collection<String>) {
         if (ids.isEmpty()) return

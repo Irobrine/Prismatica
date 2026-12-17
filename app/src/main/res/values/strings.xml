@@ -5409,6 +5409,9 @@
     <string name="songs_from">Songs from</string>
     <string name="songs_from_button">From…</string>
     <string name="your_likes_stay_as_they_are">Only what this tab shows changes. Your likes stay as they are.</string>
+    <string name="repopulate_times">Repopulate times</string>
+    <string name="repopulate_times_detail">Replace the added times for \"%1$s\" using its playlist order? The top song becomes the latest and the bottom the oldest. This can\'t be undone.</string>
+    <string name="repopulated_times">Added times repopulated for %1$s</string>
     <string name="search_these_songs">Search these songs</string>
     <!-- 1.8.3 Search your library -->
     <string name="search_your_library">Search your library</string>

@@ -66,4 +66,35 @@ class PlaylistAddedTest {
         store.clear()
         assertEquals(emptyMap<String, Long>(), store.times("PL1"))
     }
+
+    @Test fun repopulateMakesTheTopSongLatestAndStartsAtTheBottom() {
+        now = 1_000L
+        store.observe("PL1", listOf("a", "b"), complete = true)
+        store.repopulate("VLPL1", listOf("top", "middle", "bottom"))
+        assertEquals(
+            "bottom begins earliest, each step up is 1 ms newer with no waiting, top is now",
+            mapOf("bottom" to 998L, "middle" to 999L, "top" to 1_000L),
+            store.times("PL1"),
+        )
+        assertEquals(
+            "kept on the phone",
+            store.times("PL1"),
+            PlaylistAdded(RuntimeEnvironment.getApplication()).times("PL1"),
+        )
+
+        now = 2_000L
+        store.observe("PL1", listOf("top", "middle", "bottom"), complete = true)
+        assertEquals(
+            "later reads keep the repopulated order",
+            mapOf("top" to 1_000L, "middle" to 999L, "bottom" to 998L),
+            store.times("PL1"),
+        )
+
+        now = 3_000L
+        store.repopulate("PL1", listOf("top", "new"))
+        assertEquals(mapOf("top" to 3_000L, "new" to 2_999L), store.times("PL1"))
+
+        store.repopulate("PL1", emptyList())
+        assertEquals("an empty playlist has no kept times", emptyMap<String, Long>(), store.times("PL1"))
+    }
 }
