@@ -235,6 +235,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
      */
     private val removedPrefs = context.getSharedPreferences("download_removed_by_you", Context.MODE_PRIVATE)
 
+    /** When each finished download completed (ms), for Library → Songs' "Date added"; missing ones fall back to Media3's start time. */
+    private val completedPrefs = context.getSharedPreferences("download_added_times", Context.MODE_PRIVATE)
+
     private fun noteRemovedByYou(ids: Collection<String>) {
         if (ids.isEmpty()) return
         val e = removedPrefs.edit()
@@ -445,6 +448,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     if (download.state == Download.STATE_QUEUED && download.request.id in awaitingPlacement) scheduleReorder()
                     return
                 }
+                if (download.state == Download.STATE_COMPLETED && !completedPrefs.contains(download.request.id)) {
+                    completedPrefs.edit().putLong(download.request.id, System.currentTimeMillis()).apply()
+                }
                 _media.update { it + (download.request.id to download.info()) }
                 publish()
                 applyRequirements()
@@ -502,6 +508,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     return
                 }
                 _media.update { it - download.request.id }
+                completedPrefs.edit().remove(download.request.id).apply()
                 priorities.remove(download.request.id)
                 awaitingPlacement.remove(download.request.id)
                 publish()
@@ -520,7 +527,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 val known = _lossless.value
                 _lossless.value = synced.mapValues { (id, v) ->
                     DownloadInfo(
-                        v.first, Download.STATE_COMPLETED, 100f, v.second.size, known[id]?.addedAt ?: System.currentTimeMillis(), lossless = true,
+                        v.first, Download.STATE_COMPLETED, 100f, v.second.size,
+                        known[id]?.addedAt ?: v.second.modified.takeIf { it > 0 }?.times(1000L) ?: System.currentTimeMillis(), lossless = true,
                         ownFile = v.second.takeIf { it.lossy }?.let(com.prism.music.data.local.OwnFiles::label),
                     )
                 }
@@ -952,7 +960,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         state = state,
         percent = percentDownloaded,
         bytes = bytesDownloaded,
-        addedAt = startTimeMs,
+        addedAt = completedPrefs.getLong(request.id, startTimeMs),
     )
 
     fun isDownloaded(id: String) = _downloads.value[id]?.state == Download.STATE_COMPLETED
@@ -1656,21 +1664,40 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         c.scope.launch(Dispatchers.Main) { for (song in completedSongs()) if (!saveCanvas(song)) break }
     }
 
+    private fun completedEntries(): List<Pair<Song, Long>> = _downloads.value.values
+        .filter { it.state == Download.STATE_COMPLETED }.sortedByDescending { it.addedAt }
+        .mapNotNull { info -> info.song?.let { it to info.addedAt } }
+
     /** Newest first (#77: they came in the download index's own order, which the "Recently added" sort showed as is). */
-    fun completedSongs(): List<Song> = _downloads.value.values
-        .filter { it.state == Download.STATE_COMPLETED }.sortedByDescending { it.addedAt }.mapNotNull { it.song }
+    fun completedSongs(): List<Song> = completedEntries().map { it.first }
+
+    private fun manualEntries(): List<Pair<Song, Long>> {
+        val smart = _smartIds.value
+        return completedEntries().filter { it.first.id !in smart }
+    }
+
+    private fun smartEntries(): List<Pair<Song, Long>> {
+        val smart = _smartIds.value
+        return completedEntries().filter { it.first.id in smart }
+    }
 
     /** Completed songs excluding Smart Downloads' picks (i.e. manual/kept downloads). */
-    fun completedManualSongs(): List<Song> {
-        val smart = _smartIds.value
-        return completedSongs().filter { it.id !in smart }
-    }
+    fun completedManualSongs(): List<Song> = completedManualEntries().map { it.first }
 
     /** Completed songs picked by Smart Downloads. */
-    fun completedSmartSongs(): List<Song> {
-        val smart = _smartIds.value
-        return completedSongs().filter { it.id in smart }
-    }
+    fun completedSmartSongs(): List<Song> = completedSmartEntries().map { it.first }
+
+    /** Manual/kept downloads with when each was downloaded (completion time; Media3's start time for older ones), newest first. */
+    fun completedManualEntries(): List<Pair<Song, Long>> = manualEntries()
+
+    /** Smart Downloads picks with when each was downloaded (completion time; Media3's start time for older ones), newest first. */
+    fun completedSmartEntries(): List<Pair<Song, Long>> = smartEntries()
+
+    /** When each manual/kept download was downloaded: song id → time (ms). */
+    fun completedManualAddedTimes(): Map<String, Long> = completedManualEntries().associate { it.first.id to it.second }
+
+    /** When each Smart Downloads pick was downloaded: song id → time (ms). */
+    fun completedSmartAddedTimes(): Map<String, Long> = completedSmartEntries().associate { it.first.id to it.second }
 
     /** Bytes used by songs and videos downloaded by the user (excluding Smart Downloads' picks and local lossless files). */
     fun manualBytes(): Long {

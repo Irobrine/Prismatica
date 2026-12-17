@@ -77,6 +77,9 @@ data class SongEntity(
 private val artistsJsonFormat = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 private val artistListSerializer = kotlinx.serialization.builtins.ListSerializer(ArtistRef.serializer())
 
+/** A liked song's id and when it was liked, for Library → Songs' "Date added" (liked source). */
+data class LikedTimeRow(val id: String, val likedAt: Long)
+
 /**
  * Each stored artist list, decoded once: a library's songs mostly name the same few hundred artists, and every read of a
  * list (Room reads them again whenever any song changes, which every play does) turned every row into a [Song], parsing
@@ -369,6 +372,9 @@ interface SongDao {
 
     @Query("SELECT id FROM songs WHERE liked = 1")
     fun likedIdsFlow(): Flow<List<String>>
+
+    @Query("SELECT id, likedAt FROM songs WHERE liked = 1 AND likedAt > 0")
+    fun likedTimesFlow(): Flow<List<LikedTimeRow>>
 
     @Query("UPDATE songs SET liked = :liked, likedAt = :at WHERE id = :id")
     suspend fun setLiked(id: String, liked: Boolean, at: Long)

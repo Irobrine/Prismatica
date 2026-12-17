@@ -190,7 +190,7 @@ private fun HistoryHeading(title: String) {
     )
 }
 
-private enum class SongSort(val label: String) { RECENT(tr(R.string.recently_liked)), TITLE(tr(R.string.title)), ARTIST(tr(R.string.artist)), ALBUM(tr(R.string.album)) }
+private enum class SongSort(val label: String) { RECENT(tr(R.string.recently_liked)), ADDED(tr(R.string.date_added)), TITLE(tr(R.string.title)), ARTIST(tr(R.string.artist)), ALBUM(tr(R.string.album)) }
 /** DOWNLOADED (Reddit 1.7): albums with the most downloaded songs first, the rest after in library order. */
 /** Library → Albums' filter (Reddit, 1.7.9.1): by the kind YouTube gives first in a release's subtitle ("Single • …"). */
 private enum class AlbumKind {
@@ -235,6 +235,7 @@ fun LibraryScreen(bottomPadding: Dp) {
     val remoteAlbums by c.library.albums.collectAsState()
     val remoteArtists by c.library.artists.collectAsState()
     val liked by c.library.likedShown.collectAsState()
+    val likedAt by c.library.likedTimes.collectAsState()
     // Metadata edited on this phone re-orders the songs below: their sorts read what each song shows.
     val shownRev = shownRevision()
     val sync by c.library.syncState.collectAsState()
@@ -243,6 +244,7 @@ fun LibraryScreen(bottomPadding: Dp) {
     val favorites by c.artistPrefs.favorites.collectAsState()
     // Playlists and albums kept on the phone (without an account, the only ones there are).
     val prismLists by c.prismLibrary.lists.collectAsState()
+    val playlistAddedTimes by c.playlistAdded.times.collectAsState()
     val savedAlbums by c.prismLibrary.albums.collectAsState()
     // Titles in other scripts in Latin letters, for the tabs' own searches (#363): spelled in the background once a search
     // wants them, so "tori no uta" finds "鳥の歌" here as it does under Search → On this phone.
@@ -387,27 +389,54 @@ fun LibraryScreen(bottomPadding: Dp) {
     LaunchedEffect(songsFrom.local) {
         if (songsFrom.local && c.localMusic.hasPermission() && !c.localMusic.scanned.value) c.localMusic.start()
     }
-    val downloadedSongs = remember(dls, smartDownloadIds, songsFrom.downloads) {
-        if (songsFrom.downloads) c.downloads.completedManualSongs() else emptyList()
+    val downloadedEntries = remember(dls, smartDownloadIds, songsFrom.downloads) {
+        if (songsFrom.downloads) c.downloads.completedManualEntries() else emptyList()
     }
-    val smartDownloadedSongs = remember(dls, smartDownloadIds, songsFrom.smartDownloads) {
-        if (songsFrom.smartDownloads) c.downloads.completedSmartSongs() else emptyList()
+    val smartDownloadedEntries = remember(dls, smartDownloadIds, songsFrom.smartDownloads) {
+        if (songsFrom.smartDownloads) c.downloads.completedSmartEntries() else emptyList()
     }
+    val downloadedSongs = remember(downloadedEntries) { downloadedEntries.map { it.first } }
+    val smartDownloadedSongs = remember(smartDownloadedEntries) { smartDownloadedEntries.map { it.first } }
+    val downloadedTimes = remember(downloadedEntries) { downloadedEntries.associate { it.first.id to it.second } }
+    val smartDownloadedTimes = remember(smartDownloadedEntries) { smartDownloadedEntries.associate { it.first.id to it.second } }
     val localSongs = remember(localTracks, songsFrom.local) {
         if (songsFrom.local) localTracks.map { it.song } else emptyList()
     }
+    val localTimes = remember(localTracks, songsFrom.local) {
+        if (songsFrom.local) localTracks.associate { it.song.id to it.modifiedAt } else emptyMap()
+    }
+    val selectedLists = remember(songsFrom.playlists, prismLists, fromLoaded) {
+        songsFrom.playlists.map { id -> prismLists.firstOrNull { it.id == id }?.songs ?: fromLoaded[id].orEmpty() }
+    }
+    val playlistTimes = remember(songsFrom.playlists, prismLists, playlistAddedTimes) {
+        songsFrom.playlists.associateWith { id ->
+            prismLists.firstOrNull { it.id == id }?.addedAt
+                ?: playlistAddedTimes[id.removePrefix("VL")]
+                ?: playlistAddedTimes[id]
+                ?: emptyMap()
+        }
+    }
     val fromLoading = songsFrom.playlists.any { !com.prism.music.data.PrismLibrary.isPrismList(it) && it !in fromLoaded }
-    val songsBase = remember(liked, songsFrom, prismLists, fromLoaded, downloadedSongs, smartDownloadedSongs, localSongs) {
-        if (songsFrom.isDefault) liked
-        else com.prism.music.data.SongsFrom.merge(
+    val mergedSongs = remember(
+        liked, songsFrom, selectedLists, downloadedSongs, smartDownloadedSongs, localSongs,
+        likedAt, playlistTimes, downloadedTimes, smartDownloadedTimes, localTimes,
+    ) {
+        com.prism.music.data.SongsFrom.mergeTimed(
             liked,
-            songsFrom.playlists.map { id -> prismLists.firstOrNull { it.id == id }?.songs ?: fromLoaded[id].orEmpty() },
+            selectedLists,
             songsFrom,
             downloads = downloadedSongs,
             smartDownloads = smartDownloadedSongs,
             local = localSongs,
+            likedAt = likedAt,
+            playlistAt = playlistTimes,
+            downloadAt = downloadedTimes,
+            smartDownloadAt = smartDownloadedTimes,
+            localAt = localTimes,
         )
     }
+    val songsBase = mergedSongs.songs
+    val songsAddedAt = mergedSongs.addedAt
     var choosingFrom by remember { mutableStateOf(false) }
     var dedupSheet by remember { mutableStateOf(false) }
     // #537: Songs' "Downloaded" chip.
@@ -594,9 +623,10 @@ fun LibraryScreen(bottomPadding: Dp) {
             var historyFocused by remember { mutableStateOf(false) }
             val searchingPlaylists = playlistQuery.isNotBlank() && !rearranging
             // Tab-specific derived lists live in the page: entering the Library composes only the page in view.
-            val sortedSongs = remember(songsBase, songSort, shownRev) {
+            val sortedSongs = remember(songsBase, songsAddedAt, songSort, shownRev) {
                 when (songSort) {
                     SongSort.RECENT -> songsBase
+                    SongSort.ADDED -> songsBase.sortedByKeyDescending { songsAddedAt[it.id] ?: 0L }
                     SongSort.TITLE -> songsBase.sortedByKey { it.listShown.title.lowercase() }
                     SongSort.ARTIST -> songsBase.sortedByKey({ it.listShown.primaryArtist.lowercase() }, { it.listShown.album?.title?.lowercase() ?: "" })
                     SongSort.ALBUM -> songsBase.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
@@ -847,7 +877,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                     when (tab) {
                         LibTab.PLAYLISTS -> scrollMarks(foundPlaylists, { "p" + it.id }) { p -> p.title.takeIf { playlistSort == PlaylistSort.TITLE } }
                         LibTab.SONGS -> scrollMarks(shownSongs, { "s" + it.id }) { s ->
-                            when (songSort) { SongSort.RECENT -> null; SongSort.TITLE -> s.listShown.title; SongSort.ARTIST -> s.listShown.primaryArtist; SongSort.ALBUM -> s.listShown.album?.title }
+                            when (songSort) { SongSort.RECENT, SongSort.ADDED -> null; SongSort.TITLE -> s.listShown.title; SongSort.ARTIST -> s.listShown.primaryArtist; SongSort.ALBUM -> s.listShown.album?.title }
                         }
                         LibTab.ALBUMS -> scrollMarks(shownAlbums, { "a" + it.id }) { a ->
                             when (albumSort) { AlbumSort.TITLE -> a.title; AlbumSort.ARTIST -> artistOf(a); else -> null }

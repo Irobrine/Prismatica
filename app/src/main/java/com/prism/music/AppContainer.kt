@@ -553,8 +553,14 @@ class AppContainer(val app: Application) {
     val network = com.prism.music.data.NetworkState(app)
     /** Covers kept on the phone for downloads and the library, so they show offline. */
     val artwork = com.prism.music.data.ArtworkStore(app, http) { quietNetwork() }
+    /** When songs were first seen in each YouTube Music playlist, for Library → Songs' "Date added". */
+    val playlistAdded = com.prism.music.data.PlaylistAdded(app)
+    init {
+        com.prism.music.data.PlaylistMembership.onAdded = { id, ids -> playlistAdded.noteAdded(id, ids) }
+        com.prism.music.data.PlaylistMembership.onRemoved = { id, ids -> playlistAdded.noteRemoved(id, ids) }
+    }
     /** The library's lists and opened playlists and albums, kept so they open offline. */
-    val offline = com.prism.music.data.OfflineLibrary(app)
+    val offline = com.prism.music.data.OfflineLibrary(app, playlistAdded)
     /** The music the listener uploaded to YouTube Music (Library → Uploads). */
     val uploads by lazy { com.prism.music.data.Uploads(this) }
     /** The last Home, shown at once at the next start while the new one loads (#126). */
@@ -990,6 +996,12 @@ class AppContainer(val app: Application) {
             scope = scope,
             // A playlist read for Library → Songs is a read as good as the kept check's own: its new songs download.
             onRead = { id, songs -> keptPlaylists.fromPage(id, songs) },
+            // A YouTube playlist just parsed: note when its songs were first seen in it (Date added).
+            onObserved = { id, songs, complete ->
+                if (!com.prism.music.data.PrismLibrary.isPrismList(id)) {
+                    playlistAdded.observe(id, songs.map { it.id }, complete)
+                }
+            },
         )
     }
     /** "Measure now" on a smart playlist: the songs its Sound rules can't see yet, scanned one by one (Wi-Fi for streams). */

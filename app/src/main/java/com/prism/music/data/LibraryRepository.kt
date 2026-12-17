@@ -31,6 +31,13 @@ import kotlinx.coroutines.withContext
 enum class SyncState { IDLE, SYNCING, DONE, ERROR }
 
 /**
+ * A liked song's kept time across a sync: one already liked keeps the moment it was liked (from this phone, or first
+ * seen); a newly seen like gets a stable timestamp from its place in YouTube's newest-first list.
+ */
+internal fun likedAtAcrossSync(existing: com.prism.music.data.db.SongEntity?, now: Long, index: Int): Long =
+    existing?.takeIf { it.liked && it.likedAt > 0 }?.likedAt ?: (now - index)
+
+/**
  * A list read from the database that can't take Prism down (#103): on a phone short of memory, reading ~1,250 liked
  * songs failed partway ("Couldn't read row 1248… from CursorWindow"), and the error closed the app. Now it's logged and
  * read again, a little later each time ([stepMs] more per try, up to ten steps); the list keeps what it had meanwhile.
@@ -63,6 +70,11 @@ class LibraryRepository(private val c: AppContainer) {
 
     val likedIds: StateFlow<Set<String>> = songs.likedIdsFlow().resilient("liked ids").distinctUntilChanged().map { it.toSet() }
         .stateIn(c.scope, SharingStarted.Eagerly, emptySet())
+
+    /** When each liked song was liked (ms), for Library → Songs' "Date added". */
+    val likedTimes: StateFlow<Map<String, Long>> = songs.likedTimesFlow().resilient("liked times").distinctUntilChanged()
+        .map { rows -> rows.associate { it.id to it.likedAt } }
+        .stateIn(c.scope, SharingStarted.Eagerly, emptyMap())
 
     // Room reads these lists again whenever any song changes (every play updates one), and each read turns every row
     // into a Song (decoding its artists). Equal rows are dropped before that: only a real change re-makes the list.
@@ -159,7 +171,7 @@ class LibraryRepository(private val c: AppContainer) {
         // Likes waiting to land were the last account's: never sent to, or kept against, the next one.
         changeWaiting { emptyMap() }
         playlists.value = emptyList(); albums.value = emptyList(); artists.value = emptyList()
-        c.scope.launch(Dispatchers.IO) { c.offline.clear(); c.homeCache.clear(); c.playlistSongs.clear() }
+        c.scope.launch(Dispatchers.IO) { c.offline.clear(); c.homeCache.clear(); c.playlistSongs.clear(); c.playlistAdded.clear() }
     }
 
     /**
@@ -315,10 +327,11 @@ class LibraryRepository(private val c: AppContainer) {
             val remote = fetched.filter { it.id !in unlikedHere }
             // Chunked: SQLite caps bound parameters at 999 on older Android versions.
             val existing = remote.map { it.id }.chunked(500).flatMap { songs.getAll(it) }.associateBy { it.id }
-            // YouTube's order, newest like first, every time (#99): songs Prism already had kept their first like time,
-            // so one liked again (or re-liked in another app) stayed where it was instead of moving to the top.
+            // YouTube's order, newest like first, every time (#99): a song already liked keeps the time it was liked
+            // (from this phone, or first seen from YouTube), so external likes don't all move to "just now" every sync.
+            // A like newly seen gets a stable timestamp from YouTube's newest-first place (now for the newest).
             songs.upsertAll(remote.mapIndexed { i, s ->
-                s.toEntity(existing[s.id]).copy(liked = true, likedAt = now - i)
+                s.toEntity(existing[s.id]).copy(liked = true, likedAt = likedAtAcrossSync(existing[s.id], now, i))
             })
             if (!read.complete) com.prism.music.playback.AudioDiagnostics.log("likes", "read ${fetched.size} likes, not all of them: none taken away")
             if (fetched.isNotEmpty()) {

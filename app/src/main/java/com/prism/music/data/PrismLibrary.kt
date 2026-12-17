@@ -24,6 +24,8 @@ data class PrismList(
     val songs: List<Song> = emptyList(),
     val createdAt: Long,
     val updatedAt: Long,
+    /** Song id → when it went into this playlist (ms); legacy entries are first observed when the library is read. */
+    val addedAt: Map<String, Long> = emptyMap(),
     /**
      * A smart playlist's rules (1.8.3): its songs are what they find, worked out again as it opens; [songs] keeps the
      * last of them for what plays it without opening it (Home, Android Auto, a tile's menu).
@@ -135,7 +137,13 @@ class PrismLibrary(private val dir: File) {
     fun create(title: String, songs: List<Song> = emptyList(), description: String = ""): String {
         val now = System.currentTimeMillis()
         val id = PREFIX + UUID.randomUUID().toString().replace("-", "").take(12)
-        change { it.copy(lists = listOf(PrismList(id, title.trim().ifBlank { tr(R.string.my_playlist) }, description, songs.distinctBy { s -> s.id }, now, now)) + it.lists) }
+        val unique = songs.distinctBy { s -> s.id }
+        change {
+            it.copy(lists = listOf(
+                PrismList(id, title.trim().ifBlank { tr(R.string.my_playlist) }, description, unique, now, now,
+                    addedAt = unique.associate { s -> s.id to now }),
+            ) + it.lists)
+        }
         return id
     }
 
@@ -156,8 +164,12 @@ class PrismLibrary(private val dir: File) {
      */
     fun keepFound(id: String, songs: List<Song>) {
         val l = _lists.value.firstOrNull { it.id == id } ?: return
-        if (l.smart == null || l.songs.map { it.id } == songs.map { it.id }) return
-        change { lib -> lib.copy(lists = lib.lists.map { if (it.id == id) it.copy(songs = songs) else it }) }
+        if (l.smart == null) return
+        val found = songs.distinctBy { it.id }
+        val now = System.currentTimeMillis()
+        val times = found.associate { it.id to (l.addedAt[it.id] ?: now) }
+        if (l.songs.map { it.id } == found.map { it.id } && l.addedAt == times) return
+        change { lib -> lib.copy(lists = lib.lists.map { if (it.id == id) it.copy(songs = found, addedAt = times) else it }) }
     }
 
     fun rename(id: String, title: String, description: String) = edit(id) { it.copy(title = title.trim().ifBlank { it.title }, description = description.trim()) }
@@ -174,29 +186,39 @@ class PrismLibrary(private val dir: File) {
     fun add(id: String, songs: List<Song>): Int {
         // A smart playlist's songs are what its rules find.
         if (list(id)?.smart != null) return 0
+        val now = System.currentTimeMillis()
         var added = 0
         edit(id) { l ->
             val have = l.songs.map { it.id }.toHashSet()
             val fresh = songs.filter { have.add(it.id) }
             added = fresh.size
-            l.copy(songs = l.songs + fresh)
+            l.copy(songs = l.songs + fresh, addedAt = l.addedAt + fresh.associate { it.id to now })
         }
         return added
     }
 
-    fun remove(id: String, songId: String) = edit(id) { l -> l.copy(songs = l.songs.filterNot { it.id == songId }) }
+    fun remove(id: String, songId: String) = edit(id) { l ->
+        l.copy(songs = l.songs.filterNot { it.id == songId }, addedAt = l.addedAt - songId)
+    }
 
     /** Takes these songs out in one change (L5: Undo after adding to several playlists). */
-    fun removeAll(id: String, songIds: Set<String>) { if (songIds.isNotEmpty()) edit(id) { l -> l.copy(songs = l.songs.filterNot { it.id in songIds }) } }
+    fun removeAll(id: String, songIds: Set<String>) { if (songIds.isNotEmpty()) edit(id) { l ->
+        l.copy(songs = l.songs.filterNot { it.id in songIds }, addedAt = l.addedAt - songIds)
+    } }
 
     /** Puts the songs in this order (a reordered copy of the playlist's own songs). */
     fun reorder(id: String, songs: List<Song>) = edit(id) { l ->
         val ids = l.songs.map { it.id }.toSet()
-        l.copy(songs = songs.filter { it.id in ids }.distinctBy { it.id })
+        val ordered = songs.filter { it.id in ids }.distinctBy { it.id }
+        l.copy(songs = ordered, addedAt = l.addedAt.filterKeys { it in ids })
     }
 
-    /** Makes the playlist exactly [songs] (a copy brought up to date). */
-    fun replace(id: String, songs: List<Song>) = edit(id) { l -> l.copy(songs = songs.distinctBy { it.id }) }
+    /** Makes the playlist exactly [songs] (a copy brought up to date). Songs kept keep their added time; new ones get now. */
+    fun replace(id: String, songs: List<Song>) = edit(id) { l ->
+        val now = System.currentTimeMillis()
+        val next = songs.distinctBy { it.id }
+        l.copy(songs = next, addedAt = next.associate { it.id to (l.addedAt[it.id] ?: now) })
+    }
 
     fun saveAlbum(album: SavedAlbum) = change { it.copy(albums = listOf(album) + it.albums.filterNot { a -> a.id == album.id }) }
     fun unsaveAlbum(id: String) = change { it.copy(albums = it.albums.filterNot { a -> a.id == id }) }
@@ -210,7 +232,11 @@ class PrismLibrary(private val dir: File) {
      */
     fun forBringing(): String {
         val lib = data.value
-        val out = lib.copy(lists = lib.lists.map { l -> l.copy(songs = l.songs.filterNot { it.isLocal }) })
+        val out = lib.copy(lists = lib.lists.map { l ->
+            val songs = l.songs.filterNot { it.isLocal }
+            val ids = songs.mapTo(HashSet()) { it.id }
+            l.copy(songs = songs, addedAt = l.addedAt.filterKeys { it in ids })
+        })
         return InnerTube.json.encodeToString(PrismLibraryFile.serializer(), out)
     }
 
@@ -221,6 +247,7 @@ class PrismLibrary(private val dir: File) {
      */
     fun mergeFrom(text: String): Pair<Int, Int> {
         val theirs = runCatching { InnerTube.json.decodeFromString(PrismLibraryFile.serializer(), text) }.getOrNull() ?: return 0 to 0
+        val now = System.currentTimeMillis()
         var lists = 0
         var albums = 0
         change { mine ->
@@ -230,7 +257,8 @@ class PrismLibrary(private val dir: File) {
                 val have = byId[l.id]
                 if (have != null && have.updatedAt >= l.updatedAt) continue
                 val songs = l.songs.filterNot { it.isLocal }.mapNotNull { it.fromPeer() }.distinctBy { it.id }.take(MAX_SONGS)
-                byId[l.id] = l.copy(title = l.title.take(200), description = l.description.take(2_000), songs = songs)
+                val times = songs.associate { it.id to (l.addedAt[it.id] ?: now) }
+                byId[l.id] = l.copy(title = l.title.take(200), description = l.description.take(2_000), songs = songs, addedAt = times)
                 if (have == null) lists++
             }
             val outAlbums = mine.albums.toMutableList()
@@ -279,10 +307,22 @@ class PrismLibrary(private val dir: File) {
         write(data.value)
     }
 
-    private fun read(): PrismLibraryFile = runCatching {
-        if (!file.isFile) PrismLibraryFile()
-        else InnerTube.json.decodeFromString(PrismLibraryFile.serializer(), file.readText())
-    }.getOrElse { PrismLibraryFile() }
+    private fun read(): PrismLibraryFile {
+        val lib = runCatching {
+            if (!file.isFile) PrismLibraryFile()
+            else InnerTube.json.decodeFromString(PrismLibraryFile.serializer(), file.readText())
+        }.getOrElse { PrismLibraryFile() }
+        // Libraries from before entry times: the app first sees these songs in a playlist now. (Songs since then keep
+        // the moment they were added.)
+        val now = System.currentTimeMillis()
+        val lists = lib.lists.map { l ->
+            val times = l.songs.associate { it.id to (l.addedAt[it.id] ?: now) }
+            if (times == l.addedAt) l else l.copy(addedAt = times)
+        }
+        val out = if (lists == lib.lists) lib else lib.copy(lists = lists)
+        if (out !== lib) write(out)
+        return out
+    }
 
     private fun write(lib: PrismLibraryFile) {
         runCatching {

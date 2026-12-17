@@ -30,6 +30,7 @@ import com.prism.music.ui.screens.chipName
 import com.prism.music.ui.screens.chipOrder
 import com.prism.music.ui.screens.phoneMatches
 import com.prism.music.ui.screens.sortedByKey
+import com.prism.music.ui.screens.sortedByKeyDescending
 import com.prism.music.data.listShown
 import com.prism.music.data.openArtist
 import com.prism.music.data.model.quickPicks
@@ -393,23 +394,41 @@ internal class BridgeLists(private val c: AppContainer, private val link: Bridge
     /** Library → Songs: liked songs (or those and the playlists picked in "From"), in its sort. */
     private suspend fun librarySongs(): List<Song> {
         val liked = c.library.likedShown.value
+        val likedAt = c.library.likedTimes.value
         val from = com.prism.music.data.SongsFrom.decode(c.library.sortOf(com.prism.music.data.SongsFrom.KEY))
-        val base = if (from.isDefault) liked else com.prism.music.data.SongsFrom.merge(
+        val lists = from.playlists.map { id ->
+            c.prismLibrary.lists.value.firstOrNull { it.id == id }?.songs ?: runCatching { c.playlistSongs.songs(id) }.getOrNull().orEmpty()
+        }
+        val playlistAdded = c.playlistAdded.times.value
+        val playlistTimes = from.playlists.associateWith { id ->
+            c.prismLibrary.list(id)?.addedAt
+                ?: playlistAdded[id.removePrefix("VL")]
+                ?: playlistAdded[id]
+                ?: emptyMap()
+        }
+        val manual = if (from.downloads) runCatching { c.downloads.completedManualEntries() }.getOrDefault(emptyList()) else emptyList()
+        val smart = if (from.smartDownloads) runCatching { c.downloads.completedSmartEntries() }.getOrDefault(emptyList()) else emptyList()
+        val localTracks = if (from.local) c.localMusic.tracks.value else emptyList()
+        val merged = com.prism.music.data.SongsFrom.mergeTimed(
             liked,
-            from.playlists.map { id ->
-                c.prismLibrary.lists.value.firstOrNull { it.id == id }?.songs ?: runCatching { c.playlistSongs.songs(id) }.getOrNull().orEmpty()
-            },
+            lists,
             from,
-            downloads = if (from.downloads) runCatching { c.downloads.completedManualSongs() }.getOrDefault(emptyList()) else emptyList(),
-            smartDownloads = if (from.smartDownloads) runCatching { c.downloads.completedSmartSongs() }.getOrDefault(emptyList()) else emptyList(),
-            local = if (from.local) c.localMusic.tracks.value.map { it.song } else emptyList(),
+            downloads = manual.map { it.first },
+            smartDownloads = smart.map { it.first },
+            local = localTracks.map { it.song },
+            likedAt = likedAt,
+            playlistAt = playlistTimes,
+            downloadAt = manual.associate { it.first.id to it.second },
+            smartDownloadAt = smart.associate { it.first.id to it.second },
+            localAt = localTracks.associate { it.song.id to it.modifiedAt },
         )
         return withContext(Dispatchers.Default) {
             when (c.library.sortOf("library:songs")) {
-                "TITLE" -> base.sortedByKey { it.listShown.title.lowercase() }
-                "ARTIST" -> base.sortedByKey({ it.listShown.primaryArtist.lowercase() }, { it.listShown.album?.title?.lowercase() ?: "" })
-                "ALBUM" -> base.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
-                else -> base
+                "ADDED" -> merged.songs.sortedByKeyDescending { merged.addedAt[it.id] ?: 0L }
+                "TITLE" -> merged.songs.sortedByKey { it.listShown.title.lowercase() }
+                "ARTIST" -> merged.songs.sortedByKey({ it.listShown.primaryArtist.lowercase() }, { it.listShown.album?.title?.lowercase() ?: "" })
+                "ALBUM" -> merged.songs.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
+                else -> merged.songs
             }
         }
     }

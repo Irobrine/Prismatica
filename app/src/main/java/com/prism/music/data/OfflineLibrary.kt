@@ -23,7 +23,7 @@ import java.io.File
  * synced, and the playlists, albums and artists it has opened, with their songs. Offline, Library lists them as usual,
  * and a playlist opens from its saved copy and plays its downloaded songs (the rest show, greyed out).
  */
-class OfflineLibrary(context: Context) {
+class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded? = null) {
     private val dir = File(context.filesDir, "offline").apply { mkdirs() }
     private val pagesDir = File(dir, "pages").apply { mkdirs() }
     /** Artist pages as they were last opened (1.8.2), one file each. */
@@ -106,6 +106,7 @@ class OfflineLibrary(context: Context) {
             page.songs, page.playlistId, page.artists, page.owned, page.privacy, page.explicit, page.artistThumbnail,
         )
         runCatching { atomicWrite(pageFile(id), InnerTube.json.encodeToString(Page.serializer(), p)) }
+        if (!p.album) playlistAdded?.observe(id, page.songs.map { it.id }, complete = true)
         // A fresh read: the copy is the truth now (what was taken out here is no longer subtracted from it).
         PlaylistMembership.refreshed(id)
         trimPages()

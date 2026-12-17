@@ -29,6 +29,15 @@ internal fun <T, K : Comparable<K>> List<T>.sortedByKey(key: (T) -> K): List<T> 
     return keyed.map { it.first }
 }
 
+/** [sortedByKey], newest/largest first, keeping the original order where keys tie. */
+internal fun <T, K : Comparable<K>> List<T>.sortedByKeyDescending(key: (T) -> K): List<T> {
+    if (size < 2) return this
+    val keyed = ArrayList<Pair<T, K>>(size)
+    for (item in this) keyed += item to key(item)
+    keyed.sortWith { a, b -> b.second.compareTo(a.second) }
+    return keyed.map { it.first }
+}
+
 /** [sortedByKey] by two keys in turn, each made once: the first, then the second where it ties. */
 internal fun <T, K : Comparable<K>, L : Comparable<L>> List<T>.sortedByKey(first: (T) -> K, second: (T) -> L): List<T> {
     if (size < 2) return this

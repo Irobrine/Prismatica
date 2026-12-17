@@ -102,4 +102,35 @@ class PrismLibraryTest {
         assertEquals("From YouTube Music", PrismLibrary(dir).list(id)!!.description)
         dir.deleteRecursively()
     }
+
+    /** Songs keep when they were added: new ones get now, and reordering, removing or replacing never moves old ones. */
+    @Test
+    fun songsKeepWhenTheyWereAddedToAPrismPlaylist() {
+        val dir = Files.createTempDirectory("prismlib").toFile()
+        val lib = PrismLibrary(dir)
+        val id = lib.create("Road trip", listOf(song("a"), song("b")))
+        val initial = lib.list(id)!!.addedAt
+        assertEquals(setOf("a", "b"), initial.keys)
+        assertEquals("kept on the phone", initial, PrismLibrary(dir).list(id)!!.addedAt)
+
+        lib.add(id, listOf(song("b"), song("c")))
+        val added = lib.list(id)!!.addedAt
+        assertEquals(initial["a"], added["a"])
+        assertEquals(initial["b"], added["b"])
+        assertTrue((added["c"] ?: 0L) >= (initial["a"] ?: 0L))
+
+        lib.reorder(id, listOf(song("c"), song("a"), song("b")))
+        assertEquals("reordering keeps every time", added, lib.list(id)!!.addedAt)
+
+        lib.remove(id, "a")
+        assertEquals(setOf("b", "c"), lib.list(id)!!.addedAt.keys)
+
+        lib.replace(id, listOf(song("b"), song("d"), song("d")))
+        val replaced = lib.list(id)!!.addedAt
+        assertEquals("kept through a copy refresh", added["b"], replaced["b"])
+        assertTrue((replaced["d"] ?: 0L) >= (added["c"] ?: 0L))
+        assertEquals(setOf("b", "d"), replaced.keys)
+        assertEquals("kept on the phone", replaced, PrismLibrary(dir).list(id)!!.addedAt)
+        dir.deleteRecursively()
+    }
 }

@@ -18,11 +18,18 @@ object PlaylistMembership {
     /** One playlist, however its id is written ("VLPL…" opened from the library, "PL…" for adding). */
     internal fun key(id: String): String = id.removePrefix("VL")
 
+    /** Told about additions here (as opposed to from a whole playlist read): a playlist's Date added records them. */
+    @Volatile var onAdded: (String, Collection<String>) -> Unit = { _, _ -> }
+
+    /** Told about removals here, so a song put back later counts as newly added. */
+    @Volatile var onRemoved: (String, Collection<String>) -> Unit = { _, _ -> }
+
     /** [ids] went into the playlist [playlistId]. */
     fun noteAdded(playlistId: String, ids: Collection<String>) {
         if (ids.isEmpty()) return
         added.getOrPut(key(playlistId)) { ConcurrentHashMap.newKeySet() }.addAll(ids)
         removed[key(playlistId)]?.removeAll(ids.toSet())
+        runCatching { onAdded(playlistId, ids) }
     }
 
     /** [ids] were taken out of the playlist [playlistId] (an Undo, or a tap on its ✓): they no longer count as in it. */
@@ -30,6 +37,7 @@ object PlaylistMembership {
         if (ids.isEmpty()) return
         added[key(playlistId)]?.removeAll(ids.toSet())
         removed.getOrPut(key(playlistId)) { ConcurrentHashMap.newKeySet() }.addAll(ids)
+        runCatching { onRemoved(playlistId, ids) }
     }
 
     /**

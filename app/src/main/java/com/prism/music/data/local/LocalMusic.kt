@@ -43,6 +43,8 @@ class LocalMusic(
         val addedAt: Long,
         val mime: String,
         val size: Long,
+        /** When the file itself last changed (MediaStore's DATE_MODIFIED, ms); falls back to [addedAt]. */
+        val modifiedAt: Long = addedAt,
         /** Latin spellings of the title for "On this phone" (#363), made once here while the files are scanned. */
         val searchTags: List<String> = SearchTags.forTitle(song.title),
         /** Latin spellings of the artists' names, for search too (#363). */
@@ -145,7 +147,7 @@ class LocalMusic(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.YEAR, MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
             // The folder: Android names an untagged song's album after it (#143).
             if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA,
             // Which storage it's on (a memory card's folder isn't the phone's of the same name).
@@ -175,13 +177,15 @@ class LocalMusic(
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
                     val title = c.getString(1)?.takeIf { it.isNotBlank() } ?: continue
-                    val folder = folderOf(c.getString(11), if (android.os.Build.VERSION.SDK_INT >= 29) c.getString(12) else null)
+                    val folder = folderOf(c.getString(12), if (android.os.Build.VERSION.SDK_INT >= 29) c.getString(13) else null)
                     if (folder.isNotEmpty()) inFolders[folder] = (inFolders[folder] ?: 0) + 1
                     if (isSkipped(folder, skips)) continue
                     val albumId = c.getLong(4)
                     val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                     val stored = c.getLong(5)
-                    val lengthMs = lengthToList(stored, if (stored > 0) null else lengthOf(uri, "$id:${c.getLong(10)}"), c.getString(9)) ?: continue
+                    val lengthMs = lengthToList(stored, if (stored > 0) null else lengthOf(uri, "$id:${c.getLong(11)}"), c.getString(10)) ?: continue
+                    val addedAt = c.getLong(8) * 1000L
+                    val modifiedAt = c.getLong(9).takeIf { it > 0 }?.times(1000L) ?: addedAt
                     val song = Song(
                         id = Song.LOCAL_PREFIX + id,
                         title = title,
@@ -192,9 +196,10 @@ class LocalMusic(
                     out += Track(
                         song, uri, albumId,
                         // MediaStore's TRACK is disc × 1000 + track.
-                        c.getInt(6) % 1000, c.getInt(7), c.getLong(8) * 1000, c.getString(9) ?: "", c.getLong(10),
+                        c.getInt(6) % 1000, c.getInt(7), addedAt, c.getString(10) ?: "", c.getLong(11),
+                        modifiedAt = modifiedAt,
                     )
-                    folderName(c.getString(11))?.let { folders[id] = it }
+                    folderName(c.getString(12))?.let { folders[id] = it }
                 }
             }
         }.onFailure { read = false; Log.w(TAG, "scan failed", it) }

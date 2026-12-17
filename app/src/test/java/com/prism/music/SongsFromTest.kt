@@ -129,6 +129,59 @@ class SongsFromTest {
         )
     }
 
+    @Test fun dateAddedUsesTheNewestTimeAcrossEverySelectedSourceHoldingTheSong() {
+        val liked = listOf(s("a"), s("b"), s("none"))
+        val gym = listOf(s("c"), s("a"))
+        val downloads = listOf(s("d"), s("a"))
+        val smart = listOf(s("d"), s("s"))
+        val local = listOf(s("l"))
+        val from = SongsFrom(listOf(
+            SongsFrom.Source.Playlist("gym"),
+            SongsFrom.Source.Liked,
+            SongsFrom.Source.Downloads,
+            SongsFrom.Source.SmartDownloads,
+            SongsFrom.Source.Local,
+        ))
+        val merged = SongsFrom.mergeTimed(
+            liked, listOf(gym), from,
+            downloads = downloads, smartDownloads = smart, local = local,
+            likedAt = mapOf("a" to 100L, "b" to 50L),
+            playlistAt = mapOf("gym" to mapOf("c" to 300L, "a" to 250L)),
+            downloadAt = mapOf("d" to 200L, "a" to 400L),
+            smartDownloadAt = mapOf("d" to 350L, "s" to 450L),
+            localAt = mapOf("l" to 500L),
+        )
+        assertEquals("first-source order stays", listOf("c", "a", "b", "none", "d", "s", "l"), merged.songs.map { it.id })
+        assertEquals("download 400 is newer than playlist 250 and like 100", 400L, merged.addedAt["a"])
+        assertEquals(300L, merged.addedAt["c"])
+        assertEquals(50L, merged.addedAt["b"])
+        assertEquals(350L, merged.addedAt["d"])
+        assertEquals(450L, merged.addedAt["s"])
+        assertEquals(500L, merged.addedAt["l"])
+        assertEquals("no known time sorts last", 0L, merged.addedAt["none"])
+
+        val likedOnly = SongsFrom.mergeTimed(liked, emptyList(), SongsFrom(), likedAt = mapOf("a" to 100L, "b" to 50L))
+        assertEquals(listOf("a", "b", "none"), likedOnly.songs.map { it.id })
+        assertEquals(mapOf("a" to 100L, "b" to 50L, "none" to 0L), likedOnly.addedAt)
+    }
+
+    @Test fun playlistReadsReportWhatTheySawForTheAddedTimes() = runBlocking {
+        val seen = mutableListOf<Triple<String, List<String>, Boolean>>()
+        val lists = PlaylistSongs(
+            load = { id, _ -> PlaylistRead(listOf(s("$id-1"), s("$id-2")), complete = true) },
+            onObserved = { id, songs, complete -> seen += Triple(id, songs.map { it.id }, complete) },
+        )
+        lists.songs("x")
+        lists.noteRead("VLy", listOf(s("y-1")), 1)
+        assertEquals(
+            listOf(
+                Triple("x", listOf("x-1", "x-2"), true),
+                Triple("y", listOf("y-1"), true),
+            ),
+            seen,
+        )
+    }
+
     @Test fun downloadsAndLocalRoundTripAsV2WithoutCollidingWithPlaylistIds() {
         val from = SongsFrom(listOf(
             SongsFrom.Source.Downloads,

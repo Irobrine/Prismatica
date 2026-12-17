@@ -787,7 +787,7 @@ class Backup(private val c: AppContainer) {
             // playlist_covers (with files/covers below) holds songs' and albums' own covers too (#305, 1.8.1).
             listOf(
                 "artist_prefs", "artist_thumbs", "playlist_covers", "library_order", "blend", "liked_playlist", "recent_collections",
-                "song_versions", "song_metadata",
+                "song_versions", "song_metadata", "playlist_added",
             ).forEach { put(it, BackupPart.LIBRARY) }
             listOf(
                 "dislikes", "exclusions", "for_you", "for_you_feedback", com.prism.music.data.foryou.Discover.PREFS, "release_radar", "search", "episode_progress", "episode_played", "best_part_mine",
@@ -809,6 +809,8 @@ class Backup(private val c: AppContainer) {
                 "download_skips", "kept_playlists",
                 // Downloads the listener deleted, which "Also download each music video's song" leaves deleted.
                 "download_removed_by_you",
+                // When finished downloads completed (for Library → Songs' Date added); backing them up keeps that order.
+                "download_added_times",
                 // 1.9: which instrumental each song's Sing plays (the original backing, made here, or the listener's).
                 "sing_instrumental",
                 // 1.8.7 (#408): downloads coming down as their music video's sound.

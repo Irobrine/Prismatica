@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
+/** The songs shown for a "Songs from" choice and each one's latest added time across the selected sources (0: unknown). */
+data class MergedSongs(val songs: List<Song>, val addedAt: Map<String, Long>)
+
 /**
  * Library → Songs' "From" (1.8.3, G142, #382): liked songs and the songs of playlists the listener picks, in the
  * source order they choose, together and once each. Only a view: nothing is liked and nothing is written to the account.
@@ -116,10 +119,30 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
             downloads: List<Song> = emptyList(),
             smartDownloads: List<Song> = emptyList(),
             local: List<Song> = emptyList(),
-        ): List<Song> {
+        ): List<Song> = mergeTimed(liked, lists, from, downloads, smartDownloads, local).songs
+
+        /**
+         * [merge], also working out each shown song's added time: the most recent known time across every selected
+         * source that holds it (not only where it first comes), so "Date added" sees a song in Likes and a playlist or
+         * Downloads by its latest entry there. Times are per song id; missing ones are 0 and sort last.
+         */
+        fun mergeTimed(
+            liked: List<Song>,
+            lists: List<List<Song>>,
+            from: SongsFrom,
+            downloads: List<Song> = emptyList(),
+            smartDownloads: List<Song> = emptyList(),
+            local: List<Song> = emptyList(),
+            likedAt: Map<String, Long> = emptyMap(),
+            playlistAt: Map<String, Map<String, Long>> = emptyMap(),
+            downloadAt: Map<String, Long> = emptyMap(),
+            smartDownloadAt: Map<String, Long> = emptyMap(),
+            localAt: Map<String, Long> = emptyMap(),
+        ): MergedSongs {
             val byId = from.playlists.zip(lists).toMap()
             val seen = HashSet<String>()
             val out = ArrayList<Song>()
+            val times = HashMap<String, Long>()
             from.sources.forEach { source ->
                 val songs = when (source) {
                     Source.Liked -> liked
@@ -128,9 +151,22 @@ data class SongsFrom(val sources: List<Source> = listOf(Source.Liked)) {
                     Source.Local -> local
                     is Source.Playlist -> byId[source.id].orEmpty()
                 }
-                songs.forEach { if (seen.add(it.id)) out += it }
+                val sourceTimes = when (source) {
+                    Source.Liked -> likedAt
+                    Source.Downloads -> downloadAt
+                    Source.SmartDownloads -> smartDownloadAt
+                    Source.Local -> localAt
+                    is Source.Playlist -> playlistAt[source.id].orEmpty()
+                }
+                songs.forEach { song ->
+                    if (seen.add(song.id)) out += song
+                    val at = sourceTimes[song.id] ?: 0L
+                    val known = times[song.id]
+                    if (known == null) times[song.id] = at
+                    else if (at > known) times[song.id] = at
+                }
             }
-            return out
+            return MergedSongs(out, times)
         }
     }
 }
@@ -155,6 +191,8 @@ class PlaylistSongs(
     private val cache: PlaylistSongsCache? = null,
     private val scope: CoroutineScope? = null,
     private val onRead: (String, List<Song>) -> Unit = { _, _ -> },
+    /** A copy of a playlist was just seen ([complete]: the whole playlist): its songs' added times can be noted. */
+    private val onObserved: (String, List<Song>, Boolean) -> Unit = { _, _, _ -> },
 ) {
     private val kept = ConcurrentHashMap<String, List<Song>>()
     /** When each kept copy was read: a copy older than [SESSION_TTL_MS] is read again (a process may live for days). */
@@ -182,6 +220,7 @@ class PlaylistSongs(
         if (cached != null && scope != null) {
             kept[id] = cached.songs
             at[id] = System.currentTimeMillis()
+            runCatching { onObserved(id, cached.songs, false) }
             readBehind(id, disk, cached)
             return cached.songs
         }
@@ -190,6 +229,7 @@ class PlaylistSongs(
 
     private suspend fun read(id: String, disk: PlaylistSongsCache?, cached: KeptPlaylist?): List<Song>? = try {
         load(id, cached).let { read ->
+            runCatching { onObserved(id, read.songs, read.complete) }
             if (read.complete) {
                 kept[id] = read.songs
                 at[id] = System.currentTimeMillis()
@@ -204,7 +244,7 @@ class PlaylistSongs(
         throw e
     } catch (_: Exception) {
         // Offline: a copy read earlier still beats nothing — this session's, or the one kept from an earlier start.
-        cached?.songs ?: kept[id]
+        (cached?.songs ?: kept[id])?.also { runCatching { onObserved(id, it, false) } }
     }
 
     /** Reads [id] again in the background, updating [version] when it comes: the screen keeps showing what it has. */
@@ -260,6 +300,7 @@ class PlaylistSongs(
         if (songs.isEmpty() || PrismLibrary.isPrismList(key)) return
         kept[key] = songs
         at[key] = System.currentTimeMillis()
+        runCatching { onObserved(key, songs, true) }
         cache?.write(key, PlaylistRead(songs, complete = true, count = count))
         _version.update { it + 1 }
     }

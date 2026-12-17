@@ -30,7 +30,7 @@ class LocalLossless(private val context: Context) {
         val size: Long,
         /** The file's name ("Song.opus"); only read for your own lossy files ([OwnFiles]). */
         val name: String = "",
-        /** When the file last changed (seconds, the media store's); only for your own lossy files. */
+        /** When the file last changed (seconds, the media store's), for Downloads' Date added. */
         val modified: Long = 0,
         /** The bitrate the media store read from the file (Android 11+), in kbps; 0 = not known. */
         val tagKbps: Int = 0,
@@ -111,6 +111,7 @@ class LocalLossless(private val context: Context) {
         val projection = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_MODIFIED,
         )
         if (lossless) {
             val selection = "${MediaStore.Audio.Media.MIME_TYPE} IN (${mimes.joinToString { "?" }})"
@@ -121,15 +122,16 @@ class LocalLossless(private val context: Context) {
                         tracks += Track(
                             ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
                             c.getString(1) ?: continue, c.getString(2) ?: "", c.getLong(3), c.getString(4) ?: "", c.getLong(5),
+                            modified = c.getLong(6),
                         )
                     }
                 }
             }.onFailure { whole = false }
         }
-        // Your own files' extra columns: the file's name (.opus), when it changed (the lookup cache's key), and what the
-        // media store read of its bitrate and sample rate, where this Android has them.
+        // Your own files' extra columns: the file's name (.opus), and what the media store read of its bitrate and
+        // sample rate, where this Android has them.
         val ownProjection = projection + listOfNotNull(
-            MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.Audio.Media.DISPLAY_NAME,
             if (Build.VERSION.SDK_INT >= 30) "bitrate" else null,
             // The media store only has the column from Android 14: asked for below that, the whole query fails.
             if (Build.VERSION.SDK_INT >= 34) "samplerate" else null,
@@ -139,7 +141,7 @@ class LocalLossless(private val context: Context) {
             val rate = if (Build.VERSION.SDK_INT >= 34) c.getColumnIndex("samplerate").takeIf { it >= 0 }?.let { c.getInt(it) } ?: 0 else 0
             return Track(
                 uri, c.getString(1) ?: return null, c.getString(2) ?: "", c.getLong(3), mime, c.getLong(5),
-                name = c.getString(6) ?: "", modified = c.getLong(7), tagKbps = (bitrate / 1000).toInt(), sampleRate = rate,
+                name = c.getString(7) ?: "", modified = c.getLong(6), tagKbps = (bitrate / 1000).toInt(), sampleRate = rate,
             ).takeIf { PlaySourceRule.beatsStream(it) }
         }
         if (lossy) runCatching {
@@ -163,7 +165,7 @@ class LocalLossless(private val context: Context) {
                     val key = "$id:${c.getLong(5)}"
                     if (!alacChecks.contains(key) && reads++ >= MAX_ALAC_READS) { whole = false; continue }
                     if (isAlac(uri, key)) {
-                        if (lossless) tracks += Track(uri, c.getString(1) ?: continue, c.getString(2) ?: "", c.getLong(3), "audio/alac", c.getLong(5))
+                        if (lossless) tracks += Track(uri, c.getString(1) ?: continue, c.getString(2) ?: "", c.getLong(3), "audio/alac", c.getLong(5), modified = c.getLong(6))
                     } else if (lossy) {
                         own(c, uri, c.getString(4) ?: continue)?.let { tracks += it }
                     }
