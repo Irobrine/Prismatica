@@ -13,7 +13,9 @@ captures/
 *.keystore
 .claude/settings.local.json
 .opencode/
+.commandcode/
 keystore.properties
 CLAUDE.md
+GEMINI.md
 hs_err_pid*.log
 replay_pid*.log
