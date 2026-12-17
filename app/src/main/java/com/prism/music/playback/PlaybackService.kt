@@ -218,6 +218,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /** I41: who holds audio focus, ExoPlayer or [pauseOnDuck] (or nobody while casting); made right after the player. */
     private lateinit var focusRoute: FocusRoute
     private val normalizer = NormalizerProcessor()
+    private val hiResNormalizer = NormalizerProcessor()
     /** Play on a PC: the equalizer, bass and loudness boost in the sound itself while it goes to the PC (Android's effects don't). */
     private val bridgeFx = com.prism.music.bridge.BridgeEffectsProcessor({ c.pcBridge.routing }, { eqNow })
     /** Play on a PC that has the library's copy (docs/pc-library-sync.md, "Render streams"): what the chain puts out, and its tap. */
@@ -359,9 +360,11 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         effects = AudioEffects(this)
         // D62: each song's gain from its very first sample, not the last song's until the main thread catches up.
         normalizer.songGainDb = ::startingGain
+        hiResNormalizer.songGainDb = ::startingGain
         // Render mode's trace hears the edges' runs and the song's gain; the effects heard live go with each stream.
         edges.render = renderTrace
         normalizer.renderGain = renderTrace
+        hiResNormalizer.renderGain = renderTrace
         c.pcBridge.renderFx = ::renderFx
         // An episode under Media3's skipper plays on today's path: one that becomes current on a render stream reopens.
         renderTrace.onSkipper = { c.pcBridge.reopen("Media3's silence skipper is on: off the render stream") }
@@ -391,7 +394,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                             renderTrace,
                         )
                     )
-                    .build(), floatOutput)
+                    .build(), floatOutput, hiResNormalizer)
             }
 
             override fun buildAudioRenderers(
@@ -2547,7 +2550,9 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         }
         // For this form only: a figure landing as it ended, after the audio moved on to the next (or to its video), isn't
         // put on that one. The processor knows each sound by its media item's audio id (the video's while watching it).
-        normalizer.setGainDb(gain, glide, item?.audioId ?: song?.id)
+        val audioId = item?.audioId ?: song?.id
+        normalizer.setGainDb(gain, glide, audioId)
+        hiResNormalizer.setGainDb(gain, glide, audioId)
         if (catchUpWanted) catchUp.took(form, figure) else catchUp.note(form, figure)
         if (gain != normalizeGainDb) AudioDiagnostics.log(
             "normalize",
