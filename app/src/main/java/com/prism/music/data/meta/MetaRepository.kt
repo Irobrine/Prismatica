@@ -177,6 +177,8 @@ class MetaRepository(
     private val dao: MetaDao,
     /** The listener's own genre on a song (1.8.3's metadata edits), which wins over anything looked up. */
     private val genreOverride: (String) -> String? = { null },
+    /** Data saver on mobile data: the background refiner waits (a lookup the listener is waiting on still runs). */
+    private val paused: () -> Boolean = { false },
 ) {
     /** Diagnostics hook (tests print it). */
     var trace: ((String) -> Unit)? = null
@@ -488,6 +490,8 @@ class MetaRepository(
     fun startRefining(scope: kotlinx.coroutines.CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             for ((name, mine) in refineQueue) {
+                // Data saver on mobile data: drop the background lookups; whatever still needs one is queued again later.
+                if (paused()) { queued.remove(key(name)); continue }
                 val songs = runCatching { itunesArtistSongs(name) }.getOrNull()
                 queued.remove(key(name))
                 if (songs == null) { delay(30_000); continue } // offline or resting: it's asked again when next needed
@@ -507,7 +511,7 @@ class MetaRepository(
      * by one), unless that's done or under way.
      */
     fun refineLater(name: String, mine: List<Song> = emptyList()) {
-        if (name.isBlank()) return
+        if (name.isBlank() || paused()) return
         if (queued.add(key(name))) refineQueue.trySend(name to mine)
     }
 

@@ -1030,7 +1030,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
             LazyColumn(
                 state = listState,
                 modifier = (if (sideBySide) Modifier.padding(start = sideWidth) else Modifier)
-                    .then(if (likedRefresh) Modifier.pullToRefresh(likesSyncing, pull, onRefresh = { c.library.syncInBackground() }) else Modifier),
+                    .then(if (likedRefresh) Modifier.pullToRefresh(likesSyncing, pull, onRefresh = { c.library.syncInBackground(manual = true) }) else Modifier),
                 contentPadding = PaddingValues(top = if (sideBySide) statusTop + 60.dp else 0.dp, bottom = bottomPadding + 24.dp),
             ) { with(com.prism.music.ui.components.CountingLazyListScope(this)) {
                 // Counted as it's built (D54): what's above the songs differs by page, and a song's row is found by its place.

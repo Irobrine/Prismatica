@@ -1434,6 +1434,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
      */
     private fun autoDownloadOnStream(song: Song, videoMode: Boolean) {
         if (song.isLive || song.isEpisode) return
+        // Data saver on mobile data pauses whole-song/video downloads started by playback.
+        if (c.dataSaving()) return
         val s = c.settings.current
         if (!s.downloadOnStream && !(videoMode && s.downloadVideoOnStream)) return
         onStreamDownloadJob?.cancel()
@@ -2649,7 +2651,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val staleAnalysis = (c.visible.value || isCharging()) && playing != null && listOfNotNull(playing, playingForm?.first?.id).any { c.analysis.stale(it) }
         // A radio tuned calm or energetic goes by what's been scanned, so songs heard are scanned for it too.
         if (!s.mix.on && !s.normalize && !wave && s.behavior.radioTune.energy == 0f && !staleAnalysis) return
-        val network = s.mix.tempoOnCellular || !c.network.isMeteredNow()
+        // Data saver on mobile data pauses fetching songs to scan; phone files and cached songs still scan.
+        val network = !c.dataSaving() && (s.mix.tempoOnCellular || !c.network.isMeteredNow())
         // With nothing named, the playing song and what's next: the player's own item is always one of them.
         val targets = if (items.isNotEmpty()) items.toList()
             else listOf(playingItem) + upcoming(QUEUE_AHEAD)
@@ -2957,6 +2960,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
      */
     fun prefetchVideo(song: Song, videoId: String) {
         if (song.isLocal || videoId in prefetched) return
+        // Data saver on mobile data pauses this prefetch (the video is still resolved when it's actually asked for).
+        if (c.dataSaving()) return
         // Nobody taps Video on a screen that isn't showing, unless videos are what they watch.
         val watches = videoWanted || c.videoSync.watchesVideos()
         if (!watches && !c.visible.value) return
@@ -3070,6 +3075,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     private fun downloadUpcoming() {
         val ahead = c.settings.current.downloadQueueAhead
         if (ahead <= 0) return
+        // Data saver on mobile data pauses the queue's downloads ahead (a prefetch).
+        if (c.dataSaving()) return
         aheadDownloadJob?.cancel()
         aheadDownloadJob = scope.launch {
             val playing = player.currentMediaItem?.mediaId ?: return@launch
@@ -3349,6 +3356,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
      */
     private fun albumForSong(song: Song) {
         if (!AlbumFill.wanted(song)) return
+        // A background lookup: data saver on mobile data leaves it until then.
+        if (c.dataSaving()) return
         scope.launch {
             val found = runCatching { withContext(Dispatchers.IO) { c.ytm.next(song.id, "RDAMVM${song.id}").songs.take(3) } }.getOrNull() ?: return@launch
             val now = player.currentMediaItem
@@ -3382,6 +3391,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     private fun songCoverForVideo(song: Song) {
         if (!song.isVideo || song.isLive || song.isLocal || song.isEpisode || song.isUpload) return
+        // A background lookup: data saver on mobile data leaves the video's own frame.
+        if (c.dataSaving()) return
         // A version picked to play in its place shows as that one already (#328).
         if (c.plays.picked(song.id)) return
         val item = player.currentMediaItem ?: return
@@ -3692,7 +3703,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         if (player.shuffleModeEnabled) player.shuffleModeEnabled = false
         djJob = scope.launch {
             val s = c.settings.current
-            val network = c.dj.dataAllowed || s.mix.tempoOnCellular || !c.network.isMeteredNow()
+            // Data saver on mobile data pauses fetching songs to quick-scan; phone files and cached songs still scan.
+            val network = !c.dataSaving() && (c.dj.dataAllowed || s.mix.tempoOnCellular || !c.network.isMeteredNow())
             resequence()
             val cur = player.currentMediaItemIndex
             // The songs after the playing one, in queue order (the next ones matter first); the playing one last.
@@ -4234,7 +4246,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             // The flow that Home and Library read gets the freshly synced likes on its own collector: give it a moment.
             delay(250)
             songs = librarySongsNow(from)
-        } else if (librarySyncJob?.isActive != true && (librarySyncedAt == 0L || SystemClock.elapsedRealtime() - librarySyncedAt > LIBRARY_REFRESH_EVERY_MS)) {
+        } else if (!c.dataSaving() && librarySyncJob?.isActive != true && (librarySyncedAt == 0L || SystemClock.elapsedRealtime() - librarySyncedAt > LIBRARY_REFRESH_EVERY_MS)) {
             librarySyncedAt = SystemClock.elapsedRealtime()
             librarySyncJob = c.scope.launch(Dispatchers.IO) {
                 // A moment first, so the song that just started isn't held up by the sync.

@@ -45,6 +45,8 @@ class Discover(private val c: AppContainer) {
 
     /** Makes the mix [id] when this week's isn't made yet. A week it can't be made (no connection, too little to go on) keeps last week's. */
     suspend fun refresh(id: String) = lock.withLock {
+        // Data saver on mobile data pauses this background work, as it pauses other syncs.
+        if (c.dataSaving()) return@withLock
         val week = Discovery.weekOf(LocalDate.now())
         if (prefs.getString(WEEK + id, null) == week && c.db.mixes().get(id) != null) return@withLock
         val now = System.currentTimeMillis()

@@ -753,6 +753,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         account: com.prism.music.data.model.YtAccount? = null,
     ) {
         if (!c.network.isOnline()) return
+        // Automatic retries are background work: Data saver on mobile data leaves them for Wi-Fi. "Try again" still runs.
+        if (auto && c.dataSaving()) return
         val now = System.currentTimeMillis()
         val failed = runCatching {
             buildList {
@@ -896,7 +898,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 val running = manager.currentDownloads.filter { it.state == Download.STATE_DOWNLOADING }
                 progressSeen.keys.retainAll(running.map { it.request.id }.toSet())
                 // Not while Prism is out of sight: a restarted download couldn't put its notification back (Android 12+).
-                if (!c.network.online.value || !c.visible.value) continue
+                // Data saver on mobile data leaves a stall alone too: it waits for Wi-Fi with the rest.
+                if (!c.network.online.value || !c.visible.value || c.dataSaving()) continue
                 for (d in running) {
                     val id = d.request.id
                     val (bytes, still) = progressSeen[id] ?: (-1L to 0)
@@ -931,7 +934,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
             }.getOrNull()
             if (embedded != null && c.artwork.saveBytes(art, embedded)) return
         }
-        if (c.network.isOnline()) c.artwork.save(art)
+        if (c.network.isOnline() && !c.dataSaving()) c.artwork.save(art)
     }
 
     /** Covers for every download that doesn't have one kept yet; covers nothing uses any more go. */
@@ -1237,6 +1240,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     private suspend fun lyricsDue(song: Song, force: Boolean, levels: MutableMap<String, Int>? = null, known: Int? = null): Int? {
         val have = known ?: runCatching { c.lyrics.savedLevel(song) }.getOrDefault(0)
         if (levels != null) levels[song.id] = have else _lyricLevels.update { it + (song.id to have) }
+        // Data saver on mobile data pauses the background look for better lyrics (an explicit pass still asks).
+        if (!force && c.dataSaving()) return null
         if (have >= 3 || !online()) return null
         val last = lyricTries.getLong(song.id, 0L)
         if (!force && System.currentTimeMillis() - last < 3 * 86_400_000L) return null
@@ -1321,6 +1326,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         force: Boolean = false, songs: List<Song>? = null, service: Boolean = true, retryWait: Boolean = false,
         owner: String? = null, runId: String? = null, gentle: Boolean = false,
     ): Unit = synchronized(lyricTries) {
+        // The automatic pass is a background sync: Data saver on mobile data leaves it for Wi-Fi. The listener's own
+        // "Get missing lyrics" ([force]) still runs.
+        if (!force && c.dataSaving()) return
         // The automatic pass leaves the listener's alone, running or stopped part-way.
         if (!force && (_lyricsRunning.value || _lyricsPaused.value)) return
         val previous = lyricsJob
@@ -1528,9 +1536,10 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                 // The songs the stopped pass hadn't got to, less any that have found karaoke (and their readings) since.
                 inOrder(synchronized(lyricTries) { lyricsLeft.values.toList() }, lookWidth) { s -> if (stop.get()) null else passItem(s, skipWait, levels) } to lyricsTotal
             } else {
-                // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only.
+                // Same rule as the downloads themselves: no mobile data when they're set to Wi-Fi only, and none at all
+                // while Data saver is on.
                 val metered = c.network.isMeteredNow()
-                if (metered && c.settings.current.downloadWifiOnly && !force) {
+                if (metered && (c.settings.current.downloadWifiOnly || c.dataSaving()) && !force) {
                     c.lyrics.savedLevels(completedSongs(), fresh = false) { found -> _lyricLevels.update { it + found } }
                     return
                 }
@@ -1634,7 +1643,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         val s = c.settings.current
         if (!s.behavior.canvas.enabled || !s.behavior.canvas.withDownloads || song.isLocal || c.canvas.saved.value.has(song.id, null)) return true
         val metered = c.network.isMeteredNow()
-        if (metered && !s.behavior.canvas.withDownloadsCellular) return false
+        // Data saver on mobile data stops animated covers, as in the player, whatever the mobile-data chip says.
+        if (metered && (c.dataSaving() || !s.behavior.canvas.withDownloadsCellular)) return false
         c.canvasStore.saveWithDownload(song)
         // 1.8.6: and its loop from the music video, where one is wanted for it (the player's rule).
         c.canvasAhead.keepWithDownload(song)

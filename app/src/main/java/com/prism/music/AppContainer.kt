@@ -562,7 +562,7 @@ class AppContainer(val app: Application) {
     /** Albums and playlists played lately (Home's Recently played, #196). */
     val recentCollections by lazy { com.prism.music.data.RecentCollections(app) }
     /** Last.fm scrobbling, when the listener connects their account (#133). */
-    val lastFm by lazy { com.prism.music.data.lastfm.LastFm(app, http, scope) }
+    val lastFm by lazy { com.prism.music.data.lastfm.LastFm(app, http, scope, paused = { dataSaving() }) }
     /** Per-song lyrics synced by the listener on this phone (1.8.9, S1). */
     val userLyrics = com.prism.music.data.lyrics.UserLyricsStore(File(app.filesDir, com.prism.music.data.lyrics.UserLyricsStore.DIR))
     val lyrics = LyricsRepository(http, db.lyrics(), ytm) { settings.current }.apply {
@@ -586,7 +586,7 @@ class AppContainer(val app: Application) {
     val lyricSearch = com.prism.music.data.lyrics.LyricSearch(http, ytm, db.lyricsSearch(), db.songs(), lyrics::textLines)
     /** The listener's own artist, album and genre on songs (1.8.3), shown everywhere without changing the file. */
     val metadata = com.prism.music.data.SongMetadata(app)
-    val meta = MetaRepository(http, db.meta(), metadata::genreOf)
+    val meta = MetaRepository(http, db.meta(), metadata::genreOf) { dataSaving() }
     private val spotifyAuthPrefs by lazy {
         app.getSharedPreferences(com.prism.music.data.spotify.SpotifyStore.AUTH_PREFS, android.content.Context.MODE_PRIVATE).also {
             com.prism.music.data.spotify.SpotifySessionNow.watch(it)
@@ -1113,6 +1113,8 @@ class AppContainer(val app: Application) {
         if (!migrations.getBoolean("genres_refreshed_1", false)) whenOnScreen {
             kotlinx.coroutines.delay(15_000)
             network.online.first { it }
+            // Data saver on mobile data: a whole-library genre refresh is a background sync, left for Wi-Fi.
+            if (dataSaving()) return@whenOnScreen
             val songs = runCatching {
                 (db.songs().liked() + db.songs().recentFlow(300).first()).map { it.toSong() }.distinctBy { it.id }
             }.getOrNull() ?: return@whenOnScreen
@@ -1127,6 +1129,7 @@ class AppContainer(val app: Application) {
         // starting Prism in the background leaves them for the next time it's opened).
         if (!migrations.getBoolean("genres_itunes_1", false)) whenOnScreen {
             kotlinx.coroutines.delay(20_000)
+            if (dataSaving()) return@whenOnScreen
             val now = System.currentTimeMillis()
             val played = runCatching { db.plays().topArtists(now - 365L * 86_400_000, now, 200).map { it.artistName } }.getOrDefault(emptyList())
             val mine = runCatching { (db.songs().liked() + db.songs().recentFlow(300).first()).map { it.toSong() } }.getOrDefault(emptyList())
@@ -1166,6 +1169,8 @@ class AppContainer(val app: Application) {
         whenOnScreen {
             kotlinx.coroutines.delay(12_000)
             if (artistPrefs.starsRepaired) return@whenOnScreen
+            // A background request (the account's follows): Data saver on mobile data leaves it for Wi-Fi.
+            if (dataSaving()) return@whenOnScreen
             val signedIn = settings.current.isLoggedIn
             val followed = if (signedIn) runCatching { ytm.librarySubscriptions().map { it.id }.toSet() }.getOrNull() else null
             artistPrefs.repairBroughtStars(followed, signedIn)
@@ -1203,7 +1208,7 @@ class AppContainer(val app: Application) {
     init { covers }
     /** Saves lyrics into your own music files' tags (#16). */
     val lyricsToFiles by lazy { com.prism.music.data.local.LyricsToFiles(app, this) }
-    val updates by lazy { com.prism.music.data.UpdateChecker(app, http, scope) }
+    val updates by lazy { com.prism.music.data.UpdateChecker(app, http, scope) { dataSaving() } }
     val backup by lazy { com.prism.music.data.Backup(this) }
     /** A backup or restore under way in the background, with its progress ([com.prism.music.playback.BackupService]). */
     val backupJob by lazy { com.prism.music.data.BackupJob(this) }
@@ -1783,6 +1788,8 @@ class AppContainer(val app: Application) {
         if (versions.fileOf(id) != null) return // and so is one picked to play in the song's place
         if (id.startsWith(com.prism.music.data.model.Song.RSS_PREFIX)) return // an hour of a feed's audio isn't fetched on the chance
         if (downloadCache.fullyCached(id, 0, C.LENGTH_UNSET.toLong())) return
+        // Data saver on mobile data pauses prefetching ahead (a song opened for Sing is the listener's own ask).
+        if (dataSaving() && !forSing) return
         yieldToPlaying(if (forSing) null else id)
         val s = runCatching { streams.resolve(id) }.getOrNull() ?: return // live streams and failures: nothing to save
         val metered = network.isMeteredNow()

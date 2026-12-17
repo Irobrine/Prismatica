@@ -118,7 +118,7 @@ fun LoginScreen(onDone: () -> Unit, onBack: () -> Unit, addAccount: Boolean = fa
             c.scope.launch {
                 val info = withTimeoutOrNull(15_000) { runCatching { c.ytm.accountInfo() }.getOrNull() }
                 if (info != null) c.settings.saveAccountInfo(info.name, info.email, info.avatar)
-                c.library.syncInBackground()
+                c.library.syncInBackground(manual = true)
             }
             onDone()
         }

@@ -133,6 +133,8 @@ class Uploads(private val c: AppContainer) {
      */
     suspend fun check(force: Boolean = false): Unit = withContext(Dispatchers.IO) {
         if (!c.settings.current.isLoggedIn) { has.value = false; return@withContext }
+        // Data saver on mobile data pauses this background check.
+        if (!force && c.dataSaving()) return@withContext
         val account = account()
         has.value = prefs.getBoolean("has:$account", false)
         val now = System.currentTimeMillis()

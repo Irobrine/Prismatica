@@ -503,7 +503,7 @@ class Handoff(private val app: Application, private val c: AppContainer) : Hando
             c.settings.fromBackup(signIn, settings = false, accounts = true)
             c.settings.setOnboarded(true)
         }
-        c.library.syncInBackground()
+        c.library.syncInBackground(manual = true)
         _signedIn.tryEmit(account)
         return null
     }

@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -20,6 +22,11 @@ class SpotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val c = applicationContext.container
         // Not connected (any more): nothing to do, and no reason to come back.
         if (!c.spotify.connected) { cancel(applicationContext); return Result.success() }
+        // Data saver on mobile data pauses the scheduled sync; it runs once Wi-Fi is back.
+        if (c.dataSaving()) {
+            resumeWhenUnmetered(applicationContext)
+            return Result.success()
+        }
         val unmetered = !c.network.isMeteredNow()
         for (f in SpotifyFeature.entries) {
             if (isStopped) break
@@ -30,6 +37,16 @@ class SpotifyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
     companion object {
         private const val NAME = "spotify_sync"
+        private const val RESUME = "spotify_sync_resume"
+
+        /** Runs the paused sync once an unmetered network is back. */
+        private fun resumeWhenUnmetered(context: Context) {
+            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                RESUME, ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<SpotifyWorker>().setConstraints(net).build(),
+            )
+        }
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()

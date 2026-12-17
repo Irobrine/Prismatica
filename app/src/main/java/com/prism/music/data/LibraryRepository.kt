@@ -176,13 +176,15 @@ class LibraryRepository(private val c: AppContainer) {
         val kept = c.imports.keptLikes() // imported likes kept in Prism are this phone's, not the channel's
         likedIds.value.filterNot { it.startsWith(Song.LOCAL_PREFIX) || it in kept }.forEach { songs.setLiked(it, false, 0) }
         forgetAccount()
-        syncInBackground()
+        syncInBackground(manual = true)
     }
 
     /** Keeps the library's lists for offline, with their covers. */
     private fun persist() {
         if (playlists.value.isEmpty() && albums.value.isEmpty() && artists.value.isEmpty()) return
         c.offline.saveLibrary(playlists.value, albums.value, artists.value)
+        // Their covers next; data saver on mobile data leaves these background fetches for Wi-Fi.
+        if (c.dataSaving()) return
         c.scope.launch(Dispatchers.IO) {
             // List-sized (they're shown as tiles and rows), one at a time when the music isn't loading.
             (playlists.value + albums.value).forEach { c.artwork.save(c.covers.art(it), size = 544) }
@@ -194,7 +196,7 @@ class LibraryRepository(private val c: AppContainer) {
      * twelve per sync), so they open offline even if they haven't been opened lately.
      */
     private suspend fun keepForOffline() {
-        if (!c.network.isOnline() || c.network.metered.value) return
+        if (!c.network.isOnline() || c.network.metered.value || c.dataSaving()) return
         val day = 24 * 3_600_000L
         val now = System.currentTimeMillis()
         val todo = (playlists.value.filterIsInstance<com.prism.music.data.model.PlaylistItem>().filter { !it.isMix && it.id != "LM" } + albums.value)
@@ -546,13 +548,16 @@ class LibraryRepository(private val c: AppContainer) {
      * Asks for a sync in the background; the job returned is the one doing (or waiting to do) it. A second ask while
      * that job is still waiting or running is the same work and is dropped, so the launch's ask and the Library's —
      * both deferred to the same moment — are one sync, not two.
+     *
+     * [manual]: the listener asked for it (pull to refresh, a sign-in). An automatic ask waits while Data saver is on
+     * mobile data, like the other background syncs.
      */
-    fun syncInBackground(): Job {
+    fun syncInBackground(manual: Boolean = false): Job {
         scheduledSync?.takeIf { it.isActive }?.let { return it }
         // MainActivity asks for this while it is still drawing the first screen. The sync reads the network and the
         // database, so let that screen come up (Prism is visible from onStart on) before spending either. The wait is
         // bounded, so a sync asked for without an activity (a job, a test, an account switch) still always runs.
-        return c.afterFirstFrame { sync() }.also { scheduledSync = it }
+        return c.afterFirstFrame { if (manual || !c.dataSaving()) sync() }.also { scheduledSync = it }
     }
 
     /**

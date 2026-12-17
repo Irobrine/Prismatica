@@ -59,8 +59,9 @@ object PlaylistDownloads {
         return deleted.filterTo(HashSet()) { it in on }
     }
 
-    /** May a kept list be read and fetched now: online, and on Wi-Fi if downloads wait for that. */
-    fun mayFetch(online: Boolean, metered: Boolean, wifiOnly: Boolean) = online && (!metered || !wifiOnly)
+    /** May a kept list be read and fetched now: online, on Wi-Fi if downloads wait for that, and not with Data saver. */
+    fun mayFetch(online: Boolean, metered: Boolean, wifiOnly: Boolean, dataSaving: Boolean = false) =
+        online && (!metered || !wifiOnly) && !dataSaving
 
     /** How a playlist is remembered, whichever way it was opened ("VLPL…" or "PL…"). */
     fun keepKey(id: String) = id.removePrefix("VL")
@@ -142,7 +143,9 @@ class KeptPlaylists(private val c: AppContainer) {
         }
     }
 
-    private fun mayFetch() = PlaylistDownloads.mayFetch(c.network.isOnline(), c.network.metered.value, c.settings.current.downloadWifiOnly)
+    private fun mayFetch() = PlaylistDownloads.mayFetch(
+        c.network.isOnline(), c.network.metered.value, c.settings.current.downloadWifiOnly, c.dataSaving(),
+    )
 
     /** Keeps [id] from now on, starting with what it has now (or stops, leaving its downloads as they are). */
     fun set(id: String, keep: Boolean) {
@@ -205,7 +208,7 @@ class KeptPlaylists(private val c: AppContainer) {
         delay(START_WAIT_MS)
         launch {
             combine(c.network.online, c.network.metered, c.settings.flow.map { it.downloadWifiOnly }.distinctUntilChanged()) { on, metered, wifiOnly ->
-                PlaylistDownloads.mayFetch(on, metered, wifiOnly)
+                PlaylistDownloads.mayFetch(on, metered, wifiOnly) && !c.dataSaving()
             }.distinctUntilChanged().collectLatest { may ->
                 if (may) {
                     if (!c.visible.value && !isCharging()) c.visible.first { it }

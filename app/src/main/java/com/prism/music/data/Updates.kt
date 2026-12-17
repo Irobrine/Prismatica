@@ -65,7 +65,13 @@ private class SignatureChanged : Exception()
  * so; GitHub's "latest" leaves them out), and Android itself refuses an APK that isn't signed like
  * the installed Prismatica.
  */
-class UpdateChecker(private val context: Context, private val http: OkHttpClient, private val scope: CoroutineScope) {
+class UpdateChecker(
+    private val context: Context,
+    private val http: OkHttpClient,
+    private val scope: CoroutineScope,
+    /** Data saver on mobile data: the automatic check waits (a manual one still asks). */
+    private val paused: () -> Boolean = { false },
+) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val _available = MutableStateFlow(saved())
     /** The update to offer, or null when Prism is current (or this version was dismissed). */
@@ -94,7 +100,7 @@ class UpdateChecker(private val context: Context, private val http: OkHttpClient
      * so a new release could take most of a day to show; an unchanged answer is a cheap "nothing new" now, see [fetch]).
      */
     fun check() {
-        if (checking || !dueToCheck(System.currentTimeMillis(), prefs.getLong("checked_at", 0))) return
+        if (paused() || checking || !dueToCheck(System.currentTimeMillis(), prefs.getLong("checked_at", 0))) return
         checking = true
         scope.launch(Dispatchers.IO) {
             runCatching { fetch() }

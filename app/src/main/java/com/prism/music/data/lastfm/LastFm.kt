@@ -42,6 +42,8 @@ class LastFm(
     private val scope: CoroutineScope,
     private val apiKey: String = KEY,
     private val apiSecret: String = SECRET,
+    /** Data saver on mobile data: the background catch-up waits (plays are still queued on the phone). */
+    private val paused: () -> Boolean = { false },
 ) {
     /** The listener's choices (Settings → Recommendations & Replay → Last.fm). */
     data class Options(
@@ -144,7 +146,7 @@ class LastFm(
     fun started(song: Song) {
         if (!active || song.isEpisode || song.isLive) { playing = null; return }
         playing = Play(song, System.currentTimeMillis() / 1000)
-        scope.launch { runCatching { nowPlaying(song) } }
+        if (!paused()) scope.launch { runCatching { nowPlaying(song) } }
     }
 
     /** [ms] more of [song] was heard; once that's enough, it's scrobbled (once per play). */
@@ -213,6 +215,7 @@ class LastFm(
     /** Sends what's waiting, 50 at a time (Last.fm's most per request); what fails stays for next time. */
     suspend fun flush() = sending.withLock {
         if (!available || _user.value == null) return@withLock
+        if (paused()) return@withLock
         while (true) {
             val batch = synchronized(queueLock) { queue() }.take(BATCH)
             if (batch.isEmpty()) return@withLock

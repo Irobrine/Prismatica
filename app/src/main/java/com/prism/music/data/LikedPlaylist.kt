@@ -93,6 +93,8 @@ class LikedPlaylist(private val c: AppContainer) {
      */
     suspend fun sync(full: Boolean = false) = withContext(Dispatchers.IO) {
         if (!c.settings.current.isLoggedIn) return@withContext
+        // Data saver on mobile data pauses this background playlist mirror; likes stay those of the phone until Wi-Fi.
+        if (c.dataSaving()) return@withContext
         mutex.withLock {
             val id = playlistId.value ?: return@withLock
             val liked = likedOldestFirst()

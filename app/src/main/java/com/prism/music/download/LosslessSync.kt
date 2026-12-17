@@ -9,6 +9,9 @@ import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -39,7 +42,8 @@ import java.util.concurrent.TimeUnit
  * Lossless sync: lossless files that land on the phone (FLAC, WAV, AIFF — from a PC, a synced
  * folder, anywhere) are looked up on YouTube Music and show up in Downloads as songs, playing
  * from the file. New files are picked up as soon as Android indexes them, and every few hours
- * by [LosslessSyncWorker]. Only runs while lossless playback and the lossless add-on are on.
+ * by [LosslessSyncWorker] (those lookups keep to Wi-Fi while Data saver is on). Only runs while lossless playback and
+ * the lossless add-on are on.
  * Removing one from Downloads only hides it; the file itself is never touched.
  * Since 1.8.1 (#314) "Use your own song files" adds MP3/AAC/Ogg files to the same sync, with or without lossless
  * playback ([OwnFiles]); a lossless file of the same song still comes first ([PlaySourceRule]).
@@ -132,7 +136,9 @@ class LosslessSync(private val context: Context, private val c: AppContainer) {
             }
             publish(tracks)
 
-            if (!lookUp || (lookUpForTest == null && !online())) return@withLock
+            // Data saver on mobile data pauses the lookups (up to [MAX_LOOKUPS] YouTube searches) as it pauses every
+            // background sync: the files are still read and kept, and the lookups wait for Wi-Fi.
+            if (!lookUp || (lookUpForTest == null && (!online() || c.dataSaving()))) return@withLock
             val now = System.currentTimeMillis()
             // Already matched, or found nothing lately (a week for lossless files; your own files, of which a phone may
             // hold thousands, only after [OwnFiles.MISS_RETRY_MS] or once the file changes, whose key then changes too).
@@ -243,14 +249,31 @@ class LosslessSync(private val context: Context, private val c: AppContainer) {
     }
 }
 
-/** Looks for new lossless files every few hours, even when Prism hasn't been opened. */
+/** Looks for new lossless files every few hours, even when Prism hasn't been opened (while Data saver is on mobile data it waits for Wi-Fi). */
 class LosslessSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        applicationContext.container.losslessSync.sync()
+        val c = applicationContext.container
+        // Data saver on mobile data (or offline-first) pauses the sync; a Wi-Fi run picks it up when one is free.
+        if (c.dataSaving()) {
+            resumeWhenUnmetered(applicationContext)
+            return Result.success()
+        }
+        c.losslessSync.sync()
         return Result.success()
     }
 
     companion object {
+        private const val RESUME = "lossless_sync_resume"
+
+        /** Runs the paused lookups once an unmetered network is back. */
+        private fun resumeWhenUnmetered(context: Context) {
+            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                RESUME, ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<LosslessSyncWorker>().setConstraints(net).build(),
+            )
+        }
+
         fun schedule(context: Context) {
             val req = PeriodicWorkRequestBuilder<LosslessSyncWorker>(3, TimeUnit.HOURS)
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())

@@ -84,6 +84,9 @@ class PlaylistDownloadsTest {
         assertTrue(PlaylistDownloads.mayFetch(online = true, metered = true, wifiOnly = false))
         assertFalse(PlaylistDownloads.mayFetch(online = true, metered = true, wifiOnly = true))
         assertFalse(PlaylistDownloads.mayFetch(online = false, metered = false, wifiOnly = false))
+        // Data saver on mobile data pauses it whatever the Wi-Fi-only switch says; Wi-Fi is unaffected.
+        assertFalse(PlaylistDownloads.mayFetch(online = true, metered = true, wifiOnly = false, dataSaving = true))
+        assertTrue(PlaylistDownloads.mayFetch(online = true, metered = false, wifiOnly = false, dataSaving = false))
     }
 
     @Test fun whatCanBeKept() {

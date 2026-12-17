@@ -983,6 +983,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      * for the library to be read.
      */
     private suspend fun prepareLibraryVideosByItself() {
+        // Data saver on mobile data pauses this background walk, as it pauses other syncs and prefetches.
+        if (c.dataSaving()) return
         val videos = c.library.liked.first { it.isNotEmpty() }
             .filter { it.isVideo && !it.isLive && !it.isEpisode && !it.isLocal && !it.isRss }
         if (videos.isEmpty() || c.videoWalk.running.value) return
@@ -1001,6 +1003,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      */
     fun prefetchSongFor(video: Song) {
         if (!video.isVideo || video.isLive || video.isEpisode || video.isLocal) return
+        // Data saver on mobile data pauses this prefetch; the song is still found when the row is tapped.
+        if (c.dataSaving()) return
         if (c.plays.songFor(video) != null || matchingSongs.containsKey(video.id)) return
         scope.launch(Dispatchers.IO) {
             // The match alone doesn't make the sound ready: its stream is resolved too (and its start saved on Wi-Fi, or

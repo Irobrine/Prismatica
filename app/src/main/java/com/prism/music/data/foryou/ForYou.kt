@@ -93,6 +93,9 @@ class ForYou(private val c: AppContainer) {
 
     /** Makes whatever is due: the Daily Mixes once a day, the time-of-day mix when the part of the day changes. */
     suspend fun refresh(force: Boolean = false) = lock.withLock {
+        // Data saver on mobile data pauses this background work (making the mixes asks YouTube); a forced refresh from
+        // an import or the listener's own "make again" still runs.
+        if (!force && c.dataSaving()) return@withLock
         // New history (an import) or "Make my mixes again": New to you and Deep cuts are made again too, if they're on Home.
         if (force) c.discover.markStale()
         val today = LocalDate.now().toString()
