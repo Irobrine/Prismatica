@@ -1,6 +1,8 @@
 package com.prism.music
 
 import android.app.Application
+import com.prism.music.data.StemBreakdown
+import com.prism.music.data.StemCategory
 import com.prism.music.data.StorageBreakdown
 import com.prism.music.data.StorageCategory
 import com.prism.music.data.StorageResources
@@ -86,5 +88,62 @@ class ResourceManagementTest {
         // Clearing image & app cache empties share cache.
         StorageResources.clear(c, StorageCategory.IMAGE_AND_APP_CACHE)
         assertTrue(!shareFile.exists())
+    }
+
+    @Test
+    fun measureAndClearEachStemSubcategoryIndependently() = runBlocking {
+        val files = c.app.filesDir
+        val singFull = File(files, "stems/a.pcm").apply { parentFile?.mkdirs(); writeBytes(ByteArray(1000)) }
+        val singQuick = File(files, "stems-quick/a.pcm").apply { parentFile?.mkdirs(); writeBytes(ByteArray(2000)) }
+        val enhanceVocals = File(files, "enhance-vocals/a.pcm").apply { parentFile?.mkdirs(); writeBytes(ByteArray(3000)) }
+        val enhanceGen = File(files, "enhance-instrumentals/a.pcm").apply { parentFile?.mkdirs(); writeBytes(ByteArray(4000)) }
+        val enhanceExt = File(files, "enhance-external/a.pcm").apply { parentFile?.mkdirs(); writeBytes(ByteArray(5000)) }
+
+        val initial = StorageResources.measure(c).stems
+        assertEquals(
+            StemBreakdown(
+                singFull = 1000L,
+                singQuick = 2000L,
+                enhanceVocals = 3000L,
+                enhanceGenerated = 4000L,
+                enhanceExternal = 5000L,
+            ),
+            initial,
+        )
+        assertEquals(15_000L, initial.total)
+
+        // Clearing full Sing vocals keeps quick-pass stand-ins and all enhancement stems intact.
+        StorageResources.clearStem(c, StemCategory.SING_FULL)
+        val afterFull = StorageResources.measure(c).stems
+        assertEquals(0L, afterFull.singFull)
+        assertEquals(2000L, afterFull.singQuick)
+        assertTrue(!singFull.exists() && singQuick.exists())
+
+        // Clearing quick-pass stand-ins leaves enhancement stems intact.
+        StorageResources.clearStem(c, StemCategory.SING_QUICK)
+        val afterQuick = StorageResources.measure(c).stems
+        assertEquals(0L, afterQuick.singQuick)
+        assertEquals(3000L, afterQuick.enhanceVocals)
+        assertTrue(!singQuick.exists() && enhanceVocals.exists())
+
+        // Clearing enhancement vocals leaves generated and imported instrumentals intact.
+        StorageResources.clearStem(c, StemCategory.ENHANCE_VOCALS)
+        val afterEnhVocals = StorageResources.measure(c).stems
+        assertEquals(0L, afterEnhVocals.enhanceVocals)
+        assertEquals(4000L, afterEnhVocals.enhanceGenerated)
+        assertEquals(5000L, afterEnhVocals.enhanceExternal)
+
+        // Clearing generated instrumentals leaves imported instrumentals intact.
+        StorageResources.clearStem(c, StemCategory.ENHANCE_GENERATED)
+        val afterGen = StorageResources.measure(c).stems
+        assertEquals(0L, afterGen.enhanceGenerated)
+        assertEquals(5000L, afterGen.enhanceExternal)
+        assertTrue(!enhanceGen.exists() && enhanceExt.exists())
+
+        // Clearing imported instrumentals zeroes out the rest.
+        StorageResources.clearStem(c, StemCategory.ENHANCE_EXTERNAL)
+        val afterAll = StorageResources.measure(c).stems
+        assertEquals(0L, afterAll.total)
+        assertTrue(!enhanceExt.exists())
     }
 }

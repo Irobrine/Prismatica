@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
+import com.prism.music.data.StemBreakdown
+import com.prism.music.data.StemCategory
 import com.prism.music.data.StorageBreakdown
 import com.prism.music.data.StorageCategory
 import com.prism.music.data.StorageResources
@@ -612,14 +617,27 @@ private fun DdResourceManagement() {
         confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
     ) { clearCategory(StorageCategory.ANIMATED_COVERS) }
 
-    ClearRow(
+    var showStemsSheet by remember { mutableStateOf(false) }
+
+    LinkRow(
         tr(R.string.rm_vocals_stems),
-        value = sizeValue(breakdown.vocalsAndStems),
+        value = if (breakdown.vocalsAndStems > 0L) fmt(breakdown.vocalsAndStems) else tr(R.string.rm_empty),
         info = tr(R.string.rm_vocals_stems_info),
-        what = tr(R.string.rm_vocals_stems_clear_what),
-        enabled = breakdown.vocalsAndStems > 0L,
-        confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
-    ) { clearCategory(StorageCategory.VOCALS_AND_STEMS) }
+    ) { showStemsSheet = true }
+
+    if (showStemsSheet) {
+        DdVocalsStemsSheet(
+            stems = breakdown.stems,
+            onClearStem = { stem ->
+                scope.launch {
+                    StorageResources.clearStem(c, stem)
+                    version++
+                }
+            },
+            onClearAll = { clearCategory(StorageCategory.VOCALS_AND_STEMS) },
+            onDismiss = { showStemsSheet = false },
+        )
+    }
 
     ClearRow(
         tr(R.string.rm_image_app_cache),
@@ -629,6 +647,97 @@ private fun DdResourceManagement() {
         enabled = breakdown.imageAndAppCache > 0L,
         confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
     ) { clearCategory(StorageCategory.IMAGE_AND_APP_CACHE) }
+}
+
+/** Sub-sheet breaking down Vocals & stems into its five individual stores, each clearable after a 5-second delay. */
+@Composable
+private fun DdVocalsStemsSheet(
+    stems: StemBreakdown,
+    onClearStem: (StemCategory) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val fmt = com.prism.music.data.DataUsageLogic::formatBytes
+    fun sizeValue(bytes: Long): String = if (bytes > 0L) tr(R.string.tap_to_clear, fmt(bytes)) else tr(R.string.rm_empty)
+
+    PrismSheet(onDismiss = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                tr(R.string.rm_vocals_stems),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Text(
+                tr(R.string.rm_storage_used) + ": " + fmt(stems.total),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            SettingsGroup(title = null) {
+                ClearRow(
+                    tr(R.string.rm_stem_sing_full),
+                    value = sizeValue(stems.singFull),
+                    info = tr(R.string.rm_stem_sing_full_info),
+                    what = tr(R.string.rm_stem_sing_full_clear_what),
+                    enabled = stems.singFull > 0L,
+                    confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+                ) { onClearStem(StemCategory.SING_FULL) }
+
+                ClearRow(
+                    tr(R.string.rm_stem_sing_quick),
+                    value = sizeValue(stems.singQuick),
+                    info = tr(R.string.rm_stem_sing_quick_info),
+                    what = tr(R.string.rm_stem_sing_quick_clear_what),
+                    enabled = stems.singQuick > 0L,
+                    confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+                ) { onClearStem(StemCategory.SING_QUICK) }
+
+                ClearRow(
+                    tr(R.string.rm_stem_enhance_vocals),
+                    value = sizeValue(stems.enhanceVocals),
+                    info = tr(R.string.rm_stem_enhance_vocals_info),
+                    what = tr(R.string.rm_stem_enhance_vocals_clear_what),
+                    enabled = stems.enhanceVocals > 0L,
+                    confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+                ) { onClearStem(StemCategory.ENHANCE_VOCALS) }
+
+                ClearRow(
+                    tr(R.string.rm_stem_enhance_generated),
+                    value = sizeValue(stems.enhanceGenerated),
+                    info = tr(R.string.rm_stem_enhance_generated_info),
+                    what = tr(R.string.rm_stem_enhance_generated_clear_what),
+                    enabled = stems.enhanceGenerated > 0L,
+                    confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+                ) { onClearStem(StemCategory.ENHANCE_GENERATED) }
+
+                ClearRow(
+                    tr(R.string.rm_stem_enhance_external),
+                    value = sizeValue(stems.enhanceExternal),
+                    info = tr(R.string.rm_stem_enhance_external_info),
+                    what = tr(R.string.rm_stem_enhance_external_clear_what),
+                    enabled = stems.enhanceExternal > 0L,
+                    confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+                ) { onClearStem(StemCategory.ENHANCE_EXTERNAL) }
+
+                ClearRow(
+                    tr(R.string.rm_vocals_stems_clear_all),
+                    value = sizeValue(stems.total),
+                    info = tr(R.string.rm_vocals_stems_info),
+                    what = tr(R.string.rm_vocals_stems_clear_what),
+                    enabled = stems.total > 0L,
+                    confirmDelaySeconds = RESOURCE_CLEAR_DELAY_SECONDS,
+                ) { onClearAll() }
+            }
+        }
+    }
 }
 
 /** Animated covers kept on the phone: the ones saved from the player, and the recently played ones. A tap empties one. */

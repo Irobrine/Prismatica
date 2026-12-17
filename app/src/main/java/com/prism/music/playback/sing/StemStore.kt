@@ -59,7 +59,10 @@ class StemStore(root: File, /** The folder (1.8.x: the quick way's stand-ins hav
 
     fun delete(id: String) { pcm(id).delete(); pcmFrom(id).delete(); metaFile(id).delete() }
 
-    fun clear() { dir.listFiles()?.forEach { it.delete() }; quick?.clear() }
+    /** Clears only this store's own folder (leaving [quick] intact when present). */
+    fun clearOwn() { dir.listFiles()?.forEach { it.delete() } }
+
+    fun clear() { clearOwn(); quick?.clear() }
 
     fun bytes(): Long = (dir.listFiles()?.sumOf { it.length() } ?: 0L) + (quick?.bytes() ?: 0L)
 

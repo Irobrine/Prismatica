@@ -17,13 +17,43 @@ enum class StorageCategory {
     IMAGE_AND_APP_CACHE,
 }
 
+/** Subcategories under [StorageCategory.VOCALS_AND_STEMS]. */
+enum class StemCategory {
+    SING_FULL,
+    SING_QUICK,
+    ENHANCE_VOCALS,
+    ENHANCE_GENERATED,
+    ENHANCE_EXTERNAL,
+}
+
+/** Storage breakdown of the five vocal/stem directories, in bytes. */
+data class StemBreakdown(
+    val singFull: Long = 0L,
+    val singQuick: Long = 0L,
+    val enhanceVocals: Long = 0L,
+    val enhanceGenerated: Long = 0L,
+    val enhanceExternal: Long = 0L,
+) {
+    val total: Long
+        get() = singFull + singQuick + enhanceVocals + enhanceGenerated + enhanceExternal
+
+    fun bytesOf(category: StemCategory): Long = when (category) {
+        StemCategory.SING_FULL -> singFull
+        StemCategory.SING_QUICK -> singQuick
+        StemCategory.ENHANCE_VOCALS -> enhanceVocals
+        StemCategory.ENHANCE_GENERATED -> enhanceGenerated
+        StemCategory.ENHANCE_EXTERNAL -> enhanceExternal
+    }
+}
+
 /** Snapshot of app storage usage across each clearable resource category, in bytes. */
 data class StorageBreakdown(
     val downloads: Long = 0L,
     val smartDownloads: Long = 0L,
     val modelsAndDictionaries: Long = 0L,
     val animatedCovers: Long = 0L,
-    val vocalsAndStems: Long = 0L,
+    val stems: StemBreakdown = StemBreakdown(),
+    val vocalsAndStems: Long = stems.total,
     val imageAndAppCache: Long = 0L,
 ) {
     val total: Long
@@ -68,13 +98,13 @@ object StorageResources {
                 runCatching { c.canvasStore.recentBytes }.getOrDefault(0L) +
                 runCatching { c.clipFiles.recentBytes }.getOrDefault(0L)
             ).coerceAtLeast(0L)
-        val vocalsAndStems = (
-            dirBytes(File(filesDir, "stems")) +
-                dirBytes(File(filesDir, "stems-quick")) +
-                dirBytes(File(filesDir, "enhance-vocals")) +
-                dirBytes(File(filesDir, "enhance-instrumentals")) +
-                dirBytes(File(filesDir, "enhance-external"))
-            ).coerceAtLeast(0L)
+        val stems = StemBreakdown(
+            singFull = dirBytes(File(filesDir, "stems")).coerceAtLeast(0L),
+            singQuick = dirBytes(File(filesDir, "stems-quick")).coerceAtLeast(0L),
+            enhanceVocals = dirBytes(File(filesDir, "enhance-vocals")).coerceAtLeast(0L),
+            enhanceGenerated = dirBytes(File(filesDir, "enhance-instrumentals")).coerceAtLeast(0L),
+            enhanceExternal = dirBytes(File(filesDir, "enhance-external")).coerceAtLeast(0L),
+        )
         val imageAndAppCache = (
             runCatching { imageCache(c)?.size ?: 0L }.getOrDefault(0L) +
                 dirBytes(File(cacheDir, "share")) +
@@ -87,7 +117,8 @@ object StorageResources {
             smartDownloads = smartDownloads,
             modelsAndDictionaries = modelsAndDictionaries,
             animatedCovers = animatedCovers,
-            vocalsAndStems = vocalsAndStems,
+            stems = stems,
+            vocalsAndStems = stems.total,
             imageAndAppCache = imageAndAppCache,
         )
     }
@@ -138,6 +169,20 @@ object StorageResources {
                 runCatching { AppCaches.emptyDir(File(cacheDir, "share")) }
                 runCatching { AppCaches.emptyDir(File(cacheDir, "updates")) }
                 runCatching { AppCaches.emptyDir(File(filesDir, "waves")) }
+            }
+        }
+    }
+
+    /** Clears a single subcategory under [StorageCategory.VOCALS_AND_STEMS], leaving the other stem folders intact. */
+    suspend fun clearStem(c: AppContainer, category: StemCategory) {
+        withContext(Dispatchers.Main.immediate) { runCatching { c.sing.setOn(false) } }
+        withContext(Dispatchers.IO) {
+            when (category) {
+                StemCategory.SING_FULL -> runCatching { c.sing.store.clearOwn() }
+                StemCategory.SING_QUICK -> runCatching { c.sing.store.quick?.clear() }
+                StemCategory.ENHANCE_VOCALS -> runCatching { c.enhanceStore.vocals.clear() }
+                StemCategory.ENHANCE_GENERATED -> runCatching { c.enhanceStore.generated.clear() }
+                StemCategory.ENHANCE_EXTERNAL -> runCatching { c.enhanceStore.external.clear() }
             }
         }
     }
