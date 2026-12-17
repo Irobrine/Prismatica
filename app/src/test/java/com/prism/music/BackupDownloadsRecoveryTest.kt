@@ -269,4 +269,26 @@ class BackupDownloadsRecoveryTest {
         }
         assertTrue(payload.contentEquals(readBack))
     }
+
+    @Test
+    fun devicePowerDoesNotFlag12GbFlagshipWith256MbMemoryClassAsConstrained() {
+        assertFalse(
+            com.prism.music.data.DevicePower.isConstrained(
+                sdkInt = 34,
+                lowRam = false,
+                totalMem = 12_000_000_000L,
+                cores = 8,
+                memoryClass = 256,
+            ),
+        )
+        assertTrue(
+            com.prism.music.data.DevicePower.isConstrained(
+                sdkInt = 34,
+                lowRam = false,
+                totalMem = 6_000_000_000L,
+                cores = 8,
+                memoryClass = 256,
+            ),
+        )
+    }
 }

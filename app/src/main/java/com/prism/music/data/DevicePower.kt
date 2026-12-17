@@ -25,19 +25,32 @@ object DevicePower {
 
     /** True on low-power CPU or 4–6 GB RAM devices that benefit from smaller buffers and staggered startup. */
     fun isConstrained(context: Context): Boolean {
-        if (mayBeSlow(context)) return true
-        if (Runtime.getRuntime().availableProcessors() <= 4) return true
-        val am = context.getSystemService(ActivityManager::class.java) ?: return false
-        if (am.memoryClass <= 256) return true
-        val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        return info.totalMem in 1 until CONSTRAINED_MEMORY
+        val am = context.getSystemService(ActivityManager::class.java)
+        val totalMem = if (am != null) ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem else 0L
+        return isConstrained(
+            sdkInt = Build.VERSION.SDK_INT,
+            lowRam = am?.isLowRamDevice == true,
+            totalMem = totalMem,
+            cores = Runtime.getRuntime().availableProcessors(),
+            memoryClass = am?.memoryClass ?: 0,
+        )
+    }
+
+    internal fun isConstrained(sdkInt: Int, lowRam: Boolean, totalMem: Long, cores: Int, memoryClass: Int): Boolean {
+        if (sdkInt <= Build.VERSION_CODES.P || lowRam || cores <= 4) return true
+        if (totalMem > 0L) return totalMem < CONSTRAINED_MEMORY
+        return memoryClass in 1..128
     }
 
     fun backupChunkBytes(context: Context): Int =
         if (isConstrained(context)) 256 * 1024 else BackupCrypto.CHUNK
 
-    fun backupBufferBytes(context: Context): Int =
-        if (isConstrained(context)) 32 * 1024 else 64 * 1024
+    fun backupBufferBytes(context: Context): Int {
+        if (isConstrained(context)) return 32 * 1024
+        val am = context.getSystemService(ActivityManager::class.java)
+        val totalMem = if (am != null) ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem else 0L
+        return if (totalMem >= 8_000_000_000L) 128 * 1024 else 64 * 1024
+    }
 
     fun startupDelayMs(context: Context): Long = when {
         mayBeSlow(context) -> 2_500L
