@@ -153,7 +153,9 @@ class Backup(private val c: AppContainer) {
         val sums = LinkedHashMap<String, String>()
         // Buffered underneath either way: a sealed backup goes through the cipher a block at a time.
         val file = out.buffered()
-        val sink = if (password != null && password.isNotEmpty()) BackupCrypto.seal(file, password) else file
+        val chunkBytes = DevicePower.backupChunkBytes(ctx)
+        val bufBytes = DevicePower.backupBufferBytes(ctx)
+        val sink = if (password != null && password.isNotEmpty()) BackupCrypto.seal(file, password, chunkBytes) else file
         // The key is made; the password itself isn't needed any more.
         password?.fill('\u0000')
         ZipOutputStream(sink).use { zip ->
@@ -192,7 +194,7 @@ class Backup(private val c: AppContainer) {
                 val digest = MessageDigest.getInstance("SHA-256")
                 zip.putNextEntry(ZipEntry(name))
                 f.inputStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
+                    val buf = ByteArray(bufBytes)
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
@@ -223,7 +225,7 @@ class Backup(private val c: AppContainer) {
                         val name = "databases/$db"
                         sums[name] = putStreamedEntry(zip, name) { dst ->
                             copy.inputStream().use { src ->
-                                val buf = ByteArray(64 * 1024)
+                                val buf = ByteArray(bufBytes)
                                 while (true) {
                                     val n = src.read(buf)
                                     if (n < 0) break
@@ -636,6 +638,8 @@ class Backup(private val c: AppContainer) {
         private const val INTEGRITY = "prism-integrity.json"
         /** Written only once every entry of a restore has been unpacked and checked: an unfinished one is never applied. */
         private const val COMPLETE = ".complete"
+        /** Written at the start of [applyPending] so a process kill mid-apply never crash-loops on next launch. */
+        private const val APPLYING = ".applying"
         /**
          * The staged restore's files that are this phone's own, unchanged (name to size): not unpacked a second time,
          * put back from where the apply moves them aside. A restore of a backup with the downloads onto the phone that
@@ -1138,6 +1142,13 @@ class Backup(private val c: AppContainer) {
             settleInterrupted(data, files)
             val manifestFile = File(staging, MANIFEST)
             if (!manifestFile.exists()) { staging.deleteRecursively(); return }
+            val applying = File(staging, APPLYING)
+            if (applying.exists()) {
+                android.util.Log.w("PrismBackup", "Previous restore apply was interrupted before commit; dropping staging to avoid crash loop")
+                staging.deleteRecursively()
+                return
+            }
+            runCatching { applying.createNewFile() }
             runCatching {
                 val m = InnerTube.json.decodeFromString(BackupManifest.serializer(), manifestFile.readText())
                 if (m.app.isBlank() || m.bring || m.format > FORMAT) error(tr(R.string.that_file_isn_t_a_prism_2))
@@ -1177,6 +1188,9 @@ class Backup(private val c: AppContainer) {
                                 File(dbFile.path + suffix).delete()
                                 staged.remove("databases/$db$suffix")
                             }
+                        }
+                        if ((db == DB || db == DEDUP_DB) && !BackupScans.isHealthy(dbFile)) {
+                            error(tr(R.string.that_file_isn_t_a_prism_2))
                         }
                     }
                 }
@@ -1268,7 +1282,7 @@ class Backup(private val c: AppContainer) {
             val rels = mutableListOf<String>()
             staging.walkTopDown().filter { it.isFile }.forEach { f ->
                 val rel = f.relativeTo(staging).invariantSeparatorsPath
-                if (rel == MANIFEST || rel == INTEGRITY || rel == COMPLETE || rel == REUSED) return@forEach
+                if (rel == MANIFEST || rel == INTEGRITY || rel == COMPLETE || rel == REUSED || rel == APPLYING) return@forEach
                 names += rel
                 // A backup made before this version's part map may carry files it now keeps off a phone (the settings
                 // store, crash and diagnostic logs, migration marks): those are skipped, not a reason to refuse the
@@ -1344,22 +1358,28 @@ class Backup(private val c: AppContainer) {
             val backup = File(staging, "databases/$db")
             if (!backup.isFile) return
             // The backup's copy as one file (a log beside it, from an older writer, is folded in).
-            BackupScans.settle(backup)
-            val scratch = File(staging, ".merge")
-            try {
-                val phone = BackupScans.copyOf(File(data, "databases"), db, scratch)
-                if (phone != null) {
-                    val tables = BackupScans.tablesOf(db)
-                    if (historyFromBackup) {
-                        BackupScans.copyRows(into = backup, from = phone, tables = tables)
-                    } else {
-                        BackupScans.copyRows(into = phone, from = backup, tables = tables)
-                        backup.delete()
-                        if (!phone.renameTo(backup)) { phone.copyTo(backup, overwrite = true); phone.delete() }
+            if (File(backup.path + "-wal").isFile || File(backup.path + "-journal").isFile) {
+                BackupScans.settle(backup)
+            }
+            val phoneMain = File(data, "databases/$db")
+            val skipPhoneMerge = historyFromBackup && (!phoneMain.isFile || (!File(phoneMain.path + "-wal").isFile && !BackupScans.hasAnyRows(phoneMain, BackupScans.tablesOf(db))))
+            if (!skipPhoneMerge) {
+                val scratch = File(staging, ".merge")
+                try {
+                    val phone = BackupScans.copyOf(File(data, "databases"), db, scratch)
+                    if (phone != null) {
+                        val tables = BackupScans.tablesOf(db)
+                        if (historyFromBackup) {
+                            BackupScans.copyRows(into = backup, from = phone, tables = tables)
+                        } else {
+                            BackupScans.copyRows(into = phone, from = backup, tables = tables)
+                            backup.delete()
+                            if (!phone.renameTo(backup)) { phone.copyTo(backup, overwrite = true); phone.delete() }
+                        }
                     }
+                } finally {
+                    scratch.deleteRecursively()
                 }
-            } finally {
-                scratch.deleteRecursively()
             }
             // One file now: no log of the backup's goes in beside it.
             staged.removeAll { it.startsWith("databases/$db") && it != "databases/$db" }

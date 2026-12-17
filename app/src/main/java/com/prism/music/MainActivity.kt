@@ -207,7 +207,11 @@ open class MainActivity : ComponentActivity() {
         // The downloads start in the background (their index and cache come off the disk) while the first frame draws;
         // screens read c.downloadState meanwhile, so they never wait for them (1.7.9.3: Home's first frame waited 3.4 s
         // on a slow phone). Media3's download manager still answers on the main thread.
-        c.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { c.downloads } }
+        val startupDelay = com.prism.music.data.DevicePower.startupDelayMs(this)
+        c.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (startupDelay > 0) kotlinx.coroutines.delay(startupDelay)
+            runCatching { c.downloads }
+        }
         // Not asked here any more (a prompt before the welcome screen, with no reason given): the tour or the first
         // download asks, through this.
         if (c.returningUser == null) c.returningUser = c.settings.current.let { it.onboarded || it.isLoggedIn }
@@ -219,7 +223,16 @@ open class MainActivity : ComponentActivity() {
         if (c.settings.current.smartDownloads) SmartDownloadWorker.runNow(this, force = false, onlyIfDue = true)
         // Lossless files added while Prism is closed are picked up by LosslessSyncWorker, scheduled by LosslessSync
         // while the lossless add-on is on.
-        if (c.settings.current.isLoggedIn) c.library.syncInBackground()
+        if (c.settings.current.isLoggedIn) {
+            if (startupDelay > 0) {
+                c.scope.launch {
+                    kotlinx.coroutines.delay(startupDelay)
+                    c.library.syncInBackground()
+                }
+            } else {
+                c.library.syncInBackground()
+            }
+        }
         // A link, Look or Blend shared to Prism is handled once. Android hands the activity the intent it was first
         // started with again when it comes back after being closed (state restored, opened from Recents, after an
         // update), which showed a shared Look's dialog again on every restart (found in 1.7.7's release check).

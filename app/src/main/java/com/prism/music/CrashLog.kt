@@ -31,6 +31,10 @@ object CrashLog {
         }
     }
 
+    internal fun record(context: Context, thread: Thread, error: Throwable) {
+        runCatching { write(context.applicationContext, thread, error) }
+    }
+
     private fun write(context: Context, thread: Thread, error: Throwable) {
         val d = dir(context).apply { mkdirs() }
         val stack = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()

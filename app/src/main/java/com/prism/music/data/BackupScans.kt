@@ -157,4 +157,23 @@ internal object BackupScans {
             }
         }.getOrDefault(false)
     }
+
+    /** True if [db] is a SQLite file and any of [tables] contains at least one row (fails safe to true on error). */
+    internal fun hasAnyRows(db: File, tables: List<String>): Boolean {
+        if (!isSqliteFile(db)) return false
+        return runCatching {
+            SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READONLY).use { d ->
+                val existing = d.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'", null).use { c ->
+                    buildSet { while (c.moveToNext()) add(c.getString(0)) }
+                }
+                for (t in tables) {
+                    if (t !in existing) continue
+                    d.rawQuery("SELECT 1 FROM `$t` LIMIT 1", null).use { c ->
+                        if (c.moveToFirst()) return@runCatching true
+                    }
+                }
+                false
+            }
+        }.getOrDefault(true)
+    }
 }

@@ -225,6 +225,8 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         // The scheduled jobs are set up off the main thread: WorkManager opens its own database the first time, and on a
         // slow phone start-up shouldn't wait for it (GitHub #103: a budget phone's Prism kept restarting).
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val startupDelay = com.prism.music.data.DevicePower.startupDelayMs(this@PrismApp)
+            if (startupDelay > 0) kotlinx.coroutines.delay(startupDelay)
             runCatching { com.prism.music.data.foryou.ReleaseRadar.schedule(this@PrismApp) }
             // Rewind: the 1 December notification, and last year kept once it's over (after start-up has settled).
             runCatching { com.prism.music.data.Rewinds.schedule(this@PrismApp) }
@@ -368,7 +370,11 @@ internal object MemoryLine {
 /** Hand-rolled dependency graph; everything lives for the app process. */
 @OptIn(UnstableApi::class)
 class AppContainer(val app: Application) {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scopeHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.e("PrismScope", "Uncaught coroutine exception", e)
+        CrashLog.record(app, Thread.currentThread(), e)
+    }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + scopeHandler)
     /** Durable "was this scan actually running?" records, kept outside the databases and outside backups. */
     val scanCheckpoints = com.prism.music.data.scan.ScanCheckpointStore(File(app.filesDir, com.prism.music.data.scan.ScanCheckpointStore.DIR))
 
@@ -1265,7 +1271,13 @@ class AppContainer(val app: Application) {
     // The analysis index in memory from the start (a few hundred ms for a whole library, off the main thread): playback
     // asks it, as each song starts, whether that song's analysis is from an older version and wants redoing. Until it's
     // read, the question answers no (a song is scanned for the reason it was going to be anyway).
-    init { scope.launch(Dispatchers.IO) { runCatching { analysis.load() } } }
+    init {
+        afterFirstFrame {
+            val d = com.prism.music.data.DevicePower.startupDelayMs(app)
+            if (d > 0) delay(d)
+            runCatching { analysis.load() }
+        }
+    }
 
     /**
      * Waits until the network is free for background saving (offline copies of playlists, covers, download retries):

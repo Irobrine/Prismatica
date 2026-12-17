@@ -183,4 +183,90 @@ class BackupDownloadsRecoveryTest {
             close(c)
         }
     }
+
+    @Test
+    fun applyPendingAbortsInsteadOfLoopingWhenApplyingSentinelExists() {
+        val staging = File(files, "restore_pending").apply { deleteRecursively(); mkdirs() }
+        val settingsBytes = """{"pure_black":"b:true"}""".toByteArray()
+        File(staging, "settings.json").writeBytes(settingsBytes)
+        val manifestJson = """{"format":2,"app":"${app.packageName}","parts":["SETTINGS"],"integrity":1}"""
+        File(staging, "prism-backup.json").writeText(manifestJson)
+        File(staging, "prism-integrity.json").writeText(
+            """{"version":1,"entries":{"settings.json":"${sha256(settingsBytes)}"},"manifest":"${sha256(manifestJson.toByteArray())}"}""",
+        )
+        File(staging, ".complete").writeText("1")
+        File(staging, ".applying").createNewFile()
+
+        File(files, "restore_settings.json").delete()
+        Backup.applyPending(app)
+
+        assertFalse("staging should be deleted on interrupted apply", staging.exists())
+        assertFalse("restore_settings.json should not be written", File(files, "restore_settings.json").exists())
+    }
+
+    @Test
+    fun applyPendingRejectsCorruptPrismDbInsteadOfInstallingIt() {
+        val staging = File(files, "restore_pending").apply { deleteRecursively(); mkdirs() }
+        val prismInStaging = File(staging, "databases/prism.db").apply { parentFile?.mkdirs() }
+        val corruptBytes = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(512) { 0x33 }
+        prismInStaging.writeBytes(corruptBytes)
+        val manifestJson = """{"format":2,"app":"${app.packageName}","parts":["HISTORY","SCANS"],"integrity":1}"""
+        File(staging, "prism-backup.json").writeText(manifestJson)
+        File(staging, "prism-integrity.json").writeText(
+            """{"version":1,"entries":{"databases/prism.db":"${sha256(corruptBytes)}"},"manifest":"${sha256(manifestJson.toByteArray())}"}""",
+        )
+        File(staging, ".complete").writeText("1")
+
+        File(data, "databases/prism.db").delete()
+        Backup.applyPending(app)
+
+        assertFalse("corrupt prism.db should not be installed", File(data, "databases/prism.db").exists())
+        assertFalse("staging should be cleaned up", staging.exists())
+    }
+
+    @Test
+    fun applyPendingSkipsMergeWhenPhoneDbHasNoScanRows() {
+        val phoneDbFile = File(data, "databases/prism.db").apply { parentFile?.mkdirs(); delete() }
+        SQLiteDatabase.openOrCreateDatabase(phoneDbFile, null).use { d ->
+            d.execSQL("CREATE TABLE IF NOT EXISTS lyrics (songId TEXT PRIMARY KEY, source TEXT, synced INTEGER, content TEXT, fetchedAt INTEGER)")
+        }
+
+        val staging = File(files, "restore_pending").apply { deleteRecursively(); mkdirs() }
+        val stagedDbFile = File(staging, "databases/prism.db").apply { parentFile?.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(stagedDbFile, null).use { d ->
+            d.execSQL("CREATE TABLE IF NOT EXISTS play_events (songId TEXT, timestamp INTEGER, playedMs INTEGER, excluded INTEGER)")
+            d.execSQL("INSERT INTO play_events (songId, timestamp, playedMs, excluded) VALUES ('hist-1', 1000, 5000, 0)")
+        }
+        val dbBytes = stagedDbFile.readBytes()
+        val manifestJson = """{"format":2,"app":"${app.packageName}","parts":["ACCOUNTS","HISTORY"],"scans":1,"integrity":1}"""
+        File(staging, "prism-backup.json").writeText(manifestJson)
+        File(staging, "prism-integrity.json").writeText(
+            """{"version":1,"entries":{"databases/prism.db":"${sha256(dbBytes)}"},"manifest":"${sha256(manifestJson.toByteArray())}"}""",
+        )
+        File(staging, ".complete").writeText("1")
+
+        Backup.applyPending(app)
+
+        assertTrue(phoneDbFile.isFile)
+        SQLiteDatabase.openDatabase(phoneDbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { d ->
+            d.rawQuery("SELECT COUNT(*) FROM play_events WHERE songId = 'hist-1'", null).use { cur ->
+                assertTrue(cur.moveToFirst())
+                assertEquals(1, cur.getInt(0))
+            }
+        }
+    }
+
+    @Test
+    fun backupCryptoCustomChunkSizeRoundTrips() {
+        val payload = ByteArray(300 * 1024) { (it % 251).toByte() }
+        val out = java.io.ByteArrayOutputStream()
+        BackupCrypto.seal(out, "pw123".toCharArray(), chunkSize = 256 * 1024).use { it.write(payload) }
+        val opened = BackupCrypto.open(out.toByteArray().inputStream(), "pw123".toCharArray())
+        val readBack = opened.stream.use { s ->
+            val buf = s.readBytes()
+            opened.drain()
+            buf
+        }
+        assertTrue(payload.contentEquals(readBack))
+    }
 }

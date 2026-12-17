@@ -61,7 +61,8 @@ internal object BackupCrypto {
     }
 
     /** Writes the header to [out] and returns the stream the zip goes through (closing it seals and closes [out]). */
-    fun seal(out: OutputStream, password: CharArray): OutputStream {
+    fun seal(out: OutputStream, password: CharArray, chunkSize: Int = CHUNK): OutputStream {
+        val effectiveChunk = chunkSize.coerceIn(MIN_CHUNK, MAX_CHUNK)
         val salt = ByteArray(SALT).also { SecureRandom().nextBytes(it) }
         val nonce = ByteArray(NONCE).also { SecureRandom().nextBytes(it) }
         out.write(MAGIC_CHUNKED.toByteArray(Charsets.US_ASCII))
@@ -69,8 +70,8 @@ internal object BackupCrypto {
         out.write(be32(ITERATIONS))
         out.write(salt)
         out.write(nonce)
-        out.write(be32(CHUNK))
-        return Sealing(out, key(password, salt, ITERATIONS), nonce)
+        out.write(be32(effectiveChunk))
+        return Sealing(out, key(password, salt, ITERATIONS), nonce, effectiveChunk)
     }
 
     /** [input] from its first byte; a protected one needs [password] (null: [NeedsPassword]). */
@@ -129,28 +130,33 @@ internal object BackupCrypto {
     }
 
     /** The zip's own bytes, sealed a chunk at a time, each under its own IV and its own tag. */
-    private class Sealing(private val out: OutputStream, private val key: SecretKeySpec, private val nonce: ByteArray) : OutputStream() {
+    private class Sealing(
+        private val out: OutputStream,
+        private val key: SecretKeySpec,
+        private val nonce: ByteArray,
+        private val chunk: Int,
+    ) : OutputStream() {
         private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        private val buffer = ByteArray(CHUNK)
+        private val buffer = ByteArray(chunk)
         private var filled = 0
         private var chunks = 0
         private var closed = false
 
         override fun write(b: Int) {
             buffer[filled++] = b.toByte()
-            if (filled == CHUNK) chunk()
+            if (filled == chunk) chunk()
         }
 
         override fun write(b: ByteArray, off: Int, len: Int) {
             var at = off
             var left = len
             while (left > 0) {
-                val n = minOf(left, CHUNK - filled)
+                val n = minOf(left, chunk - filled)
                 System.arraycopy(b, at, buffer, filled, n)
                 filled += n
                 at += n
                 left -= n
-                if (filled == CHUNK) chunk()
+                if (filled == chunk) chunk()
             }
         }
 

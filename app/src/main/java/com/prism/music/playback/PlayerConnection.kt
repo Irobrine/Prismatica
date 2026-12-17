@@ -924,7 +924,9 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
      */
     private val matchesLoaded: Deferred<Unit> = scope.async(Dispatchers.IO) {
         // A restore's matches (they travel with the library, apart from the database): put in first, read back below.
-        Backup.readPendingVideoSongs(context.filesDir)?.let { rows -> runCatching { c.db.videoSongs().putAll(rows) } }
+        Backup.readPendingVideoSongs(context.filesDir)?.let { rows ->
+            rows.chunked(500).forEach { chunk -> runCatching { c.db.videoSongs().putAll(chunk) } }
+        }
         runCatching { c.db.videoSongs().ids() }.getOrNull().orEmpty().forEach { row ->
             // A song's own video is what its "Video" button offers: the pair itself is two ids, so it's kept for all.
             row.songId?.let { songId -> c.queue.counterparts.putIfAbsent(songId, row.videoId) }
