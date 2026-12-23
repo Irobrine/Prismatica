@@ -1,4 +1,4 @@
-# Prism guide
+# Prism Music guide
 
 How to set Prism up the way you like it: signing in, bringing your music over from Spotify and other apps, moving to a new phone, and what's on each settings page.
 
@@ -101,6 +101,11 @@ The short looping videos Spotify shows behind some songs. This needs **Sign in t
 - Later: **Settings → Player → Cover → Canvas → Spotify's canvas first**.
 - Where Spotify has no canvas for a song, Prism Canvas shows instead (an animated cover or a loop from the music video).
 - To turn the canvas off for one song, use the switches in the player's **⋯** menu.
+
+### Spotify song and album links (new in 1.9.2)
+
+- **Open one:** share it to Prism, tap it, or paste it into search (on Windows, paste it). Prism finds the same song or album on YouTube Music, and asks when it isn't sure. You don't need to connect Spotify.
+- **Share one:** turn on **Settings → Accounts & sharing → Share songs as Spotify links**, with Spotify connected. When there's no sure match, you get the usual link.
 
 ### Disconnecting
 
@@ -223,13 +228,13 @@ Settings has 17 pages in five groups.
 | **Player** | The player's layout and background, the progress bar, cover size and shape, **Animated covers** and **Canvas**, what shows on the player, **Immersive mode**, the lock screen player, **Desk mode** |
 | **Lyrics & Sing** | Lyric styles and animation, text size and font, colors and effects, translations and romanizing, lyric sources and timing, Sing. See [section 8](#8-lyrics-and-sing). |
 | **Home & Library** | **Customize Home**, how Search opens, the Replay card, Library's tiles, tabs and buttons, how lists look, artist pages |
-| **Tabs & mini player** | The tab bar's style and color, which tabs show and which one Prism opens on, the mini player's style and buttons |
+| **Tabs & mini player** | The tab bar's style and color, which tabs show and which one Prism opens on, the mini player's style and buttons, and the **Layout** for wide screens: automatic, phone or tablet |
 
 ### Listening
 
 | Page | What you'll find there |
 |---|---|
-| **Playback** | What plays when your queue ends, music videos and explicit songs, queue and shuffle, **Transitions** (crossfade, **Blend when I skip**, DJ-style beat matching), start-up speed and pitch, the sleep timer fade, **Stop when swiped away**, **Phone face down** |
+| **Playback** | What plays when your queue ends, music videos and explicit songs, queue and shuffle, **Transitions** (crossfade, **Blend when I skip**, DJ-style beat matching), start-up speed and pitch, the sleep timer fade, **When another app makes a sound**, **Stop when swiped away**, **Phone face down** |
 | **Sound & quality** | **Lossless playback**, quality on mobile data, Premium quality, video quality, **Same loudness for every song**, **Prism Spatial**, the **Equalizer**, **Skip silence** |
 | **Gestures & buttons** | What taps and swipes do on the cover and the mini player, holding next or previous to seek, haptics, **Swipe up for the queue**, notification and car buttons, **Lock to portrait**, picture-in-picture |
 
@@ -281,6 +286,7 @@ A Look keeps colors, fonts, icons, backgrounds, the player and the lyrics' look 
 - **Translations:** **Translate into** picks a language, and **Show only the translation** hides the original. **Romanize lyrics** shows how Korean, Japanese, Russian, Greek and other scripts sound. **Japanese kanji readings** is a small download.
 - **Styles:** **Start from** picks one of six: Prism's own, Classic karaoke, Bold card, Glow, Typewriter, Calm. Then change anything you like.
 - **Sing** takes the singer's voice out of the real song, on your phone. Tap the microphone under the lyrics. The first time, Prism downloads its voice separation (about 50 MB). On mobile data, Sing waits for Wi-Fi unless you allow it under **Use mobile data for**.
+- **Share lyrics as a picture or a video:** pick your lines, tap **Share**, and swipe through five styles, tall or square (new in 1.9.2). Where a song has word-by-word lyrics, the card can be a short, silent video with the words filling in.
 - **Score my singing (preview)** (new in 1.9.0, off by default) scores how close you are to the song's own voice. It asks for the microphone. Nothing is recorded or sent, and headphones give the fairest score.
 
 ---
@@ -314,7 +320,8 @@ In the player, tap the device button (**Play on**) and pick a speaker or TV on y
 
 - **Android Auto:** Prism shows up like any music app. If it isn't in the list, open Android Auto's settings, tap the version number about 10 times, then in the **⋮** menu open **Developer settings** and turn on **Unknown sources**.
 - **Lyrics in the car** are for passengers and for use while parked only. Turn them off in **Settings → Car**, or with the lyrics button on the car's player.
-- **Folders in the car** picks which folders show and in what order.
+- **Folders in the car** picks which folders show and in what order. **Podcasts** and **Explore** can be among them (new in 1.9.2).
+- **Play when a device connects** (new in 1.9.2, a trial): pick your car or headphones once in **Settings → Car**, and Prism plays on from where it stopped when they connect. It's off until you pick a device, and whether it works depends on your phone and your car.
 
 ### Other phones and browsers (Prism Connect)
 
@@ -323,11 +330,11 @@ In the player, tap the device button (**Play on**) and pick a speaker or TV on y
 
 ### A computer (Prism for Windows, preview)
 
-1. Download `Prism-Setup-1.9.1-preview.msi` from the [latest release](https://github.com/Yigder/Prism/releases/latest) and run it. The preview isn't signed yet, so Windows may warn you: choose **More info**, then **Run anyway**.
+1. Download `Prism-Setup-1.9.2-preview.msi` from the [latest release](https://github.com/Yigder/Prism/releases/latest) and run it. The preview isn't signed yet, so Windows may warn you: choose **More info**, then **Run anyway**.
 2. In Prism for Windows, open **Sign in**. A QR code appears.
 3. Scan it with your phone's camera and open it in Prism. Tap **Pair**, then **Sign in**. You never type a password on the computer.
 
-For everything the two can do together, your phone needs Prism 1.9.1 too, and both must be on the same network. You can also sign in with a backup file that includes **Accounts**.
+For everything the two can do together, your phone needs Prism 1.9.2 too, and both must be on the same network. You can also sign in with a backup file that includes **Accounts**.
 
 ---
 
@@ -362,6 +369,12 @@ Prism starts by itself if it's open then, or its notification is showing. Everyo
 - **Rewind**: the story of your year, from 1 December. Past years stay open.
 - **Swipe feed (preview)** (new in 1.9.0): turn it on in **Settings → Recommendations**, then find the card at the top of **Explore**. Songs new to you, each starting at its best part; swipe up for the next.
 - **Skip AI-made songs** (new in 1.9.0): turn it on in **Settings → Recommendations**. AI artists are left out of radios, autoplay and mixes. A song you tap yourself always plays, and **Allow this artist** in an artist's menu brings one back.
+- **Radios that listen back** (new in 1.9.2): skip two songs by one artist right away, and that artist moves back in radios and Autoplay. Like a song, and more like it follow. When you're listening in one language, songs clearly in another move back. It's forgotten when the session ends, and **Adapt as I listen** (Settings → Playback) turns it off.
+- **Not now** (new in 1.9.2), in a song's or an artist's **⋯** menu: leaves it out of Prism's picks for 30 days. Bring it back under **Exclusions**.
+- **Continue** on Home (new in 1.9.2): albums, playlists and podcasts you stopped halfway. **For now** is a row of what you usually play around this hour. Add or remove either in **Customize Home**.
+- **Suggested songs under playlists** (new in 1.9.2): a few songs that fit, at the end of a playlist you can change. Turn it on in **Settings → Recommendations**.
+- **Fresh first** (new in 1.9.2): set **Settings → Playback → Shuffle** to it, and songs you heard in the last few days come later in a shuffle.
+- **Podcasts** (new in 1.9.2): **New episodes** in a show's **⋯** menu tells you when it has one, each show keeps its own speed, and **Chapters** by the seek bar lists the parts of an episode. **Add a podcast by RSS** also brings in the OPML file another podcast app saved, or saves one of yours.
 - **Tune your radios:** Settings → Recommendations → familiar or new, hits or deep cuts, calm or energetic.
 
 ---

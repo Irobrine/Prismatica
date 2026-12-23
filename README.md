@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/readme/banner.webp" width="100%" alt="Prism: your music, refracted. A free, open-source YouTube Music app for Android phones, TVs and Windows.">
+<img src="docs/readme/banner.webp" width="100%" alt="Prism Music: your music, refracted. A free, open-source YouTube Music app for Android phones, TVs and Windows.">
 
 <br>
 
-<a href="../../releases/latest/download/Prism.apk"><img src="docs/readme/btn-android.png" height="56" alt="Download Prism for Android"></a>&nbsp;
+<a href="../../releases/latest/download/Prism.apk"><img src="docs/readme/btn-android.png" height="56" alt="Download Prism Music for Android"></a>&nbsp;
 <a href="#on-a-tv"><img src="docs/readme/btn-tv.png" height="56" alt="Install Prism on Android TV"></a>&nbsp;
 <a href="#on-a-computer-preview"><img src="docs/readme/btn-windows.png" height="56" alt="Prism for Windows, a preview"></a>
 
@@ -20,7 +20,7 @@
 </div>
 
 > [!NOTE]
-> Prism is an independent, unofficial app. It is not affiliated with, endorsed by, or connected to Google, YouTube or YouTube Music.
+> Prism Music, or just Prism, is an independent, unofficial app. It is not affiliated with, endorsed by, or connected to Google, YouTube or YouTube Music.
 
 ## Highlights
 
@@ -67,17 +67,17 @@ Colors, fonts, backgrounds and player layouts. Save them as a Look, share it, or
 </tr>
 </table>
 
-## New in 1.9.1
+## New in 1.9.2
 
-Together: hear the same music as your friends, next to you or far away.
+Tuned to you: Prism listens back. And it has its full name now: Prism Music. Updates keep your library and settings.
 
-- **Listen Together, in step:** friends on the same Wi-Fi hear the same moment of the song, on phones and computers.
-- **Party by link:** send friends anywhere a link with your songs and a start time. Everyone's Prism plays them together, about a second or two apart.
-- **Guests without Prism:** friends on your Wi-Fi scan a code and suggest songs from their browser. You say yes or no.
-- **What's playing on your other device:** with your phone and computer paired, each shows the other's music and can take it over.
-- **Offline mode:** one switch keeps Prism off the internet. Your downloads still play.
-- **Less mobile data:** at Low quality with the screen off, songs use less than half the data they did.
-- **Lighter on Windows:** what you can't see stops while Prism is minimized, and covers are sharp and kept for next time.
+- **Radios that listen back:** skip an artist twice and they step aside, like a song and more like it follow, and a radio keeps to the language you're listening in. It all happens on your phone.
+- **Continue on Home:** albums, playlists and podcasts you stopped halfway, one tap away.
+- **Not now:** leave a song or an artist out of Prism's picks for 30 days, without changing your taste.
+- **Lyric cards, five styles:** see the card before you share it, or share it as a short video with the words lighting up.
+- **Podcasts, done properly:** chapters, new episode alerts, a speed for each show, downloads, and your shows in Android Auto.
+- **Tablets and landscape:** song lists in two columns, a larger player, and a layout you can choose yourself.
+- **Spotify links work both ways:** open a friend's Spotify song or album link in Prism, or share yours as one.
 
 There's still no Prism server: it all runs on your phone and computer. See every change in the [changelog](CHANGELOG.md).
 
@@ -111,6 +111,8 @@ There's still no Prism server: it all runs on your phone and computer. See every
 
 Updates: when there's a new version, tap the banner on Home. Your downloads, history and settings are kept.
 
+Use Obtainium? [Add Prism Music to it](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.prism.music%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FYigder%2FPrism%22%2C%22author%22%3A%22Yigder%22%2C%22name%22%3A%22Prism%20Music%22%7D).
+
 Then see the **[guide](docs/GUIDE.md)**: signing in, Spotify, bringing your music over from other apps, moving to a new phone, and what's on every settings page.
 
 ### On a TV
@@ -119,7 +121,17 @@ On an Android TV or Google TV, type code **8986606** into the Downloader app. Or
 
 ### On a computer (preview)
 
-Download **Prism-Setup-1.9.1-preview.msi** from the [latest release](../../releases/latest) and run it. The preview isn't signed yet, so Windows may warn you: choose More info, then Run anyway. Then sign it in from your phone with Prism Connect.
+Download **Prism-Setup-1.9.2-preview.msi** from the [latest release](../../releases/latest) and run it. The preview isn't signed yet, so Windows may warn you: choose More info, then Run anyway. Then sign it in from your phone with Prism Connect.
+
+<details>
+<summary><b>Android won't install Prism, or says it's blocked</b></summary>
+<br>
+
+- **"Your phone isn't allowed to install unknown apps from this source":** tap **Settings** in that message, turn on **Allow from this source**, then go back.
+- **Play Protect warns you:** Prism isn't in the Play Store, so Google may not know it. Tap **More details**, then **Install anyway**. Only do that with a file from this page.
+- **"App not installed":** you may have a copy from somewhere else, signed by someone else. Make a backup in it first (Settings → Backup & about → Back up), remove it, then install the one from here.
+- **On a Samsung phone:** turn off **Auto Blocker** (Settings → Security and privacy) while you install, then turn it back on.
+</details>
 
 <details>
 <summary><b>Android says "App was denied access"</b></summary>
