@@ -53,6 +53,20 @@ Signing in is optional. Without it, Prism still plays, searches, makes mixes and
 Sometimes Google blocks sign-ins inside apps. On the sign-in screen, tap **Use cookie** at the top. Sign in to music.youtube.com in a browser on a computer, copy the request's `Cookie` header from the browser's developer tools, and paste it in. It's stored only on your phone. Treat it like a password: anyone who has it can use your account.
 </details>
 
+### Playlists, the queue and the player (new in 1.9.2)
+
+These are on the phone, unless a line says otherwise.
+
+- **Deleted a playlist?** Tap **Undo**, or find it for 30 days under **Recently deleted** at the bottom of Library's playlists, with **Restore**.
+- **Folders in folders:** hold a folder and pick **Move to a folder**. It goes one level deep.
+- **Songs that can't be played here any more:** a playlist says how many at the top. Tap **Find them**, pick the recordings you want, and confirm.
+- **Smooth order:** in a playlist's sort menu. It puts the whole list in DJ mode's order for you to look at, then you save it as a new playlist or keep the order.
+- **More ways to sort and filter:** playlists also sort by **Least played** and **Not played lately**, and smart playlists can filter by title, year and when you last played the artist.
+- **Save as a file:** in the **⋯** menu of a playlist, Liked Songs or an album, as M3U8 or CSV.
+- **Loop a part:** in the player's **⋯** menu, pick where it starts and ends, and it repeats until you turn it off. Not while casting or in Listen Together.
+- **Earlier queues:** at the end of the queue are the last five queues something else replaced. Tap one to go on where it stopped.
+- **Sleep timer by songs:** stop after 2, 3, 5 or 10 songs. Skipped songs don't count.
+
 ---
 
 ## 2. Spotify
@@ -153,7 +167,12 @@ To keep your YouTube Music history in step from now on, turn on **Keep your YouT
 
 - **Library → Local files**, then **Allow access to music files**. MP3, M4A, FLAC, OGG, WAV and more. Prism only reads them; they stay where they are.
 - **Choose folders** leaves folders out.
+- The **Folders** section (new in 1.9.2) shows your files in the same folders they are in on your phone.
 - **Settings → Downloads & data → Use your own song files** (off by default): when you have a song as a file, Prism plays your file instead of streaming it. It's only used when the title, artist and length match.
+
+### From another app's backup (new in 1.9.2)
+
+On your phone, make a backup in InnerTune, Metrolist, ArchiveTune, ViVi or Echo, then pick it under **Settings → Accounts & sharing → Bring your history → Another app**. It brings your plays, liked songs and playlists, and importing the same file twice adds nothing twice. ViVi's CSV file brings liked songs only. To count the plays in Replay and Rewind, turn them on under **Count history from** (Settings → Recommendations).
 
 ### Last.fm scrobbling
 
@@ -235,7 +254,7 @@ Settings has 17 pages in five groups.
 | Page | What you'll find there |
 |---|---|
 | **Playback** | What plays when your queue ends, music videos and explicit songs, queue and shuffle, **Transitions** (crossfade, **Blend when I skip**, DJ-style beat matching), start-up speed and pitch, the sleep timer fade, **When another app makes a sound**, **Stop when swiped away**, **Phone face down** |
-| **Sound & quality** | **Lossless playback**, quality on mobile data, Premium quality, video quality, **Same loudness for every song**, **Prism Spatial**, the **Equalizer**, **Skip silence** |
+| **Sound & quality** | **Lossless playback**, quality on mobile data, Premium quality, video quality, **Same loudness for every song**, **Mono sound** (both ears hear everything), **Prism Spatial**, the **Equalizer**, **Skip silence** |
 | **Gestures & buttons** | What taps and swipes do on the cover and the mini player, holding next or previous to seek, haptics, **Swipe up for the queue**, notification and car buttons, **Lock to portrait**, picture-in-picture |
 
 ### Your music
@@ -286,7 +305,8 @@ A Look keeps colors, fonts, icons, backgrounds, the player and the lyrics' look 
 - **Translations:** **Translate into** picks a language, and **Show only the translation** hides the original. **Romanize lyrics** shows how Korean, Japanese, Russian, Greek and other scripts sound. **Japanese kanji readings** is a small download.
 - **Styles:** **Start from** picks one of six: Prism's own, Classic karaoke, Bold card, Glow, Typewriter, Calm. Then change anything you like.
 - **Sing** takes the singer's voice out of the real song, on your phone. Tap the microphone under the lyrics. The first time, Prism downloads its voice separation (about 50 MB). On mobile data, Sing waits for Wi-Fi unless you allow it under **Use mobile data for**.
-- **Share lyrics as a picture or a video:** pick your lines, tap **Share**, and swipe through five styles, tall or square (new in 1.9.2). Where a song has word-by-word lyrics, the card can be a short, silent video with the words filling in.
+- **Share lyrics as a picture or a video:** pick your lines, tap **Share**, and swipe through five styles, tall or square (new in 1.9.2). Where a song has word-by-word lyrics, the card can be a short, silent video with the words filling in. Cards carry a small Prism Music name; one switch under **Settings → Accounts & sharing** turns it off for all shared pictures.
+- **Back to the line being sung** (new in 1.9.2): after you scroll through the lyrics, a small button takes you back, also while the music is paused.
 - **Score my singing (preview)** (new in 1.9.0, off by default) scores how close you are to the song's own voice. It asks for the microphone. Nothing is recorded or sent, and headphones give the fairest score.
 
 ---
@@ -300,6 +320,7 @@ A Look keeps colors, fonts, icons, backgrounds, the player and the lyrics' look 
 - **Data saver** and **Use mobile data for** decide what Prism does on mobile data: videos, Canvas, Sing, Smart Downloads and more.
 - **Offline mode** (new in 1.9.1) keeps Prism off the internet: only your downloads and the files on your phone play. Casting and sync at home still work.
 - **Download quality** (new in 1.9.1) sets the quality of new downloads apart from streaming.
+- **Podcast episodes from shows added by RSS** (new in 1.9.2) have the same **Download** button as songs. An episode's video isn't saved.
 - Everything is under **Settings → Downloads & data**, with **Manage downloads** for space.
 
 ---
@@ -311,6 +332,11 @@ A Look keeps colors, fonts, icons, backgrounds, the player and the lyrics' look 
 - **Install it:** on the TV, install the free **Downloader** app and type code **8986606**. Or, on your phone, turn on **Settings → Speakers & TVs → Share Prism with a TV** and type the address it shows into Downloader.
 - **Sign the TV in:** on the TV, choose **Sign in with your phone** and scan the QR code with your phone. Your account goes over your home network, encrypted. Discord and Last.fm stay on your phone.
 - **Use your phone as a remote:** in the phone's player, tap the device button (**Play on**), find the TV under **Prism devices**, and tap **Remote**. **Bring my Prism** copies your history, likes and Prism playlists to the TV.
+- **A song's menu** (new in 1.9.2): hold OK on a song to play it next, add it to the queue, like it, or go to its album or artist. In the queue you can also remove it.
+- **Playback on the TV** (new in 1.9.2): the TV's settings have the sleep timer, **When the queue ends**, **Mono sound** and **Show only the translation**. The sleep timer is in the player's menu too.
+- **Black screen** (new in 1.9.2), in the player's menu: the picture goes black while the music plays on. Any key brings it back, except the volume keys.
+- **Smart playlists** (new in 1.9.2) find new songs by their rules on the TV, where it has what they need. Rules about sound, downloads or the last days keep the list your phone sent.
+- **A playback log from the TV** (new in 1.9.2): turn on **Keep a playback log** under About in the TV's settings, then **Send to your phone** and scan the QR code. Both need the same Wi-Fi.
 
 ### Speakers and Chromecast
 
@@ -335,6 +361,14 @@ In the player, tap the device button (**Play on**) and pick a speaker or TV on y
 3. Scan it with your phone's camera and open it in Prism. Tap **Pair**, then **Sign in**. You never type a password on the computer.
 
 For everything the two can do together, your phone needs Prism 1.9.2 too, and both must be on the same network. You can also sign in with a backup file that includes **Accounts**.
+
+New on Windows in 1.9.2:
+
+- **Right-click a song** to start its radio, go to its album or artist, or set **Not for me** or **Not now (30 days)**, with Undo. What you put away on your phone or computer counts on both once they sync.
+- **Full screen:** press F11 or pick **Full screen** in the player's menu; a music video's Full screen button does the same. Esc goes back. Prism Music opens where you left it, at the same size.
+- **Taskbar and tray:** Previous, Play/Pause and Next sit under the taskbar preview, and the tray menu has Previous too.
+- **Sound device:** **Settings → Player → Output device** picks a speaker or headphones. If they're unplugged, the music goes on with Windows' own until they're back.
+- **Shortcuts anywhere:** **Settings → Keys & mouse → Use them while another program is in front**, then set your keys for Play/Pause, Next, Previous, Like and the mini player. Off by default.
 
 ---
 
@@ -376,6 +410,9 @@ Prism starts by itself if it's open then, or its notification is showing. Everyo
 - **Fresh first** (new in 1.9.2): set **Settings → Playback → Shuffle** to it, and songs you heard in the last few days come later in a shuffle.
 - **Podcasts** (new in 1.9.2): **New episodes** in a show's **⋯** menu tells you when it has one, each show keeps its own speed, and **Chapters** by the seek bar lists the parts of an episode. **Add a podcast by RSS** also brings in the OPML file another podcast app saved, or saves one of yours.
 - **Tune your radios:** Settings → Recommendations → familiar or new, hits or deep cuts, calm or energetic.
+- **Your taste** (new in 1.9.2), from Replay or **Settings → Recommendations**: the artists and genres your mixes lean on, what is turned down now and how to bring it back, and **Start fresh**. On the phone.
+- **Why this song?** (new in 1.9.2), in a song's menu on your Daily Mixes and the time-of-day mix, says why it was picked. On the phone.
+- **Build a radio** (new in 1.9.2): in Home's Radios row, pick up to five songs, artists or genres and a mood. You can also hold **Radio** in a song's menu to start from that song. **Save this radio** keeps it on Home and in Library. On the phone.
 
 ---
 

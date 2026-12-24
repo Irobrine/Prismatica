@@ -78,6 +78,11 @@ Tuned to you: Prism listens back. And it has its full name now: Prism Music. Upd
 - **Podcasts, done properly:** chapters, new episode alerts, a speed for each show, downloads, and your shows in Android Auto.
 - **Tablets and landscape:** song lists in two columns, a larger player, and a layout you can choose yourself.
 - **Spotify links work both ways:** open a friend's Spotify song or album link in Prism, or share yours as one.
+- **Your taste, your radio:** see what your mixes lean on, and build one radio from up to five songs, artists or genres (on the phone).
+- **Move in from another app:** Prism Music reads a backup from InnerTune, Metrolist, ArchiveTune, ViVi or Echo (on the phone).
+- **Safer playlists:** deleted ones are kept for 30 days, and Prism Music can find new recordings for songs that stopped playing (on the phone).
+- **More on Windows:** full screen, a fuller right-click menu, taskbar buttons, your own shortcuts and a choice of sound device.
+- **More on TV:** hold OK on a song for its menu, more playback settings, and a black screen while the music plays on.
 
 There's still no Prism server: it all runs on your phone and computer. See every change in the [changelog](CHANGELOG.md).
 
