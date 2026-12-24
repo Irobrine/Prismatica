@@ -412,7 +412,7 @@ Prism starts by itself if it's open then, or its notification is showing. Everyo
 - **Tune your radios:** Settings → Recommendations → familiar or new, hits or deep cuts, calm or energetic.
 - **Your taste** (new in 1.9.2), from Replay or **Settings → Recommendations**: the artists and genres your mixes lean on, what is turned down now and how to bring it back, and **Start fresh**. On the phone.
 - **Why this song?** (new in 1.9.2), in a song's menu on your Daily Mixes and the time-of-day mix, says why it was picked. On the phone.
-- **Build a radio** (new in 1.9.2): in Home's Radios row, pick up to five songs, artists or genres and a mood. You can also hold **Radio** in a song's menu to start from that song. **Save this radio** keeps it on Home and in Library. On the phone.
+- **Build a radio** (new in 1.9.2): pick up to five songs, artists or genres and a mood, and get one radio from all of them. Hold **Radio** in a song's menu to start from that song, or tap **Build a radio** in Home's **Radios** row (add the row in **Customize Home** if you don't see it). **Save this radio** keeps it on Home and in Library. On the phone.
 
 ---
 
