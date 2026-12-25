@@ -356,7 +356,7 @@ In the player, tap the device button (**Play on**) and pick a speaker or TV on y
 
 ### A computer (Prism Music for Windows, preview)
 
-1. Download `Prism-Setup-1.9.2-preview.msi` from the [latest release](https://github.com/Yigder/Prism/releases/latest) and run it. The preview isn't signed yet, so Windows may warn you: choose **More info**, then **Run anyway**.
+1. Download `Prism-Setup-1.9.2-preview.msi` from the [latest release](https://github.com/Yigder/Prism/releases/latest) and run it. The preview isn't signed yet, so Windows may warn you: choose **More info**, then **Run anyway**. If **Smart App Control** is on in Windows 11, it blocks every app that isn't signed, with no button to allow just one, so the preview can't start on that PC until it is signed.
 2. In Prism Music for Windows, open **Sign in**. A QR code appears.
 3. Scan it with your phone's camera and open it in Prism Music. Tap **Pair**, then **Sign in**. You never type a password on the computer.
 
