@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.prism.music.ui.player.restBreaks
+import com.prism.music.ui.player.restWrap
 import com.prism.music.ui.player.weightSpacing
 import com.prism.music.ui.theme.AppFonts
 import org.junit.Assert.assertEquals
@@ -82,5 +83,25 @@ class LyricWrapStableTest {
         }
         println("WRAP-COMPARE: $cases cases; old way moved the wrap in $oldBad, new way in $newBad")
         assertEquals("the new way moved the wrap", 0, newBad)
+    }
+
+    /**
+     * 1.9.2, on the A16 (Android 16): a row that only just fitted wrapped once more once its words had grown. With every
+     * break at a space the newlines alone place the rows, so even a line grown wider than its room keeps them.
+     */
+    @Test
+    fun aRowGrownAHairWiderStaysOneRow() {
+        val rest = words.joinToString("")
+        val natural = measurer.measure(rest, style).size.width
+        for (maxPx in (natural / 2)..(natural + 20) step 7) {
+            val wrap = restWrap(measurer, words, style, maxPx)
+            assertEquals(lineStarts(AnnotatedString(rest), maxPx).size - 1, wrap.breaks.size)
+            assertEquals(true, wrap.atSpaces)
+            // No width given back at all: far more than a hair.
+            val grown = measurer.measure(build(10, words.size, { FloatArray(11) }, wrap.breaks), style, softWrap = false, constraints = Constraints(minWidth = maxPx, maxWidth = maxPx))
+            assertEquals(wrap.breaks.size + 1, grown.lineCount)
+        }
+        // A word longer than the row still wraps inside itself: those lines keep wrapping on their own.
+        assertEquals(false, restWrap(measurer, listOf("Supercalifragilisticexpialidocious"), style, 200).atSpaces)
     }
 }

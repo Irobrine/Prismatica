@@ -1371,7 +1371,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">thème préréglage papier minuit néon doux studio intégré</string>
     <string name="saved_theme_preset_save_rename_duplicate">enregistré thème préréglage enregistrer renommer dupliquer supprimer partager code qr</string>
     <string name="gallery_github_themes_shared_download_others">galerie github thèmes partagés télécharger autres communauté</string>
-    <string name="gallery_offline">galerie hors ligne</string>
     <string name="gallery_github_themes">galerie github thèmes</string>
     <string name="gallery_github_pull_request_contribute_share">galerie github pull request contribuer partager thème</string>
     <string name="camera_theme_share_friend">appareil photo caméra thème partager ami</string>

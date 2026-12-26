@@ -1156,10 +1156,22 @@ internal fun LyricLineWords(
  * Where a line of [words] (each with its trailing space) wraps in [maxPx] with every word at [style]'s own (light) weight:
  * the index of each space the line breaks at. [WeightSweptLine] turns those into newlines so growing words can't move them.
  */
-internal fun restBreaks(measurer: androidx.compose.ui.text.TextMeasurer, words: List<String>, style: TextStyle, maxPx: Int): Set<Int> {
+internal fun restBreaks(measurer: androidx.compose.ui.text.TextMeasurer, words: List<String>, style: TextStyle, maxPx: Int): Set<Int> =
+    restWrap(measurer, words, style, maxPx).breaks
+
+/**
+ * [breaks] as [restBreaks] has them; [atSpaces]: every one of the line's wraps is at a space, so the newlines alone place
+ * its rows and it needs no wrapping of its own. Left to wrap as well, a row that only just fitted at rest wrapped once more
+ * on Android 16 when its words had grown (letter spacing at a row's ends counts differently there): one word stood alone
+ * on a row of its own (1.9.2, seen on the A16).
+ */
+internal class RestWrap(val breaks: Set<Int>, val atSpaces: Boolean)
+
+internal fun restWrap(measurer: androidx.compose.ui.text.TextMeasurer, words: List<String>, style: TextStyle, maxPx: Int): RestWrap {
     val rest = words.joinToString("")
     val r = measurer.measure(rest, style, constraints = Constraints(maxWidth = maxPx))
-    return (1 until r.lineCount).map { r.getLineStart(it) - 1 }.filter { it >= 0 && rest[it].isWhitespace() }.toSet()
+    val breaks = (1 until r.lineCount).map { r.getLineStart(it) - 1 }.filter { it >= 0 && rest[it].isWhitespace() }.toSet()
+    return RestWrap(breaks, atSpaces = breaks.size == r.lineCount - 1)
 }
 
 /** Weights of [WeightSweptLine]: words still to come, and sung ones; the word being sung moves between them. */
@@ -1222,9 +1234,10 @@ fun WeightSweptLine(
     // differently once its words grew, and the words jumped to the next row mid-song.
     BoxWithConstraints(modifier, propagateMinConstraints = true) {
         val maxPx = constraints.maxWidth
-        val breaks = remember(line, axisStyle, maxPx) {
-            if (maxPx == Constraints.Infinity) emptySet() else restBreaks(measurer, line.words.map { it.text }, axisStyle, maxPx)
+        val wrap = remember(line, axisStyle, maxPx) {
+            if (maxPx == Constraints.Infinity) RestWrap(emptySet(), atSpaces = false) else restWrap(measurer, line.words.map { it.text }, axisStyle, maxPx)
         }
+        val breaks = wrap.breaks
         val text = androidx.compose.ui.text.buildAnnotatedString {
             line.words.forEachIndexed { i, w ->
                 val (step, lit) = marks[i]
@@ -1243,7 +1256,8 @@ fun WeightSweptLine(
                 w.text.substring(core.length).forEachIndexed { j, c -> append(if (at + core.length + j in breaks) '\n' else c) }
             }
         }
-        Text(text, style = axisStyle)
+        // A row a hair wider than at rest may reach past the edge by that hair; it isn't cut or wrapped again.
+        Text(text, style = axisStyle, softWrap = !wrap.atSpaces, overflow = if (wrap.atSpaces) TextOverflow.Visible else TextOverflow.Clip)
     }
 }
 

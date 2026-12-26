@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">테마 프리셋 페이퍼 미드나잇 네온 소프트 스튜디오 기본 제공</string>
     <string name="saved_theme_preset_save_rename_duplicate">저장된 테마 프리셋 저장 이름 바꾸기 복제 삭제 공유 QR 코드</string>
     <string name="gallery_github_themes_shared_download_others">갤러리 깃허브 테마 공유 다운로드 커뮤니티 github</string>
-    <string name="gallery_offline">갤러리 오프라인</string>
     <string name="gallery_github_themes">갤러리 깃허브 테마 github</string>
     <string name="gallery_github_pull_request_contribute_share">갤러리 깃허브 풀 리퀘스트 기여 공유 테마 github</string>
     <string name="camera_theme_share_friend">카메라 테마 공유 친구</string>

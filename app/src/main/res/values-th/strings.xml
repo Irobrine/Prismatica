@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">ธีม พรีเซ็ต กระดาษ เที่ยงคืน นีออน นุ่มนวล สตูดิโอ ในตัว paper midnight neon soft studio</string>
     <string name="saved_theme_preset_save_rename_duplicate">ธีมที่บันทึก พรีเซ็ต บันทึก เปลี่ยนชื่อ ทำสำเนา ลบ แชร์ คิวอาร์โค้ด qr</string>
     <string name="gallery_github_themes_shared_download_others">แกลเลอรี github ธีม แชร์ ดาวน์โหลด คนอื่น ชุมชน community</string>
-    <string name="gallery_offline">แกลเลอรี ออฟไลน์</string>
     <string name="gallery_github_themes">แกลเลอรี github ธีม</string>
     <string name="gallery_github_pull_request_contribute_share">แกลเลอรี github pull request ร่วมสร้าง แชร์ ธีม</string>
     <string name="camera_theme_share_friend">กล้อง ธีม แชร์ เพื่อน</string>

@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">主题 预设 纸张 午夜 霓虹 柔和 工作室 内置</string>
     <string name="saved_theme_preset_save_rename_duplicate">已保存 主题 预设 保存 重命名 副本 删除 分享 二维码 qr</string>
     <string name="gallery_github_themes_shared_download_others">风格库 github 主题 分享 下载 他人 社区</string>
-    <string name="gallery_offline">风格库 离线</string>
     <string name="gallery_github_themes">风格库 github 主题</string>
     <string name="gallery_github_pull_request_contribute_share">风格库 github 拉取请求 贡献 分享 主题 pull request</string>
     <string name="camera_theme_share_friend">相机 主题 分享 朋友 扫描</string>

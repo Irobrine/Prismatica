@@ -1370,7 +1370,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">θέμα προρύθμιση χαρτί μεσάνυχτα νέον απαλό στούντιο ενσωματωμένα</string>
     <string name="saved_theme_preset_save_rename_duplicate">αποθηκευμένο θέμα προρύθμιση αποθήκευση μετονομασία αντίγραφο διαγραφή κοινοποίηση κωδικός qr</string>
     <string name="gallery_github_themes_shared_download_others">συλλογή github θέματα κοινόχρηστα λήψη άλλων κοινότητα</string>
-    <string name="gallery_offline">συλλογή εκτός σύνδεσης</string>
     <string name="gallery_github_themes">συλλογή github θέματα</string>
     <string name="gallery_github_pull_request_contribute_share">συλλογή github pull request συνεισφορά κοινοποίηση θέμα</string>
     <string name="camera_theme_share_friend">κάμερα θέμα κοινοποίηση φίλος</string>

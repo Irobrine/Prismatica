@@ -352,15 +352,19 @@ fun ImmersivePlayer(
             button || menu, Modifier.align(Alignment.TopCenter).padding(top = insets.calculateTopPadding() + 14.dp, start = 28.dp, end = 28.dp),
             enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { -it / 2 }, exit = fadeOut(tween(300)),
         ) {
-            Column(
-                Modifier.clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = 0.22f)).background(Color.White.copy(alpha = 0.10f))
-                    .border(0.7.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.2f), Color.White.copy(alpha = 0.02f))), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val shown = com.prism.music.data.SongVersions.shownOf(song)
-                Text(shown.title, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(shown.artistText, color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = 0.22f)).background(Color.White.copy(alpha = 0.10f))
+                        .border(0.7.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.2f), Color.White.copy(alpha = 0.02f))), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val shown = com.prism.music.data.SongVersions.shownOf(song)
+                    Text(shown.title, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shown.artistText, color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // A part on repeat says so here too, and ends with one tap (1.9.2: nothing showed it in immersive mode).
+                LoopChip()
             }
         }
         // "Keep controls on screen" (Reddit 1.7): the capsule stays; a tap still brings up the song's name.
