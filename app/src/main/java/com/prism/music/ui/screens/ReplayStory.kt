@@ -53,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -442,6 +443,11 @@ private fun slidesFor(s: ReplayStory): List<Slide> {
 
 // ---------------------------------------------------------------- Background music
 
+/** The listener's own file [songId] plays from: a song of the phone, or a file picked as its version. Null: streamed. */
+internal fun storyFile(c: AppContainer, songId: String): android.net.Uri? =
+    if (songId.startsWith(Song.LOCAL_PREFIX)) c.localMusic.uriFor(songId)
+    else c.versions.fileOf(songId)?.let { file -> c.localMusic.track(file)?.uri ?: c.localMusic.uriFor(file).takeIf { !c.localMusic.scanned.value } }
+
 /**
  * Plays a stretch of each slide's song from around its chorus, crossfading
  * between them, on its own player so the main queue is left alone.
@@ -449,8 +455,14 @@ private fun slidesFor(s: ReplayStory): List<Slide> {
 @OptIn(UnstableApi::class)
 internal class StoryAudio(context: Context, c: AppContainer) {
     private val bestParts = c.bestParts
-    internal val player = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(PrismMediaSourceFactory(c.playbackDataSourceFactory(), c.videoDataSourceFactory()))
+    internal val player = ExoPlayer.Builder(context, com.prism.music.playback.monoRenderers(context))
+        .setMediaSourceFactory(
+            PrismMediaSourceFactory(
+                c.playbackDataSourceFactory(), c.videoDataSourceFactory(),
+                localDsf = androidx.media3.datasource.DefaultDataSource.Factory(context),
+                localAudio = { item -> storyFile(c, item.mediaId) },
+            ),
+        )
         // Music like the player's: calls and other apps stop it, and so does pulling the headphones out.
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
         .setHandleAudioBecomingNoisy(true)
@@ -604,6 +616,10 @@ private fun StoryContent(story: ReplayStory, onDismiss: () -> Unit) {
         go(index + 1)
     }
 
+    // The slide shared last, drawn finished (LocalSlideDone), and when the one on screen came in.
+    var done by remember { mutableIntStateOf(-1) }
+    val cameIn = remember(index) { System.currentTimeMillis() }
+
     val slide = slides[index]
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val base by animateColorAsState(slide.colors[0], tween(700), label = "base")
@@ -626,12 +642,7 @@ private fun StoryContent(story: ReplayStory, onDismiss: () -> Unit) {
         Backdrop(base, c1, c2, c3)
         Box(
             Modifier.fillMaxSize()
-                .pointerInput(slides, rtl) {
-                    detectTapGestures(
-                        onPress = { paused = true; tryAwaitRelease(); paused = false },
-                        onTap = { o -> if (storyTapGoesBack(o.x, size.width, rtl)) go(index - 1) else go(index + 1) },
-                    )
-                }
+                .storyTaps(slides, rtl, hold = { paused = it }) { back -> go(if (back) index - 1 else index + 1) }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragEnd = { if (drag > 260f) onDismiss() else drag = 0f },
@@ -644,15 +655,17 @@ private fun StoryContent(story: ReplayStory, onDismiss: () -> Unit) {
                 targetState = index,
                 transitionSpec = {
                     if (stillSlides) fadeIn(tween(250)) togetherWith fadeOut(tween(200))
-                    else (fadeIn(tween(450)) + scaleIn(tween(450), initialScale = 1.06f)) togetherWith fadeOut(tween(250))
+                    else (fadeIn(tween(SLIDE_IN_MS)) + scaleIn(tween(SLIDE_IN_MS), initialScale = 1.06f)) togetherWith fadeOut(tween(250))
                 },
                 label = "slide",
             ) { i ->
-                SlideView(slides[i], story, onReplay = { go(0) }, onPlayAll = {
-                    handedOff[0] = true
-                    c.player.playQueue(story.songs.map { it.toSong() }, 0, QueueSource(QueueKind.REPLAY, (if (story.rewind) tr(R.string.rewind_2) else tr(R.string.replay_4)) + story.title))
-                    onDismiss()
-                })
+                CompositionLocalProvider(LocalSlideDone provides (i == done)) {
+                    SlideView(slides[i], story, onReplay = { go(0) }, onPlayAll = {
+                        handedOff[0] = true
+                        c.player.playQueue(story.songs.map { it.toSong() }, 0, QueueSource(QueueKind.REPLAY, (if (story.rewind) tr(R.string.rewind_2) else tr(R.string.replay_4)) + story.title))
+                        onDismiss()
+                    })
+                }
             }
         }
         StoryBrand(story)
@@ -674,7 +687,11 @@ private fun StoryContent(story: ReplayStory, onDismiss: () -> Unit) {
                 // Any slide as a picture (the summary has its own card too).
                 IconButton(onClick = {
                     paused = true
+                    done = index
                     scope.launch {
+                        // Once it has faded in, and is drawn finished.
+                        delay((SLIDE_IN_MS + 50 - (System.currentTimeMillis() - cameIn)).coerceIn(0L, SLIDE_IN_MS + 50L))
+                        repeat(3) { withFrameMillis { } }
                         val name = if (story.rewind) tr(R.string.rewind_3) else tr(R.string.replay_2)
                         if (!shareLayer(context, slideLayer, "prism-${name.lowercase()}-${index + 1}.png", tr(R.string.my_prism, name, story.title), tr(R.string.share_this_slide))) {
                             Toast.makeText(context, tr(R.string.couldn_t_share_this_slide), Toast.LENGTH_SHORT).show()
@@ -789,7 +806,7 @@ private val body = TextStyle(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = 
  * (a figure counting up): the size stays put meanwhile.
  */
 @Composable
-private fun FitText(text: String, givenStyle: TextStyle, modifier: Modifier = Modifier, widest: String = text, oneLine: Boolean = true) {
+internal fun FitText(text: String, givenStyle: TextStyle, modifier: Modifier = Modifier, widest: String = text, oneLine: Boolean = true) {
     val style = remember(text, givenStyle) { spacedFor(text, givenStyle) }
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
@@ -850,10 +867,16 @@ internal fun fittedSize(start: Float, room: Int, width: (Float) -> Int): Float {
 /** Below this, a title stops being one. */
 private const val FIT_MIN_SP = 12f
 
+/** How long a slide takes to come in. */
+private const val SLIDE_IN_MS = 450
+
 /** Whether the story draws still: Reduce motion, or Performance mode (which turns it on, [AppSettings.effective]). */
 @Composable
 @androidx.compose.runtime.ReadOnlyComposable
 private fun still(): Boolean = com.prism.music.ui.theme.LocalUi.current.reduceMotion
+
+/** Whether this slide's figures and rows are all in place at once: it's being shared, and its picture shows the end, not "18h" on the way to 82. */
+private val LocalSlideDone = androidx.compose.runtime.compositionLocalOf { false }
 
 /**
  * A slow back-and-forth (or, [reverse] false, round-and-round) between [from] and [to] for a slide's ornament; held at
@@ -873,18 +896,18 @@ private fun drift(from: Float, to: Float, ms: Int, rest: Float = from, reverse: 
 /** A figure or bar growing to [target] after [delayMs]; there at once when the story draws still. */
 @Composable
 private fun grow(target: Float, delayMs: Long, ms: Int, easing: androidx.compose.animation.core.Easing = androidx.compose.animation.core.FastOutSlowInEasing): Float {
-    val still = still()
+    val still = still() || LocalSlideDone.current
     val a = remember { Animatable(if (still) target else 0f) }
     LaunchedEffect(target, still) {
         if (still) a.snapTo(target) else { delay(delayMs); a.animateTo(target, tween(ms, easing = easing)) }
     }
-    return a.value
+    return if (still) target else a.value
 }
 
 /** Rises and fades in after [delayMs] (at once, without moving, when the story draws still). */
 @Composable
 private fun Modifier.reveal(delayMs: Int): Modifier {
-    if (still()) return this
+    if (still() || LocalSlideDone.current) return this
     val a = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         delay(delayMs.toLong())
@@ -950,11 +973,11 @@ private fun StoryBrand(story: ReplayStory) {
 
 /** One slide on its own, as a shared slide's picture has it: backdrop, slide and the story's name (for render tests). */
 @Composable
-internal fun StorySlide(kind: com.prism.music.data.StoryPart, s: ReplayStory) {
+internal fun StorySlide(kind: com.prism.music.data.StoryPart, s: ReplayStory, done: Boolean = false) {
     val slide = slidesFor(s).firstOrNull { it.kind == kind } ?: Slide(kind, null, palette(0xFF0C0C14, 0xFF7C5CFF, 0xFFFF3B5C, 0xFF00C2FF))
     Box(Modifier.fillMaxSize().background(slide.colors[0])) {
         Backdrop(slide.colors[0], slide.colors[1], slide.colors[2], slide.colors[3])
-        SlideView(slide, s, onReplay = {}, onPlayAll = {})
+        CompositionLocalProvider(LocalSlideDone provides done) { SlideView(slide, s, onReplay = {}, onPlayAll = {}) }
         StoryBrand(s)
     }
 }
@@ -1380,7 +1403,7 @@ private fun TopSong(s: ReplayStory, modifier: Modifier) {
             Text(song.artistName, style = body.copy(fontSize = 20.sp), textAlign = TextAlign.Center, modifier = Modifier.reveal(900).padding(top = 6.dp))
             Spacer(Modifier.height(20.dp))
             Text(
-                trp(R.plurals.played_it_n_times, song.plays, song.plays, listenTime(song.ms)),
+                oneFullStop(trp(R.plurals.played_it_n_times, song.plays, song.plays, listenTime(song.ms))),
                 style = body, textAlign = TextAlign.Center, modifier = Modifier.reveal(1_500),
             )
             // The line it's playing from (its best part).
@@ -1483,7 +1506,7 @@ private fun Discovery(s: ReplayStory, modifier: Modifier) {
         }
         found.firstOrNull()?.let { a ->
             Text(
-                tr(R.string.your_favorite_find_with, a.artistName, listenTime(a.ms)),
+                oneFullStop(tr(R.string.your_favorite_find_with, a.artistName, listenTime(a.ms))),
                 style = body, modifier = Modifier.reveal(1_500).padding(top = 22.dp),
             )
         }
@@ -1552,7 +1575,7 @@ private fun TopAlbum(s: ReplayStory, modifier: Modifier) {
         Text(a.albumTitle.uppercase(), style = display(44.sp), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.reveal(700))
         Text(a.artistName, style = body.copy(fontSize = 20.sp), modifier = Modifier.reveal(900).padding(top = 6.dp))
         Text(
-            tr(R.string.of_its_songs_plays, trp(R.plurals.n_of_its_songs, a.songs), trp(R.plurals.n_plays, a.plays), listenTime(a.ms)),
+            oneFullStop(tr(R.string.of_its_songs_plays, trp(R.plurals.n_of_its_songs, a.songs), trp(R.plurals.n_plays, a.plays), listenTime(a.ms))),
             style = body, textAlign = TextAlign.Center, modifier = Modifier.reveal(1_400).padding(top = 16.dp),
         )
     }
@@ -1570,7 +1593,7 @@ private fun Months(s: ReplayStory, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.Center) {
         Text(tr(R.string.your_biggest_month), style = kicker(), modifier = Modifier.reveal(100))
         FitText(monthName(peak + 1).uppercase(), display(72.sp), Modifier.reveal(300))
-        Text(tr(R.string.that_month, listenTime(byMonth[peak])), style = body, modifier = Modifier.reveal(600).padding(top = 6.dp))
+        Text(oneFullStop(tr(R.string.that_month, listenTime(byMonth[peak]))), style = body, modifier = Modifier.reveal(600).padding(top = 6.dp))
         Spacer(Modifier.height(30.dp))
         Canvas(Modifier.fillMaxWidth().height(200.dp).reveal(400)) {
             val max = byMonth.max().coerceAtLeast(1)
@@ -1635,6 +1658,21 @@ private fun PrismYearSlide(s: ReplayStory, modifier: Modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             rows.forEachIndexed { i, (label, value) -> Fact(label, value, 700 + i * 220) }
         }
+    }
+}
+
+/** The story's touches: a tap goes on, or back near the start edge; holding pauses it, and letting go only goes on playing. */
+@Composable
+internal fun Modifier.storyTaps(key: Any?, rtl: Boolean, hold: (Boolean) -> Unit, tap: (back: Boolean) -> Unit): Modifier {
+    val holdNow by androidx.compose.runtime.rememberUpdatedState(hold)
+    val tapNow by androidx.compose.runtime.rememberUpdatedState(tap)
+    return pointerInput(key, rtl) {
+        detectTapGestures(
+            onPress = { holdNow(true); tryAwaitRelease(); holdNow(false) },
+            // Without it the end of a long hold counts as a tap, and "hold to pause" jumped to the next slide.
+            onLongPress = { },
+            onTap = { o -> tapNow(storyTapGoesBack(o.x, size.width, rtl)) },
+        )
     }
 }
 

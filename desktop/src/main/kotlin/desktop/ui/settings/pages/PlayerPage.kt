@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -59,6 +60,9 @@ import desktop.ui.settings.SettingsPageFrame
 import desktop.ui.settings.SheetOfRows
 import desktop.ui.settings.percent
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** The phone's backdrop slider ends (ui/player/Backdrop.kt): the stored value runs from a fully dark player up. */
 private const val BACKDROP_SHOW_MIN = -0.25f
@@ -70,8 +74,8 @@ private fun backdropShowWords(at: Float): String {
     return worded(if (at < 0.01f) tr(R.string.dark) else if (show < 0.2f) tr(R.string.subtle) else if (show < 0.7f) tr(R.string.balanced) else tr(R.string.vivid), at)
 }
 
-/** The mesh's movement and how far its colors go, from one slider (the phone's meshMovement). */
-private fun meshMovement(v: Float): Pair<Float, Float> = if (v < 0.05f) 0f to 1f else v to 1f + 0.5f * v
+/** The mesh's movement and its colors' strength, which stays 1, from one slider (the phone's meshMovement). */
+private fun meshMovement(v: Float): Pair<Float, Float> = if (v < 0.05f) 0f to 1f else v to 1f
 
 private fun movementWords(speed: Float): String =
     if (speed < 0.05f) tr(R.string.still) else worded(if (speed < 0.5f) tr(R.string.gentle) else tr(R.string.lively), speed)
@@ -131,6 +135,10 @@ private enum class CoverAnimation {
 private val desktopParts: List<PlayerPart>
     get() = PlayerPart.entries - PlayerPart.HANDLE - PlayerPart.NAV_BAND - PlayerPart.CROSSFADE
 
+/** The ⋯ menu's actions a computer offers: looping a part is the phone's only, for now. */
+private val desktopActions: List<MenuAction>
+    get() = MenuAction.entries - MenuAction.LOOP
+
 /** The ⋯ menu's actions in words (the phone's menuLabel). */
 internal fun menuLabel(a: MenuAction): String = when (a) {
     MenuAction.ADD_TO_PLAYLIST -> tr(R.string.add_to_playlist)
@@ -169,6 +177,7 @@ internal fun menuLabel(a: MenuAction): String = when (a) {
     MenuAction.VIDEO_DOWNLOAD -> tr(R.string.download_video)
     MenuAction.LISTEN_TOGETHER -> tr(R.string.listen_together)
     MenuAction.BEST_PART -> tr(R.string.your_best_part)
+    MenuAction.LOOP -> tr(R.string.loop_a_part)
     MenuAction.SPOTIFY_CANVAS -> tr(R.string.spotify_canvas)
     MenuAction.ANIMATED_COVER -> tr(R.string.animated_cover)
     MenuAction.CANVAS -> tr(R.string.prism_canvas)
@@ -360,6 +369,8 @@ object PlayerPage : PageSpec {
                     changed = v.queueHeadings != d.view.queueHeadings || v.queueLengths != d.view.queueLengths ||
                         v.queuePlayedMoves != d.view.queuePlayedMoves || v.queueTidy != d.view.queueTidy,
                 )
+                // Which device plays; whether its name shows in the player is in "What's on the player".
+                ctx.actions.soundOutput?.let { OutputDeviceRow(it) }
                 if (s.shows(PlayerPart.VOLUME)) ChoiceRow(
                     tr(R.string.the_volume_slider_changes), VolumeControl.entries, s.volumeControl, { it.label },
                     changed = s.volumeControl != d.volumeControl,
@@ -431,6 +442,36 @@ private fun PartsRow(ctx: PageContext) {
     }
 }
 
+/**
+ * The sound device to play to: the same as Windows, or one of this computer's, kept for this computer only
+ * ([desktop.player.OutputChoice]). A picked one that isn't connected stays picked, and the row says so and what plays instead.
+ */
+@Composable
+private fun OutputDeviceRow(choice: desktop.player.OutputChoice) {
+    val picked by choice.picked.collectAsState()
+    // Looked at again now and then while the page is open: devices come and go.
+    val look by produceState<desktop.player.OutputChoice.Look?>(null, choice, picked) {
+        while (true) { value = withContext(Dispatchers.IO) { choice.look() }; delay(1_000) }
+    }
+    val l = look
+    val name = picked
+    PickListRow(
+        tr(R.string.output_device),
+        listOf(null) + l?.devices.orEmpty() + listOfNotNull(name?.takeIf { n -> l?.devices.orEmpty().none { it == n } }),
+        name, { it ?: DesktopWords.SAME_AS_WINDOWS }, Modifier.testTag(OUTPUT_DEVICE_TAG),
+        value = when {
+            name == null -> DesktopWords.SAME_AS_WINDOWS
+            l == null || (l.connected && l.inUse == name) -> name
+            else -> listOfNotNull(name, if (l.connected) null else tr(R.string.cn_not_connected), l.inUse?.let { tr(R.string.playing_on, it) }).joinToString(" · ")
+        },
+        info = DesktopWords.OUTPUT_DEVICE_INFO, changed = name != null,
+        detail = { o -> if (o == null) l?.windowsOwn else if (o == name && l?.connected == false) tr(R.string.cn_not_connected) else null },
+        onRepick = { choice.pick(name) },
+    ) { choice.pick(it) }
+}
+
+internal const val OUTPUT_DEVICE_TAG = "settings_output_device"
+
 /** The ⋯ menu: its four tiles and which actions are in it (the rest fold under More). */
 @Composable
 private fun MenuRow(ctx: PageContext) {
@@ -442,10 +483,10 @@ private fun MenuRow(ctx: PageContext) {
         changed = parts.menuHidden != ctx.d.view.parts.menuHidden || parts.menuTiles != ctx.d.view.parts.menuTiles,
     ) { open = true }
     if (open) SheetOfRows(tr(R.string.settings_player_edit_menu), { open = false }) {
-        OrderRow(tr(R.string.settings_player_edit_menu), MenuAction.entries, parts.menuTiles, ::menuLabel, changed = parts.menuTiles != ctx.d.view.parts.menuTiles) {
+        OrderRow(tr(R.string.settings_player_edit_menu), desktopActions, parts.menuTiles - MenuAction.LOOP, ::menuLabel, changed = parts.menuTiles != ctx.d.view.parts.menuTiles) {
             ctx.prefs.setMenuTiles(it.take(MenuAction.MAX_TILES))
         }
-        MenuAction.entries.forEach { a ->
+        desktopActions.forEach { a ->
             SwitchRow(menuLabel(a), a !in parts.menuHidden) { ctx.prefs.setMenuShown(a, it) }
         }
     }

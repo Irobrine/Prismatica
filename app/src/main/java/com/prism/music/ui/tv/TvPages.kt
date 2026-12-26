@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -98,6 +99,7 @@ internal object TvHomeShelves {
  * often shared), and its sign-in cookies.
  */
 internal fun tvSignOut(c: AppContainer) {
+    c.signInEnd.ended(com.prism.music.data.SignInEnd.Why.LISTENER, 0)
     c.settings.logout()
     c.library.forgetAccount()
     TvHomeShelves.clear()
@@ -163,6 +165,7 @@ fun TvHomePlace(nav: TvNav, onSearch: () -> Unit) {
     }
     // Made once per change of rows, not on each tick of the progress (or every row would redraw twice a second).
     val tvShelves = remember(rows) { rows.map { r -> TvShelf(r.title, r.items.map { it.toTvItem() }) } }
+    val menu = LocalTvSongMenu.current
     TvHomeScreen(
         greeting, playingSong != null, { rememberTvNow(c) }, tvShelves,
         onPlayPause = { c.player.togglePlay() },
@@ -190,6 +193,7 @@ fun TvHomePlace(nav: TvNav, onSearch: () -> Unit) {
             }
         },
         onSearch = onSearch,
+        hold = { r, i -> menu.holdFor(c, nav, (rows.getOrNull(r)?.items?.getOrNull(i) as? SongItem)?.song) },
         heroAt = arranged.heroAt,
         onCustomize = { nav.go(TvRoute.HomeEditor) },
     )
@@ -316,8 +320,8 @@ fun TvPlayerPage(nav: TvNav) {
         }
         when (panel) {
             Panel.NONE -> Unit
-            Panel.QUEUE -> TvPanel("queue", close) { TvQueuePlace() }
-            Panel.MORE -> TvPanel("more", close) { TvActionPanel(song?.title ?: "", songActions(c, nav, song, singReady, close)) }
+            Panel.QUEUE -> TvPanel("queue", close) { TvQueuePlace(nav) }
+            Panel.MORE -> TvPanel("more", close) { TvMorePanel(nav, song, singReady, close) }
         }
     }
 }
@@ -326,7 +330,7 @@ fun TvPlayerPage(nav: TvNav) {
 private enum class Panel { NONE, QUEUE, MORE }
 
 /**
- * A side panel over a page ([content] draws it): Back or Left closes it, and it keeps its own focus memory (a screen
+ * A side panel over a page ([content] draws it): Back or Left (right to left: Right) closes it, and it keeps its own focus memory (a screen
  * key of its own under the page's).
  */
 @Composable
@@ -335,24 +339,35 @@ internal fun androidx.compose.foundation.layout.BoxScope.TvPanel(name: String, o
     val memory = LocalTvFocusMemory.current
     remember(screen) { memory.opening(screen); true }
     androidx.activity.compose.BackHandler { onClose() }
-    androidx.compose.runtime.CompositionLocalProvider(LocalTvScreen provides screen) {
+    // Back toward the page: Left, or Right where the panel is on the left (Arabic, Hebrew, Persian, Urdu).
+    val away = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) Key.DirectionRight else Key.DirectionLeft
+    // A song's menu opened from the panel is drawn inside it, so focus (held in here) can go to it.
+    val parent = LocalTvSongMenu.current
+    val menu = remember { TvSongMenu(parent?.hint) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalTvScreen provides screen, LocalTvSongMenu provides menu) {
         Box(
             Modifier.matchParentSize().onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft) { onClose(); true } else false
+                // With a song's menu over the panel, Left closes that one (its own panel).
+                if (e.type == KeyEventType.KeyDown && e.key == away && menu.open == null) { onClose(); true } else false
             }
                 // Up or Down past its ends stays in it: the player's controls behind it are out of reach.
                 .tvHoldsFocus(),
-        ) { content() }
+        ) {
+            content()
+            // As wide as the queue's panel (the only one with songs), which it covers.
+            TvSongMenuHost(menu, Modifier.width(TV_QUEUE_WIDTH))
+        }
     }
 }
 
 /** The queue: the playing song and what comes next; OK plays one ([onPicked] then: the video screen closes it). */
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.TvQueuePlace(onPicked: () -> Unit = {}) {
+internal fun androidx.compose.foundation.layout.BoxScope.TvQueuePlace(nav: TvNav, onPicked: () -> Unit = {}) {
     val c = LocalContainer.current
     val queue by c.player.queue.collectAsState()
     val index by c.player.currentIndex.collectAsState()
     val source by c.queue.source.collectAsState()
+    val menu = LocalTvSongMenu.current
     // Rows are the queue's entries; the player counts by each entry's own index (a row isn't always the same number).
     TvQueuePanel(
         source.title.takeIf { it.isNotBlank() },
@@ -360,6 +375,14 @@ internal fun androidx.compose.foundation.layout.BoxScope.TvQueuePlace(onPicked: 
         queue.indexOfFirst { it.index == index },
         // As the phone's queue plays one: prepared and playing, and shuffled, Previous comes back to the song before.
         onSong = { i -> queue.getOrNull(i)?.let { c.player.skipTo(it.index); onPicked() } },
+        onHold = if (menu == null) null else { row, back, focusRow ->
+            queue.getOrNull(row)?.let { e ->
+                menu.show(e.song.title, back) { close ->
+                    // After Remove, the row's neighbor: the next one moves into its place, the last one's is above.
+                    tvQueueActions(c, nav, e, close) { menu.returnTo { focusRow(if (row >= queue.lastIndex) row - 1 else row) } }
+                }
+            }
+        },
     )
 }
 
@@ -368,7 +391,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.TvQueuePlace(onPicked: 
 fun TvLyricsPage(nav: TvNav) = TvSongLyrics({ nav.back() })
 
 /**
- * The ⋯ of a song (the player's and the video's): its album, its artists, and Sing once this TV passed Sing's speed
+ * The song's part of the ⋯ ([TvMorePanel]): its album, its artists, and Sing once this TV passed Sing's speed
  * check. [close] puts the panel away first.
  */
 internal fun songActions(c: AppContainer, nav: TvNav, s: com.prism.music.data.model.Song?, singReady: Boolean, close: () -> Unit): List<TvAction> = buildList {
@@ -387,7 +410,9 @@ internal suspend fun tvCollection(c: AppContainer, item: BrowseItem, ytm: YouTub
         item is AlbumItem -> LiveCollection(ytm.album(item.id), c.scope, null)
         PrismLibrary.isPrismList(item.id) -> {
             val l = c.prismLibrary.list(item.id) ?: throw IllegalStateException(tr(R.string.this_playlist_isn_t_on_this))
-            LiveCollection(CollectionPage(l.id, CollectionKind.PLAYLIST, l.title, "", thumbnail = l.songs.firstOrNull()?.thumbnail, songs = l.songs), c.scope, null)
+            // A smart playlist this TV has already run opens with what it found (TV2); else the kept list, at once.
+            val songs = TvSmartFound.of(l)?.takeIf { c.network.online.value } ?: l.songs
+            LiveCollection(CollectionPage(l.id, CollectionKind.PLAYLIST, l.title, "", thumbnail = songs.firstOrNull()?.thumbnail, songs = songs), c.scope, null)
         }
         else -> LiveCollection(ytm.playlist(item.id), c.scope, ytm::playlistPage)
     }
@@ -395,12 +420,20 @@ internal suspend fun tvCollection(c: AppContainer, item: BrowseItem, ytm: YouTub
 
 /** A TV page's load: waiting, loaded, or failed (with why); asked again by Try again, and as the TV gets back online. */
 @Composable
-internal fun <T> rememberTvLoad(key: String, online: Boolean, block: suspend () -> T): Loaded<T> {
+internal fun <T> rememberTvLoad(
+    key: String, online: Boolean,
+    /** Keeps what loaded under [screen], so Back to the page shows it at once, at the place the listener left. */
+    memory: TvFocusMemory? = null, screen: String = "",
+    block: suspend () -> T,
+): Loaded<T> {
     var tries by remember(key) { mutableIntStateOf(0) }
-    val state by produceState<Load<T>>(Load.Loading, key, tries) {
+    @Suppress("UNCHECKED_CAST")
+    val had = remember(key) { memory?.kept?.get(screen) as T? }
+    val state by produceState<Load<T>>(if (had != null) Load.Ok(had) else Load.Loading, key, tries) {
+        if (tries == 0 && had != null) { value = Load.Ok(had); return@produceState }
         value = Load.Loading
         value = try {
-            Load.Ok(withContext(Dispatchers.IO) { block() })
+            Load.Ok(withContext(Dispatchers.IO) { block() }.also { if (memory != null && it != null) memory.kept[screen] = it })
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -427,6 +460,14 @@ fun TvCollectionPage(item: BrowseItem, nav: TvNav) {
         val more by l.loadingMore.collectAsState()
         LaunchedEffect(l, more) { if (!more) withContext(Dispatchers.IO) { keepForOffline(c.offline, item.id, l) } }
     }
+    // A smart playlist: what its rules find now takes the kept list's place, once it's ready (TV2).
+    if (PrismLibrary.isPrismList(item.id)) LaunchedEffect(live, online) {
+        val shown = live ?: return@LaunchedEffect
+        val list = c.prismLibrary.list(item.id)?.takeIf { it.smart != null } ?: return@LaunchedEffect
+        val songs = tvSmartSongs(c, list, online) ?: list.songs.distinctBy { it.id }
+        tvAwaitStarted(c.player.buffering, c.player.playAsked)
+        shown.songs.value = songs
+    }
     val current by c.player.currentSong.collectAsState()
     val disliked = com.prism.music.ui.components.leftOutSongs()
     val p = live?.page
@@ -445,12 +486,14 @@ fun TvCollectionPage(item: BrowseItem, nav: TvNav) {
     }
     val details = listOfNotNull(p?.subtitle?.takeIf { it.isNotBlank() }, p?.secondSubtitle?.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { item.subtitle }
     val failed = (load.state as? Load.Err)?.message
+    val menu = LocalTvSongMenu.current
     TvCollectionScreen(
         p?.title ?: item.title.ifBlank { if (failed != null) "" else tr(R.string.one_moment) }, details, p?.thumbnail ?: item.thumbnail,
         rows,
         onPlay = { play(0, false) }, onShuffle = { play(0, true) }, onSong = { i -> play(i, false) },
         playing = songs.indexOfFirst { it.id == current?.id },
         failed = failed, onRetry = { load.reload(false) },
+        hold = { i -> menu.holdFor(c, nav, songs.getOrNull(i)) },
     )
 }
 
@@ -461,13 +504,14 @@ fun TvArtistPage(id: String, nav: TvNav) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val online by c.network.online.collectAsState()
-    val load = rememberTvLoad(id, online) { c.openArtist(id) }
+    val load = rememberTvLoad(id, online, LocalTvFocusMemory.current, LocalTvScreen.current) { c.openArtist(id) }
     val opened = (load.state as? Load.Ok)?.value
     LaunchedEffect(opened) { if (opened != null && !opened.kept) c.keepArtist(opened.page) }
     val p = opened?.page
     val failed = (load.state as? Load.Err)?.message
     val shelves = p?.shelves.orEmpty().map { s -> s to s.items.filter { it !is com.prism.music.data.model.MoodItem } }.filter { it.second.isNotEmpty() }
     val fail = { Toast.makeText(context, tr(R.string.couldn_t_start, p?.name ?: ""), Toast.LENGTH_SHORT).show() }
+    val menu = LocalTvSongMenu.current
     TvArtistScreen(
         p?.name ?: if (failed != null) "" else tr(R.string.one_moment), p?.subscribers, p?.thumbnail,
         shelves.map { (s, items) -> TvShelf(s.title, items.map { it.toTvItem() }) },
@@ -483,6 +527,7 @@ fun TvArtistPage(id: String, nav: TvNav) {
             val (shelf, items) = shelves.getOrNull(r) ?: return@TvArtistScreen
             open(c, nav, items.getOrNull(i) ?: return@TvArtistScreen, items, i, shelf.title, radio = false) { scope.launch { it() } }
         },
+        hold = { r, i -> menu.holdFor(c, nav, (shelves.getOrNull(r)?.second?.getOrNull(i) as? SongItem)?.song) },
         failed = failed, onRetry = { load.reload(false) },
     )
 }

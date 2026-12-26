@@ -1,3 +1,5 @@
+<picture><source media="(max-width: 640px)" srcset="readme/look/head-guide-m.webp"><img src="readme/look/head-guide.webp" width="100%" alt="Prism Music: the guide. Everything the app can do, and where to find it."></picture>
+
 # Prism Music guide
 
 How to set Prism Music up the way you like it: signing in, bringing your music over from Spotify and other apps, moving to a new phone, and what's on each settings page.

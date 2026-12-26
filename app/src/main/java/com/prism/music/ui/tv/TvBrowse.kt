@@ -62,7 +62,7 @@ import com.prism.music.ui.theme.PrismIcons
 
 /** One row of cards under a title, remembering its column (search results, artist pages). */
 @Composable
-fun TvShelfRow(shelf: TvShelf, onItem: (Int) -> Unit, tag: String, modifier: Modifier = Modifier) {
+fun TvShelfRow(shelf: TvShelf, onItem: (Int) -> Unit, tag: String, modifier: Modifier = Modifier, hold: (Int) -> TvHold? = { null }) {
     Column(modifier) {
         TvRowTitle(shelf.title, Modifier.padding(start = 48.dp))
         LazyRow(
@@ -71,7 +71,7 @@ fun TvShelfRow(shelf: TvShelf, onItem: (Int) -> Unit, tag: String, modifier: Mod
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             itemsIndexed(shelf.items) { i, item ->
-                TvCard(item.art, item.title, item.subtitle, { onItem(i) }, Modifier.tvItem("$tag/$i"), round = item.kind == TvItem.Kind.ARTIST)
+                TvCard(item.art, item.title, item.subtitle, { onItem(i) }, Modifier.tvItem("$tag/$i").tvHold(hold(i)), round = item.kind == TvItem.Kind.ARTIST)
             }
         }
     }
@@ -105,6 +105,9 @@ fun TvSearchScreen(
     current: Boolean = true,
     /** Why there's nothing to show: the search failed, or found nothing. */
     message: String? = null,
+    /** A held OK on a song row, and on a card (the top result and the rows below). */
+    holdSong: (TvSong) -> TvHold? = { null },
+    holdItem: (TvItem) -> TvHold? = { null },
 ) {
     val scheme = MaterialTheme.colorScheme
     val firstResult = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
@@ -171,7 +174,7 @@ fun TvSearchScreen(
                 Row(Modifier.padding(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                     if (top != null) Column(Modifier.width(200.dp)) {
                         Text(tr(R.string.top_result), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = scheme.primary, modifier = Modifier.padding(bottom = 12.dp))
-                        TvCard(top.art, top.title, top.subtitle, { onItem(top) }, Modifier.focusRequester(firstResult).tvItem("$TAG_SEARCH/top"), round = top.kind == TvItem.Kind.ARTIST, width = 200.dp)
+                        TvCard(top.art, top.title, top.subtitle, { onItem(top) }, Modifier.focusRequester(firstResult).tvItem("$TAG_SEARCH/top").tvHold(holdItem(top)), round = top.kind == TvItem.Kind.ARTIST, width = 200.dp)
                     }
                     if (message != null) Text(message, style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
                     else if (songs.isNotEmpty()) Column(Modifier.weight(1f)) {
@@ -179,13 +182,13 @@ fun TvSearchScreen(
                         Column(Modifier.rememberedFocus(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             songs.take(5).forEachIndexed { i, s ->
                                 val first = if (top == null && i == 0) Modifier.focusRequester(firstResult) else Modifier
-                                TvSongRow(s.title, s.artist, s.length, { onSong(s) }, first.tvItem("$TAG_SEARCH/song/$i"), art = s.art)
+                                TvSongRow(s.title, s.artist, s.length, { onSong(s) }, first.tvItem("$TAG_SEARCH/song/$i").tvHold(holdSong(s)), art = s.art)
                             }
                         }
                     }
                 }
             }
-            itemsIndexed(shelves) { r, shelf -> TvShelfRow(shelf, { i -> onItem(shelf.items[i]) }, "$TAG_SEARCH/row$r") }
+            itemsIndexed(shelves) { r, shelf -> TvShelfRow(shelf, { i -> onItem(shelf.items[i]) }, "$TAG_SEARCH/row$r", hold = { i -> holdItem(shelf.items[i]) }) }
         }
     }
 }
@@ -239,6 +242,7 @@ fun TvLibraryScreen(
     modifier: Modifier = Modifier,
     /** What an empty tab says instead (why, and what to do: signed out, sign in with the phone). */
     empty: (@Composable () -> Unit)? = null,
+    hold: (TvItem) -> TvHold? = { null },
 ) {
     Column(modifier.fillMaxSize().padding(start = 48.dp, top = 27.dp).testTag(TAG_LIBRARY)) {
         val light = tvLight()
@@ -280,7 +284,7 @@ fun TvLibraryScreen(
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             itemsIndexed(items) { i, item ->
-                TvCard(item.art, item.title, item.subtitle, { onItem(item) }, Modifier.tvItem("$TAG_LIBRARY/grid/$i"), round = item.kind == TvItem.Kind.ARTIST, width = 132.dp)
+                TvCard(item.art, item.title, item.subtitle, { onItem(item) }, Modifier.tvItem("$TAG_LIBRARY/grid/$i").tvHold(hold(item)), round = item.kind == TvItem.Kind.ARTIST, width = 132.dp)
             }
         }
     }
@@ -305,6 +309,7 @@ fun TvCollectionScreen(
     /** Why it didn't load: said where the songs would be, with Try again. */
     failed: String? = null,
     onRetry: () -> Unit = {},
+    hold: (Int) -> TvHold? = { null },
 ) {
     val scheme = MaterialTheme.colorScheme
     val retry = rememberTvRetry(failed)
@@ -315,6 +320,29 @@ fun TvCollectionScreen(
     val into = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (playing - 1).coerceIn(0, (songs.size - 1).coerceAtLeast(0)))
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // The list can change under the listener (a smart playlist's rules have run): focus stays on their song, or, with
+    // that one gone, on their place. Read as the new list comes in, before its rows are drawn.
+    var on by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val inList = androidx.compose.runtime.remember { booleanArrayOf(false) }
+    // The place too: with their row gone, another one may take the focus before this runs.
+    val was = androidx.compose.runtime.remember(songs) { Triple(on, inList[0], last) }
+    // The row [into] is on, as last drawn: asked sooner, the old row takes the focus back.
+    val intoOn = androidx.compose.runtime.remember { intArrayOf(-1) }
+    androidx.compose.runtime.LaunchedEffect(songs) {
+        val (id, focused, place) = was
+        if (id == null) return@LaunchedEffect
+        val found = songs.indexOfFirst { it.id == id }
+        if (found >= 0) last = found
+        if (!focused || songs.isEmpty()) return@LaunchedEffect
+        val at = if (found >= 0) found else place.coerceIn(0, songs.lastIndex)
+        last = at
+        on = songs[at].id
+        repeat(20) {
+            kotlinx.coroutines.delay(16)
+            if (intoOn[0] == at && runCatching { into.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            if (list.layoutInfo.visibleItemsInfo.none { it.index == at }) list.scrollToItem(at)
+        }
+    }
     // The row to go to may not be drawn yet (a long list, made before its songs came, opens at the top): it's scrolled
     // to first, then focused (Down from Play did nothing, the release check).
     val goIn: () -> Unit = goIn@{
@@ -348,14 +376,15 @@ fun TvCollectionScreen(
         else LazyColumn(
             Modifier.weight(1f).focusProperties {
                 onEnter = { if (byDpad() && songs.isNotEmpty() && !runCatching { into.requestFocus() }.getOrDefault(false)) { cancelFocusChange(); goIn() } }
-            }.focusGroup().testTag("$TAG_COLLECTION/songs"),
+            }.onFocusChanged { inList[0] = it.hasFocus }.focusGroup().testTag("$TAG_COLLECTION/songs"),
             state = list, verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             itemsIndexed(songs) { i, s ->
+                if (i == target) androidx.compose.runtime.SideEffect { intoOn[0] = i }
                 TvSongRow(
                     s.title, s.artist, s.length, { onSong(i) },
                     (if (i == target) Modifier.focusRequester(into) else Modifier)
-                        .onFocusChanged { if (it.isFocused) last = i }.tvItem("$TAG_COLLECTION/song/$i"),
+                        .onFocusChanged { if (it.isFocused) { last = i; on = s.id } }.tvItem("$TAG_COLLECTION/song/$i").tvHold(hold(i)),
                     number = i + 1, playing = i == playing,
                 )
             }
@@ -389,6 +418,7 @@ fun TvArtistScreen(
     modifier: Modifier = Modifier,
     failed: String? = null,
     onRetry: () -> Unit = {},
+    hold: (row: Int, index: Int) -> TvHold? = { _, _ -> null },
 ) {
     val scheme = MaterialTheme.colorScheme
     val retry = rememberTvRetry(failed)
@@ -416,7 +446,7 @@ fun TvArtistScreen(
             }
         }
         if (failed != null) item { TvLoadFailed(failed, onRetry, "$TAG_ARTIST/retry", retry.button, Modifier.padding(horizontal = 48.dp)) }
-        itemsIndexed(shelves) { r, shelf -> TvShelfRow(shelf, { i -> onItem(r, i) }, "$TAG_ARTIST/row$r") }
+        itemsIndexed(shelves) { r, shelf -> TvShelfRow(shelf, { i -> onItem(r, i) }, "$TAG_ARTIST/row$r", hold = { i -> hold(r, i) }) }
     }
     }
 }

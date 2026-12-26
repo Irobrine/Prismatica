@@ -114,8 +114,9 @@ class SuggestedSongsPageTest {
         compose.waitForIdle()
     }
 
-    private fun prism(n: Int): String {
+    private fun prism(n: Int, grouped: Boolean = false): String {
         val id = c.prismLibrary.create("Road trip", songs(n))
+        if (grouped) c.library.setSort("playlist:$id:genre", "on")
         content { CollectionScreen(CollectionType.PRISM, id, null, 0.dp) }
         return id
     }
@@ -131,6 +132,12 @@ class SuggestedSongsPageTest {
         compose.waitForIdle()
         list().performScrollToNode(hasTestTag("suggestedAdd:${rows(id).last().id}"))
         compose.waitForIdle()
+    }
+
+    /** Each suggested song with where its row's button is drawn ("-": it isn't), for a failure's message. */
+    private fun drawn(id: String) = rows(id).joinToString { s ->
+        val tag = "suggestedAdd:${s.id}"
+        "${s.title}: " + if (there(tag)) compose.onNodeWithTag(tag).getUnclippedBoundsInRoot().let { "${it.top} to ${it.bottom}" } else "-"
     }
 
     @Test fun nothingIsAskedUntilTheEndOfTheListIsNearlyInView() {
@@ -161,13 +168,22 @@ class SuggestedSongsPageTest {
         assertTrue(!there("suggestedSongs"))
     }
 
-    @Test fun addingPutsTheSongInThePlaylistAndTheSuggestionsStayWhereTheyWere() {
+    @Test fun addingPutsTheSongInThePlaylistAndTheSuggestionsStayWhereTheyWere() = addsOne()
+
+    /** Grouped by genre, a song of a genre the list hasn't had brings its title in above, too. */
+    @Test fun theSuggestionsStayWhenAGenresTitleComesInWithTheSong() = addsOne(grouped = true) { id, song ->
+        c.meta.pageGenres(id).genres[song.id] = "Made-up genre"
+    }
+
+    private fun addsOne(grouped: Boolean = false, justBefore: (String, Song) -> Unit = { _, _ -> }) {
         setUp()
-        val id = prism(30)
+        val id = prism(30, grouped)
         shownSuggestions(id, 30)
         val first = rows(id)
         val picked = first[1]
         val before = compose.onNodeWithTag("suggestedRefresh").getUnclippedBoundsInRoot().top
+        val drawnBefore = drawn(id)
+        justBefore(id, picked)
         compose.onNodeWithTag("suggestedAdd:${picked.id}").performClick()
         compose.waitUntil(5_000) { c.prismLibrary.list(id)!!.songs.any { it.id == picked.id } }
         compose.waitForIdle()
@@ -175,7 +191,7 @@ class SuggestedSongsPageTest {
         assertTrue("its row is gone", !there("suggestedAdd:${picked.id}"))
         assertEquals(6, rows(id).size)
         val after = compose.onNodeWithTag("suggestedRefresh").getUnclippedBoundsInRoot().top
-        assertTrue("the page didn't jump: $before then $after", kotlin.math.abs(after.value - before.value) < 1f)
+        assertTrue("the page didn't jump: $before then $after\n$drawnBefore\n${drawn(id)}\nsettings: ${c.settings.prefsNow.value.asMap()}", kotlin.math.abs(after.value - before.value) < 1f)
     }
 
     @Test fun aSongPutAwayForNowLeavesTheSuggestions() {

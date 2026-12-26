@@ -37,6 +37,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -625,6 +626,15 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         )
         return
     }
+    // The next song has no video while the small window is up: its cover alone, not the whole player squeezed into it.
+    if (inPip && !videoMode) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            com.prism.music.ui.components.Artwork(
+                c.covers.art(song), Modifier.aspectRatio(1f).testTag("pipCover"), androidx.compose.ui.graphics.RectangleShape,
+            )
+        }
+        return
+    }
 
     // ---------------------------------------------------------------- Motion
     val collapse = animateFloatAsState(if (lyricsOpen || queueOpen || statsOpen) 1f else 0f, tween(UpNextPillMotion.SIZE_MS, easing = FastOutSlowInEasing), label = "collapse")
@@ -669,12 +679,13 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     val coverWanted = com.prism.music.data.canvas.canvasCoverWanted(settings, coverHidden, spotify = spotifyCanvas, spotifyHidden = spotifyHidden)
     val cachedCanvas = if (coverWanted) c.canvas.cached(song, spotifyOk = spotifyNet && !spotifyHidden, prismOk = !coverHidden) else null
     val songCanvas = rememberSongCanvas(
-        song.id, cachedCanvas, song.album?.title, settings.behavior.canvas.enabled,
+        song.id, cachedCanvas, settings.behavior.canvas.enabled,
         canvasPrefs.covers, canvasPrefs.useVideos, canvasPrefs.videoFirst, canvasPrefs.lighter, settings.behavior.canvas.fillsBackground,
         spotifyCanvas,
         // The song's own choices from the ⋯ menu (another part, "Use:", "Not this video"): looked at again.
         c.canvasClips.changes.collectAsState().value,
         coverHidden, loopHidden, spotifyHidden,
+        album = song.album?.title,
     ) { shown, show ->
         // 1.8.7.6: Spotify's canvas plays with Prism's own Canvas off too (its own switch alone decides it).
         if (!settings.behavior.canvas.enabled && !spotifyCanvas) { show(null); return@rememberSongCanvas }
@@ -758,15 +769,10 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         screenReader = screenReader, reduceMotion = settings.reduceMotion, coachRunning = com.prism.music.ui.tour.TourAnchors.running,
     )
     // Canvas was on before 1.8.6 and music videos were never decided: asked once, here (either answer is kept).
-    if (canvasAsksOnce(settings.behavior.canvas.enabled, remember(settings) { c.settings.canvasVideosAnswered }, playerOpen = !lyricsOpen && !queueOpen && !statsOpen)) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { c.settings.setCanvasUseVideos(false) },
-            title = { Text(tr(R.string.canvas_ask_title)) },
-            text = { Text(tr(R.string.canvas_ask_text)) },
-            confirmButton = { com.prism.music.ui.components.PrismTextButton(onClick = { c.settings.setCanvasUseVideos(true) }) { Text(tr(R.string.canvas_use_videos)) } },
-            dismissButton = { com.prism.music.ui.components.PrismTextButton(onClick = { c.settings.setCanvasUseVideos(false) }) { Text(tr(R.string.not_now)) } },
-        )
-    }
+    CanvasVideosQuestion(
+        asks = canvasAsksOnce(settings.behavior.canvas.enabled, remember(settings) { c.settings.canvasVideosAnswered }, playerOpen = !lyricsOpen && !queueOpen && !statsOpen),
+        onAnswer = { c.settings.setCanvasUseVideos(it) },
+    )
     // How much of the full-screen canvas is up (0 while it loads, or under a sheet): the album cover goes as it comes.
     var canvasBehindShown by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     if (!canvasBehind || canvas == null) canvasBehindShown = 0f
@@ -936,6 +942,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         if (showSing) SingSheet(song) { showSing = false }
         // Held Best part button, or ⋯ → Your best part.
         if (BestPartEditor.open) BestPartSheet { BestPartEditor.open = false }
+        if (LoopEditor.open) LoopSheet { LoopEditor.open = false }
         if (showOutputs) {
             val profile by c.account.profile.collectAsState()
             val name = (profile?.name ?: settings.accountName).trim().split(" ").firstOrNull()?.takeIf { it.isNotBlank() }?.let { tr(R.string.s_phone, it) } ?: tr(R.string.this_phone)
@@ -1694,6 +1701,8 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                                 .filter { !compactPanel || it != com.prism.music.data.prefs.DeckPart.BUTTONS }
                             // #329: what's hidden leaves no hole; the hidden volume bar's room is shared between the gaps.
                             val spacing = deckSpacing(parts, settings.shows(PlayerPart.VOLUME), small, tight = tightDeck || compact)
+                            // With the progress bar hidden, a loop still shows and can still be ended.
+                            if (!settings.shows(PlayerPart.PROGRESS)) LoopChip()
                             spacing.parts.forEachIndexed { i, part ->
                                 when (part) {
                                     com.prism.music.data.prefs.DeckPart.STRIP -> CurrentLyricStrip(lyricsState, isPlaying && !covered && !controlsGone, singleLine = compact, onClick = openLyrics)
@@ -2057,7 +2066,7 @@ internal data class SeekFlash(val ahead: Boolean, val steps: Int, val at: Long, 
 
 /** "−10 s" / "+10 s" over the cover's side while double-taps seek. */
 @Composable
-internal fun SeekLabel(f: SeekFlash, modifier: Modifier) {
+internal fun SeekLabel(f: SeekFlash, modifier: Modifier) = MediaOrder {
     Row(
         modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2297,30 +2306,38 @@ internal fun playerHeaderHeight(
  * of Prism's battery on mobile data). Off screen a new song gets no canvas, not even a cached one (the player would start
  * a decoder for it); the song already up keeps its own, paused. Back on screen the song is looked up as usual, unless
  * that was already done for it, so a loop that was up stays up.
+ *
+ * [album] filled in late (a downloaded song's, #312) asks again, with the loop that is up staying up meanwhile: it
+ * dropped to the plain player for a moment, seconds into the song.
  */
 @Composable
 internal fun rememberSongCanvas(
     songId: String,
     cached: CanvasArtwork?,
     vararg keys: Any?,
+    album: String? = null,
     load: suspend kotlinx.coroutines.CoroutineScope.(shown: () -> CanvasArtwork?, show: (CanvasArtwork?) -> Unit) -> Unit,
 ): CanvasArtwork? {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val onScreen by remember(lifecycle) { derivedStateOf { lifecycle.value.isAtLeast(Lifecycle.State.STARTED) } }
     val asked = listOf(songId, *keys)
-    // What the last finished [load] was for.
+    // What the last finished [load] was for, and the last one started (its album aside).
     val loaded = remember { arrayOfNulls<List<Any?>>(1) }
-    val produced by produceState(songId to cached.takeIf { onScreen }, songId, *keys, onScreen) {
+    val started = remember { arrayOfNulls<List<Any?>>(1) }
+    val produced by produceState(songId to cached.takeIf { onScreen }, songId, album, *keys, onScreen) {
         if (!onScreen) {
             if (value.first != songId) { value = songId to null; loaded[0] = null }
             return@produceState
         }
-        if (loaded[0] == asked) return@produceState
-        value = songId to cached
-        load({ value.second }, { value = songId to it })
+        if (loaded[0] == asked + album) return@produceState
+        // The same song asked for the same things: what is up stays until there is something else to show.
+        val keep = value.second.takeIf { value.first == songId && started[0] == asked }
+        started[0] = asked
+        value = songId to (cached ?: keep)
+        load({ value.second }, { if (it != null || keep == null) value = songId to it })
         // Cut off by leaving the screen: not done, so it's asked again on the way back.
         ensureActive()
-        loaded[0] = asked
+        loaded[0] = asked + album
     }
     return if (produced.first == songId) produced.second else cached.takeIf { onScreen }
 }

@@ -212,6 +212,16 @@ internal fun HistoryUndoBar(
 
 internal const val HISTORY_UNDO_TAG = "library.history.undo"
 
+/** What deleting one of Prism's own playlists takes with it: a computer it syncs with loses it too. */
+@Composable
+internal fun prismDeleteWords(title: String): String {
+    val sync = LocalContainer.current.handoff.syncPairings
+    val peers by sync.peers.collectAsState()
+    val off by sync.suspended.collectAsState()
+    val synced = peers.any { it.id !in off }
+    return tr(if (synced) R.string.will_be_deleted_from_synced else R.string.will_be_deleted_from_this_phone, title)
+}
+
 @Composable
 private fun HistoryHeading(title: String) {
     Text(
@@ -337,6 +347,9 @@ fun LibraryScreen(bottomPadding: Dp) {
     var itemMenu by remember { mutableStateOf<com.prism.music.data.model.BrowseItem?>(null) }
     var foldering by remember { mutableStateOf<com.prism.music.data.model.BrowseItem?>(null) }
     var newFolder by remember { mutableStateOf(false) }
+    val deletedCopies by c.prismLibrary.deleted.collectAsState()
+    var showDeleted by remember { mutableStateOf(false) }
+    if (showDeleted) RecentlyDeletedSheet { showDeleted = false }
     foldering?.let { p -> MoveToFolderSheet(p) { foldering = null } }
     if (newFolder) FolderNameDialog(tr(R.string.new_folder), "", { newFolder = false }) { c.prismLibrary.createFolder(it); newFolder = false }
     val onSong: (SongItem) -> Unit = { c.player.playTappedSingle(it.song) }
@@ -547,8 +560,13 @@ fun LibraryScreen(bottomPadding: Dp) {
     // L4 (#415, #475): the Folders chip shows only folders; a pinned folder sits at the very top, above the tiles.
     var showingFolders by rememberSaveable { mutableStateOf(false) }
     val onlyFolders = showingFolders && folders.isNotEmpty() && !(showingHidden && hiddenCount > 0) && !onlyDownloadedLists
-    val (topFolders, otherFolders) = remember(folders, pinned) { LibraryRepository.pinnedFolders(folders, pinned) }
+    // A folder inside another (F12) shows in that one; a pinned one is at the top too.
+    val (topFolders, otherFolders) = remember(folders, pinned) {
+        val (top, rest) = LibraryRepository.pinnedFolders(folders, pinned)
+        top to rest.filter { com.prism.music.data.PrismLibrary.parentOf(it, folders) == null }
+    }
     var folderMenu by remember { mutableStateOf<com.prism.music.data.PlaylistFolder?>(null) }
+    var movingFolder by remember { mutableStateOf<com.prism.music.data.PlaylistFolder?>(null) }
     // One folder action at a time (I170): a new tap replaces the one still loading; leaving the screen stops it.
     var folderJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { folderJob?.cancel() } }
@@ -856,10 +874,11 @@ fun LibraryScreen(bottomPadding: Dp) {
                         }
                       }
                       val folderTile: @Composable (com.prism.music.data.PlaylistFolder) -> Unit = { f ->
-                            val first = f.playlists.firstNotNullOfOrNull { id -> myPlaylists.firstOrNull { com.prism.music.data.PrismLibrary.samePlaylist(it.id, id) } }
+                            val held = com.prism.music.data.PrismLibrary.playlistsIn(f, folders)
+                            val first = held.firstNotNullOfOrNull { id -> myPlaylists.firstOrNull { com.prism.music.data.PrismLibrary.samePlaylist(it.id, id) } }
                             Box(Modifier.testTag("folder:${f.id}")) {
                                 ShortcutTile(
-                                    f.name, if (!settings.library.subtitles) "" else trp(R.plurals.folder_n_playlists, f.playlists.size),
+                                    f.name, if (!settings.library.subtitles) "" else trp(R.plurals.folder_n_playlists, held.size),
                                     PrismIcons.Folder, asList, art = first?.let { c.covers.art(it) }, onLongClick = { folderMenu = f },
                                 ) { nav.go(Routes.folder(f.id)) }
                             }
@@ -979,6 +998,8 @@ fun LibraryScreen(bottomPadding: Dp) {
                         } else playlistRows()
                       }
                       if (!rearranging) findField(playlistQuery, tr(R.string.search_playlists), myPlaylists.size + spotifyFollowed.size + folders.size) { playlistQuery = it }
+                      // F17: the radios kept from Build a radio; nothing while there are none.
+                      if (!searchingPlaylists && !rearranging && !onlyHidden && !onlyFolders && !onlyDownloadedLists && activePlaylistKind == PlaylistKind.ALL) item(key = "radios", span = { GridItemSpan(maxLineSpan) }) { LibraryRadios() }
                       // L4: pinned folders lead, above the tiles, however the playlists are sorted.
                       if (!searchingPlaylists && !rearranging && !onlyHidden && !onlyFolders && !onlyDownloadedLists && activePlaylistKind == PlaylistKind.ALL) items(topFolders, key = { "pf" + it.id }) { f -> folderTile(f) }
                       if (searchingPlaylists) {
@@ -994,6 +1015,14 @@ fun LibraryScreen(bottomPadding: Dp) {
                       } else {
                           tilesPart()
                           playlistsPart()
+                      }
+                      // Last, and only while something is kept there.
+                      if (deletedCopies.isNotEmpty() && !searchingPlaylists && !rearranging && !onlyHidden && !onlyFolders && !onlyDownloadedLists && activePlaylistKind == PlaylistKind.ALL) {
+                          item(key = "tile-recently-deleted", span = { GridItemSpan(maxLineSpan) }) {
+                              Box(Modifier.testTag("recentlyDeleted")) {
+                                  ShortcutTile(tr(R.string.recently_deleted), trp(R.plurals.n_playlists, deletedCopies.size), PrismIcons.Delete, true) { showDeleted = true }
+                              }
+                          }
                       }
                     }
                     LibTab.SONGS -> {
@@ -1090,7 +1119,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                         if (pickList.isNotEmpty() || historyQuery.isNotEmpty()) item(key = "find", span = { GridItemSpan(maxLineSpan) }) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = if (asList) 16.dp else 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (historyQuery.isNotEmpty() || historyCount >= LIBRARY_SEARCH_FROM) {
-                                    com.prism.music.ui.components.SearchField(historyQuery, tr(R.string.search_history), { historyQuery = it }, Modifier.weight(1f))
+                                    com.prism.music.ui.components.SearchField(historyQuery, tr(R.string.search_history), { historyQuery = it }, Modifier.weight(1f), fieldName = tr(R.string.search_history))
                                     Spacer(Modifier.width(8.dp))
                                 } else Spacer(Modifier.weight(1f))
                                 com.prism.music.ui.components.RoundAction(PrismIcons.Shuffle, tr(R.string.shuffle), Modifier.testTag("historyShuffle")) {
@@ -1134,7 +1163,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                 else -> sections.forEachIndexed { si, (title, songs) ->
                                     if (title.isNotBlank()) item(key = "ah$si", span = { GridItemSpan(maxLineSpan) }) { HistoryHeading(title) }
                                     items(songs.size, key = { "a$si-$it" }, span = { GridItemSpan(maxLineSpan) }) { i ->
-                                        SongRow(songs[i], position = i) { c.player.playTappedSingle(songs[i]) }
+                                        SongRow(songs[i], position = i, moreLabel = tr(R.string.more_for, songs[i].title)) { c.player.playTappedSingle(songs[i]) }
                                     }
                                 }
                             }
@@ -1160,7 +1189,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                             com.prism.music.ui.components.SheetItem(PrismIcons.Delete, tr(R.string.remove_from_history)) { removePlays(e.ids) },
                                             com.prism.music.ui.components.SheetItem(PrismIcons.Delete, tr(R.string.remove_all_plays_of_song)) { removeAllPlaysOf(e.song.id) },
                                         ),
-                                        position = i,
+                                        position = i, moreLabel = tr(R.string.more_for, e.song.title),
                                     ) { c.player.playTappedSingle(e.song) }
                                 }
                             }
@@ -1248,12 +1277,13 @@ fun LibraryScreen(bottomPadding: Dp) {
             ),
         ) { menuFor = null }
     }
+    movingFolder?.let { f -> MoveFolderSheet(f) { movingFolder = null } }
     // L4 (#415) + I170 (#713): a folder's long press: open, play, shuffle, queue, or pin it to the top of Library.
     folderMenu?.let { f ->
         val context = androidx.compose.ui.platform.LocalContext.current
         val key = LibraryRepository.folderPin(f.id)
         val on = key in pinned
-        val inside = f.playlists.mapNotNull { pid -> myPlaylists.firstOrNull { com.prism.music.data.PrismLibrary.samePlaylist(it.id, pid) } }
+        val inside = com.prism.music.data.PrismLibrary.playlistsIn(f, folders).mapNotNull { pid -> myPlaylists.firstOrNull { com.prism.music.data.PrismLibrary.samePlaylist(it.id, pid) } }
         fun runFolder(action: (List<com.prism.music.data.model.Song>, com.prism.music.playback.QueueSource) -> Unit) {
             folderJob?.cancel()
             folderJob = scope.launch {
@@ -1276,6 +1306,7 @@ fun LibraryScreen(bottomPadding: Dp) {
             com.prism.music.ui.components.SheetAction(if (on) PrismIcons.PinFilled else PrismIcons.Pin, if (on) tr(R.string.unpin) else tr(R.string.pin_to_the_top)) {
                 close { c.library.setPinned(key, !on) }
             }
+            if (canMoveFolder(f, folders)) com.prism.music.ui.components.SheetAction(PrismIcons.Folder, tr(R.string.move_to_a_folder)) { close { movingFolder = f } }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -1290,17 +1321,18 @@ fun LibraryScreen(bottomPadding: Dp) {
             title = { Text(tr(R.string.delete_playlist)) },
             text = {
                 Text(
-                    if (com.prism.music.data.PrismLibrary.isPrismList(p.id)) tr(R.string.will_be_deleted_from_this_phone, p.title)
+                    if (com.prism.music.data.PrismLibrary.isPrismList(p.id)) prismDeleteWords(p.title)
                     else tr(R.string.will_be_deleted_from_your_youtube_2, p.title),
                 )
             },
             confirmButton = {
                 PrismTextButton(onClick = {
                     deleting = null
-                    if (com.prism.music.data.PrismLibrary.isPrismList(p.id)) { c.prismLibrary.delete(p.id); return@PrismTextButton }
-                    scope.launch {
-                        c.library.deletePlaylist(p).onFailure {
-                            android.widget.Toast.makeText(context, tr(R.string.couldn_t_delete, p.title, it.friendlyMessage()), android.widget.Toast.LENGTH_LONG).show()
+                    if (com.prism.music.data.PrismLibrary.isPrismList(p.id)) { c.prismLibrary.delete(p.id); offerDeleteUndo(c, context, p.id); return@PrismTextButton }
+                    // Not the screen's scope: Undo, or why it failed, comes also when Library was left meanwhile.
+                    c.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                        c.library.deletePlaylist(p).onSuccess { offerDeleteUndo(c, context, p.id) }.onFailure {
+                            android.widget.Toast.makeText(context.applicationContext, tr(R.string.couldn_t_delete, p.title, it.friendlyMessage()), android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                 }) { Text(tr(R.string.delete), color = MaterialTheme.colorScheme.error) }

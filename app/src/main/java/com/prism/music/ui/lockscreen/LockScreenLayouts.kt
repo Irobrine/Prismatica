@@ -39,6 +39,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -89,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.prefs.LockLayout
 import com.prism.music.ui.player.LyricsLook
+import com.prism.music.ui.player.MediaOrder
 import com.prism.music.ui.player.SungLine
 import com.prism.music.ui.player.withWords
 import com.prism.music.ui.theme.PrismIcons
@@ -279,11 +282,15 @@ private fun LyricsLayout(c: LockScreenContent, compact: Boolean) {
                         Text(c.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (c.artist.isNotEmpty()) Text(c.artist, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 26.dp, 1f, LockTags.PREVIOUS) { it.onPrevious() }
-                    Spacer(Modifier.width(2.dp))
-                    Disc(c, 52.dp)
-                    Spacer(Modifier.width(2.dp))
-                    Glyph(PrismIcons.Next, tr(R.string.widget_next), 26.dp, 1f, LockTags.NEXT) { it.onNext() }
+                    MediaOrder {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 26.dp, 1f, LockTags.PREVIOUS) { it.onPrevious() }
+                            Spacer(Modifier.width(2.dp))
+                            Disc(c, 52.dp)
+                            Spacer(Modifier.width(2.dp))
+                            Glyph(PrismIcons.Next, tr(R.string.widget_next), 26.dp, 1f, LockTags.NEXT) { it.onNext() }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 // Repeat sits at the line's end here, so the title keeps its room on a narrow phone; so does the heart
@@ -323,16 +330,18 @@ private fun QuietLayout(c: LockScreenContent, compact: Boolean) {
             Spacer(Modifier.height(20.dp))
             Progress(c, 2.dp, times = false)
             Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                // With repeat, the same room on the left keeps Play in the middle, and it all fits a 360 dp phone.
-                val inner = if (c.repeat != null) 16.dp else 24.dp
-                if (c.repeat != null) { Spacer(Modifier.width(22.dp + 20.dp)); Spacer(Modifier.width(8.dp)) }
-                Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 30.dp, 0.85f, LockTags.PREVIOUS) { it.onPrevious() }
-                Spacer(Modifier.width(inner))
-                QuietPlay(c)
-                Spacer(Modifier.width(inner))
-                Glyph(PrismIcons.Next, tr(R.string.widget_next), 30.dp, 0.85f, LockTags.NEXT) { it.onNext() }
-                if (c.repeat != null) { Spacer(Modifier.width(8.dp)); RepeatGlyph(c, 22.dp) }
+            MediaOrder {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    // With repeat, the same room on the left keeps Play in the middle, and it all fits a 360 dp phone.
+                    val inner = if (c.repeat != null) 16.dp else 24.dp
+                    if (c.repeat != null) { Spacer(Modifier.width(22.dp + 20.dp)); Spacer(Modifier.width(8.dp)) }
+                    Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 30.dp, 0.85f, LockTags.PREVIOUS) { it.onPrevious() }
+                    Spacer(Modifier.width(inner))
+                    QuietPlay(c)
+                    Spacer(Modifier.width(inner))
+                    Glyph(PrismIcons.Next, tr(R.string.widget_next), 30.dp, 0.85f, LockTags.NEXT) { it.onNext() }
+                    if (c.repeat != null) { Spacer(Modifier.width(8.dp)); RepeatGlyph(c, 22.dp) }
+                }
             }
             UpNext(c, 3, Modifier.padding(top = if (compact) 14.dp else 24.dp))
         }
@@ -449,9 +458,12 @@ private fun Progress(c: LockScreenContent, thickness: Dp, times: Boolean) {
     )
     if (times) {
         val elapsed by remember(c) { derivedStateOf { c.position() / 1000 } }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(clockText(elapsed), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
-            if (duration > 0) Text("-" + clockText((duration / 1000 - elapsed).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+        // As the bar, left to right in every language.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(clockText(elapsed), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+                if (duration > 0) Text("-" + clockText((duration / 1000 - elapsed).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+            }
         }
     }
 }
@@ -534,26 +546,30 @@ private fun LockBar(
 private fun Transport(c: LockScreenContent, disc: Dp, gap: Dp) {
     if (c.repeat != null) {
         // With repeat on the right, the same room on the left keeps Play in the middle; the gaps give way on a narrow phone.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            Row(
-                Modifier.widthIn(max = REPEAT_ROOM * 2 + 54.dp * 2 + disc + (gap - 10.dp) * 4).fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Spacer(Modifier.width(REPEAT_ROOM))
-                Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 34.dp, 1f, LockTags.PREVIOUS) { it.onPrevious() }
-                Disc(c, disc)
-                Glyph(PrismIcons.Next, tr(R.string.widget_next), 34.dp, 1f, LockTags.NEXT) { it.onNext() }
-                RepeatGlyph(c, 24.dp)
+        MediaOrder {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Row(
+                    Modifier.widthIn(max = REPEAT_ROOM * 2 + 54.dp * 2 + disc + (gap - 10.dp) * 4).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(Modifier.width(REPEAT_ROOM))
+                    Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 34.dp, 1f, LockTags.PREVIOUS) { it.onPrevious() }
+                    Disc(c, disc)
+                    Glyph(PrismIcons.Next, tr(R.string.widget_next), 34.dp, 1f, LockTags.NEXT) { it.onNext() }
+                    RepeatGlyph(c, 24.dp)
+                }
             }
         }
         return
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 34.dp, 1f, LockTags.PREVIOUS) { it.onPrevious() }
-        Spacer(Modifier.width(gap - 10.dp))
-        Disc(c, disc)
-        Spacer(Modifier.width(gap - 10.dp))
-        Glyph(PrismIcons.Next, tr(R.string.widget_next), 34.dp, 1f, LockTags.NEXT) { it.onNext() }
+    MediaOrder {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Glyph(PrismIcons.Previous, tr(R.string.widget_previous), 34.dp, 1f, LockTags.PREVIOUS) { it.onPrevious() }
+            Spacer(Modifier.width(gap - 10.dp))
+            Disc(c, disc)
+            Spacer(Modifier.width(gap - 10.dp))
+            Glyph(PrismIcons.Next, tr(R.string.widget_next), 34.dp, 1f, LockTags.NEXT) { it.onNext() }
+        }
     }
 }
 

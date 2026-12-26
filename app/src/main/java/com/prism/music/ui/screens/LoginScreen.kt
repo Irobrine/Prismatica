@@ -114,6 +114,10 @@ fun LoginScreen(onDone: () -> Unit, onBack: () -> Unit, addAccount: Boolean = fa
         scope.launch {
             CookieManager.getInstance().flush()
             val (visitor, dataSync) = withTimeoutOrNull(10_000) { c.innerTube.sessionInfo(cookie) } ?: (null to null)
+            val before = c.settings.current
+            // 1.9.2 (I430): signed in again over a sign-in YouTube had ended. Another account never gets the last one's
+            // lists, or its likes still waiting to be sent; the same one keeps them.
+            if (before.isLoggedIn && com.prism.music.data.SignInEnd.otherAccount(before.dataSyncId, dataSync)) c.library.forgetAccount()
             c.settings.saveAccount(cookie, visitor.orEmpty(), dataSync.orEmpty())
             c.settings.setOnboarded(true)
             // Wait until the saved cookie is what requests will actually use,
@@ -469,7 +473,8 @@ private val DISCORD_HOOK_JS = """
 fun WelcomeScreen(onSignIn: () -> Unit, onAccount: () -> Unit, onSkip: () -> Unit) {
     val t = rememberInfiniteTransition(label = "welcome")
     val a by t.animateFloat(0f, (Math.PI * 2).toFloat(), infiniteRepeatable(tween(16_000, easing = LinearEasing)), label = "a")
-    Box(Modifier.fillMaxSize().background(Color(0xFF07060C))) {
+    // Always a dark page: its buttons' glass and words, and the status bar's icons, are a dark page's in the light theme too.
+    com.prism.music.ui.theme.SolidInk(Color(0xFF07060C), bars = true) { Box(Modifier.fillMaxSize().background(Color(0xFF07060C))) {
         Canvas(Modifier.fillMaxSize()) {
             val cols = listOf(Color(0xFF7C5CFF), Color(0xFFFF3B5C), Color(0xFF00B4D8), Color(0xFFFFB627))
             cols.forEachIndexed { i, col ->
@@ -515,7 +520,7 @@ fun WelcomeScreen(onSignIn: () -> Unit, onAccount: () -> Unit, onSkip: () -> Uni
             WelcomeRestoreButton()
         }
         }
-    }
+    } }
 }
 
 @Composable

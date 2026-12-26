@@ -89,6 +89,26 @@ class LocalFilesTest {
         assertEquals(listOf(music.path), again.folders.value)
     }
 
+    /** A WAV's tags end in a zero byte, which drew as a box after the title; ones kept from before are cleaned as they're read. */
+    @Test fun aTagsClosingZeroByteIsNotShown() {
+        assertEquals("Made-up Tune", LocalLibrary.cleanTag(" Made-up Tune\u0000\u0000 "))
+        val music = tmp.newFolder("wavs")
+        tone("local_tune.wav", "-c:a", "pcm_s16le").copyTo(File(music, "a.wav"))
+        val data = tmp.newFolder("wavdata")
+        val lib = library(data)
+        lib.addFolder(music)
+        assertTrue(waitFor { lib.tracks.value.size == 1 && !lib.scanning.value })
+        assertEquals("Made-up Tune", lib.tracks.value.single().title)
+        assertEquals("Nobody Real", lib.tracks.value.single().artist)
+        lib.close()
+        val index = data.walk().first { it.isFile && it.extension == "json" && "Made-up Tune" in it.readText() }
+        index.writeText(index.readText().replace("Made-up Tune", "Made-up Tune\\u0000").replace("Nobody Real", "Nobody Real\\u0000"))
+        val again = library(data)
+        again.start()
+        assertTrue(waitFor { again.tracks.value.isNotEmpty() })
+        assertEquals("Made-up Tune" to "Nobody Real", again.tracks.value.single().let { it.title to it.artist })
+    }
+
     private val windows = System.getProperty("os.name").orEmpty().startsWith("Windows")
 
     @Test fun aFolderThatLoopsBackIsReadOnce() {
@@ -229,6 +249,39 @@ class LocalFilesTest {
         assertEquals(0, player.state.value.index)
         // Each plays from its own file, though no folder holds it.
         assertEquals(File(drop, "1.mp3"), offline.playFile(queue[0])!!.file)
+    }
+
+    /** The queue comes back after a restart with their ids alone: they still play, covers and all. */
+    @Test fun filesOpenedFromOutsideStillPlayAfterARestart() {
+        val drop = tmp.newFolder("drop4")
+        val one = mp3().copyTo(File(drop, "1.mp3"))
+        val two = flac().copyTo(File(drop, "2.flac"))
+        val data = tmp.newFolder("data4")
+        val before = LocalLibrary(data, scope).also { opened += it }
+        val art = File(File(data, "local_art").apply { mkdirs() }, "cover.img").apply { writeText("a cover") }
+        val songs = before.open(listOf(one, two)).map { it.song }
+        assertEquals(2, songs.size)
+        before.open(listOf(one))
+        before.close()
+        // (The made-up files carry no cover: the first is given one.)
+        val kept = File(data, "opened_files.json")
+        kept.writeText(kept.readText().replaceFirst("\"path\"", "\"art\":" + kotlinx.serialization.json.JsonPrimitive(art.path) + ",\"path\""))
+
+        val lib = LocalLibrary(data, scope).also { opened += it }
+        val downloads = DesktopDownloads(data, FileFetcher(OkHttpClient(), { _, _ -> error("no network in this test") }), scope).also { opened += it }
+        val offline = Offline(downloads, DesktopNetwork(scope), OfflineCovers(File(data, "covers"), OkHttpClient()), scope = scope, dataDir = data, local = lib)
+        assertEquals(listOf(one, two), songs.map { offline.playFile(it)?.file })
+        assertTrue("they are no part of the folders", lib.tracks.value.isEmpty())
+        lib.scan()
+        assertTrue("a look at the folders leaves their covers", art.isFile)
+
+        // One that is gone says so, and YouTube is never asked for it.
+        assertTrue(two.delete())
+        val opener = offline.opener(object : desktop.player.TrackOpener {
+            override fun open(song: com.prism.music.data.model.Song, startMs: Long, key: Long): desktop.player.Track = error("asked YouTube for ${song.id}")
+        })
+        val e = runCatching { opener.open(songs[1], 0, 1) }.exceptionOrNull()
+        assertEquals("Its file isn't on this computer", e?.message)
     }
 
     @Test fun theAppsOpenFilesPlaysThemOrSaysItCant() {

@@ -60,6 +60,7 @@ import com.prism.music.R
 import com.prism.music.TvMediaKeys
 import com.prism.music.tr
 import com.prism.music.ui.components.Artwork
+import com.prism.music.ui.player.MediaOrder
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.PrismIcons
 import kotlinx.coroutines.delay
@@ -165,12 +166,16 @@ fun TvVideoControls(
         } else TvProgress(now.fraction, now.played, now.total, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            TvIconButton(PrismIcons.Previous, tr(R.string.previous_song), onPrevious, Modifier.control(TvVideoControl.PREVIOUS))
-            TvIconButton(
-                if (now.playing) PrismIcons.Pause else PrismIcons.Play, tr(if (now.playing) R.string.widget_pause else R.string.widget_play),
-                onPlayPause, Modifier.control(TvVideoControl.PLAYPAUSE), big = true,
-            )
-            TvIconButton(PrismIcons.Next, tr(R.string.next_song), onNext, Modifier.control(TvVideoControl.NEXT))
+            MediaOrder {
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvIconButton(PrismIcons.Previous, tr(R.string.previous_song), onPrevious, Modifier.control(TvVideoControl.PREVIOUS))
+                    TvIconButton(
+                        if (now.playing) PrismIcons.Pause else PrismIcons.Play, tr(if (now.playing) R.string.widget_pause else R.string.widget_play),
+                        onPlayPause, Modifier.control(TvVideoControl.PLAYPAUSE), big = true,
+                    )
+                    TvIconButton(PrismIcons.Next, tr(R.string.next_song), onNext, Modifier.control(TvVideoControl.NEXT))
+                }
+            }
             Spacer(Modifier.width(12.dp))
             if (onLyrics != null && TvVideoControl.LYRICS in shown) TvButton(tr(R.string.lyrics), onLyrics, Modifier.control(TvVideoControl.LYRICS), icon = PrismIcons.Lyrics)
             if (onQueue != null) TvButton(tr(R.string.queue), onQueue, Modifier.control(TvVideoControl.QUEUE), icon = PrismIcons.Queue)
@@ -393,8 +398,8 @@ fun TvVideoPage(nav: TvNav) {
                 TvVideoPanel.NONE -> Unit
                 TvVideoPanel.LYRICS -> TvVideoLyrics(close)
                 // A song picked plays (as its video) and the panel closes, so it's watched.
-                TvVideoPanel.QUEUE -> TvPanel("queue", close) { TvQueuePlace(onPicked = close) }
-                TvVideoPanel.MORE -> TvPanel("more", close) { TvActionPanel(song?.title ?: "", songActions(c, nav, song, singReady, close)) }
+                TvVideoPanel.QUEUE -> TvPanel("queue", close) { TvQueuePlace(nav, onPicked = close) }
+                TvVideoPanel.MORE -> TvPanel("more", close) { TvMorePanel(nav, song, singReady, close) }
             }
         },
     ) {

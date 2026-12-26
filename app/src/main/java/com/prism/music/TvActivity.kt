@@ -49,10 +49,10 @@ class TvActivity : ComponentActivity() {
         linkIn(intent)?.let { link.value = it }
     }
 
-    /** A link opened in Prism, or a YouTube / YouTube Music link shared to it. */
+    /** A link opened in Prism, a YouTube / YouTube Music link shared to it, or an audio file opened with it (it plays, and the player opens). */
     private fun linkIn(intent: android.content.Intent?): android.net.Uri? = when (intent?.action) {
         android.content.Intent.ACTION_SEND -> com.prism.music.data.ShareLinks.findIn(intent.getStringExtra(android.content.Intent.EXTRA_TEXT))?.let(android.net.Uri::parse)
-        else -> intent?.data
+        else -> if (openAudioFile(this, container, intent)) android.net.Uri.parse("prism://player") else intent?.data
     }
 
     /** The key pressed to wake the ambient screen, until it's let go ([NO_KEY]: none). */
@@ -75,10 +75,12 @@ class TvActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_UP) wakeKey = NO_KEY
             return true
         }
+        // Black screen: the volume keys are the TV's, and don't wake it.
+        if (com.prism.music.ui.tv.Idle.blackScreen && event.keyCode in VOLUME_KEYS) return false
         val action = TvMediaKeys.action(event.keyCode)
         if (action == null) {
             // The ambient screen: a key only brings back what was there.
-            if (com.prism.music.ui.tv.Idle.ambient) {
+            if (com.prism.music.ui.tv.Idle.ambient || com.prism.music.ui.tv.Idle.blackScreen) {
                 if (event.action == KeyEvent.ACTION_DOWN) wakeKey = event.keyCode
                 com.prism.music.ui.tv.Idle.touched()
                 return true
@@ -89,7 +91,10 @@ class TvActivity : ComponentActivity() {
         return true
     }
 
-    private companion object { const val NO_KEY = -1 }
+    private companion object {
+        const val NO_KEY = -1
+        val VOLUME_KEYS = intArrayOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)
+    }
 }
 
 /** What each of the remote's media keys does. */

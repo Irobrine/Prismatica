@@ -233,7 +233,7 @@ class HistoryImports(private val c: AppContainer) {
                         library += r.library; kinds += r.kinds; skipped += r.skippedFiles
                     }
                     ImportSource.TAKEOUT -> if (TakeoutHistory.read(nameOf(u), s, onEntry = { entries++ }, onPlay = count)) kinds += FileKind.TAKEOUT_HISTORY else skipped++
-                    ImportSource.LASTFM, ImportSource.SPOTIFY_LIVE, ImportSource.YOUTUBE_LIVE -> Unit
+                    ImportSource.LASTFM, ImportSource.SPOTIFY_LIVE, ImportSource.YOUTUBE_LIVE, ImportSource.CLIENT -> Unit
                 }
             }
         }
@@ -280,7 +280,7 @@ class HistoryImports(private val c: AppContainer) {
                                     .let { library += it.library }
                             }
                             ImportSource.TAKEOUT -> if (choice.history) TakeoutHistory.read(nameOf(u), s, onPlay = batched(sink, plays) { runBlocking { drain() } })
-                            ImportSource.LASTFM, ImportSource.SPOTIFY_LIVE, ImportSource.YOUTUBE_LIVE -> Unit
+                            ImportSource.LASTFM, ImportSource.SPOTIFY_LIVE, ImportSource.YOUTUBE_LIVE, ImportSource.CLIENT -> Unit
                         }
                     }
                     drain()
@@ -307,6 +307,40 @@ class HistoryImports(private val c: AppContainer) {
         if (plays.size >= HistoryImporter.BATCH) {
             flush()
             reading.value = reading.value?.let { it.copy(plays = it.plays + HistoryImporter.BATCH) }
+        }
+    }
+
+    private val client by lazy { ClientImport(c.db, c.prismLibrary, prefs) }
+
+    /** Another client's backup, read and counted before anything is brought in. Throws [ClientBackup.Unreadable]. */
+    suspend fun previewClient(uri: Uri): Pair<ClientBackup.Data, ClientImport.News> = withContext(Dispatchers.IO) {
+        val stream = c.app.contentResolver.openInputStream(uri) ?: throw ClientBackup.Unreadable()
+        val data = stream.use { ClientBackup.read(it, java.io.File(c.app.cacheDir, "client-import"), { m -> AudioDiagnostics.log("imports", m) }) }
+        data to client.preview(data)
+    }
+
+    suspend fun bringClient(data: ClientBackup.Data, choice: ClientImport.Choice): HistoryImporter.Stats = lock.withLock {
+        withContext(Dispatchers.IO) {
+            reading.value = Reading(ImportSource.CLIENT, 0)
+            try {
+                val brought = client.bring(data, choice, keep = ::keepLikes)
+                val new = brought.liked.mapTo(HashSet()) { it.id }
+                // Liked here and kept through library sync already; this likes them on the account, only if asked.
+                c.scope.launch {
+                    likeAll(
+                        brought.liked, likeHere = { _, s -> s.id in new },
+                        onAccount = c.settings.current.isLoggedIn && _likeOnAccount.value,
+                        likeThere = { id -> runCatching { c.ytm.like(id, true) }.isSuccess },
+                        keep = ::keepLikes, unkeep = ::unkeepLike,
+                    )
+                }
+                noteImport(ImportSource.CLIENT)
+                afterImport()
+                AudioDiagnostics.log("imports", "client: ${brought.stats}")
+                brought.stats
+            } finally {
+                reading.value = null
+            }
         }
     }
 
@@ -397,8 +431,8 @@ class HistoryImports(private val c: AppContainer) {
     suspend fun fetchSpotifyLink(raw: String): SpotifyLink.Outcome {
         val auth = c.app.getSharedPreferences(com.prism.music.data.spotify.SpotifyStore.AUTH_PREFS, Context.MODE_PRIVATE)
         val fullRead: (suspend (String) -> List<com.prism.music.data.spotify.SpotifyTrack>?)? = when {
-            com.prism.music.data.spotify.SpotifyStore.sessionIn(auth) -> { id -> runCatching { ownSessionPlaylist(id) }.getOrNull() }
-            com.prism.music.data.spotify.SpotifyStore.connectedIn(auth) -> { id -> runCatching { com.prism.music.data.spotify.ApiLibrary(c.spotify.api).playlistItems(id, 200) }.getOrNull() }
+            com.prism.music.data.spotify.SpotifyStore.sessionIn(auth) -> { id -> ownSessionPlaylist(id) }
+            com.prism.music.data.spotify.SpotifyStore.connectedIn(auth) -> { id -> com.prism.music.data.spotify.ApiLibrary(c.spotify.api).playlistItems(id, 200) }
             else -> null
         }
         return SpotifyLink.fetch(rawInput = raw, http = c.http, fullRead = fullRead)
@@ -505,7 +539,7 @@ class HistoryImports(private val c: AppContainer) {
     // ---- Matching (from ImportMatchWorker)
 
     private val matcher = TrackMatcher { q ->
-        c.ytm.search(q, SearchFilter.SONGS).items.filterIsInstance<SongItem>().map { it.song }
+        c.ytm.searchByItself(q, SearchFilter.SONGS).items.filterIsInstance<SongItem>().map { it.song }
     }
 
     /**
@@ -586,7 +620,7 @@ class HistoryImports(private val c: AppContainer) {
         override fun playlistExists(id: String): Boolean = c.prismLibrary.list(id) != null
 
         override suspend fun saveAlbum(album: LibraryAlbum): Boolean {
-            val found = c.ytm.search("${album.title} ${album.artist}", SearchFilter.ALBUMS).items.filterIsInstance<AlbumItem>()
+            val found = c.ytm.searchByItself("${album.title} ${album.artist}", SearchFilter.ALBUMS).items.filterIsInstance<AlbumItem>()
             delay(PAUSE_MS)
             val want = ImportKeys.core(album.title)
             val artist = ImportKeys.norm(ImportKeys.mainArtist(album.artist))
@@ -596,7 +630,7 @@ class HistoryImports(private val c: AppContainer) {
         }
 
         override suspend fun starArtist(name: String): Boolean {
-            val found = c.ytm.search(name, SearchFilter.ARTISTS).items.filterIsInstance<ArtistItem>()
+            val found = c.ytm.searchByItself(name, SearchFilter.ARTISTS).items.filterIsInstance<ArtistItem>()
             delay(PAUSE_MS)
             val hit = found.firstOrNull { ImportKeys.norm(it.title) == ImportKeys.norm(name) } ?: return false
             if (!c.artistPrefs.isFavorite(hit.id)) c.artistPrefs.setFavorite(FavoriteArtist(hit.id, hit.title, hit.thumbnail), true)

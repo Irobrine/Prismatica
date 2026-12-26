@@ -67,6 +67,8 @@ sealed interface TvRoute {
     data object Welcome : TvRoute { override val key = "welcome" }
     /** Customize Home: which rows show, in what order. */
     data object HomeEditor : TvRoute { override val key = "home_editor" }
+    /** #869: "Send to your phone", the playback log by a QR code. */
+    data object SendLog : TvRoute { override val key = "send_log" }
     /** A mood or genre's page (Home's Moods & genres tiles). */
     data class Mood(val item: com.prism.music.data.model.MoodItem) : TvRoute { override val key = "mood:${item.id}:${item.params}" }
 }
@@ -78,13 +80,15 @@ class TvNav(private val stack: SnapshotStateList<TvRoute>, private val memory: T
     fun go(route: TvRoute) {
         if (stack.lastOrNull() == route) return
         memory.opening(route.key)
+        memory.kept.remove(route.key)
         stack += route
     }
 
     /** Closes the top page; false when none is open (Back then belongs to the places). */
     fun back(): Boolean {
         if (stack.isEmpty()) return false
-        stack.removeAt(stack.lastIndex)
+        val closed = stack.removeAt(stack.lastIndex)
+        if (stack.none { it.key == closed.key }) memory.kept.remove(closed.key)
         memory.opening(stack.lastOrNull()?.key ?: sectionKey())
         return true
     }
@@ -92,6 +96,7 @@ class TvNav(private val stack: SnapshotStateList<TvRoute>, private val memory: T
     /** Closes every page: back to the places. */
     fun clear() {
         while (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+        memory.kept.clear()
         memory.opening(sectionKey())
     }
 
@@ -165,9 +170,11 @@ fun TvRoot(link: kotlinx.coroutines.flow.MutableStateFlow<android.net.Uri?> = re
                 null -> Unit
             }
         }
+        // A held OK on a song opens its actions over whatever is shown (TvSongMenu.kt).
+        val songMenu = remember { TvSongMenu(tvHoldHint(c)) }
         // Over everything, when the room has gone quiet while music plays; nothing is drawn under it meanwhile (no
         // lyrics or progress moving unseen), and each page comes back as it was.
-        CompositionLocalProvider(LocalTvFocusMemory provides memory) { AmbientHost(onTv = true) { Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalTvFocusMemory provides memory, LocalTvSongMenu provides songMenu) { AmbientHost(onTv = true) { Box(Modifier.fillMaxSize()) {
             // Prism's Aura behind every place and page: the frost of what's playing (or played last).
             TvAura()
             // The side navigation stays put while the places change beside it (focus moves from it into the new place);
@@ -189,10 +196,12 @@ fun TvRoot(link: kotlinx.coroutines.flow.MutableStateFlow<android.net.Uri?> = re
                         TvRoute.Sing -> TvSingPage(nav)
                         TvRoute.Welcome -> TvWelcomePage(nav)
                         TvRoute.HomeEditor -> TvHomeEditorPage(nav)
+                        TvRoute.SendLog -> TvSendLogPage(nav)
                         is TvRoute.Mood -> TvMoodPage(top.item, nav)
                     }
                 }
             }
+            TvSongMenuHost(songMenu)
             // A phone bringing its Prism here: a card in the corner over any screen (never takes focus).
             TvBringBanner()
         } } }

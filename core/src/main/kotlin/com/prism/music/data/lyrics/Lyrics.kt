@@ -791,7 +791,7 @@ class LyricsRepository(
         // A refusal of the timed request alone (400, 403, 404) still leaves the plain text to ask for.
         try { ytm.syncedLyrics(id) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: InnerTubeException) { if (e.code == 429 || e.code >= 500) throw e else null }
+        catch (e: InnerTubeException) { if (e is com.prism.music.data.innertube.YouTubeRefusedException || e.code == 429 || e.code >= 500) throw e else null }
         catch (e: java.io.IOException) { throw e }
         catch (e: Exception) { null }
             ?.let { return it }
@@ -799,20 +799,20 @@ class LyricsRepository(
     }
 
     /**
-     * The file hashes of KuGou song-search hits ([results], song_search_v2) that are [song]: its title, one of its
+     * The file hashes of KuGou song-search hits ([results], api/v3/search/song) that are [song]: its title, one of its
      * singers and its length; best first, up to 3.
      */
     fun kuGouSongHashes(results: JsonElement?, song: Song): List<String> {
-        val hits = results.field("data").field("lists") as? JsonArray ?: return emptyList()
+        val hits = results.field("data").field("info") as? JsonArray ?: return emptyList()
         if (norm(cleanTitle(song.title)).isBlank() || norm(song.primaryArtist).isBlank()) return emptyList()
         return hits.filter { s ->
-            val t = s.str("OriSongName")?.takeIf { it.isNotBlank() } ?: s.str("SongName")
-            val singers = s.str("SingerName")?.takeIf { it.isNotBlank() }
+            val t = s.str("songname_original")?.takeIf { it.isNotBlank() } ?: s.str("songname")
+            val singers = s.str("singername")?.takeIf { it.isNotBlank() }
             // Both have to be there and be the song's: a hit by an unknown singer was never taken.
             !t.isNullOrBlank() && singers != null &&
                 SongMatch.artist(listOf(singers), song) == SongMatch.Verdict.MATCH &&
-                SongMatch.fits(song, t, singers, s.str("Duration")?.toDoubleOrNull())
-        }.mapNotNull { it.str("FileHash")?.takeIf { h -> h.isNotBlank() } }.take(3)
+                SongMatch.fits(song, t, singers, s.str("duration")?.toDoubleOrNull())
+        }.mapNotNull { it.str("hash")?.takeIf { h -> h.isNotBlank() } }.take(3)
     }
 
     /**
@@ -831,11 +831,13 @@ class LyricsRepository(
             .addQueryParameter("duration", (song.durationSec * 1000L).toString())
             .addQueryParameter("hash", hash).build()
         fun found(url: okhttp3.HttpUrl) =(getJson(url).field("candidates") as? JsonArray)?.takeIf { it.isNotEmpty() }
-        // KuGou's song search, which (unlike its lyric search) doesn't go by the artist's exact case.
-        fun songHashes() = kuGouSongHashes(getJson("https://songsearch.kugou.com/song_search_v2".toHttpUrl().newBuilder()
+        // KuGou's song search, which (unlike its lyric search) doesn't go by the artist's exact case. Its older address
+        // (songsearch.kugou.com/song_search_v2) answers with an empty list for every song since December 2026.
+        fun songHashes() = kuGouSongHashes(getJson("https://mobiles.kugou.com/api/v3/search/song".toHttpUrl().newBuilder()
+            .addQueryParameter("format", "json")
             .addQueryParameter("keyword", "${song.primaryArtist} ${cleanTitle(song.title)}")
             .addQueryParameter("page", "1").addQueryParameter("pagesize", "10")
-            .addQueryParameter("platform", "WebFilter").build()), song)
+            .addQueryParameter("showtype", "1").build()), song)
         // KuGou matches "Artist - Title" far more often than the other way round. The lyric search goes by the artist's
         // exact case ("KAIRO" finds nothing, "Kairo" does, #403); the song search's file hash finds those.
         val candidates = listOf("${song.primaryArtist} - ${cleanTitle(song.title)}", "${cleanTitle(song.title)} - ${song.primaryArtist}")

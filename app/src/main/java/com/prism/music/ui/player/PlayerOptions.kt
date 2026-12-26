@@ -1,5 +1,6 @@
 package com.prism.music.ui.player
 
+import com.prism.music.data.foryou.radioPick
 import com.prism.music.R
 import com.prism.music.data.prefs.CanvasPrefs
 import com.prism.music.tr
@@ -161,8 +162,9 @@ fun PlayerOptionsSheet(
     val dl = downloads[song.id]?.takeIf { it.state != androidx.media3.exoplayer.offline.Download.STATE_FAILED }
     val downloaded = dl?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
     fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
-    val sleepMin = if (sleepAt > 0) ((sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1 else 0
-    val sleeping = sleepAt > 0 || sleepEnd
+    val sleepMin = if (sleepAt > 0) com.prism.music.playback.sleepMinutesLeft(sleepAt, System.currentTimeMillis()) else 0
+    val sleepSongs by c.player.sleepSongs.collectAsState()
+    val sleeping = sleepAt > 0 || sleepEnd || sleepSongs > 0
     val inSession = together !is com.prism.music.playback.together.TogetherState.Idle
     val downloadItem = ActionItem(
         if (downloaded) PrismIcons.DownloadDone else PrismIcons.Download, tr(R.string.download),
@@ -172,7 +174,7 @@ fun PlayerOptionsSheet(
     ) { if (dl != null) c.downloads.remove(song.id) else c.downloads.downloadFromTap(song) }
     val sleepItem = ActionItem(
         PrismIcons.Moon, tr(R.string.sleep_timer),
-        value = when { sleepEnd -> tr(R.string.song_end); sleepAt > 0 -> tr(R.string.min, sleepMin); else -> null },
+        value = when { sleepEnd -> tr(R.string.song_end); sleepSongs > 0 -> com.prism.music.trp(R.plurals.n_songs_left, sleepSongs, sleepSongs); sleepAt > 0 -> tr(R.string.min, sleepMin); else -> null },
         active = sleeping, onClick = onSleepTimer,
     )
 
@@ -230,7 +232,10 @@ fun PlayerOptionsSheet(
     // This song
     put(MenuAction.ADD_TO_PLAYLIST, ActionItem(PrismIcons.PlaylistAdd, tr(R.string.add_to_playlist), keepOpen = true) { pickPlaylist = true })
     put(MenuAction.TAGS, ActionItem(PrismIcons.Tag, tr(R.string.add_a_tag), value = com.prism.music.ui.components.tagsValue(songTags), active = songTags.isNotEmpty(), keepOpen = true) { tagging = true })
-    if (!local) put(MenuAction.RADIO, ActionItem(PrismIcons.Radio, tr(R.string.start_radio)) { c.player.playRadio(song, announce = true) })
+    if (!local) put(MenuAction.RADIO, ActionItem(
+        PrismIcons.Radio, tr(R.string.start_radio),
+        onLongClick = { c.radios.open(song.radioPick()) }, onLongClickLabel = tr(R.string.build_radio),
+    ) { c.player.playRadio(song, announce = true) })
     if (!local) put(MenuAction.DOWNLOAD, downloadItem)
     put(MenuAction.ALBUM, song.shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album)) { onCollapse(); nav.go(Routes.album(id)) } })
     com.prism.music.ui.components.goToArtists(song) { route -> onCollapse(); nav.go(route) }.takeIf { it.isNotEmpty() }?.let { items[MenuAction.ARTIST] = it }
@@ -320,6 +325,15 @@ fun PlayerOptionsSheet(
         MenuAction.BEST_PART,
         ActionItem(PrismIcons.Flame, tr(R.string.your_best_part), value = c.bestParts.mine(song.id)?.let { "%d:%02d".format(it / 60_000, it / 1000 % 60) }) { BestPartEditor.open = true },
     )
+    // 1.9.2: "Loop a part" of the song playing.
+    val playing by c.player.currentSong.collectAsState()
+    val looped by c.player.loop.part.collectAsState()
+    if (playing?.id == song.id && c.player.loop.offered(song.isLive, songLength(c.player.shownDuration, song))) {
+        put(
+            MenuAction.LOOP,
+            ActionItem(PrismIcons.Repeat, tr(R.string.loop_a_part), value = looped?.takeIf { it.songId == song.id }?.let { tr(R.string.loop_chip, formatTime(it.startMs), formatTime(it.endMs)) }, active = looped != null) { LoopEditor.open = true },
+        )
+    }
     // Which video the song's loop comes from: offered for every song while Canvas uses music videos, also one with no
     // loop yet (the listener may know a video Prism didn't find or wouldn't take).
     val storedSettings by c.settings.stored.collectAsState()
@@ -448,7 +462,7 @@ private fun ActionItem.tile(a: MenuAction): ActionItem {
         MenuAction.SLEEP -> tr(R.string.sleep)
         else -> return this
     }
-    return ActionItem(icon, short, value, active, keepOpen, danger, toggle, onClick)
+    return ActionItem(icon, short, value, active, keepOpen, danger, toggle, onLongClick, onLongClickLabel, onClick)
 }
 
 /**
@@ -526,6 +540,7 @@ internal fun menuIcon(a: MenuAction): ImageVector = when (a) {
     MenuAction.VIDEO_DOWNLOAD -> PrismIcons.Video
     MenuAction.LISTEN_TOGETHER -> PrismIcons.Groups
     MenuAction.BEST_PART -> PrismIcons.Flame
+    MenuAction.LOOP -> PrismIcons.Repeat
     MenuAction.SPOTIFY_CANVAS -> PrismIcons.AnimatedCover
     MenuAction.ANIMATED_COVER -> PrismIcons.AnimatedCover
     MenuAction.CANVAS -> PrismIcons.Video
@@ -575,6 +590,7 @@ internal fun menuLabel(a: MenuAction): String = when (a) {
     MenuAction.VIDEO_DOWNLOAD -> tr(R.string.download_video)
     MenuAction.LISTEN_TOGETHER -> tr(R.string.listen_together)
     MenuAction.BEST_PART -> tr(R.string.your_best_part)
+    MenuAction.LOOP -> tr(R.string.loop_a_part)
     MenuAction.SPOTIFY_CANVAS -> tr(R.string.spotify_canvas)
     MenuAction.ANIMATED_COVER -> tr(R.string.animated_cover)
     MenuAction.CANVAS -> tr(R.string.prism_canvas)

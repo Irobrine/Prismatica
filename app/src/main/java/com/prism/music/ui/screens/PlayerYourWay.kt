@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.clipRect
+import com.prism.music.ui.player.MediaOrder
 import com.prism.music.ui.player.drawRibbonStrands
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -320,16 +321,18 @@ fun PlayerPartsPreview(s: com.prism.music.data.prefs.AppSettings, modifier: Modi
                                 Spot(PlayerPart.TIMES) { Text("−2:31", color = Color.White.copy(alpha = 0.6f), fontSize = tiny, maxLines = 1, softWrap = false) }
                             }
                         }
-                        DeckPart.TRANSPORT -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                            Spot(PlayerPart.SHUFFLE_REPEAT) { Icon(PrismIcons.Shuffle, null, Modifier.size(16.dp), tint = Ink) }
-                            Spot(PlayerPart.PREV_NEXT) { Icon(PrismIcons.Previous, null, Modifier.size(22.dp), tint = Color.White) }
-                            // Play / pause always stays.
-                            Box(
-                                Modifier.size(40.dp).clip(CircleShape).background(Color.White).semantics { contentDescription = tr(R.string.play_pause_always_stays) },
-                                contentAlignment = Alignment.Center,
-                            ) { Icon(PrismIcons.Pause, null, Modifier.size(20.dp), tint = Color.Black) }
-                            Spot(PlayerPart.PREV_NEXT) { Icon(PrismIcons.Next, null, Modifier.size(22.dp), tint = Color.White) }
-                            Spot(PlayerPart.SHUFFLE_REPEAT) { Icon(PrismIcons.Repeat, null, Modifier.size(16.dp), tint = Ink) }
+                        DeckPart.TRANSPORT -> MediaOrder {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                Spot(PlayerPart.SHUFFLE_REPEAT) { Icon(PrismIcons.Shuffle, null, Modifier.size(16.dp), tint = Ink) }
+                                Spot(PlayerPart.PREV_NEXT) { Icon(PrismIcons.Previous, null, Modifier.size(22.dp), tint = Color.White) }
+                                // Play / pause always stays.
+                                Box(
+                                    Modifier.size(40.dp).clip(CircleShape).background(Color.White).semantics { contentDescription = tr(R.string.play_pause_always_stays) },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(PrismIcons.Pause, null, Modifier.size(20.dp), tint = Color.Black) }
+                                Spot(PlayerPart.PREV_NEXT) { Icon(PrismIcons.Next, null, Modifier.size(22.dp), tint = Color.White) }
+                                Spot(PlayerPart.SHUFFLE_REPEAT) { Icon(PrismIcons.Repeat, null, Modifier.size(16.dp), tint = Ink) }
+                            }
                         }
                         DeckPart.VOLUME -> Spot(PlayerPart.VOLUME, Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -643,8 +646,8 @@ internal fun ScrubberStyleSample(style: com.prism.music.data.prefs.ScrubberStyle
 
 // ---------------------------------------------------------------------------- Background
 
-/** Background movement [v] (0 still … 1 lively) as the mesh's speed and its colors' strength (1 = as the cover … 1.5). */
-fun meshMovement(v: Float): Pair<Float, Float> = if (v < 0.05f) 0f to 1f else v to 1f + 0.5f * v
+/** Background movement [v] (0 still … 1 lively) as the mesh's speed and its colors' strength, which stays 1 (#906). */
+fun meshMovement(v: Float): Pair<Float, Float> = if (v < 0.05f) 0f to 1f else v to 1f
 
 /**
  * Why the color mesh holds still though its movement is up (#284), or null: Reduce motion, Performance mode, or the

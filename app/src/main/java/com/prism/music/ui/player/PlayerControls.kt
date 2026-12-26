@@ -1,5 +1,6 @@
 package com.prism.music.ui.player
 
+import com.prism.music.data.foryou.radioPick
 import com.prism.music.R
 import com.prism.music.tr
 import com.prism.music.trp
@@ -67,6 +68,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -486,6 +490,10 @@ fun PlayerScrubber(positionMs: Long, durationMs: Long, centerLabel: @Composable 
     val blendMark = blend?.takeIf { settings.view.crossfadeMark && it.songId == current?.id && blendShape?.fadesOut != true }
         ?.let { (it.startMs.toFloat() / duration).takeIf { f -> f in 0.01f..0.99f } }
     val times = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    // 1.9.2: a looped part's two ends are marked on the bar.
+    val looped by pc.loop.part.collectAsState()
+    val loopMarks = looped?.takeIf { away == null && it.songId == current?.id }
+        ?.let { listOf(it.startMs, it.endMs).map { ms -> (ms.toFloat() / duration).coerceIn(0f, 1f) } }.orEmpty()
     // #168: an episode's or a long video's chapters; the one at the playhead (or under the finger) takes the middle.
     val chapters = rememberChapters(current, durationMs)
     val chapter = if (chapters.isEmpty()) -1 else com.prism.music.data.Chapters.indexAt(chapters, (shown * duration).toLong())
@@ -548,7 +556,7 @@ fun PlayerScrubber(positionMs: Long, durationMs: Long, centerLabel: @Composable 
             thumb = knob != com.prism.music.data.prefs.ScrubberThumb.NONE,
             thumbShape = knob,
             spectrum = true,
-            marks = listOfNotNull(bestMark, blendMark),
+            marks = listOfNotNull(bestMark, blendMark) + loopMarks,
             fill = fill,
             wave = wave,
             pulse = pulse?.let { level -> { level.floatValue } },
@@ -563,8 +571,8 @@ fun PlayerScrubber(positionMs: Long, durationMs: Long, centerLabel: @Composable 
         Box(Modifier.fillMaxWidth().offset(y = (-9).dp).heightIn(min = 16.dp)) {
             val elapsed = settings.player.times == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.player.times == com.prism.music.data.prefs.PlayerTimes.ELAPSED
             val left = settings.player.times == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.player.times == com.prism.music.data.prefs.PlayerTimes.LEFT
-            // The bar fills and seeks left to right in every language (ThinSlider), so its times stand with it.
-            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            // Left to right in every language, as the bar above fills: elapsed at its empty end read backwards.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     if (elapsed) Text(formatTime(if (length > 0) (shown * duration).toLong() else positionMs), style = times, color = Color.White.copy(alpha = 0.55f)) else Spacer(Modifier.width(1.dp))
                     if (left) Text(
@@ -587,6 +595,7 @@ fun PlayerScrubber(positionMs: Long, durationMs: Long, centerLabel: @Composable 
                 if (chapter >= 0) ChapterLine(chapters[chapter].title, openChapters, Modifier.align(Alignment.Center)) else centerLabel()
             }
         }
+        if (away == null) LoopChip()
     }
 }
 
@@ -689,6 +698,14 @@ object BestPartButton {
     const val LATEST_MS = 45_000L
     private const val AHEAD_MS = 3_000L
 }
+
+/**
+ * Previous, Play and Next keep their places right to left too, wherever they're drawn: the glyphs don't mirror (media
+ * controls never do), so in a mirrored row both skips pointed inward.
+ */
+@Composable
+internal fun MediaOrder(content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
 
 /** Previous, play/pause, next — oversized glyphs, no circles. */
 @Composable
@@ -1281,7 +1298,10 @@ private fun PlayerButtonGlyph(
                 { if (d != null) c.downloads.remove(s.id) else c.downloads.downloadFromTap(s) }, width, enabled = !s.isLocal && !s.isLive,
             )
         }
-        PlayerButton.RADIO -> BottomGlyph(PrismIcons.Radio, tr(R.string.start_radio), false, { pc.playRadio(s, announce = true) }, width, enabled = !s.isLocal)
+        PlayerButton.RADIO -> BottomGlyph(
+            PrismIcons.Radio, tr(R.string.start_radio), false, { pc.playRadio(s, announce = true) }, width, enabled = !s.isLocal,
+            onLongClick = { c.radios.open(s.radioPick()) }, onLongClickLabel = tr(R.string.build_radio),
+        )
         // Songs faster or slower (1.7.4), and higher or lower (1.7.8): a tap opens Speed & pitch; the speed shows while it isn't 1×.
         PlayerButton.SPEED -> {
             val speed by pc.musicSpeed.collectAsState()
@@ -1304,7 +1324,8 @@ private fun PlayerButtonGlyph(
         PlayerButton.SLEEP -> {
             val at by pc.sleepAt.collectAsState()
             val end by pc.sleepEndOfSong.collectAsState()
-            BottomGlyph(PrismIcons.Moon, tr(R.string.sleep_timer), at > 0 || end, { onButton(b) }, width)
+            val songs by pc.sleepSongs.collectAsState()
+            BottomGlyph(PrismIcons.Moon, tr(R.string.sleep_timer), at > 0 || end || songs > 0, { onButton(b) }, width)
         }
         PlayerButton.SING -> {
             val on by c.sing.on.collectAsState()
@@ -1445,13 +1466,16 @@ private fun PillSegment(
 }
 
 @Composable
-internal fun BottomGlyph(icon: ImageVector, description: String, highlighted: Boolean, onClick: () -> Unit, width: Dp = 56.dp, enabled: Boolean = true, modifier: Modifier = Modifier) {
+internal fun BottomGlyph(icon: ImageVector, description: String, highlighted: Boolean, onClick: () -> Unit, width: Dp = 56.dp, enabled: Boolean = true, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null) {
     val haptics = rememberHaptics()
     Box(
         modifier.size(width = width, height = BOTTOM_ACTION_SIZE).clip(CircleShape)
             .background(if (highlighted && enabled) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .semantics { selected = highlighted }
-            .clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled) { haptics.tick(); onClick() },
+            .combinedClickable(
+                remember { MutableInteractionSource() }, indication = null, enabled = enabled,
+                onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = { haptics.tick(); onClick() },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, description, tint = Color.White.copy(alpha = when { !enabled -> 0.25f; highlighted -> 1f; else -> 0.7f }), modifier = Modifier.size(25.dp))
@@ -1553,11 +1577,12 @@ fun SleepBadge(modifier: Modifier = Modifier) {
     val c = LocalContainer.current
     val sleepAt by c.player.sleepAt.collectAsState()
     val endOfSong by c.player.sleepEndOfSong.collectAsState()
-    if (sleepAt <= 0 && !endOfSong) return
+    val songs by c.player.sleepSongs.collectAsState()
+    if (sleepAt <= 0 && !endOfSong && songs == 0) return
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(sleepAt, lifecycle) { if (sleepAt > 0) lifecycle.tickWhileShown(15_000) { now = System.currentTimeMillis() } }
-    val left = if (endOfSong) tr(R.string.song_end) else tr(R.string.min, ((sleepAt - now) / 60_000).coerceAtLeast(0) + 1)
+    val left = if (endOfSong) tr(R.string.song_end) else if (songs > 0) com.prism.music.trp(R.plurals.n_songs_left, songs, songs) else tr(R.string.min, com.prism.music.playback.sleepMinutesLeft(sleepAt, now))
     var open by remember { mutableStateOf(false) }
     Row(
         modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).clickable { open = true }

@@ -167,7 +167,9 @@ class Backup(private val c: AppContainer) {
         if (!s.exists()) return
         runCatching {
             val r = InnerTube.json.decodeFromString(RestoredSettings.serializer(), s.readText())
-            c.settings.fromBackup(r.values, settings = BackupPart.SETTINGS.name in r.parts, accounts = BackupPart.ACCOUNTS.name in r.parts)
+            // 1.9.2 (I430): a backup made signed out has no sign-in to bring, and mustn't sign this phone out.
+            val signIn = BackupPart.ACCOUNTS.name in r.parts && r.values["cookie"]?.contains("SAPISID") == true
+            c.settings.fromBackup(r.values, settings = BackupPart.SETTINGS.name in r.parts, accounts = signIn)
         }
         s.delete()
     }
@@ -178,7 +180,7 @@ class Backup(private val c: AppContainer) {
         if (!f.exists()) return
         val songs = runCatching { InnerTube.json.decodeFromString(BackupManifest.serializer(), f.readText()).downloads }.getOrDefault(emptyList())
         f.delete()
-        c.downloads.downloadAll(songs)
+        c.downloads.downloadAll(songs, rule = com.prism.music.download.AUTO_RESTORED_BACKUP)
     }
 
     // ------------------------------------------------------------ Bring your Prism (1.8.0)
@@ -347,8 +349,10 @@ class Backup(private val c: AppContainer) {
         private val PREFS_PARTS: Map<String, BackupPart?> = buildMap {
             // The look shared with other Prism apps: a restored one would be older than theirs.
             put(com.prism.music.family.FamilyLooks.PREFS, null)
+            // 1.9.2 (I430): how this phone's sign-in last ended.
+            put(SignInEnd.PREFS, null)
             // playlist_covers (with files/covers below) holds songs' and albums' own covers too (#305, 1.8.1).
-            listOf("artist_prefs", "artist_thumbs", "playlist_covers", "library_order", "blend", "liked_playlist", "recent_collections", "continue_places", "song_versions")
+            listOf("artist_prefs", "artist_thumbs", "playlist_covers", "library_order", "blend", "liked_playlist", "recent_collections", "continue_places", "song_versions", "saved_radios")
                 .forEach { put(it, BackupPart.LIBRARY) }
             listOf(
                 "dislikes", "exclusions", "for_you", "for_you_feedback", com.prism.music.data.foryou.Discover.PREFS, "release_radar", "search", "episode_progress", "episode_played", "episode_speed", "episode_alerts", "best_part_mine",
@@ -404,7 +408,7 @@ class Backup(private val c: AppContainer) {
         private val FILE_PARTS: Map<String, BackupPart?> = buildMap {
             listOf("library", "blends", "covers", "offline", "artwork").forEach { put(it, BackupPart.LIBRARY) }
             // 1.8.1: imports/ holds the library a data download is still bringing over (its plays are in the database).
-            listOf("rewind", "waves", "queue.json", "queue-place.json", "imports", com.prism.music.data.lyrics.UserLyricsStore.DIR).forEach { put(it, BackupPart.HISTORY) }
+            listOf("rewind", "waves", "queue.json", "queue-place.json", "earlier-queues", "imports", com.prism.music.data.lyrics.UserLyricsStore.DIR).forEach { put(it, BackupPart.HISTORY) }
             put("account", BackupPart.ACCOUNTS)
             // What the Spotify connection read (which Prism playlists show which Spotify ones, the likes' sync state).
             put(com.prism.music.data.spotify.Spotify.DIR, BackupPart.ACCOUNTS)

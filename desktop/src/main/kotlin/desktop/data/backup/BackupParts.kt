@@ -9,7 +9,7 @@ package desktop.data.backup
 object PhoneParts {
     /** The phone's preference files (`shared_prefs/<name>.xml`) by part. */
     val PREFS: Map<String, BackupPart?> = buildMap {
-        listOf("artist_prefs", "artist_thumbs", "playlist_covers", "library_order", "blend", "liked_playlist", "recent_collections", "continue_places", "song_versions")
+        listOf("artist_prefs", "artist_thumbs", "playlist_covers", "library_order", "blend", "liked_playlist", "recent_collections", "continue_places", "song_versions", "saved_radios")
             .forEach { put(it, BackupPart.LIBRARY) }
         listOf(
             "dislikes", "exclusions", "for_you", "for_you_feedback", "discover", "release_radar", "search", "episode_progress", "episode_played", "episode_speed", "episode_alerts", "best_part_mine",
@@ -25,6 +25,7 @@ object PhoneParts {
         put("stream_ways", null)
         // The look shared with the phone's other Prism apps.
         put("family_look", null)
+        put("sign_in_end", null)
         put("lastfm", BackupPart.ACCOUNTS)
         put("spotify", BackupPart.ACCOUNTS)
         put("spotify_auth", null)
@@ -43,7 +44,7 @@ object PhoneParts {
     /** The folders (and files) right under the phone's `files/` by part. */
     val FILES: Map<String, BackupPart?> = buildMap {
         listOf("library", "blends", "covers", "offline", "artwork").forEach { put(it, BackupPart.LIBRARY) }
-        listOf("rewind", "waves", "queue.json", "queue-place.json", "imports", "user_lyrics").forEach { put(it, BackupPart.HISTORY) }
+        listOf("rewind", "waves", "queue.json", "queue-place.json", "earlier-queues", "imports", "user_lyrics").forEach { put(it, BackupPart.HISTORY) }
         put("account", BackupPart.ACCOUNTS)
         put("spotify", BackupPart.ACCOUNTS)
         listOf("downloads", "canvas_saved").forEach { put(it, BackupPart.DOWNLOADS) }

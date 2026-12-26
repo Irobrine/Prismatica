@@ -179,12 +179,22 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
             com.prism.music.data.RestoredInstall.check(this) {
                 // Signed out as Settings does: the account's library and Home kept for offline, and the sign-in page's
                 // cookies (Android's backup leaves those out now, but an older backup may have brought them).
+                container.settings.current.let { s ->
+                    if (s.isLoggedIn) runCatching {
+                        container.signInEnd.ended(com.prism.music.data.SignInEnd.Why.RESTORED, com.prism.music.data.innertube.SignInWatch.mark(s.cookie))
+                    }
+                }
                 container.settings.logout()
                 runCatching { container.library.forgetAccount() }
                 runCatching { android.webkit.CookieManager.getInstance().removeAllCookies(null) }
                 runCatching { container.lastFm.signOut() }
                 runCatching { container.discord.signOut() }
             }
+        }
+        // 1.9.2 (I430): when the sign-in ends without the listener's doing, Home says so once, and the log says why.
+        runCatching {
+            if (com.prism.music.data.prefs.SettingsRepository.signInDamaged) container.signInEnd.ended(com.prism.music.data.SignInEnd.Why.DAMAGED, 0)
+            container.signInEnd.follow(container.scope, container.innerTube, container.settings.flow)
         }
         // Whether any of Prism's screens is showing: what Android 12+ allows depends on it (DownloadRepository).
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -540,6 +550,8 @@ class AppContainer(val app: Application) {
     @Volatile private var resolverMade: StreamResolver? = null
 
     val innerTube = InnerTube(http, { settings.current }, settings::setVisitorData)
+    /** How the YouTube Music sign-in last ended, and what Home has to say about it (1.9.2, I430). */
+    val signInEnd by lazy { com.prism.music.data.SignInEnd(app.getSharedPreferences(com.prism.music.data.SignInEnd.PREFS, android.content.Context.MODE_PRIVATE)) }
     val ytm = YouTubeMusic(
         innerTube,
         songsEverywhere = { settings.current.let { it.radioSongsOnly && it.songsEverywhere } },
@@ -810,11 +822,16 @@ class AppContainer(val app: Application) {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { s.prune() } }
         }
     }
+    // Kept copies of deleted playlists past their 30 days go (after [transitions], which a copy's going forgets).
+    init { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { prismLibrary.purgeDeleted() } } }
     /** The listener's own tags on songs (1.8.3). */
     val tags by lazy { com.prism.music.data.TagStore(db, scope, java.io.File(app.filesDir, "library")) }
     /** Smart playlists' songs (1.8.3): asked for when one opens, never at start. */
     val smart by lazy {
-        com.prism.music.data.SmartPlaylists(db, { downloads.completedSongs() }, { localMusic.tracks.value.map { it.song } }, { meta.cachedGenres(it) })
+        com.prism.music.data.SmartPlaylists(
+            db, { downloads.completedSongs() }, { localMusic.tracks.value.map { it.song } }, { meta.cachedGenres(it) },
+            { songs -> com.prism.music.data.knownYears(songs, localMusic.tracks.value.associate { it.song.id to it.year }, prismLibrary.albums.value) },
+        )
     }
     /**
      * Whole playlists for Library → Songs' "From" (1.8.3, #382): Prism's own from the phone, YouTube's page after page
@@ -993,6 +1010,10 @@ class AppContainer(val app: Application) {
     val forYou by lazy { com.prism.music.data.foryou.ForYou(this) }
     /** What the listener made of Prism's recommendations: served, skipped, heard through (1.7.9). */
     val recFeedback by lazy { com.prism.music.data.foryou.RecFeedback(app) }
+
+    /** F17: the radios the listener kept, and the one being built or played. */
+    val savedRadios by lazy { com.prism.music.data.SavedRadios(app) }
+    val radios by lazy { com.prism.music.playback.RadioBuilder(this) }
     val releaseRadar by lazy { com.prism.music.data.foryou.ReleaseRadar(this) }
     val blends by lazy { com.prism.music.data.blend.Blends(this) }
     /** Prism's radio and Home's lists and mixes, from the listener's own music on the phone. */

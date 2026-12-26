@@ -32,12 +32,15 @@ internal class AppShutdown(
     val queue = AtomicReference<AutoCloseable?>()
     val player = AtomicReference<AutoCloseable?>()
     val history = AtomicReference<AutoCloseable?>()
+    /** The window's size and place, written for the next start. */
+    val window = AtomicReference<AutoCloseable?>()
     private var done = false
 
     @Synchronized
     fun run() {
         if (done) return
         done = true
+        step("save the window's place") { window.getAndSet(null)?.close() }
         step("stop listening for the phone") { signIn.getAndSet(null)?.close() }
         step("stop the background work") { background.getAndSet(null)?.close() }
         // A sign-in's browser may still be closing (its own goodbye takes seconds): ended now, its profile deleted.
@@ -49,7 +52,7 @@ internal class AppShutdown(
         step("let go of the single-instance lock") { lock.close() }
     }
 
-    /** Also runs [run] when the JVM is shut down from outside (Windows logging off). */
+    /** Also runs [run] when the JVM is shut down from outside (Windows logging off, an installer closing Prism). */
     fun runAtJvmExit() {
         Runtime.getRuntime().addShutdownHook(Thread(::run, "prism-shutdown"))
     }

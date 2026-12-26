@@ -75,9 +75,15 @@ fun TvSearchPlace(nav: TvNav) {
     var failed by remember { mutableStateOf<String?>(null) }
     var submitted by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // Sent again as well: a search that failed is asked again.
+    var sent by remember { androidx.compose.runtime.mutableIntStateOf(submitted) }
     LaunchedEffect(query, submitted) {
+        val tapped = submitted != sent
+        sent = submitted
         if (query.isBlank()) { result = null; failed = null; return@LaunchedEffect }
         delay(TYPE_PAUSE_MS)
+        // Typed, not sent: nothing goes while YouTube refuses searches.
+        val refused = if (tapped) null else c.ytm.refusal("search")
+        if (refused != null) { result = null; failed = refused.friendlyMessage(); answered = query; return@LaunchedEffect }
         val taste = runCatching { c.taste.searchTaste() }.getOrDefault(SearchRank.Taste.NONE)
         try {
             result = withContext(Dispatchers.Default) { c.ytm.searchTop(query.trim(), taste) }
@@ -106,6 +112,7 @@ fun TvSearchPlace(nav: TvNav) {
         if (item is SongItem) { c.player.playTappedSingle(item.song); nav.go(TvRoute.Player) }
         else open(c, nav, item, listOf(item), 0, query, radio = false) { scope.launch { it() } }
     }
+    val menu = LocalTvSongMenu.current
     TvSearchScreen(
         query,
         onType = { typing = true },
@@ -132,6 +139,8 @@ fun TvSearchPlace(nav: TvNav) {
         submitted = submitted,
         current = answered == query,
         message = failed ?: tr(R.string.no_results).takeIf { answered == query && r != null && r.top == null && songs.isEmpty() && rows.isEmpty() },
+        holdSong = { s -> menu.holdFor(c, nav, songs.firstOrNull { it.id == s.id }?.song) },
+        holdItem = { item -> menu.holdFor(c, nav, ((listOfNotNull(r?.top) + rows.flatMap { it.second }).firstOrNull { it.id == item.id } as? SongItem)?.song) },
     )
 }
 
@@ -170,6 +179,7 @@ fun TvLibraryPlace(nav: TvNav) {
     val settings by c.settings.flow.collectAsState()
     val sync by c.library.syncState.collectAsState()
     val syncError by c.library.lastError.collectAsState()
+    val menu = LocalTvSongMenu.current
     TvLibraryScreen(
         labels, tab.ordinal, { tab = TvLibraryTab.entries[it] },
         shown,
@@ -179,5 +189,6 @@ fun TvLibraryPlace(nav: TvNav) {
         },
         // Prism's own lists and history show signed out too; an empty tab says why, and how to fill it.
         empty = { TvLibraryEmpty(settings.isLoggedIn, sync, syncError) { nav.go(TvRoute.Pair(signIn = true)) } },
+        hold = { item -> menu.holdFor(c, nav, (items.firstOrNull { it.id == item.id } as? SongItem)?.song) },
     )
 }

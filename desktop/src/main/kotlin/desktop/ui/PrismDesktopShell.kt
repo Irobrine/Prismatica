@@ -1,6 +1,7 @@
 package desktop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,12 +28,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.prism.music.data.imports.SpotifyItem
+import com.prism.music.data.imports.LinkItem
 import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.Song
 import desktop.data.EmptyMusicSource
@@ -174,7 +178,7 @@ fun PrismDesktopShell(
     /** The songs of a `watch_videos` link's ids. */
     watchVideos: (suspend (List<String>) -> List<Song>)? = null,
     /** Reads a Spotify song or album link and finds it on YouTube Music (#800). */
-    findSpotify: (suspend (String) -> SpotifyItem.Outcome)? = null,
+    findSpotify: (suspend (String) -> LinkItem.Outcome)? = null,
     // desktop/finish-m9 (B42): Blend controller; null hides Blend entry points.
     blends: desktop.blend.DesktopBlends? = null,
     // desktop/finish-m9 (B46): First steps / What's new store; null disables auto-start in tests.
@@ -220,7 +224,14 @@ fun PrismDesktopShell(
     // The phone's song is gone: its player closes.
     val liveThere = live?.there == true
     LaunchedEffect(liveThere) { if (!liveThere && fullPlayerTheirs) fullPlayerOpen = false }
-    LaunchedEffect(fullPlayerOpen) { if (!fullPlayerOpen) handedOver = false }
+    // The song's video filling the window (the full player's "Full screen"): Esc and closing the player take it back into the player.
+    val musicVideos = desktop.video.LocalMusicVideos.current
+    fun leaveFullVideo(): Boolean {
+        if (musicVideos == null || !musicVideos.mode.value || musicVideos.where.value != desktop.video.MusicVideos.Where.FULL_WINDOW) return false
+        musicVideos.show(desktop.video.MusicVideos.Where.PLAYER)
+        return true
+    }
+    LaunchedEffect(fullPlayerOpen) { if (!fullPlayerOpen) { handedOver = false; leaveFullVideo() } }
     // desktop/finish-m9: Ambient / desk screen (B50).
     var ambientOpen by remember { mutableStateOf(false) }
     // desktop/finish-m9 (B46): First steps closing card and What's new dialog.
@@ -258,6 +269,9 @@ fun PrismDesktopShell(
     var sidebarPlaylists by remember { mutableStateOf<List<PlaylistItem>>(emptyList()) }
 
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    // The last thing put away, with its Undo, for a while (the phone's note).
+    var undoNote by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    LaunchedEffect(undoNote) { if (undoNote != null) { delay(8_000); undoNote = null } }
     var addToPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var newPlaylistOpen by remember { mutableStateOf(false) }
     var newPlaylistFirstSong by remember { mutableStateOf<Song?>(null) }
@@ -354,25 +368,25 @@ fun PrismDesktopShell(
                 statusMessage = com.prism.music.tr(com.prism.music.R.string.sp_item_opening)
                 scope.launch {
                     // Not one: the near matches are in this search's results, for the listener to pick from.
-                    fun search(info: SpotifyItem.Info) {
+                    fun search(info: LinkItem.Info) {
                         fullPlayerOpen = false
                         searchQuery = "${info.title} ${info.artistText}"
                         navigator.navigate(Route.Search(searchQuery))
                     }
                     when (val found = find(target.link)) {
-                        is SpotifyItem.Outcome.PlaySong -> {
+                        is LinkItem.Outcome.PlaySong -> {
                             player.playQueue(listOf(found.song), 0)
                             openFullPlayer(fullPlayerTab, theirs = false)
                         }
-                        is SpotifyItem.Outcome.OpenAlbum -> openLaunchTarget(desktop.app.LaunchTarget.Album(found.album.id))
-                        is SpotifyItem.Outcome.Songs -> search(found.info)
-                        is SpotifyItem.Outcome.Albums -> search(found.info)
-                        is SpotifyItem.Outcome.NotFound -> statusMessage = com.prism.music.tr(com.prism.music.R.string.sp_item_not_found, found.info.title, found.info.artistText)
-                        SpotifyItem.Outcome.Offline -> statusMessage = com.prism.music.data.OfflineMode.message(com.prism.music.data.OfflineMode.active)
-                        SpotifyItem.Outcome.SearchFailed -> statusMessage = com.prism.music.tr(com.prism.music.R.string.couldn_t_reach_youtube_music_try)
-                        SpotifyItem.Outcome.Unreadable -> statusMessage = com.prism.music.tr(com.prism.music.R.string.sp_item_failed)
+                        is LinkItem.Outcome.OpenAlbum -> openLaunchTarget(desktop.app.LaunchTarget.Album(found.album.id))
+                        is LinkItem.Outcome.Songs -> search(found.info)
+                        is LinkItem.Outcome.Albums -> search(found.info)
+                        is LinkItem.Outcome.NotFound -> statusMessage = com.prism.music.tr(com.prism.music.R.string.sp_item_not_found, found.info.title, found.info.artistText)
+                        LinkItem.Outcome.Offline -> statusMessage = com.prism.music.data.OfflineMode.message(com.prism.music.data.OfflineMode.active)
+                        LinkItem.Outcome.SearchFailed -> statusMessage = com.prism.music.tr(com.prism.music.R.string.couldn_t_reach_youtube_music_try)
+                        LinkItem.Outcome.Unreadable -> statusMessage = com.prism.music.tr(com.prism.music.R.string.sp_item_failed, LinkItem.serviceOf(target.link).label)
                         // A playlist behind a short link: this computer brings playlists in from Settings, not from a link.
-                        SpotifyItem.Outcome.Dead, is SpotifyItem.Outcome.Playlist -> statusMessage = com.prism.music.tr(com.prism.music.R.string.sp_item_dead)
+                        LinkItem.Outcome.Dead, is LinkItem.Outcome.Playlist -> statusMessage = com.prism.music.tr(com.prism.music.R.string.sp_item_dead, LinkItem.serviceOf(target.link).label)
                     }
                 }
             }
@@ -451,7 +465,21 @@ fun PrismDesktopShell(
         onEditTags = ownLibrary?.let { { song -> tagTarget = song } },
         onSignIn = openSignIn,
         onMessage = { statusMessage = it },
+        onStartRadio = onStartRadio,
+        onOpenArtist = { a -> a.id?.let { fullPlayerOpen = false; navigator.navigate(Route.Artist(it, a.name)) } },
+        onOpenAlbum = { a -> a.id?.let { fullPlayerOpen = false; navigator.navigate(Route.Album(it, a.title)) } },
+        putAway = forYou.putAway,
+        onUndo = { text, undo -> statusMessage = null; undoNote = text to undo },
     )
+    // What else "Not for me" does, as on the phone: the like and a smart download go, and YouTube Music is told.
+    val offlineNow = desktop.offline.LocalOffline.current
+    androidx.compose.runtime.SideEffect {
+        forYou.putAway?.onDisliked = { song, disliked ->
+            if (disliked && song.id in actions.likedIds.value) toggleLikeFor(song)
+            offlineNow?.downloads?.let { if (disliked && song.id in it.smartIds()) it.remove(song.id) }
+            scope.launch { actions.tellDislike(song, disliked) }
+        }
+    }
 
     fun cycleRepeat() {
         val next = when (playerState.repeat) {
@@ -490,7 +518,19 @@ fun PrismDesktopShell(
         searchAsked = true
     }
 
-    val shortcutActions = remember(player, navigator, onToggleMiniPlayer) {
+    // Full screen (desktop.app.FullScreen): F11 and Esc here, and the music video filling the player takes the screen too.
+    val fullScreen = desktop.app.LocalFullScreen.current
+    val videos = musicVideos
+    val videoFills = videos != null && fullPlayerOpen && videos.mode.collectAsState().value &&
+        videos.where.collectAsState().value == desktop.video.MusicVideos.Where.FULL_WINDOW
+    LaunchedEffect(fullScreen, videoFills) {
+        if (videoFills) fullScreen?.enterForVideo() else fullScreen?.videoLeft()
+    }
+    // Filled, and there is a picture to leave (the phone's player and a song without one draw none): what Esc takes first.
+    val videoShown = videoFills && !fullPlayerTheirs && videos?.video?.collectAsState()?.value != null
+    val videoEscape by rememberUpdatedState(videoShown)
+
+    val shortcutActions = remember(player, navigator, onToggleMiniPlayer, fullScreen, videos) {
         // This computer's player, unless it has nothing at all to play and the bar shows the phone's (LiveScreens.takesKeys).
         fun theirs() = liveNow?.takeIf { it.takesKeys }?.away
         ShortcutActions(
@@ -514,13 +554,21 @@ fun PrismDesktopShell(
                 if (navigator.current !is Route.Settings) navigator.navigate(Route.Settings())
             },
             onEscape = {
-                when {
-                    desktop.ui.tour.DesktopCoach.run != null -> { desktop.ui.tour.DesktopCoach.skip(); true }
-                    ambientOpen -> { ambientOpen = false; true }
-                    fullPlayerOpen -> { fullPlayerOpen = false; true }
-                    else -> false
+                val step = desktop.app.escapeStep(
+                    tour = desktop.ui.tour.DesktopCoach.run != null, ambient = ambientOpen, video = videoEscape,
+                    fullScreen = fullScreen?.on == true, player = fullPlayerOpen,
+                )
+                when (step) {
+                    desktop.app.EscapeStep.TOUR -> desktop.ui.tour.DesktopCoach.skip()
+                    desktop.app.EscapeStep.AMBIENT -> ambientOpen = false
+                    desktop.app.EscapeStep.VIDEO -> leaveFullVideo()
+                    desktop.app.EscapeStep.FULL_SCREEN -> fullScreen?.leave()
+                    desktop.app.EscapeStep.PLAYER -> fullPlayerOpen = false
+                    desktop.app.EscapeStep.NOTHING -> {}
                 }
+                step != desktop.app.EscapeStep.NOTHING
             },
+            onToggleFullScreen = { fullScreen?.toggle(); fullScreen != null },
             onToggleAmbient = { ambientOpen = !ambientOpen },
             onSeekBy = { delta ->
                 theirs()?.let { if (it.lengthKnown) it.seekBy(delta) } ?: run {
@@ -534,10 +582,23 @@ fun PrismDesktopShell(
 
     // Any text field with the keyboard, not the sidebar's search alone. (The page below isn't indented for this.)
     var typing by remember { mutableStateOf(false) }
+    // Keys only come while something inside has the focus: as Prism opens, and after what had it is gone (the full player
+    // closed), the shell takes it, so the shortcuts work without a click first.
+    val shellFocus = remember { FocusRequester() }
+    var focusInside by remember { mutableStateOf(false) }
+    var focusOnAPart by remember { mutableStateOf(false) }
+    LaunchedEffect(focusInside, windowFocused) {
+        if (focusInside || !windowFocused) return@LaunchedEffect
+        // A window coming back gives the focus to what had it before; only what is still without one a moment later is for the shell.
+        delay(100)
+        runCatching { shellFocus.requestFocus() }
+    }
     desktop.ui.input.WatchTyping({ typing = it }) {
     Column(
         modifier = modifier
             .fillMaxSize()
+            .onFocusChanged { focusInside = it.hasFocus; focusOnAPart = it.hasFocus && !it.isFocused }
+            .focusRequester(shellFocus)
             .background(colors.windowGradientEnd)
             .drawBehind {
                 drawRect(
@@ -550,7 +611,10 @@ fun PrismDesktopShell(
             }
             .onPreviewKeyEvent { event ->
                 handleDesktopKeyEvent(event, isSearchFocused || typing, shortcutActions)
-            },
+            }
+            // Never a stop of its own for Tab: it can't take the focus from something inside.
+            .focusProperties { canFocus = !focusOnAPart }
+            .focusable(),
     ) {
         if (ambientOpen) {
             WithPlayhead(ticking) { now -> desktop.ui.player.AmbientScreen(
@@ -562,7 +626,8 @@ fun PrismDesktopShell(
             ) }
             return@Column
         }
-        titleBarWrapper {
+        // Full screen covers the title bar too: F11, Esc or the player's menu bring it back.
+        if (fullScreen?.on != true) titleBarWrapper {
             DesktopTitleBar(
                 canGoBack = fullPlayerOpen || navigator.canGoBack,
                 canGoForward = !fullPlayerOpen && navigator.canGoForward,
@@ -712,6 +777,7 @@ fun PrismDesktopShell(
                             accountName = account?.name,
                             nowPlaying = playerState.current,
                             onStartRadio = onStartRadio,
+                            putAway = forYou.putAway,
                             extras = homeExtras,
                             replay = replay,
                             ownSongs = remember(ownLibrary) { { id: String -> ownLibrary?.songsOf(id) } },
@@ -935,7 +1001,9 @@ fun PrismDesktopShell(
                             )
                         } else PlaceholderSectionScreen(title = route.tag, subtitle = "", tag = "screen_tag")
                         is Route.Settings -> if (settingsContent != null) {
-                            settingsContent(route.page) { navigator.navigate(Route.Settings(it)) }
+                            androidx.compose.runtime.CompositionLocalProvider(desktop.foryou.LocalPutAway provides forYou.putAway) {
+                                settingsContent(route.page) { navigator.navigate(Route.Settings(it)) }
+                            }
                         } else PlaceholderSectionScreen(title = com.prism.music.tr(com.prism.music.R.string.settings), subtitle = "", tag = "screen_settings")
                         Route.SignIn -> if (signIn != null) SignInScreen(signIn, extra = {
                             if (libraryImporter != null || startupNotice != null) BringLibraryCard(libraryImporter, signIn.pickBackup)
@@ -979,6 +1047,7 @@ fun PrismDesktopShell(
                     }
 
                     (statusMessage ?: live?.message)?.let { StatusToast(it, Modifier.align(Alignment.BottomCenter)) }
+                        ?: undoNote?.let { (text, undo) -> UndoToast(text, { undoNote = null; undo() }, Modifier.align(Alignment.BottomCenter)) }
                 }
             }
         }
@@ -1157,6 +1226,26 @@ private val LIBRARY_SOURCE = desktop.player.QueueSource(desktop.player.QueueSour
  */
 internal fun tapSource(songs: List<com.prism.music.data.model.Song>, list: desktop.player.QueueSource = desktop.player.QueueSource.NONE) =
     if (songs.size == 1) desktop.player.QueueSource(desktop.player.QueueSource.Kind.SINGLE, songs[0].id) else list
+
+/** [StatusToast] with an Undo beside it. */
+@Composable
+private fun UndoToast(text: String, onUndo: () -> Unit, modifier: Modifier) {
+    val colors = PrismDesktopTheme.colors
+    Surface(
+        shape = PrismDesktopTheme.shapes.pill,
+        color = colors.chipActiveBg,
+        contentColor = colors.chipActiveText,
+        shadowElevation = 6.dp,
+        modifier = modifier.padding(bottom = 16.dp).testTag("undo_note"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp).weight(1f, fill = false))
+            androidx.compose.material3.TextButton(onClick = onUndo, modifier = Modifier.testTag("undo_note_button")) {
+                Text(com.prism.music.tr(com.prism.music.R.string.undo), color = colors.chipActiveText)
+            }
+        }
+    }
+}
 
 /** One line for a moment at the foot of the page: what was done, or why it wasn't. */
 @Composable

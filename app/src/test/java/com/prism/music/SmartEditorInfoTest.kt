@@ -1,5 +1,16 @@
 package com.prism.music
 
+import com.prism.music.ui.components.SmartMatchChips
+import com.prism.music.data.SmartMatch
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -35,7 +46,8 @@ class SmartEditorInfoTest {
         // The yes-or-no rules say what "Isn't" does instead.
         val yesOrNo = setOf(SmartField.LIKED, SmartField.DOWNLOADED, SmartField.NEVER_PLAYED)
         yesOrNo.forEach { assertTrue("${it.name} says what Isn't does", tr(R.string.rule_isn_t) in smartFieldInfo(it)) }
-        SmartField.entries.filter { it !in yesOrNo }.forEach {
+        // (A newer Prism's rule has nothing to give an example of.)
+        SmartField.entries.filter { it !in yesOrNo && it != SmartField.UNKNOWN }.forEach {
             assertTrue("${it.name} gives an example", "Example" in smartFieldInfo(it))
         }
     }
@@ -64,5 +76,18 @@ class SmartEditorInfoTest {
         val source = File("src/main/java/com/prism/music/ui/components/SmartEditor.kt").readText()
         assertTrue("RuleHeader(r.field, onRemove)" in source)
         assertTrue("SmartEditorTitle(if (existing == null)" in source)
+    }
+
+    @Test fun atTheLargestTextBothMatchChoicesAreWhole() {
+        val names = listOf(tr(R.string.match_all_rules), tr(R.string.match_any_rule))
+        compose.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, 2f)) { Column(Modifier.width(320.dp)) { SmartMatchChips(SmartMatch.ALL) {} } }
+        }
+        names.forEach { name ->
+            val found = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(found)
+            assertTrue("$name is cut", !found.single().isLineEllipsized(0))
+        }
     }
 }

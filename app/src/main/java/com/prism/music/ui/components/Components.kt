@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.prism.music.data.foryou.radioPick
 import com.prism.music.data.model.ownedFirst
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.ArtistItem
@@ -184,6 +185,8 @@ fun SongRow(
     albumInfo: String? = null,
     /** #488, #559: the row's place in its list, for "Rows in lists" (null: drawn plain whatever it says). */
     position: Int? = null,
+    /** What TalkBack calls the ⋯ (null: "More"): a list whose ⋯ should say which song. */
+    moreLabel: String? = null,
     onClick: () -> Unit,
 ) {
     // The likes, downloads and saved videos, collected once for the whole app (PrismRoot) rather than by each row: a
@@ -216,7 +219,7 @@ fun SongRow(
             else -> onLongClick ?: { menu = true }
         },
         onMore = { menu = true }, onClick = if (pick != null) ({ selection!!.toggle(song) }) else onClick,
-        pick = pick, position = position,
+        pick = pick, position = position, moreLabel = moreLabel,
     )
     if (menu) SongActionsSheet(song, extraActions) { menu = false }
 }
@@ -276,6 +279,7 @@ fun SongRowLayout(
     pick: Boolean? = null,
     /** #488, #559: the row's place in its list, for "Rows in lists" (null: plain). */
     position: Int? = null,
+    moreLabel: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val lightPage = scheme.background.luminance() > 0.5f
@@ -357,7 +361,7 @@ fun SongRowLayout(
             // I142 (#695): on a light page white bars all but vanish: dark ones, and the spectrum in deeper tones.
             color = pageMark ?: songRowBarColor(lightPage, scheme.onSurface), spectrum = pageMark == null, deep = lightPage,
         )
-        if (pick == null) IconButton(onClick = onMore) { Icon(PrismIcons.More, tr(R.string.more), Modifier.size(20.dp), tint = scheme.ink3) }
+        if (pick == null) IconButton(onClick = onMore) { Icon(PrismIcons.More, moreLabel ?: tr(R.string.more), Modifier.size(20.dp), tint = scheme.ink3) }
         else Box(Modifier.size(48.dp).testTag("pick"), contentAlignment = Alignment.Center) {
             if (pick) Icon(PrismIcons.CheckCircle, tr(R.string.picked), Modifier.size(22.dp), tint = scheme.onSurface)
             else Box(Modifier.size(20.dp).border(1.5.dp, scheme.ink3, androidx.compose.foundation.shape.CircleShape))
@@ -934,6 +938,9 @@ fun videoDownloadAction(song: Song, video: com.prism.music.download.VideoDownloa
     ) { if (video != null) c.downloads.removeVideo(song.id) else c.downloads.downloadVideo(song) }
 }
 
+/** The mix whose page is being looked at, so its songs' menus can say why they're in it (F19). */
+val LocalMixId = androidx.compose.runtime.compositionLocalOf<String?> { null }
+
 /**
  * A song's menu, wherever it's held or its ⋯ is tapped: like and share at hand, the queue
  * actions as tiles, then where to go. [extra] adds rows (e.g. "Remove from this playlist"). [onNotNow] and [onNotForMe] replace what
@@ -959,6 +966,9 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
     val standIns by c.downloadStandIns.collectAsState()
     val dl = downloads.forRow(song.id, standIns)
     val downloaded = dl?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
+    // A failed one says so, and a tap tries it again.
+    val failed = dl?.state == androidx.media3.exoplayer.offline.Download.STATE_FAILED
+    val going = dl != null && !failed
     val together by c.together.state.collectAsState()
     // A file on the phone isn't on YouTube: no radio, download, sharing, YouTube playlists, or sending it to a session.
     val local = song.isLocal
@@ -967,6 +977,16 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
     val guest = (together as? com.prism.music.playback.together.TogetherState.Guest)?.takeIf { !local && !rss }
     fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
 
+    // F19: only on a mix's page, and only what the picker said when it picked.
+    val mixId = LocalMixId.current
+    val why by androidx.compose.runtime.produceState<com.prism.music.data.foryou.Why?>(null, song.id, mixId) {
+        value = mixId?.let { c.forYou.why(it, song.id) }
+    }
+    var askedWhy by remember { mutableStateOf(false) }
+    if (askedWhy) why?.let { reason ->
+        WhyDialog(reason, { askedWhy = false; onDismiss(); nav.go(Routes.TASTE) }) { askedWhy = false; onDismiss() }
+        return
+    }
     // The playlist picker and the share sheet take over from the sheet.
     if (pickPlaylist) { PlaylistPicker(song) { pickPlaylist = false; onDismiss() }; return }
     // 1.8.3: the listener's own tags on it.
@@ -994,14 +1014,21 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
         slot(null, if (guest != null) ActionItem(PrismIcons.PersonAdd, tr(R.string.add_to_queue)) { c.together.suggest(song, next = false); toast(tr(R.string.sent_to, guest.hostName)) }
         else ActionItem(PrismIcons.QueueMusic, tr(R.string.add_to_queue)) { c.player.addToQueue(song) }),
         // A radio of a podcast episode is music radio: not offered for episodes.
-        slot(MenuAction.RADIO, if (song.isEpisode || local) null else ActionItem(PrismIcons.Radio, tr(R.string.radio_2)) { c.player.playRadio(song, announce = true) }),
+        slot(MenuAction.RADIO, if (song.isEpisode || local) null else ActionItem(
+            PrismIcons.Radio, tr(R.string.radio_2),
+            onLongClick = { c.radios.open(song.radioPick()) }, onLongClickLabel = tr(R.string.build_radio),
+        ) { c.player.playRadio(song, announce = true) }),
         // #471: named for what a tap does once it's downloaded (it read "Downloaded", and nobody found how to remove one).
         slot(MenuAction.DOWNLOAD, if (local) null else ActionItem(
             if (downloaded) PrismIcons.DownloadDone else PrismIcons.Download, if (downloaded) tr(R.string.remove_download) else tr(R.string.download),
-            value = if (!downloaded && dl != null) "${dl.percent.toInt().coerceAtLeast(0)}%" else null,
+            value = when {
+                failed -> tr(R.string.failed)
+                !downloaded && dl != null -> "${dl.percent.toInt().coerceAtLeast(0)}%"
+                else -> null
+            },
             // Closes with the tap when the "Waiting for Wi-Fi" bar is about to show: the sheet is a window over it (I296).
-            active = downloaded, keepOpen = dl != null || !c.downloads.wouldHint(song),
-        ) { if (dl != null) c.downloads.remove(song.id) else c.downloads.downloadFromTap(song) }),
+            active = downloaded, keepOpen = going || !c.downloads.wouldHint(song),
+        ) { if (going) c.downloads.remove(song.id) else c.downloads.downloadFromTap(song) }),
     )
     val go = listOfNotNull(
         // Straight to its most replayed stretch (or its chorus).
@@ -1014,6 +1041,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
         // A picked version's album and artists (#328): it plays as that recording.
         slot(MenuAction.ALBUM, shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album), value = shown.album?.title?.takeIf { it.length <= 22 }) { nav.go(Routes.album(id)) } }),
     ) + goToArtists(shown) { route -> nav.go(route) }.map { ListMenuSlot(MenuAction.ARTIST, it) } + listOfNotNull(
+        slot(null, why?.let { ActionItem(PrismIcons.Mood, tr(R.string.why_title), keepOpen = true) { askedWhy = true } }),
         // Who performed, wrote and produced it (Reddit 1.7).
         slot(MenuAction.CREDITS, if (song.isEpisode || local || song.isLive) null else ActionItem(PrismIcons.Info, tr(R.string.song_credits), keepOpen = true) { credits = true }),
         // Its plays and dates (#211). The listener's own uploads aren't public: YouTube has nothing to say about them.
@@ -1092,7 +1120,10 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
 }
 
 /** One extra row for [SongActionsSheet] or [PlayActionsSheet]; [danger] marks a delete. */
-data class SheetItem(val icon: ImageVector, val label: String, val danger: Boolean = false, val onClick: () -> Unit)
+data class SheetItem(
+    val icon: ImageVector, val label: String, val danger: Boolean = false,
+    val onLongClick: (() -> Unit)? = null, val onLongClickLabel: String? = null, val onClick: () -> Unit,
+)
 
 @Composable
 fun SheetAction(icon: ImageVector, label: String, onClick: () -> Unit) {
@@ -1211,10 +1242,13 @@ fun PlaylistPicker(songs: List<Song>, what: String, onDismiss: () -> Unit) {
                         ticked = if (full) null else p.id in ticked,
                         onTick = { ticked = if (p.id in ticked) ticked - p.id else ticked + p.id },
                     ) {
-                        // While some are ticked, a tap ticks too; with none, it adds (or removes if already in, #430) at once.
+                        // While some are ticked, a tap ticks too; with none, it adds at once (or takes one song out if it's in already, #430).
                         if (ticked.isNotEmpty()) { if (!full) ticked = if (p.id in ticked) ticked - p.id else ticked + p.id; return@PickerRow }
                         close {
                             if (full) {
+                                // #935: only one song toggles. A whole playlist tapped on itself (or an album already
+                                // in there) took every song out, on YouTube Music too.
+                                if (many) { toast(tr(R.string.already_in, p.title)); return@close }
                                 c.scope.launch(kotlinx.coroutines.Dispatchers.Main) { removeFromPlaylistWithUndo(c, p, songs, ::toast) }
                                 return@close
                             }
@@ -1613,4 +1647,24 @@ internal fun leftOutSongs(): Set<String> {
     val disliked by c.library.dislikedIds.collectAsState()
     val away by c.exclusions.notNowSongs.collectAsState()
     return remember(disliked, away) { c.library.leftOut(disliked) }
+}
+
+/** "Why this song?" answered, with the way to Your taste (F19). */
+@Composable
+internal fun WhyDialog(why: com.prism.music.data.foryou.Why, onTaste: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr(R.string.why_title)) },
+        text = {
+            Text(
+                when (why) {
+                    is com.prism.music.data.foryou.Why.FoundFrom -> tr(R.string.why_found, why.title)
+                    is com.prism.music.data.foryou.Why.BuiltAround -> tr(R.string.why_around, why.artist)
+                    com.prism.music.data.foryou.Why.TimeOfDay -> tr(R.string.why_time)
+                },
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(tr(R.string.close)) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onTaste) { Text(tr(R.string.taste_title)) } },
+    )
 }

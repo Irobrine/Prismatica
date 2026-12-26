@@ -51,6 +51,7 @@ import androidx.tv.material3.Text
 import com.prism.music.R
 import com.prism.music.tr
 import com.prism.music.ui.components.Artwork
+import com.prism.music.ui.player.MediaOrder
 import com.prism.music.ui.player.SungLine
 import com.prism.music.ui.player.rememberLyricsLook
 import com.prism.music.ui.theme.LocalAppSettings
@@ -105,18 +106,20 @@ fun TvNowPlayingScreen(
                     },
                 ) else TvProgress(now.fraction, now.played, now.total, Modifier.testTag("$TAG_PLAYER/progress"))
                 TvFitGap(20.dp)
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TvIconButton(PrismIcons.Shuffle, tr(R.string.shuffle), onShuffle, Modifier.tvItem("$TAG_PLAYER/shuffle"), on = now.shuffle)
-                    TvIconButton(PrismIcons.Previous, tr(R.string.previous_song), onPrevious, Modifier.tvItem("$TAG_PLAYER/previous"))
-                    TvIconButton(
-                        if (now.playing) PrismIcons.Pause else PrismIcons.Play, tr(if (now.playing) R.string.widget_pause else R.string.widget_play),
-                        onPlayPause, Modifier.tvItem("$TAG_PLAYER/playpause", entry = true), big = true,
-                    )
-                    TvIconButton(PrismIcons.Next, tr(R.string.next_song), onNext, Modifier.tvItem("$TAG_PLAYER/next"))
-                    TvIconButton(
-                        PrismIcons.Repeat, tr(when (now.repeat) { 1 -> R.string.repeat_one; 2 -> R.string.repeat_all; else -> R.string.repeat_off }),
-                        onRepeat, Modifier.tvItem("$TAG_PLAYER/repeat"), on = now.repeat != 0,
-                    )
+                MediaOrder {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvIconButton(PrismIcons.Shuffle, tr(R.string.shuffle), onShuffle, Modifier.tvItem("$TAG_PLAYER/shuffle"), on = now.shuffle)
+                        TvIconButton(PrismIcons.Previous, tr(R.string.previous_song), onPrevious, Modifier.tvItem("$TAG_PLAYER/previous"))
+                        TvIconButton(
+                            if (now.playing) PrismIcons.Pause else PrismIcons.Play, tr(if (now.playing) R.string.widget_pause else R.string.widget_play),
+                            onPlayPause, Modifier.tvItem("$TAG_PLAYER/playpause", entry = true), big = true,
+                        )
+                        TvIconButton(PrismIcons.Next, tr(R.string.next_song), onNext, Modifier.tvItem("$TAG_PLAYER/next"))
+                        TvIconButton(
+                            PrismIcons.Repeat, tr(when (now.repeat) { 1 -> R.string.repeat_one; 2 -> R.string.repeat_all; else -> R.string.repeat_off }),
+                            onRepeat, Modifier.tvItem("$TAG_PLAYER/repeat"), on = now.repeat != 0,
+                        )
+                    }
                 }
                 TvFitGap(20.dp)
                 // Down from the controls lands on this row's first button, every time (as the design's path).
@@ -195,28 +198,38 @@ internal fun tvFit(solid: Int, gaps: Int, room: Int): TvFit {
     return TvFit(share, room / (solid + gaps * share))
 }
 
+internal val TV_QUEUE_WIDTH = 460.dp
+
 /**
  * The queue (TV): a panel over the player's right side, the playing song first, the rest under "Up next". Focus
- * opens on the next song; OK plays it, holding OK opens its menu (play next, remove); Back or Left closes the panel.
+ * opens on the next song; OK plays it, holding OK (or Menu) opens its menu (play next, remove: [onHold], whose
+ * focusRow puts focus on another row); Back or Left closes the panel.
  */
 @Composable
-fun BoxScope.TvQueuePanel(source: String?, songs: List<TvSong>, current: Int, onSong: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun BoxScope.TvQueuePanel(
+    source: String?, songs: List<TvSong>, current: Int, onSong: (Int) -> Unit, modifier: Modifier = Modifier,
+    onHold: ((row: Int, back: () -> Boolean, focusRow: (Int) -> Boolean) -> Unit)? = null,
+) {
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color.Transparent, scheme.background.copy(alpha = 0.85f)))))
     Column(
-        modifier.align(Alignment.CenterEnd).fillMaxHeight().width(460.dp).tvGlass(TvShapes.panelStart, TvPanelOverPage).padding(vertical = 27.dp, horizontal = 24.dp).testTag(TAG_QUEUE),
+        modifier.align(Alignment.CenterEnd).fillMaxHeight().width(TV_QUEUE_WIDTH).tvGlass(TvShapes.panelStart, TvPanelOverPage).padding(vertical = 27.dp, horizontal = 24.dp).testTag(TAG_QUEUE),
     ) {
         Text(tr(R.string.up_next), style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface)
         if (source != null) Text(tr(R.string.tv_playing_from, source), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(12.dp))
         // Opens at the playing song, so the next one (focus's place) is drawn however far down the queue it is.
         val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = current.coerceIn(0, (songs.size - 1).coerceAtLeast(0)))
+        val rows = androidx.compose.runtime.remember { HashMap<Int, androidx.compose.ui.focus.FocusRequester>() }
+        val focusRow: (Int) -> Boolean = { rows[it]?.requestFocus() ?: false }
         LazyColumn(Modifier.rememberedFocus(), state = list, contentPadding = PaddingValues(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(songs) { i, s ->
+                val row = rows.getOrPut(i) { androidx.compose.ui.focus.FocusRequester() }
                 TvSongRow(
                     s.title, s.artist, s.length, { onSong(i) },
                     // The next song; on the last song, that one (focus is never left behind the panel).
-                    modifier = Modifier.tvItem("$TAG_QUEUE/$i", entry = i == (current + 1).coerceAtMost(songs.lastIndex)),
+                    modifier = Modifier.focusRequester(row).tvItem("$TAG_QUEUE/$i", entry = i == (current + 1).coerceAtMost(songs.lastIndex))
+                        .tvHold(onHold?.let { hold -> { back -> hold(i, back, focusRow) } }),
                     art = s.art, playing = i == current,
                 )
             }
@@ -236,11 +249,17 @@ fun TvChip(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?,
 }
 
 /** One action in a side panel (the player's ⋯). [icon]: null for a plain line (a choice that isn't the one in use). */
-data class TvAction(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val onClick: () -> Unit)
+data class TvAction(
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    /** The choice in use: its panel opens on it. */
+    val inUse: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /**
  * A panel of actions over the right side of a screen (the player's ⋯: go to the album, the artist, Sing…). Focus
- * opens on the first; Back or Left closes it (the caller's BackHandler).
+ * opens on the choice in use, or else the first; Back or Left closes it (the caller's BackHandler).
  */
 @Composable
 fun BoxScope.TvActionPanel(title: String, actions: List<TvAction>, modifier: Modifier = Modifier) {
@@ -253,8 +272,10 @@ fun BoxScope.TvActionPanel(title: String, actions: List<TvAction>, modifier: Mod
         Text(title, style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(8.dp))
         // A list that scrolls: a choice can be long (Settings' 32 languages), and every one must be reachable.
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
-            itemsIndexed(actions) { i, a -> TvButton(a.label, a.onClick, Modifier.fillMaxWidth().tvItem("$TAG_ACTIONS/$i", entry = i == 0), icon = a.icon) }
+        val start = androidx.compose.runtime.remember { actions.indexOfFirst { it.inUse }.coerceAtLeast(0) }
+        val list = androidx.compose.foundation.lazy.rememberLazyListState((start - 2).coerceAtLeast(0))
+        LazyColumn(state = list, modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
+            itemsIndexed(actions) { i, a -> TvButton(a.label, a.onClick, Modifier.fillMaxWidth().tvItem("$TAG_ACTIONS/$i", entry = i == start), icon = a.icon) }
         }
     }
 }

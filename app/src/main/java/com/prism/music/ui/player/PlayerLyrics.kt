@@ -1,5 +1,6 @@
 package com.prism.music.ui.player
 
+import androidx.compose.runtime.rememberUpdatedState
 import com.prism.music.R
 import com.prism.music.tr
 import com.prism.music.ui.theme.withLyricsFont
@@ -8,6 +9,7 @@ import androidx.compose.ui.unit.em
 import com.prism.music.ui.theme.PrismIcons
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -1475,6 +1477,8 @@ fun LyricsPanel(
     lyricsGround: Boolean = true,
     /** The line at the end of the lyrics opens the lyrics source sheet (1.7.8, V). */
     onChangeSource: (() -> Unit)? = null,
+    /** Whether lines are being picked: the bar for them is up at the bottom, where nothing else may lie over it. */
+    onPicking: (Boolean) -> Unit = {},
 ) {
     val c = LocalContainer.current
     // A tapped line plays from there: here, or on the other device in the live view (1.9.1).
@@ -1562,6 +1566,12 @@ fun LyricsPanel(
 
     // L4: hold a line to pick up to five, then share them as a picture (nothing is made until Share is tapped).
     var picked by remember(state.song.id, lines) { mutableStateOf(emptyList<Int>()) }
+    val picking by rememberUpdatedState(onPicking)
+    val hasPicks = picked.isNotEmpty()
+    DisposableEffect(hasPicks) {
+        picking(hasPicks)
+        onDispose { if (hasPicks) picking(false) }
+    }
     val card = remember { LyricCardChoice(context) }
     // The card on screen before it is shared. Not tied to the song: one that changes underneath leaves the card up.
     var preview by remember { mutableStateOf<LyricCardContent?>(null) }
@@ -1808,8 +1818,14 @@ fun LyricsPanel(
             }
         }
     }
+    // #764: scrolled away from the sung line (paused, the page stays there): a way back to it.
+    val strayed by remember(lines, state.song.id) {
+        derivedStateOf { if (!synced || !browsing || lead < 0) 0 else listState.sideOf(lead) }
+    }
     // Full-screen lyrics: the bottom of the screen brings the controls back (tap or swipe up).
     if (!controlsOpen && picked.isEmpty()) ControlsReveal(Modifier.align(Alignment.BottomCenter), onRevealControls)
+    // Over that strip, or with the controls hidden its first tap only brought them back.
+    BackToSungLine(if (picked.isEmpty()) strayed else 0, settings.performanceMode, Modifier.align(Alignment.BottomEnd).padding(bottom = 24.dp)) { browsing = false }
     if (picked.isNotEmpty()) LyricShareBar(
         count = picked.size, card = card,
         onShare = {
@@ -1826,6 +1842,36 @@ fun LyricsPanel(
         modifier = Modifier.align(Alignment.BottomCenter),
     )
     }
+}
+
+/** Where line [index] is off the page's readable part (its edges fade out): -1 above it, 1 below, 0 in sight. */
+private fun LazyListState.sideOf(index: Int): Int {
+    val info = layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return if (index < firstVisibleItemIndex) -1 else 1
+    val top = item.offset - info.viewportStartOffset
+    val height = info.viewportSize.height
+    return when {
+        top + item.size <= height * 0.06f -> -1
+        top >= height * 0.88f -> 1
+        else -> 0
+    }
+}
+
+/** The small round button back to the sung line, shown while [strayed] isn't 0 and pointing that way. [still]: no fade. */
+@Composable
+private fun BackToSungLine(strayed: Int, still: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    // Kept for the fade out, when there is no way to point anymore.
+    val way = remember { intArrayOf(1) }
+    if (strayed != 0) way[0] = strayed
+    val button: @Composable () -> Unit = {
+        Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                Icon(if (way[0] < 0) PrismIcons.ChevronUp else PrismIcons.ChevronDown, tr(R.string.back_to_the_sung_line), Modifier.size(20.dp), tint = Color.White)
+            }
+        }
+    }
+    if (still) { if (strayed != 0) Box(modifier) { button() } }
+    else AnimatedVisibility(strayed != 0, modifier, enter = fadeIn(), exit = fadeOut()) { button() }
 }
 
 @Composable

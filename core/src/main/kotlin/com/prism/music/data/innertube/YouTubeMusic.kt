@@ -60,6 +60,9 @@ class YouTubeMusic(
     private val onPairs: (List<Pair<Song, String>>) -> Unit = {},
 ) {
     companion object {
+        private const val SUGGEST = "music/get_search_suggestions"
+        /** How long an empty search for artists waits before it is asked once more. */
+        private const val ARTISTS_AGAIN_MS = 400L
         /** I305: the most releases (or other grid items) one "See all" page follows its continuations to. */
         const val GRID_LIMIT = 500
         /** I326: cap when following a finite temporary queue's `next` continuations into a playlist page. */
@@ -709,7 +712,10 @@ class YouTubeMusic(
      * them (with their pictures), in one request. Asked without the account, as searches are (#27).
      */
     suspend fun searchSuggestionsWithItems(query: String): Pair<List<String>, List<BrowseItem>> {
-        val res = api.postAnonymous("music/get_search_suggestions", buildJsonObject { put("input", query) })
+        // Typing asks by itself, at every letter: nothing while searches are refused, by Google's page or a plain 403
+        // (13 refused requests for one typed name kept it going, 1.9.1 check).
+        if (refusal("search") != null || api.stands(SUGGEST) || api.stands("search")) return emptyList<String>() to emptyList()
+        val res = api.postAnonymous(SUGGEST, buildJsonObject { put("input", query) })
         val texts = res.findAll("searchSuggestionRenderer").mapNotNull { it.obj("suggestion").text() }.distinct()
         val items = res.findAll("musicResponsiveListItemRenderer").mapNotNull { Parser.responsive(it) }.distinctBy { it.id }
         return texts to items
@@ -726,7 +732,11 @@ class YouTubeMusic(
         val attempts = kinds.map { f -> async { f to runCatching { search(query, f).items } } }.awaitAll()
         val results = attempts.map { (f, r) -> f to r.getOrDefault(emptyList()) }
         // Every search failed: keep why (offline, a timeout…), so the message can say so.
-        if (results.all { it.second.isEmpty() }) throw java.io.IOException("Search failed", attempts.firstNotNullOfOrNull { it.second.exceptionOrNull() })
+        if (results.all { it.second.isEmpty() }) {
+            // Refused isn't "no results", and keeps its own words.
+            attempts.firstNotNullOfOrNull { it.second.exceptionOrNull() as? YouTubeRefusedException }?.let { throw it }
+            throw java.io.IOException("Search failed", attempts.firstNotNullOfOrNull { it.second.exceptionOrNull() })
+        }
         val (card, pageSongs) = top.await() ?: (null to emptyList())
         val ranked = SearchRank.rank(query, results, taste, card, pageSongs)
         // A title track on top whose album YouTube's album search left out (it varies from one request to the next:
@@ -767,13 +777,30 @@ class YouTubeMusic(
         if (SearchAccount.withAccount(api.signedIn, searchWithAccount)) return read(api.post("search", body, urlQuery))
         val found = read(api.postAnonymous("search", body, urlQuery))
         if (others || !SearchAccount.askAgain(api.signedIn, query, filter, empty(found), nextPage)) return found
-        val again = try { read(api.post("search", body, urlQuery)) } catch (e: java.io.IOException) { return found }
+        val again = try { read(api.post("search", body, urlQuery)) } catch (e: YouTubeRefusedException) { throw e } catch (e: java.io.IOException) { return found }
         if (empty(again)) return found
         searchWithAccount = true
         return again
     }
 
+    /** The refusal Google still has standing for [kind] ([InnerTube.refusal]), for what Prism does by itself. */
+    fun refusal(kind: String = ""): YouTubeRefusedException? = api.refusal(kind)
+
+    /** A search nobody tapped for (matching an import): not sent while searches are refused. */
+    suspend fun searchByItself(query: String, filter: SearchFilter): SearchResult {
+        refusal("search")?.let { throw it }
+        return searchOnce(query, filter)
+    }
+
+    /** A search. One for artists that comes back empty is asked once more: YouTube sometimes answers it so by mistake. */
     suspend fun search(query: String, filter: SearchFilter, continuation: String? = null, others: Boolean = false): SearchResult {
+        val found = searchOnce(query, filter, continuation, others)
+        if (filter != SearchFilter.ARTISTS || continuation != null || query.isBlank() || found.items.isNotEmpty()) return found
+        kotlinx.coroutines.delay(ARTISTS_AGAIN_MS)
+        return try { searchOnce(query, filter, null, others) } catch (e: YouTubeRefusedException) { throw e } catch (e: java.io.IOException) { found }
+    }
+
+    private suspend fun searchOnce(query: String, filter: SearchFilter, continuation: String? = null, others: Boolean = false): SearchResult {
         if (filter == SearchFilter.LIVE) return searchLive(query, continuation)
         val body = if (continuation != null) buildJsonObject { put("continuation", continuation) } else buildJsonObject {
             put("query", query)
@@ -1149,7 +1176,7 @@ class YouTubeMusic(
     suspend fun artist(browseId: String): ArtistPage {
         if (browseId.startsWith(ARTIST_BY_NAME)) {
             val name = browseId.removePrefix(ARTIST_BY_NAME)
-            return artist(artistIdByName(name) ?: throw java.io.IOException("Couldn't find $name in Prism Music"))
+            return artist(artistIdByName(name) ?: throw java.io.IOException("Couldn't find $name on YouTube Music"))
         }
         if (Parser.isUploadArtist(browseId)) return uploadArtist(browseId)
         val res = browse(browseId)
@@ -1826,7 +1853,7 @@ class YouTubeMusic(
                 if (e.code == 400 && chunk.size > 1) { chunk.forEach { send(listOf(it)) }; return }
                 lastError = e
                 // Busy or failing (429, 5xx): YouTube never said no to these songs.
-                if (e.code == 429 || e.code >= 500 || e.code == 0) unsure += chunk
+                if (e is YouTubeRefusedException || e.code == 429 || e.code >= 500 || e.code == 0) unsure += chunk
                 PlaylistEdits.Outcome.Refused(e.message ?: "")
             } catch (e: java.io.IOException) {
                 // The connection dropped on a later batch: the ones before it went in, so they still count.

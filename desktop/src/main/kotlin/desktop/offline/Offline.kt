@@ -137,7 +137,7 @@ class Offline(
                 }.sortedBy { it.path.lowercase() }
                 else listOf(f).filter { it.isFile }
             }
-            val songs = files.mapNotNull { runCatching { lib.open(it) }.getOrNull()?.song }
+            val songs = lib.open(files).map { it.song }
             if (songs.isNotEmpty()) p.playQueue(songs, 0) else onNothing()
         }
     }
@@ -330,11 +330,12 @@ class Offline(
                 )
             }
             val smart = if (settings != null && database != null && radio != null) {
-                val exclusions = com.prism.music.data.foryou.Exclusions(android.content.FilePrefsContext.shared(File(dataDir, "prefs")))
+                val putAway = desktop.foryou.PutAway(android.content.FilePrefsContext.shared(File(dataDir, "prefs")))
                 DesktopSmartDownloads(
-                    database, downloads, { settings.current }, radio, exclusions::blocks,
+                    database, downloads, { settings.current }, radio, { it.id in putAway.dislikedIds() || putAway.exclusions.blocks(it) },
                     android.content.FilePrefs(File(File(dataDir, "prefs"), "${DesktopSmartDownloads.PREFS}.json")),
                     mayFetch = network::isOnline,
+                    disliked = putAway::dislikedIds,
                 ).also { it.start(scope) }
             } else null
             val local = LocalLibrary(dataDir, scope).also { it.start() }

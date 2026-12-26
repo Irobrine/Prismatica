@@ -398,7 +398,7 @@ private fun HomeContent(bottomPadding: androidx.compose.ui.unit.Dp) {
     val dialPinnedItems = remember(dialPinned) { dialPinned.map { it.toBrowseItem() } }
     val dialPinnedIds = remember(dialPinned) { dialPinned.mapTo(HashSet()) { it.id } }
     val dialItems = remember(dial, dialMine, youtubeDialOnly, recent, liked, yoursFirst, dialRemoved, dialPinnedItems, settings.home.speedDialRows) {
-        speedDialTiles(dial?.items.orEmpty(), dialMine, (recent + liked).filter { !it.isEpisode && !it.isLive }.map(::SongItem), youtubeDialOnly, yoursFirst, dialRemoved, settings.home.speedDialRows, pinned = dialPinnedItems)
+        speedDialTiles(dial?.items.orEmpty(), dialMine, (recent + liked).filter { !it.isEpisode && !it.isLive }.map(::SongItem), youtubeDialOnly, yoursFirst, dialRemoved, settings.home.speedDialRows, pinned = dialPinnedItems, standIn = tr(R.string.loading_2))
     }
     // Quick picks made around the artists the listener plays (their favourites, new songs from radios of their top
     // artists, YouTube's own that fit): worked out once a session, again on pull to refresh.
@@ -505,6 +505,7 @@ private fun HomeContent(bottomPadding: androidx.compose.ui.unit.Dp) {
         settings.home.layout.none { it.key == HomeSections.CONTINUE } && !com.prism.music.ui.tour.FirstSteps.offersWait() &&
         // One ask at a time.
         !performanceOfferShows() && (smartAnswered == true || smartAnswered == false && settings.behavior.offlineMode)
+    val signInEnded by c.signInEnd.card.collectAsState()
     // Content melts away under the status bar once the greeting has scrolled off.
     val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 24 } }
     val edge by animateFloatAsState(if (scrolled) 1f else 0f, tween(220), label = "edge")
@@ -521,13 +522,26 @@ private fun HomeContent(bottomPadding: androidx.compose.ui.unit.Dp) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item { HomeTopBar() }
             item(key = "update") { Column(Modifier.cardRoom()) { UpdateBanner() } }
+            // 1.9.2 (I430): signed out without the listener's doing.
+            item(key = "signInEnd") {
+                Column(Modifier.cardRoom()) {
+                    signInEnded?.let { why ->
+                        val nav = LocalNavigator.current
+                        SignInEndedCard(why, onDismiss = { c.signInEnd.dismiss() }) {
+                            // The sign-in page's own session is the one that ended: with it, the page would go straight back in.
+                            forgetGoogleCookies(c.spotify.bySession)
+                            nav.go(Routes.LOGIN)
+                        }
+                    }
+                }
+            }
             // 1.8.8 (plan-tour.md D11): neither offer while a new install's First steps is still to come.
             item(key = "performance") { Column(Modifier.cardRoom()) { if (!com.prism.music.ui.tour.FirstSteps.offersWait()) PerformanceOffer() } }
             item(key = "smartDownloads") { Column(Modifier.cardRoom()) { if (!com.prism.music.ui.tour.FirstSteps.offersWait()) SmartDownloadsOffer(smartAnswered) { smartAnswered = true } } }
             item(key = "continueOffer") { Column(Modifier.cardRoom()) { if (continueOffer) ContinueOffer() } }
             // 1.8.7.6: the 100-hour card, never beside another offer (one ask at a time).
             item(key = "support") {
-                Column(Modifier.cardRoom()) { com.prism.music.ui.support.SupportHomeCard(otherOffer = performanceOfferShows() || smartAnswered != true && settings.onboarded || continueOffer) }
+                Column(Modifier.cardRoom()) { com.prism.music.ui.support.SupportHomeCard(otherOffer = signInEnded != null || performanceOfferShows() || smartAnswered != true && settings.onboarded || continueOffer) }
             }
             if (!online) item(key = "offline") { Column(Modifier.cardRoom()) { OfflineNote() } }
             if (online && home.state is Load.Loading && shelves.isEmpty()) item { LoadingState() }
@@ -543,6 +557,7 @@ private fun HomeContent(bottomPadding: androidx.compose.ui.unit.Dp) {
                     when (cfg.key) {
                         HomeSections.GREETING -> GreetingSection(cfg, recent)
                         HomeSections.CONTINUE -> if (continueThere) ContinueSection(cfg, continueCards)
+                        HomeSections.RADIOS -> RadiosSection(cfg)
                         HomeSections.FOR_NOW -> if (forNow.isNotEmpty()) SongSection(cfg, cfg.titled(), tr(R.string.for_now_strapline), forNow)
                         HomeSections.QUICK_PICKS -> {
                             // When YouTube serves no picks, songs like your latest play stand in (from its radio, less
@@ -783,6 +798,31 @@ internal fun SmartDownloadsOffer(answered: Boolean?, onAnswered: () -> Unit) {
     }
 }
 
+/** The YouTube Music sign-in ended without the listener's doing ([why]): said once, with the way back in (1.9.2, I430). */
+@Composable
+internal fun SignInEndedCard(why: com.prism.music.data.SignInEnd.Why, onDismiss: () -> Unit, onSignIn: () -> Unit) {
+    val ui = com.prism.music.ui.theme.LocalUi.current
+    Column(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = ui.gap(14.dp)).fillMaxWidth().pane(ui.shape(16.dp)).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp).testTag("signInEnded"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(PrismIcons.Person, null, tint = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(tr(R.string.sign_in_ended_title), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    tr(if (why == com.prism.music.data.SignInEnd.Why.RESTORED) R.string.sign_in_ended_restored else R.string.sign_in_ended_youtube),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row(Modifier.align(Alignment.End)) {
+            com.prism.music.ui.components.PrismTextButton(onClick = onDismiss) { Text(tr(R.string.dismiss)) }
+            com.prism.music.ui.components.PrismTextButton(onClick = onSignIn) { Text(tr(R.string.sign_in)) }
+        }
+    }
+}
+
 /** Offline: Home says so, and that what it shows plays without a connection. */
 @Composable
 private fun OfflineNote() {
@@ -874,6 +914,10 @@ private fun HeaderPicture(header: com.prism.music.data.prefs.HomeHeader, picture
     com.prism.music.ui.theme.BackdropLayer(style, photo, 0f, s.backdropMotion && !s.reduceMotion, modifier)
 }
 
+/** Today's date over the greeting: beside the round buttons at large text it takes a second line rather than be cut off. */
+@Composable
+internal fun HomeDate(today: String) = com.prism.music.ui.components.Eyebrow(today, maxLines = 2)
+
 /** The greeting (unless [showGreeting] is off: just the buttons) and Home's round buttons. */
 @Composable
 private fun HomeTopRow(greeting: String, today: String, showGreeting: Boolean) {
@@ -885,7 +929,7 @@ private fun HomeTopRow(greeting: String, today: String, showGreeting: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showGreeting) Column(Modifier.weight(1f)) {
-            com.prism.music.ui.components.Eyebrow(today)
+            HomeDate(today)
             Text(greeting, style = com.prism.music.ui.components.pageTitleStyle(), maxLines = 2)
             val profile by LocalContainer.current.account.profile.collectAsState()
             val name = profile?.name ?: settings.accountName
@@ -1252,18 +1296,21 @@ internal fun speedDialTiles(
     removed: Set<String> = emptySet(),
     rows: Int = 3,
     pinned: List<BrowseItem> = emptyList(),
+    /** The words a link's song without details went by: an older version left such tiles, and they're left out. */
+    standIn: String? = null,
 ): List<BrowseItem> {
+    fun unnamed(i: BrowseItem) = standIn != null && i is SongItem && i.song.title == standIn && i.song.artists.isEmpty()
     val r = normalizedDialRows(rows)
     val perPage = 3 * r
     val maxTiles = perPage * 3
-    val pins = pinned.distinctBy { it.id }.take(maxTiles)
+    val pins = pinned.filterNot(::unnamed).distinctBy { it.id }.take(maxTiles)
     val pinIds = pins.mapTo(HashSet()) { it.id }
     // #521: tiles the listener removed stay away, unless pinned again (I399).
     val hide = removed - pinIds
-    val theirs = youtube.filter { it !is MoodItem && it.id !in hide && it.id !in pinIds }
+    val theirs = youtube.filter { it !is MoodItem && it.id !in hide && it.id !in pinIds && !unnamed(it) }
     if (youtubeOnly) return (pins + theirs).distinctBy { it.id }.take(maxTiles)
-    val mineClean = mine.filter { it.id !in hide && it.id !in pinIds }
-    val moreClean = more.filter { it.id !in hide && it.id !in pinIds }
+    val mineClean = mine.filter { it.id !in hide && it.id !in pinIds && !unnamed(it) }
+    val moreClean = more.filter { it.id !in hide && it.id !in pinIds && !unnamed(it) }
     val first = (pins + if (yoursFirst) mineClean + theirs else theirs + mineClean).distinctBy { it.id }.take(maxTiles)
     // Whole pages: as many as there are tiles for, and a page begun is filled up from the rest.
     val pages = minOf(maxTiles / perPage, (first.size + perPage - 1) / perPage)

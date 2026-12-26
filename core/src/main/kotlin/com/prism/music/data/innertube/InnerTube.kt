@@ -1,6 +1,8 @@
 package com.prism.music.data.innertube
 
 import com.prism.music.core.CoreLog
+import com.prism.music.core.CoreStrings
+import com.prism.music.core.CoreText
 import com.prism.music.data.prefs.AccountSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,11 +16,55 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 
-class InnerTubeException(message: String, val code: Int = 0) : IOException(message)
+open class InnerTubeException(message: String, val code: Int = 0) : IOException(message) {
+    /** YouTube or Google won't answer for now (403, 429), whatever was asked: work Prism does by itself stops there. */
+    val refused: Boolean get() = code == 403 || code == 429
+}
+
+/**
+ * Google takes this internet connection for automated (a VPN, shared or mobile internet, many searches) and answers with
+ * HTTP 403 or 429 and its own "Sorry..." page instead of YouTube's. Says nothing of the song, the search or the sign-in,
+ * and asking again makes it worse.
+ */
+class YouTubeRefusedException(code: Int) : InnerTubeException(CoreStrings.text(CoreText.YOUTUBE_IS_REFUSING_CONNECTION), code) {
+    companion object {
+        /** Whether a refusal is Google's page. A refusal of YouTube's own is JSON (I346, retried as before). */
+        fun isPage(code: Int, subtype: String?, path: String, text: String): Boolean =
+            (code == 403 || code == 429) && subtype != "json" && !text.trimStart().startsWith("{") &&
+                (path.startsWith("/sorry") || listOf("<title>Sorry", "unusual traffic", "automated queries").any { text.contains(it, ignoreCase = true) })
+    }
+}
+
+/**
+ * For work Prism does by itself that asks for many pages one after the other (a look round the listener's artists): when
+ * to stop asking. Google's page and "too many requests" stop it at once; a plain 403 can be about that one page, so it
+ * takes [IN_A_ROW] running. One for each run.
+ */
+class RefusalStop {
+    private var row = 0
+    /** The last answer was a refusal: a run that got no answer at all had that for its reason. */
+    val refused: Boolean get() = row > 0
+
+    /** What the last request brought ([failure]: null when it was answered). True: ask nothing more this time. */
+    fun after(failure: Throwable?): Boolean {
+        val refusal = (failure as? InnerTubeException)?.takeIf { it.refused }
+        // Offline, or a page that's gone, says nothing either way.
+        if (refusal == null) { if (failure == null) row = 0; return false }
+        row++
+        return refusal is YouTubeRefusedException || refusal.code == 429 || row >= IN_A_ROW
+    }
+
+    companion object {
+        const val IN_A_ROW = 3
+        /** How long such work then rests: asked again at every look at Home, YouTube goes on refusing (I346). */
+        const val REST_MS = 6 * 3_600_000L
+    }
+}
 
 /**
  * Minimal client for YouTube Music's private "InnerTube" API (the same API the
@@ -42,6 +88,11 @@ class InnerTube(
         const val BASE = "https://music.youtube.com/youtubei/v1/"
         const val ORIGIN = "https://music.youtube.com"
         private const val REFRESH_GAP_MS = 10_000L
+        /** After a 403 that reading the page again didn't help, how long that kind of request is sent only once. */
+        internal const val ONCE_MS = 60_000L
+        /** How long what Prism does by itself leaves alone what Google has just refused. */
+        const val REFUSED_WAIT_MS = 2 * 60_000L
+        private const val CLOCK_OFF_MS = 5 * 60_000L
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
         private val JSON_TYPE = "application/json".toMediaType()
@@ -79,7 +130,7 @@ class InnerTube(
     @Volatile
     private var fetchedVisitor = ""
     /** Which sign-in (or none) something was read for. In memory only, never logged. */
-    private class ReadFor(account: AccountSettings) {
+    internal class ReadFor(account: AccountSettings) {
         val cookie = account.cookie
         private val authUser = account.authUser
         private val dataSyncId = account.dataSyncId
@@ -251,14 +302,54 @@ class InnerTube(
         }
     }
 
-    /** [send] once more, after [refreshAfterRefusal], when YouTube said 403. The second answer stands, whatever it is. */
-    private inline fun <T> retryOnce403(send: () -> T): T = try {
-        send()
+    /** When Google last refused each kind of request ([kindOf]), with the code; a good answer of that kind clears it. */
+    private val refused = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+    internal var clock: () -> Long = System::currentTimeMillis
+
+    private fun kindOf(req: Request): String =
+        req.url.encodedPath.substringAfter("/youtubei/v1/").let { if ("search" in it) "search" else it }
+
+    /**
+     * The refusal still standing for [kind] ("search", "next", "player", "browse"; blank: any), or null. Only what Prism
+     * does by itself asks: what the listener taps is always tried.
+     */
+    fun refusal(kind: String = ""): YouTubeRefusedException? = refused.entries
+        .firstOrNull { (k, v) -> (kind.isEmpty() || k == kind) && clock() - v.first < REFUSED_WAIT_MS }
+        ?.let { YouTubeRefusedException(it.value.second) }
+
+    /** Google's page came instead of an answer: kept, and said once in the log, without the page (it holds the address). */
+    private fun noteRefused(kind: String, code: Int) {
+        val news = refusal() == null
+        refused[kind] = clock() to code
+        if (news) runCatching { CoreLog.diag("network", "Google is refusing this internet connection (HTTP $code, its own page) on $kind") }
+    }
+
+    /** Each endpoint whose 403 stood after [refreshAfterRefusal] too, with the account asking and when. */
+    private val stood = java.util.concurrent.ConcurrentHashMap<String, Pair<ReadFor, Long>>()
+
+    /** YouTube said 403 to [endpoint] twice over less than [ONCE_MS] ago: what is only asked for by typing waits. */
+    fun stands(endpoint: String): Boolean =
+        stood[endpoint]?.let { (account, at) -> account.still(current) && clock() - at in 0 until ONCE_MS } == true
+
+    /**
+     * [send] once more, after [refreshAfterRefusal], when YouTube said 403. The second answer stands, whatever it is; if
+     * it's a 403 too, the version and visitor id weren't the reason, and [endpoint] isn't sent twice again for [ONCE_MS]
+     * (a run of refused requests was twice as long as it had to be).
+     */
+    private inline fun <T> retryOnce403(endpoint: String, send: () -> T): T = try {
+        send().also { stood.remove(endpoint) }
     } catch (e: InnerTubeException) {
-        if (e.code != 403) throw e
+        // Google's page: not a stale version or visitor id, and another request only adds to what it counts.
+        if (e.code != 403 || e is YouTubeRefusedException) throw e
+        if (stands(endpoint)) throw e
         CoreLog.w("InnerTube", "YouTube Music answered 403; reading its client version and visitor id again, then once more")
         refreshAfterRefusal()
-        send()
+        try {
+            send().also { stood.remove(endpoint) }
+        } catch (again: InnerTubeException) {
+            if (again.code == 403) stood[endpoint] = ReadFor(current) to clock()
+            throw again
+        }
     }
 
     /** Reads VISITOR_DATA and DATASYNC_ID for a freshly signed-in cookie. */
@@ -272,7 +363,7 @@ class InnerTube(
     suspend fun post(endpoint: String, body: JsonObject = JsonObject(emptyMap()), query: String = ""): JsonObject =
         withContext(Dispatchers.IO) {
             ensureClientVersion()
-            retryOnce403 { postWithPlainFallback(endpoint, body, query) }
+            retryOnce403(endpoint) { postWithPlainFallback(endpoint, body, query) }
         }
 
     /**
@@ -310,7 +401,7 @@ class InnerTube(
     suspend fun postAnonymous(endpoint: String, body: JsonObject = JsonObject(emptyMap()), query: String = ""): JsonObject =
         withContext(Dispatchers.IO) {
             ensureClientVersion()
-            retryOnce403 { postOnce(endpoint, body, query, anonymous = true) }
+            retryOnce403(endpoint) { postOnce(endpoint, body, query, anonymous = true) }
         }
 
     /**
@@ -380,14 +471,21 @@ class InnerTube(
      * Sends [req] and reads the answer. Throws on a refusal, with YouTube's own words for it when [itsMessage] and it
      * gives any, else [service] and the code.
      */
-    private fun send(req: Request, service: String = "YouTube", itsMessage: Boolean = false, via: OkHttpClient = http): JsonObject =
+    private fun send(
+        req: Request, service: String = "YouTube", itsMessage: Boolean = false, via: OkHttpClient = http, came: (Response) -> Unit = {},
+    ): JsonObject =
         via.newCall(req).execute().use { resp ->
+            came(resp)
             val text = resp.body.string()
             if (!resp.isSuccessful) {
+                if (YouTubeRefusedException.isPage(resp.code, resp.body.contentType()?.subtype, resp.request.url.encodedPath, text)) {
+                    noteRefused(kindOf(req), resp.code)
+                    throw YouTubeRefusedException(resp.code)
+                }
                 val msg = if (itsMessage) runCatching { json.parseToJsonElement(text).str("error", "message") }.getOrNull() else null
                 throw InnerTubeException(msg ?: "$service returned HTTP ${resp.code}", resp.code)
             }
-            json.parseToJsonElement(text).jsonObject
+            json.parseToJsonElement(text).jsonObject.also { refused.remove(kindOf(req)) }
         }
 
     private fun postOnce(endpoint: String, body: JsonObject, query: String, anonymous: Boolean = false, trim: Trim = trimNow): JsonObject {
@@ -400,20 +498,49 @@ class InnerTube(
             .post(payload.toString().toRequestBody(JSON_TYPE))
             .applyHeaders(anonymous, trim)
             .build()
-        return send(req, "YouTube Music", itsMessage = true).also { if (!anonymous && current.isLoggedIn) noteSeen(it) }
+        if (anonymous || !current.isLoggedIn) return send(req, "YouTube Music", itsMessage = true)
+        val account = ReadFor(current)
+        // A phone whose clock is wrong is refused as well, with nothing wrong with its sign-in.
+        var clockRight = true
+        val answer = send(req, "YouTube Music", itsMessage = true) { r ->
+            r.headers.getDate("Date")?.let { clockRight = kotlin.math.abs(it.time - System.currentTimeMillis()) < CLOCK_OFF_MS }
+            // (Only its own refusal, which is JSON: Google's "Sorry..." page is about the connection, not the sign-in.)
+            if (r.code == 401 && clockRight && r.body.contentType()?.subtype == "json") noteTaken(account, false, endpoint)
+        }
+        val said = YouTubeSeen.of(answer)
+        noteSeen(account, said)
+        said.signedIn?.let { yes -> if (yes || clockRight) noteTaken(account, yes, endpoint) }
+        return answer
+    }
+
+    /** What YouTube said of a request ([seen]), with the account it was sent as: it says nothing of another one. */
+    class SeenFor internal constructor(private val account: ReadFor, private val seen: YouTubeSeen) {
+        /** Its word on [s], or null when the request was another sign-in's. */
+        fun of(s: AccountSettings): YouTubeSeen? = seen.takeIf { account.still(s) }
     }
 
     /**
      * YouTube's own word on the last signed-in request: taken as the account or not (#372, #373, #377). Null until an
      * answer says. Settings tells the listener when it's no, so they aren't silently treated as signed out.
      */
-    val seen = kotlinx.coroutines.flow.MutableStateFlow<YouTubeSeen?>(null)
+    val seen = kotlinx.coroutines.flow.MutableStateFlow<SeenFor?>(null)
 
-    private fun noteSeen(answer: JsonObject) {
-        val now = YouTubeSeen.of(answer)
-        if (now.signedIn == null || now == seen.value) return
-        seen.value = now
+    /** Whether YouTube has ended the sign-in for good (1.9.2, I430), which one answer never decides. */
+    val signInWatch = SignInWatch()
+
+    private fun noteSeen(account: ReadFor, now: YouTubeSeen) {
+        val s = current
+        // (Signed out or switched while it was under way: that account's answer.)
+        if (now.signedIn == null || !account.still(s) || now == seen.value?.of(s)) return
+        seen.value = SeenFor(account, now)
         runCatching { CoreLog.diag("account", "YouTube takes Prism's requests as: ${now.text}") }
+    }
+
+    private fun noteTaken(account: ReadFor, taken: Boolean, endpoint: String) {
+        if (!account.still(current) || !signInWatch.heard(SignInWatch.mark(account.cookie), taken, endpoint)) return
+        // (Refused outright, no answer said so.)
+        noteSeen(account, YouTubeSeen(false, null))
+        runCatching { CoreLog.diag("account", "sign-in ended: YouTube no longer takes it") }
     }
 
     /**

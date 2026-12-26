@@ -79,9 +79,13 @@ class TvFocusMemory {
     internal val lastFocused = HashMap<String, String>()
     /** Screens where something has taken focus since they were last opened. */
     internal val landed = HashSet<String>()
+    /** What a page loaded, kept for Back to it ([rememberTvLoad]); dropped when it is opened anew. */
+    internal val kept = HashMap<String, Any>()
 
     /** [screen] is opening (again): its items may take focus anew. */
     fun opening(screen: String) { landed -= screen }
+    /** [screen] is opening, and starts on its own first item rather than the one left there. */
+    fun openingAnew(screen: String) { opening(screen); lastFocused -= screen }
 }
 
 /** How long a screen waits for the item the listener left to take focus before its first item does instead. */

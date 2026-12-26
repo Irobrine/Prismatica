@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -91,6 +92,8 @@ internal fun createPlayerController(
     sing: desktop.sing.DesktopSing? = null,
     // desktop/offline: downloaded songs (and later your own files) play from this computer before the stream.
     offline: desktop.offline.Offline? = null,
+    /** The sound device picked in Settings → Player; null: always the system's own. */
+    soundOutput: desktop.player.OutputChoice? = null,
 ): PlayerController {
     if (System.getProperty("prism.fakePlayer") != null) return FakePlayer.withDemoQueue()
     val resolver = StreamResolver(android.content.Context(), net.http, settings, inner).also { net.resolver = it }
@@ -111,7 +114,8 @@ internal fun createPlayerController(
     var scanFor: desktop.player.DesktopPlayer? = null
     val scanner = dataDir?.let { dir -> desktop.player.SongScanner.create(dir, database, { s -> songOpener.open(s, 0, -1) }) { scanFor?.busy == true } }
     return desktop.player.DesktopPlayer(
-        podcasts?.opener(baseOpener) ?: baseOpener, initialVolume = volume,
+        podcasts?.opener(baseOpener) ?: baseOpener,
+        output = desktop.player.JavaSoundOutput(choice = soundOutput).also { soundOutput?.playing = it }, initialVolume = volume,
         // The equalizer as set, or the preset picked for the sound device playing now (read off the player's thread).
         prefs = {
             desktop.player.PlayerPrefs.of(settings.current).let {
@@ -228,6 +232,10 @@ fun main(args: Array<String>) {
     } ?: (restored as? desktop.data.backup.PendingRestore.Result.Failed)?.let { desktop.ui.settings.pages.BackupWords.RESTORE_UNDONE }
     // Quitting in order (desktop.app.AppShutdown): player, history, database, then the lock.
     val shutdown = AppShutdown(database, primaryHandle).apply { runAtJvmExit() }
+    // The window's size and place from last time (#901).
+    val placement = WindowPlacementStore(File(dataDir, WindowPlacementStore.FILE))
+    val savedWindow = placement.load()
+    shutdown.window.set(AutoCloseable { placement.flush() })
 
     // Asked for first thing in main; done before there can be a window.
     hooksOut.get()
@@ -292,9 +300,12 @@ fun main(args: Array<String>) {
             // Songs' loudness (volume leveling) and the songs heard this session (No repeats), shared by the player and the radio.
             val loudness = remember { desktop.player.LoudnessStore(File(dataDir, "loudness.properties")) }
             val heard = remember { com.prism.music.playback.SessionHeard() }
-            // Headphone correction (AutoEq), kept for each sound device Windows plays to.
+            // The sound device picked for this computer (Settings → Player → Output device), and the name of the one playing.
+            val soundOutput = remember { desktop.player.OutputChoice.here(dataDir) }
+            val outputName: () -> String? = remember { { if (soundOutput != null) soundOutput.inUse() else desktop.os.OutputDeviceName.read() } }
+            // Headphone correction (AutoEq), kept for each sound device Prism plays to.
             val corrections = remember {
-                desktop.data.HeadphoneCorrections(File(dataDir, "headphone_eq.json"), net.http, File(dataDir, "cache"), desktop.os.OutputDeviceName::read)
+                desktop.data.HeadphoneCorrections(File(dataDir, "headphone_eq.json"), net.http, File(dataDir, "cache"), outputName)
             }
             // Your own equalizer presets, and one per sound device (the phone's "eq_presets").
             val eqPresets = remember { com.prism.music.data.prefs.EqPresetStore(android.content.FilePrefsContext(File(dataDir, "prefs"))) }
@@ -354,7 +365,7 @@ fun main(args: Array<String>) {
             val browseSource = remember(musicSource, offline) {
                 offline.musicSource(musicSource, signedIn = { signIn.account.value != null }) { database?.read { db -> db.songs().liked() }?.map { it.toSong() }.orEmpty() }
             }
-            val player = remember { createPlayerController(net, settingsRepo, inner, ytm, loudness, heard, corrections, eqPresets, podcasts, dataDir, database, offline = offline, sing = singParts.sing).also { shutdown.player.set(it as? AutoCloseable) } }
+            val player = remember { createPlayerController(net, settingsRepo, inner, ytm, loudness, heard, corrections, eqPresets, podcasts, dataDir, database, offline = offline, sing = singParts.sing, soundOutput = soundOutput).also { shutdown.player.set(it as? AutoCloseable) } }
             val connectRef = remember { java.util.concurrent.atomic.AtomicReference<desktop.connect.DesktopConnect?>(null) }
             // I433: keep the queue across restarts (paused at start; not a Listen Together host's or a party by link's songs, or a live station).
             val queueStore = remember(player) {
@@ -435,7 +446,7 @@ fun main(args: Array<String>) {
             // Bring your history (Settings → Accounts & sharing): Spotify's data download and Google Takeout on this
             // computer's database, matched in the background; songs still waiting are matched from the start.
             val searchSongs: suspend (String) -> List<com.prism.music.data.model.Song> = { q ->
-                ytm.search(q, com.prism.music.data.innertube.SearchFilter.SONGS).items
+                ytm.searchByItself(q, com.prism.music.data.innertube.SearchFilter.SONGS).items
                     .filterIsInstance<com.prism.music.data.model.SongItem>().map { it.song }
             }
             val imports = remember {
@@ -457,7 +468,7 @@ fun main(args: Array<String>) {
             }
             // Backup & about → Diagnostics: the log follows its switch; the self-test asks the player's own pieces.
             val diagnosticsHeader = remember {
-                { desktop.diagnostics.DiagnosticsActions.about(settingsRepo.current, BuildInfo.VERSION, desktop.os.OutputDeviceName.read()) }
+                { desktop.diagnostics.DiagnosticsActions.about(settingsRepo.current, BuildInfo.VERSION, outputName()) }
             }
             LaunchedEffect(settingsRepo) {
                 settingsRepo.flow.map { it.audioDiagnostics }.distinctUntilChanged().collect { on ->
@@ -472,7 +483,7 @@ fun main(args: Array<String>) {
                             settings = { settingsRepo.current }, inner = inner, resolver = { net.resolver }, http = net.http,
                             streamHttp = net.streamHttp, lyricsRepo = { lyricsRepo },
                             output = {
-                                com.prism.music.data.SelfTestChecks.Output(desktop.os.OutputDeviceName.read() ?: "?", player.state.value.volume <= 0f)
+                                com.prism.music.data.SelfTestChecks.Output(outputName() ?: "?", player.state.value.volume <= 0f)
                             },
                         )
                     },
@@ -522,7 +533,7 @@ fun main(args: Array<String>) {
                 desktop.foryou.HomeExtras(
                     holidays = desktop.foryou.HolidayMixesStore(File(dataDir, "seasonal"), appScope, { mix, week ->
                         com.prism.music.data.seasonal.HolidayMixMaker(com.prism.music.data.seasonal.YouTubeHolidaySources(ytm)).build(mix, week)
-                    }),
+                    }, refused = { ytm.refusal("search") != null }),
                     newReleases = desktop.foryou.NewReleases(File(dataDir, "release_radar.json"), musicSource::artist),
                     scope = appScope,
                 )
@@ -678,14 +689,31 @@ fun main(args: Array<String>) {
             var fullPlayerRequests by remember { mutableStateOf(0) }
             var miniPlayerOpen by remember { mutableStateOf(false) }
 
-            // 1200 × 760 dp, or the work area of the screen it opens on if that is smaller.
-            val opening = remember { openingSize(mainScreen(screens())) }
-            val windowState = rememberWindowState(
-                size = DpSize(opening.width.dp, opening.height.dp),
-                position = WindowPosition(Alignment.Center),
-            )
             // Maximize keeps to the work area (#875); it outlives the window, which the tray closes and reopens.
             val maximizer = remember { WindowMaximizer() }
+            // Where the window was last time (#901), if that is still on a screen; else 1200 × 760 dp, or the work area of
+            // the screen it opens on if that is smaller, in the middle.
+            val opening = remember {
+                val all = screens()
+                openingPlacement(savedWindow, all)?.let { s ->
+                    if (s.maximized) maximizer.maximize(s.bounds, all, hiddenTaskbar()) else s.bounds
+                }
+            }
+            val windowState = rememberWindowState(
+                size = opening?.let { DpSize(it.width.dp, it.height.dp) }
+                    ?: remember { openingSize(mainScreen(screens())) }.let { DpSize(it.width.dp, it.height.dp) },
+                position = opening?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.Center),
+            )
+            // Full screen (#901), kept beside the maximizer for the same reason.
+            var mainWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+            val fullScreen = remember { FullScreen(now = { mainWindow?.bounds }, move = { mainWindow?.bounds = it }) }
+            // Written once the window rests (and at exit, by the shutdown).
+            LaunchedEffect(placement) {
+                placement.latest.collectLatest {
+                    kotlinx.coroutines.delay(1_000)
+                    withContext(Dispatchers.IO) { placement.flush() }
+                }
+            }
             desktop.ui.components.TrimCoversWhenHidden(imageLoader) { !mainVisible || windowState.isMinimized }
             LaunchedEffect(player, canvas) {
                 val hides = settingsRepo.prefsNow.map { it[desktop.data.DesktopSettings.pauseCanvasHidden] == true }
@@ -719,6 +747,22 @@ fun main(args: Array<String>) {
                 val media = WindowsMedia.start(player) { liveKeys?.mediaButton(it) == true }
                 onDispose { media?.close() }
             }
+            // "Shortcuts anywhere" (off by default): the player bar's player, the phone's while the bar shows its song.
+            // Out here, not in the window: they work with it closed to the tray.
+            GlobalShortcuts(settingsRepo) { action ->
+                val theirs = liveKeys?.takeIf { it.bar }?.away
+                when (action) {
+                    desktop.os.HotkeyAction.PLAY_PAUSE -> theirs?.togglePlay() ?: player.togglePlay()
+                    desktop.os.HotkeyAction.NEXT -> theirs?.next() ?: player.next()
+                    desktop.os.HotkeyAction.PREVIOUS -> theirs?.previous() ?: player.previous()
+                    desktop.os.HotkeyAction.LIKE -> {
+                        (theirs?.song ?: player.state.value.current)?.let { song -> appScope.launch { likeActions.toggleLike(song) } }
+                    }
+                    desktop.os.HotkeyAction.MINI_PLAYER -> {
+                        miniPlayerOpen = !miniPlayerOpen
+                    }
+                }
+            }
             // Checks: `-Dprism.autoplay="query"` plays the first song search finds, as a click on it would.
             LaunchedEffect(Unit) {
                 val query = System.getProperty("prism.autoplay")?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -748,6 +792,7 @@ fun main(args: Array<String>) {
                 state = playerState,
                 notifier = services.notifier,
                 liked = currentLiked,
+                onPrevious = { player.previous() },
                 onTogglePlay = { player.togglePlay() },
                 onNext = { player.next() },
                 onToggleLike = ::toggleCurrentLikeFromChrome,
@@ -793,6 +838,15 @@ fun main(args: Array<String>) {
                                 }
                             }
 
+                            // Previous, Play/Pause and Next on the taskbar button's preview: the player bar's player.
+                            TaskbarThumbButtons(window, playing = away?.state?.playing ?: playerState.playing) { button ->
+                                when (button) {
+                                    desktop.os.ThumbButton.PREVIOUS -> away?.previous() ?: player.previous()
+                                    desktop.os.ThumbButton.PLAY_PAUSE -> away?.togglePlay() ?: player.togglePlay()
+                                    desktop.os.ThumbButton.NEXT -> away?.next() ?: player.next()
+                                }
+                            }
+
                             // The first page is drawn: a good start. Once things are quiet, the next one is made quicker (StartArchive).
                             LaunchedEffect(Unit) {
                                 repeat(2) { androidx.compose.runtime.withFrameNanos { } }
@@ -813,13 +867,28 @@ fun main(args: Array<String>) {
                                     // (Not while it's minimized; coming back, Windows says so again.)
                                     if (event.newState and Frame.ICONIFIED == 0 && event.newState and Frame.MAXIMIZED_BOTH == Frame.MAXIMIZED_BOTH) SwingUtilities.invokeLater {
                                         window.extendedState = window.extendedState and Frame.MAXIMIZED_BOTH.inv()
-                                        SwingUtilities.invokeLater { window.bounds = maximizer.maximize(window.bounds, screens(), hiddenTaskbar()) }
+                                        SwingUtilities.invokeLater {
+                                            // Asked for in full screen: it stays full screen.
+                                            window.bounds = fullScreen.wholeScreen().takeIf { fullScreen.on }
+                                                ?: maximizer.maximize(window.bounds, screens(), hiddenTaskbar())
+                                        }
                                     }
                                 }
                                 window.addWindowStateListener(listener)
                                 // Compose's own 8 dp strips give way to ResizeGrips.
                                 window.undecoratedResizerThickness = 0.dp
                                 onDispose { window.removeWindowStateListener(listener) }
+                            }
+
+                            DisposableEffect(window) {
+                                mainWindow = window
+                                fun note() = placement.note(placementToSave(window.bounds, window.extendedState, fullScreen.back, maximizer))
+                                val listener = object : java.awt.event.ComponentAdapter() {
+                                    override fun componentMoved(e: java.awt.event.ComponentEvent) = note()
+                                    override fun componentResized(e: java.awt.event.ComponentEvent) = note()
+                                }
+                                window.addComponentListener(listener)
+                                onDispose { window.removeComponentListener(listener); mainWindow = null }
                             }
 
                             // No smaller than 640 × 500 dp (never more than the screen's work area), on whichever screen it is: the
@@ -904,12 +973,13 @@ fun main(args: Array<String>) {
                                 desktop.data.extras.LocalSongExtras provides songExtras, desktop.sing.LocalSing provides singParts, desktop.recognize.LocalRecognize provides recognize,
                                 desktop.canvas.LocalDesktopCanvas provides canvas, desktop.video.LocalMusicVideos provides musicVideos,
                                 desktop.ui.mix.LocalMixItYourself provides mixItYourself,
+                                LocalFullScreen provides fullScreen,
                             ) {
                             PrismDesktopShell(
                                 fullPlayerRequests = fullPlayerRequests,
                                 player = player,
                                 playerPrefs = settingsRepo,
-                                outputDevice = desktop.os.OutputDeviceName::read,
+                                outputDevice = outputName,
                                 // Kept as the phone keeps them: prefs file "search", key "q" (in the data folder's prefs).
                                 recentSearches = remember(dataDir) {
                                     desktop.data.RecentSearches(android.content.FilePrefs(File(File(dataDir, "prefs"), desktop.data.RecentSearches.PREFS + ".json")))
@@ -959,7 +1029,7 @@ fun main(args: Array<String>) {
                                     }
                                 },
                                 findSpotify = { link ->
-                                    com.prism.music.data.imports.SpotifyItem.find(
+                                    com.prism.music.data.imports.LinkItem.find(
                                         link,
                                         net.http,
                                         searchSongs = { q -> ytm.search(q, com.prism.music.data.innertube.SearchFilter.SONGS).items.filterIsInstance<com.prism.music.data.model.SongItem>().map { it.song } },
@@ -985,6 +1055,7 @@ fun main(args: Array<String>) {
                                             copy = desktop.ui.settings.DesktopClipboard::copy,
                                             paste = desktop.ui.settings.DesktopClipboard::paste,
                                             corrections = corrections,
+                                            soundOutput = soundOutput,
                                             eqPresets = eqPresets,
                                             iconPrefs = looksContext,
                                             services = services,
@@ -1005,7 +1076,7 @@ fun main(args: Array<String>) {
                             }
                             // Read the window's place and size so the strips come and go as it's maximized and restored.
                             windowState.position; windowState.size
-                            ResizeGrips(window, maximizer.isMaximized(window.bounds), screenWatch)
+                            ResizeGrips(window, fullScreen.on || maximizer.isMaximized(window.bounds), screenWatch)
                         } } }
                     }
 

@@ -351,12 +351,14 @@ class SyncLoop(
          * The connection or the other side failed ([reason]; null: something else, the engine or its storage); the next
          * try waits [waitMs], or less once the peer or the network changes.
          */
-        data class Failed(val reason: SyncException.Reason?, val waitMs: Long) : Outcome
+        data class Failed(val reason: SyncException.Reason?, val waitMs: Long, val forgotten: Boolean = false) : Outcome
         /** A direct call ([syncWith] `direct`) got no session at that address: nothing waits for it (mDNS is next). */
         data object NotReached : Outcome
     }
 
     private val running = HashSet<String>()
+
+    private companion object { const val FORGOTTEN_AGAIN_MS = 1_500L }
 
     /**
      * One exchange with [peer]. [direct]: a call to its last address that worked, not to where it was found: when no
@@ -371,7 +373,14 @@ class SyncLoop(
         if (!synchronized(running) { running.add(id) }) return Outcome.Waiting(0)
         var opened = false
         return try {
-            transport.session(peer) { opened = true; exchange(peer, it) }
+            try {
+                transport.session(peer) { opened = true; exchange(peer, it) }
+            } catch (e: SyncException) {
+                // Closed on the hello: forgotten there, or Prism closing at that very moment. Only a second time says which.
+                if (direct || opened || !e.forgotten) throw e
+                kotlinx.coroutines.delay(FORGOTTEN_AGAIN_MS)
+                transport.session(peer) { opened = true; exchange(peer, it) }
+            }
             backoff.succeeded(id)
             Outcome.Done
         } catch (e: CancellationException) {
@@ -383,7 +392,8 @@ class SyncLoop(
         } catch (e: SyncRefusedThereException) {
             Outcome.Refused(backoff.failed(id), e.reason, byOtherDevice = true)
         } catch (e: SyncException) {
-            if (direct && !opened) Outcome.NotReached else Outcome.Failed(e.reason, backoff.failed(id, place))
+            // (Direct: its last address may be another device's by now, so closing on the hello says nothing there.)
+            if (direct && !opened) Outcome.NotReached else Outcome.Failed(e.reason, backoff.failed(id, place), e.forgotten)
         } catch (_: Exception) {
             if (direct && !opened) Outcome.NotReached else Outcome.Failed(null, backoff.failed(id, place))
         } finally {
@@ -514,6 +524,8 @@ class SyncLinkTransport(
                 is SyncLoop.Outcome.Held -> a.answer.complete(reply(com.prism.music.sync.SyncRunner.ERR_ACCOUNT_PENDING))
                 is SyncLoop.Outcome.Waiting -> a.answer.completeExceptionally(com.prism.music.sync.SyncWaitException("waiting after a failure"))
                 null -> a.answer.completeExceptionally(SyncException(SyncException.Reason.UNREACHABLE, "not found on the home network"))
+                is SyncLoop.Outcome.Failed -> if (outcome.forgotten) a.answer.complete(notPaired())
+                    else a.answer.completeExceptionally(SyncException(SyncException.Reason.UNREACHABLE, "not reached: $outcome"))
                 else -> a.answer.completeExceptionally(SyncException(SyncException.Reason.UNREACHABLE, "not reached: $outcome"))
             }
         }

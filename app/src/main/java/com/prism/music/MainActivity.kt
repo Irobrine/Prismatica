@@ -358,8 +358,8 @@ open class MainActivity : ComponentActivity() {
                 ?: Toast.makeText(this, tr(R.string.that_look_code_couldn_t_be), Toast.LENGTH_SHORT).show()
             return Uri.parse("prism://looks")
         }
-        // A Spotify song or album link shared to Prism, or opened with it (#800): found on YouTube Music, over the app.
-        com.prism.music.data.imports.SpotifyItem.inIntent(intent?.action, intent?.getStringExtra(Intent.EXTRA_TEXT), intent?.dataString)?.let {
+        // A Spotify, Apple Music, Deezer or TIDAL song or album link shared to or opened with Prism (#800).
+        com.prism.music.data.imports.LinkItem.inIntent(intent?.action, intent?.getStringExtra(Intent.EXTRA_TEXT), intent?.dataString)?.let {
             container.imports.pendingItem.value = it
             return null
         }
@@ -369,21 +369,8 @@ open class MainActivity : ComponentActivity() {
             container.imports.pendingLink.value = spotifyLink
             return Uri.parse("prism://import")
         }
-        // An audio file opened with Prism from a file manager (1.8.5): it plays on its own, from the file, and the
-        // player opens. The opener's read grant comes with the intent; nothing is copied. Prism's own files and providers
-        // are never opened this way (another app could name them).
-        intent?.data?.takeIf {
-            com.prism.music.data.local.OpenedAudio.accepts(intent.action, it, intent.type ?: runCatching { contentResolver.getType(it) }.getOrNull()) &&
-                !com.prism.music.data.local.OpenedAudio.prismsOwn(this, it)
-        }?.let { file ->
-            container.scope.launch(Dispatchers.IO) {
-                val song = com.prism.music.data.local.OpenedAudio.read(applicationContext, file)
-                withContext(Dispatchers.Main) {
-                    container.player.playQueue(listOf(song), 0, com.prism.music.playback.QueueSource(com.prism.music.playback.QueueKind.SINGLE, song.title))
-                }
-            }
-            return Uri.parse("prism://player")
-        }
+        // An audio file opened with Prism from a file manager (1.8.5): it plays, and the player opens.
+        if (openAudioFile(this, container, intent)) return Uri.parse("prism://player")
         lookFile(intent)?.let { file ->
             container.scope.launch(Dispatchers.Main) {
                 val look = runCatching { contentResolver.openInputStream(file)?.use { container.looks.readFile(it) } }
@@ -523,7 +510,7 @@ internal fun ComponentActivity.prismEdgeToEdge() {
     // (The navigation bar's two are what enableEdgeToEdge() uses itself.)
     enableEdgeToEdge(
         style(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { bars.isAppearanceLightStatusBars },
-        style(android.graphics.Color.argb(0xe6, 0xff, 0xff, 0xff), android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)) { bars.isAppearanceLightNavigationBars },
+        style(com.prism.music.ui.player.NAV_STRIP_LIGHT, com.prism.music.ui.player.NAV_STRIP_DARK) { bars.isAppearanceLightNavigationBars },
     )
     ours = true
 }
@@ -542,10 +529,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>) {
         val rootView = androidx.compose.ui.platform.LocalView.current
         LaunchedEffect(dark) {
             (rootView.context as? android.app.Activity)?.window?.let { w ->
-                androidx.core.view.WindowCompat.getInsetsController(w, rootView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
+                com.prism.music.ui.player.setBarIcons(w, rootView, statusLight = !dark, navLight = !dark)
             }
         }
         // Settings → Layout & navigation → "Hide the status bar" (#115), and again each time Prism comes back to the front.
@@ -590,6 +574,8 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>) {
         }
         // Playback that should be watched (a music video picked from a list) brings the player up.
         LaunchedEffect(Unit) { c.player.showPlayer.collect { playerOpen = true } }
+        // A link that couldn't play had already asked for the player: with nothing in it, it isn't open.
+        LaunchedEffect(Unit) { linkMissed.watch { if (c.player.currentSong.value == null) playerOpen = false } }
         // "Playing on your other device" (1.9.1, I379): nothing is followed or drawn with its switch off.
         val live = com.prism.music.ui.player.live.rememberLiveScreens(
             if (settings.behavior.liveView) c.live else null, c.player.isPlaying,
@@ -605,6 +591,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>) {
         // A page is to be seen: whichever player is up makes way.
         val leavePlayers = { playerOpen = false; live.open = false }
         com.prism.music.ui.components.LyricsToFilesHost()
+        com.prism.music.ui.screens.BuildRadioHost()
         val haze = rememberHazeState()
         val backStack by navController.currentBackStackEntryAsState()
         val route = backStack?.destination?.route
@@ -792,6 +779,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>) {
                         firstRunPages(navController, bottomPadding, goRoot)
                         composable(Routes.NEW_RELEASES) { ScreenBackdrop(BackdropScreen.HOME) { com.prism.music.ui.screens.NewReleasesScreen(bottomPadding) } }
                         composable(Routes.EXCLUSIONS) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.screens.ExclusionsScreen(bottomPadding) } }
+                        composable(Routes.TASTE) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.screens.YourTasteScreen(bottomPadding) } }
                         // 1.8.1: Bring your history, and its "Needs a look".
                         composable(Routes.BRING_HISTORY) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.screens.BringHistoryScreen(bottomPadding) } }
                         composable(Routes.IMPORT_REVIEW) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.screens.ImportReviewScreen(bottomPadding) } }
@@ -823,7 +811,12 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>) {
                             ScreenBackdrop(BackdropScreen.LIBRARY) { com.prism.music.ui.screens.BlendScreen(it.arguments?.getString("who")!!, bottomPadding) }
                         }
                         composable("mix/{id}", listOf(navArgument("id") { type = NavType.StringType })) {
-                            Beside { CollectionScreen(CollectionType.MIX, it.arguments?.getString("id")!!, null, bottomPadding) }
+                            val id = it.arguments?.getString("id")!!
+                            Beside {
+                                androidx.compose.runtime.CompositionLocalProvider(com.prism.music.ui.components.LocalMixId provides id) {
+                                    CollectionScreen(CollectionType.MIX, id, null, bottomPadding)
+                                }
+                            }
                         }
                         composable(Routes.HOME) { ScreenBackdrop(BackdropScreen.HOME) { HomeScreen(bottomPadding) } }
                         composable(Routes.SEARCH) { ScreenBackdrop(BackdropScreen.SEARCH) { SearchScreen(bottomPadding) } }
@@ -1692,7 +1685,7 @@ internal suspend fun loadWatchQueue(
     if (prepended) {
         // The linked song isn't in the list's answer: play it first, then the list.
         val single = runCatching { fetchNext(videoId, null, null) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
-        val linked = linkedSong(videoId, single, defaultLoadingTitle, fetchById)
+        val linked = songByLink(videoId, single, fetchById) ?: Song(videoId, defaultLoadingTitle)
         songs = listOf(linked) + r.songs
         start = 0
         counterparts = single?.counterparts.orEmpty() + r.counterparts
@@ -1725,25 +1718,56 @@ internal suspend fun loadWatchQueue(
     return WatchQueueStart(songs, start, source, counterparts, rest)
 }
 
-/**
- * A link's song: from [answer] ("next"), else asked for by its id alone. The placeholder, which nothing renames later, only
- * when neither knows it (connectb-B8).
- */
-internal suspend fun linkedSong(
+/** A link's song: from [answer] ("next"), else asked for by its id alone (connectb-B8). Null: neither knows it. */
+internal suspend fun songByLink(
     videoId: String,
     answer: com.prism.music.data.model.NextResult?,
-    loading: String,
     fetchById: suspend (videoIds: List<String>) -> List<Song>,
-): Song {
+): Song? {
     answer?.songs?.firstOrNull { it.id == videoId }?.let { return it }
     val asked = runCatching { fetchById(listOf(videoId)) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
-    return asked.firstOrNull { it.id == videoId } ?: asked.singleOrNull()?.copy(id = videoId) ?: Song(videoId, loading)
+    return asked.firstOrNull { it.id == videoId } ?: asked.singleOrNull()?.copy(id = videoId)
 }
 
-private fun launchSingle(c: AppContainer, videoId: String) = c.scope.launch {
-    val r = runCatching { c.ytm.next(videoId) }.getOrNull()
-    val song = linkedSong(videoId, r, tr(R.string.loading_2)) { c.ytm.queue(it) }
-    withContext(Dispatchers.Main) { c.player.playSingle(song) }
+private fun launchSingle(c: AppContainer, videoId: String) = c.scope.launch { playLinked(c, videoId) }
+
+/** Plays a link's one song (the phone and the TV); offline, a song Prism doesn't know says so instead. */
+internal suspend fun playLinked(c: AppContainer, videoId: String) {
+    val song = linkedSong(
+        videoId, tr(R.string.loading_2), c.network.isOnline(),
+        fetch = {
+            withContext(Dispatchers.IO) {
+                listOfNotNull(songByLink(videoId, runCatching { c.ytm.next(videoId) }.getOrNull()) { c.ytm.queue(it) })
+            }
+        },
+        saved = { c.db.songs().get(videoId)?.toSong() },
+    )
+    withContext(Dispatchers.Main) {
+        if (song != null) c.player.playSingle(song)
+        else {
+            android.widget.Toast.makeText(c.app, tr(R.string.offline_not_on_phone), android.widget.Toast.LENGTH_SHORT).show()
+            linkMissed.tell()
+        }
+    }
+}
+
+/** A link's song that couldn't play ([playLinked]), told once to the screen that opened the player for it, even one that only starts now. */
+internal class LinkMissed {
+    private val told = kotlinx.coroutines.flow.MutableStateFlow(false)
+    fun tell() { told.value = true }
+    suspend fun watch(onMissed: () -> Unit) { told.collect { if (it) { told.value = false; onMissed() } } }
+}
+internal val linkMissed = LinkMissed()
+
+/**
+ * A link's song: its details from YouTube ([fetch]), else as the phone has it ([saved]), else a [loading] stand-in while
+ * [online]. Offline an unknown song is null: the stand-in could never play, and it stayed in Speed dial and Replay as
+ * "Loading…" (1.9.1 check, Offline mode).
+ */
+internal suspend fun linkedSong(id: String, loading: String, online: Boolean, fetch: suspend () -> List<Song>, saved: suspend () -> Song?): Song? {
+    runCatching { fetch() }.getOrNull()?.firstOrNull { it.id == id }?.let { return it }
+    val known = runCatching { saved() }.getOrNull()
+    return known?.takeIf { it.title != loading } ?: Song(id, loading).takeIf { online || known != null }
 }
 
 private fun launchWatchQueue(c: AppContainer, videoId: String, playlistId: String) = c.scope.launch {

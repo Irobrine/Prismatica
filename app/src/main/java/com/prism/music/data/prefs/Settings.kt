@@ -31,13 +31,16 @@ private val Context.dataStore by preferencesDataStore(
     "prism_settings",
     // A file cut short (a phone dying mid-write) would otherwise stop every start; the bad copy is kept beside it.
     corruptionHandler = ReplaceFileCorruptionHandler {
-        settingsFile?.let { f -> runCatching { f.copyTo(File(f.path + ".damaged"), overwrite = true) } }
+        settingsFile?.let { f ->
+            runCatching { SettingsRepository.signInDamaged = SettingsRepository.heldSignIn(f.readBytes()) }
+            runCatching { f.copyTo(File(f.path + ".damaged"), overwrite = true) }
+        }
         emptyPreferences()
     },
 )
 @Volatile private var settingsFile: File? = null
 
-enum class ThemeMode(val label: String) { SYSTEM(tr(R.string.system)), LIGHT(tr(R.string.light)), DARK(tr(R.string.dark)) }
+enum class ThemeMode(val label: String) { SYSTEM(tr(R.string.system)), LIGHT(tr(R.string.theme_light)), DARK(tr(R.string.dark)) }
 enum class ColorSource(val label: String) { ARTWORK(tr(R.string.widget_now_playing)), DYNAMIC(tr(R.string.wallpaper)), CUSTOM(tr(R.string.custom)) }
 // CLEAR: see-through glass. Its own word (1.8.0): the shared "clear" is the verb ("Clear history"), and translations
 // read it as "erase" (消去, Hapus…).
@@ -229,7 +232,7 @@ val LyricsStyle.wordByWord: Boolean get() = this == LyricsStyle.KARAOKE || this 
 enum class LyricsGapMark(val label: String) { DOTS(tr(R.string.three_dots)), NOTE(tr(R.string.music_note)) }
 
 /** How heavy all of Prism's text is, against its own weights (1.7.7). */
-enum class TypeWeight(val label: String, val shift: Int) { LIGHT(tr(R.string.light), -100), REGULAR(tr(R.string.regular), 0), BOLD(tr(R.string.bold), 100) }
+enum class TypeWeight(val label: String, val shift: Int) { LIGHT(tr(R.string.weight_light), -100), REGULAR(tr(R.string.regular), 0), BOLD(tr(R.string.bold), 100) }
 /** How far apart letters sit (1.7.7), in em added to each style's own. */
 enum class TypeSpacing(val label: String, val em: Float) { TIGHT(tr(R.string.tight), -0.015f), NORMAL(tr(R.string.normal), 0f), WIDE(tr(R.string.wide), 0.03f) }
 
@@ -250,7 +253,7 @@ data class TypeLook(
  * others set the title outright, and Bold makes the artist's name heavier too.
  */
 enum class PlayerTitleWeight(val label: String, val title: androidx.compose.ui.text.font.FontWeight?, val artist: androidx.compose.ui.text.font.FontWeight?) {
-    LIGHT(tr(R.string.light), null, null),
+    LIGHT(tr(R.string.weight_light), null, null),
     REGULAR(tr(R.string.regular), androidx.compose.ui.text.font.FontWeight.Normal, null),
     BOLD(tr(R.string.bold), androidx.compose.ui.text.font.FontWeight.Bold, androidx.compose.ui.text.font.FontWeight.SemiBold),
 }
@@ -1068,6 +1071,8 @@ data class TvPrefs(
     val backdropStyle: TvBackdropStyle = TvBackdropStyle.MESH,
     /** I441 (#887): Back on the TV's Home, leaving Prism, stops the music too (off as it comes). */
     val stopOnBack: Boolean = false,
+    /** The TV's one "Hold OK on a song for more" note was shown. */
+    val holdHintSeen: Boolean = false,
 ) {
     companion object {
         const val DIM_LIGHTER = -1
@@ -1266,6 +1271,8 @@ enum class MenuAction(val group: MenuGroup, val fromPlayer: Boolean = false, val
     PREVIOUS(MenuGroup.PLAYING, true), NEXT(MenuGroup.PLAYING, true), DJ(MenuGroup.PLAYING, true), EQUALIZER(MenuGroup.PLAYING, true),
     SLEEP(MenuGroup.PLAYING), SPEED_PITCH(MenuGroup.PLAYING), OUTPUT(MenuGroup.PLAYING), IMMERSIVE(MenuGroup.PLAYING),
     VIDEO_DOWNLOAD(MenuGroup.PLAYING), LISTEN_TOGETHER(MenuGroup.PLAYING), BEST_PART(MenuGroup.PLAYING),
+    /** 1.9.2: "Loop a part" of the song playing. */
+    LOOP(MenuGroup.PLAYING),
     /** 1.8.7.6: "Spotify canvas" for this song, on or off: Spotify's own loop, apart from the animated cover and Prism Canvas. */
     SPOTIFY_CANVAS(MenuGroup.PLAYING),
     /** "Animated cover" for this song, on or off (names are stored). */
@@ -1429,6 +1436,8 @@ data class SoundPrefs(
     val skipBlend: Boolean = false,
     /** I103 (1.8.9.5, D4): "Compatible equalizer", the plain 5-band Equalizer in place of DynamicsProcessing. Off by default. */
     val eqCompatible: Boolean = false,
+    /** "Mono sound" (1.9.2): both ears hear everything; Prism Spatial is off while it's on. Off by default. */
+    val monoSound: Boolean = false,
 )
 
 /** The longest fixed crossfade, in seconds (#351; it was 12). [com.prism.music.playback.MixEngine] and its tail player are good for it. */
@@ -1501,7 +1510,7 @@ enum class NavBarFill(val label: String) { GLASS(tr(R.string.as_the_glass)), LIG
 /** The sections along the top of Local files, in the order the listener picked (#29). */
 enum class LocalSection(val label: String) {
     SONGS(tr(R.string.songs)), FAVOURITES(tr(R.string.favorites)), ARTISTS(tr(R.string.artists)), ALBUMS(tr(R.string.albums)),
-    ADDED_SONGS(tr(R.string.recently_added)), ADDED_ALBUMS(tr(R.string.added_albums)), DOWNLOADS(tr(R.string.downloads)),
+    FOLDERS(tr(R.string.folders)), ADDED_SONGS(tr(R.string.recently_added)), ADDED_ALBUMS(tr(R.string.added_albums)), DOWNLOADS(tr(R.string.downloads)),
 }
 
 enum class NavTab(val label: String) {
@@ -1640,7 +1649,7 @@ enum class VolumeControl(val label: String) { PHONE(tr(R.string.the_phone_s_volu
 enum class LyricsColor(val label: String) { WHITE(tr(R.string.white)), SPECTRUM(tr(R.string.your_light)), ACCENT(tr(R.string.accent)), COVER(tr(R.string.from_the_cover)), CUSTOM(tr(R.string.your_color)) }
 
 /** How heavy the lyrics are; the sung word grows two steps bolder (Prism and Bold card). [LIGHT] as 1.7. */
-enum class LyricsWeight(val label: String, val weight: Int) { THIN(tr(R.string.thin), 200), LIGHT(tr(R.string.light), 300), REGULAR(tr(R.string.regular), 400), MEDIUM(tr(R.string.medium), 500), BOLD(tr(R.string.bold), 700) }
+enum class LyricsWeight(val label: String, val weight: Int) { THIN(tr(R.string.thin), 200), LIGHT(tr(R.string.weight_light), 300), REGULAR(tr(R.string.regular), 400), MEDIUM(tr(R.string.weight_medium), 500), BOLD(tr(R.string.bold), 700) }
 
 /** Where the line being sung settles on the lyrics page ([fraction] of the way down). [TOP] as 1.7. */
 enum class LyricsPosition(val label: String, val note: String, val fraction: Float) {
@@ -1837,6 +1846,8 @@ object HomeSections {
     /** 1.9.2: what's usually played at about this hour ([com.prism.music.data.foryou.ForNow]); only when added. */
     const val FOR_NOW = "local:for_now"
     const val FOR_NOW_TITLE = "For now"
+    /** Build a radio, and the radios kept (1.9.2, F17): on a new install's Home; added to another when one is first saved. */
+    const val RADIOS = "local:radios"
     /** A holiday mix pinned on its own: "pin:holiday:<mix key>". */
     const val HOLIDAY_PIN = "holiday"
     const val YT_PREFIX = "yt:shelf:"
@@ -1875,6 +1886,7 @@ object HomeSections {
             SEARCH -> com.prism.music.R.string.search
             CONTINUE -> com.prism.music.R.string.section_continue
             FOR_NOW -> com.prism.music.R.string.section_for_now
+            RADIOS -> com.prism.music.R.string.section_radios
             else -> return s
         }
         return s.copy(title = com.prism.music.tr(id))
@@ -1920,6 +1932,7 @@ object HomeSections {
         HomeSectionConfig(LOCAL_FILES, "Local files"),
         HomeSectionConfig(SEARCH, "Search"),
         HomeSectionConfig(FOR_NOW, FOR_NOW_TITLE, style = SectionStyle.LIST),
+        HomeSectionConfig(RADIOS, "Radios"),
     )
 
     /** What a fresh install's Home shows (and what Reset goes back to). */
@@ -1932,6 +1945,7 @@ object HomeSections {
         HomeSectionConfig(MADE_FOR_YOU, "Made for you"),
         HomeSectionConfig(NEW_RELEASES, NEW_RELEASES_TITLE),
         HomeSectionConfig(ON_REPEAT, "On repeat"),
+        HomeSectionConfig(RADIOS, "Radios"),
         HomeSectionConfig("${YT_PREFIX}mixed for you", "Mixed for you"),
     )
 
@@ -2836,6 +2850,7 @@ class SettingsRepository(
         val tvAmbientBlack = booleanPreferencesKey("tv_ambient_black")
         val tvBackdropStyle = stringPreferencesKey("tv_backdrop_style")
         val tvStopOnBack = booleanPreferencesKey("tv_stop_on_back")
+        val tvHoldHintSeen = booleanPreferencesKey("tv_hold_hint_seen")
         val pauseOnMute = booleanPreferencesKey("pause_on_mute")
         val pipMode = stringPreferencesKey("pip_mode")
         val panelSwipes = booleanPreferencesKey("panel_swipes")
@@ -3026,6 +3041,7 @@ class SettingsRepository(
         val crossfadeCurve = stringPreferencesKey("crossfade_curve")
         val normalizeTarget = intPreferencesKey("normalize_target")
         val normalizeAlbums = booleanPreferencesKey("normalize_albums")
+        val monoSound = booleanPreferencesKey("mono_sound")
         val musicSpeedDefault = floatPreferencesKey("music_speed")
         val musicPitchDefault = intPreferencesKey("music_pitch")
         val skipSilenceEpisodes = booleanPreferencesKey("skip_silence_episodes")
@@ -3120,7 +3136,7 @@ class SettingsRepository(
                 "merge_liked_videos", "volume_control", "app_volume", "speed_dial_youtube_only", "swipe_tabs",
                 "onboarded", "new_install_look", "setup_step", "cookie", "visitor_data", "data_sync_id", "auth_user", "discord_presence", "account_name", "account_email",
                 "account_avatar", "haptics", "immersive_player", "preload", "preload_cellular", "canvas_enabled", "canvas_on_cellular",
-                "soft_spatial", "soft_spatial_amount", "lyrics_on_player", "lyrics_order", "lyrics_off", "prefer_synced", "skip_censored",
+                "soft_spatial", "soft_spatial_amount", "mono_sound", "lyrics_on_player", "lyrics_order", "lyrics_off", "prefer_synced", "skip_censored",
                 "lyrics_translate", "lyrics_translate_to", "lyrics_translate_only", "romanize_lyrics", "romanize_all", "sing_cellular", "sing_always_ready",
                 "sing_cache_mb", "dj_flow", "release_notifications", "rewind_notification", "web_remote", "handoff_available",
                 "car_lyrics", "car_lyrics_style", "car_lyrics_on_phone", "car_lyrics_keep_title", "auto_grid", "nerd_stats",
@@ -3143,7 +3159,7 @@ class SettingsRepository(
                 "lock_screen_repeat", "lock_screen_up_next",
                 "lock_portrait", "pause_on_mute", "pip_mode", "panel_swipes", "recent_shows", "queue_locked", "scroll_shows_controls", "playlist_genres", "playlist_songs_only", "artist_bio", "artist_you", "artist_essentials", "artist_liked", "screen_fades", "player_gestures_everywhere", "page_slide", "tab_bar_position", "screen_layout",
                 // 1.8.0 ([TvPrefs]): how Prism behaves on a TV and in desk mode.
-                "tv_ambient_minutes", "desk_mode", "tv_lyrics_scale", "tv_welcomed", "tv_home_layout", "tv_backdrop_dim", "tv_ambient_black", "tv_backdrop_style", "tv_stop_on_back",
+                "tv_ambient_minutes", "desk_mode", "tv_lyrics_scale", "tv_welcomed", "tv_home_layout", "tv_backdrop_dim", "tv_ambient_black", "tv_backdrop_style", "tv_stop_on_back", "tv_hold_hint_seen",
                 // 1.7.8 ([SoundPrefs]).
                 "crossfade_curve", "normalize_target", "normalize_albums", "music_speed", "music_pitch",
                 "skip_silence_episodes", "sleep_fade", "pause_fade",
@@ -3498,6 +3514,7 @@ class SettingsRepository(
                 ownLossyFiles = p[K.ownLossyFiles] ?: d.sound.ownLossyFiles,
                 skipBlend = p[K.skipBlend] ?: d.sound.skipBlend,
                 eqCompatible = p[K.eqCompatible] ?: d.sound.eqCompatible,
+                monoSound = p[K.monoSound] ?: d.sound.monoSound,
             ),
             behavior = BehaviorPrefs(
                 lockPortrait = p[K.lockPortrait] ?: d.behavior.lockPortrait,
@@ -3751,6 +3768,7 @@ class SettingsRepository(
                 ambientBlack = p[K.tvAmbientBlack] ?: d.tv.ambientBlack,
                 backdropStyle = p.enum(K.tvBackdropStyle, d.tv.backdropStyle),
                 stopOnBack = p[K.tvStopOnBack] ?: d.tv.stopOnBack,
+                holdHintSeen = p[K.tvHoldHintSeen] ?: d.tv.holdHintSeen,
             ),
             uiDensity = p.enum(K.uiDensity, d.uiDensity),
             titleSize = p.enum(K.titleSize, d.titleSize),
@@ -4106,12 +4124,18 @@ class SettingsRepository(
         if (p[K.onboarded] != true) p[K.homeContinueOffered] = true
         else if (p[K.homeLayout] == null) p[K.homeLayout] = json.encodeToString(
             kotlinx.serialization.builtins.ListSerializer(HomeSectionConfig.serializer()),
-            HomeSections.initial.filterNot { it.key == HomeSections.CONTINUE },
+            // Nor the Radios row (F17): it comes with the first radio saved.
+            HomeSections.initial.filterNot { it.key == HomeSections.CONTINUE || it.key == HomeSections.RADIOS },
         )
         p[flag] = true
     }
 
     companion object {
+        /** This start found the settings file damaged, and there was a YouTube Music sign-in in it (1.9.2, I430). */
+        @Volatile internal var signInDamaged = false
+        /** Whether a settings file that couldn't be read ([damaged]: its bytes) held a sign-in. (Here: Windows copies this file.) */
+        internal fun heldSignIn(damaged: ByteArray): Boolean = String(damaged, Charsets.ISO_8859_1).contains("SAPISID=")
+
         private val lyricsOnPhoneSplit = booleanPreferencesKey("car_lyrics_on_phone_split_184")
 
         private val newInstallLookRepaired = booleanPreferencesKey("new_install_look_repaired_1876")
@@ -4505,6 +4529,7 @@ class SettingsRepository(
     fun setTvAmbientBlack(v: Boolean) = edit { it[K.tvAmbientBlack] = v }
     fun setTvStopOnBack(v: Boolean) = edit { it[K.tvStopOnBack] = v }
     fun setTvWelcomed() = edit { it[K.tvWelcomed] = true }
+    fun setTvHoldHintSeen() = edit { it[K.tvHoldHintSeen] = true }
     /** The TV Home's rows ([TvPrefs.homeLayout]); an empty list is Home as it comes (Back to default). */
     fun setTvHomeLayout(v: List<HomeSectionConfig>) = edit {
         if (v.isEmpty()) it.remove(K.tvHomeLayout)
@@ -4737,6 +4762,7 @@ class SettingsRepository(
     fun setCrossfadeCurve(v: CrossfadeCurve) = edit { it[K.crossfadeCurve] = v.name }
     fun setNormalizeTarget(v: Int) = edit { it[K.normalizeTarget] = v.coerceIn(-30, -5) }
     fun setNormalizeAlbums(v: Boolean) = edit { it[K.normalizeAlbums] = v }
+    fun setMonoSound(v: Boolean) = edit { it[K.monoSound] = v }
     fun setMusicDefaults(speed: Float, pitch: Int) = edit {
         it[K.musicSpeedDefault] = speed.coerceIn(0.5f, 2f); it[K.musicPitchDefault] = pitch.coerceIn(-12, 12)
     }

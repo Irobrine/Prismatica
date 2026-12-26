@@ -58,7 +58,7 @@ internal object TvHomeOwn {
     private var known = false
 
     /** Signing out: nothing of the account's is kept (its Quick picks, its moods). */
-    @Synchronized fun clear() { picks = null; picksWithShelves = false; yours = null; replay = null; moods = null; genres = null }
+    @Synchronized fun clear() { picks = null; picksWithShelves = false; yours = null; replay = null; moods = null; genres = null; TvSmartFound.clear() }
 
     /**
      * Home shows [now]'s rows (null: signed out). Another account than the last (signed in with the phone, switched):
@@ -178,7 +178,9 @@ internal fun rememberTvOwnRows(
         if (!wantReleases) flowOf(emptyList())
         else c.db.releases().freshFlow(releaseDay.year - 1).map { l -> l.filter { ReleaseRadar.isRecent(it, releaseDay, 30) } }.flowOn(Dispatchers.Default)
     }.collectAsState(emptyList())
-    LaunchedEffect(wantReleases) { if (wantReleases && c.releaseRadar.due()) ReleaseRadar.runSoon(c.app) }
+    LaunchedEffect(wantReleases) {
+        if (wantReleases && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.releaseRadar.due() }) ReleaseRadar.runSoon(c.app)
+    }
 
     // The Replay card.
     val wantReplay = want(HomeSections.REPLAY)
@@ -218,7 +220,9 @@ internal fun rememberTvOwnRows(
     val ownKeys = HomeSections.inSeason(phone, today).filter { it.visible && TvHomeLayout.isOwn(it.key) }.map { it.key }
     val own = ownKeys.mapNotNull { k ->
         key(k) {
-            val songs by OwnSections.rememberSongs(k, 0)
+            val kept by OwnSections.rememberSongs(k, 0)
+            // A pinned smart playlist shows, and plays, what its rules find on this TV (TV2).
+            val songs = rememberTvSmartPin(c, k, online, prismLists) ?: kept
             // Offline, each song is looked up in the downloads: once per change, not on every redraw.
             val playable = remember(songs, online, dls.size) { songs.filter(offline) }
             tvSongRow(k, tvRowTitle(phone, k), playable)

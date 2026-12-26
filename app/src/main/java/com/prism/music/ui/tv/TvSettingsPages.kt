@@ -32,7 +32,8 @@ import kotlinx.coroutines.launch
 /** One setting's action on the TV: a switch flips, a choice opens its list. */
 internal sealed interface TvSettingAction {
     data class Flip(val set: (Boolean) -> Unit, val now: Boolean) : TvSettingAction
-    data class Choose(val options: List<Pair<String, () -> Unit>>) : TvSettingAction
+    /** [picked]: the option to check, when the row's value isn't one of them. */
+    data class Choose(val options: List<Pair<String, () -> Unit>>, val picked: String? = null) : TvSettingAction
     data class Run(val run: () -> Unit) : TvSettingAction
 }
 
@@ -53,7 +54,11 @@ internal fun tvDeleteDownloadsRow(count: Int, bytes: Long, removeAll: () -> Unit
 
 /** A setting's choices as its panel lists them: the check is on the one in use ([value], the row's own words), and only there. */
 internal fun tvChoices(value: String?, options: List<Pair<String, () -> Unit>>): List<TvAction> =
-    options.map { (label, pick) -> TvAction(label, PrismIcons.Check.takeIf { label == value }, pick) }
+    options.map { (label, pick) -> TvAction(label, PrismIcons.Check.takeIf { label == value }, inUse = label == value, onClick = pick) }
+
+/** A "Translate into" choice on the TV: the phone's words, but "The TV's language" for the device's own. */
+private fun tvTranslateLabel(code: String): String =
+    if (code.isEmpty()) tr(R.string.tv_language_tv) else com.prism.music.ui.screens.settings.translateLabel(code)
 
 /**
  * I10 (1.8.8.5, #611): "Translate into" on the TV, as the phone's Lyrics settings have it (Off, or a language). The TV
@@ -64,14 +69,26 @@ internal fun tvTranslateRow(s: com.prism.music.data.prefs.AppSettings, prefs: co
     val now = com.prism.music.ui.screens.settings.translateToMerged(s.lyrics.translate, s.lyrics.translateTo)
     val codes = listOf(off) + com.prism.music.ui.screens.settings.LS_TRANSLATE_LANGUAGES.map { it.first }
     return TvSettingRow(
-        TvSetting(tr(R.string.translate_into), com.prism.music.ui.screens.settings.translateLabel(now), info = tr(R.string.for_songs_in_another_language_machine)),
+        TvSetting(tr(R.string.translate_into), tvTranslateLabel(now), info = tr(R.string.for_songs_in_another_language_machine)),
         TvSettingAction.Choose(codes.map { code ->
-            com.prism.music.ui.screens.settings.translateLabel(code) to {
+            tvTranslateLabel(code) to {
                 if (code == off) prefs.setLyricsTranslate(false) else { prefs.setLyricsTranslateTo(code); prefs.setLyricsTranslate(true) }
             }
         }),
     )
 }
+
+/**
+ * The translation's rows on the TV's Lyrics page: [tvTranslateRow] and, while lyrics are translated, "Show only the
+ * translation" (#842), as on the phone. The TV's lyrics followed the setting, but only a phone could turn it on.
+ */
+internal fun tvTranslateRows(s: com.prism.music.data.prefs.AppSettings, prefs: com.prism.music.data.prefs.SettingsRepository): List<TvSettingRow> = listOfNotNull(
+    tvTranslateRow(s, prefs),
+    TvSettingRow(
+        TvSetting(tr(R.string.show_only_the_translation), on = s.lyrics.translateOnly, info = tr(R.string.show_only_the_translation_info)),
+        TvSettingAction.Flip({ prefs.setLyricsTranslateOnly(it) }, s.lyrics.translateOnly),
+    ).takeIf { s.lyrics.translate },
+)
 
 /** The crossfade lengths offered on the TV (the phone's slider goes 1 to [com.prism.music.data.prefs.MAX_CROSSFADE_SECONDS] s). */
 internal val TV_CROSSFADE_SECONDS = listOf(2, 4, 6, 8, 10, 12, 15, 20, 25, com.prism.music.data.prefs.MAX_CROSSFADE_SECONDS)
@@ -102,15 +119,27 @@ internal fun tvCrossfadeRows(s: com.prism.music.data.prefs.AppSettings, prefs: c
     }
 }
 
-/** The TV's Sound group (its nearest to the phone's Playback): quality, same loudness, then Crossfade and its length. */
+/** The TV's Sound group (its nearest to the phone's Playback): quality, same loudness, Crossfade, Autoplay, Mono. */
 internal fun tvSoundRows(s: com.prism.music.data.prefs.AppSettings, prefs: com.prism.music.data.prefs.SettingsRepository): List<TvSettingRow> = listOf(
     TvSettingRow(
         TvSetting(tr(R.string.tv_sound_quality), s.audioQuality.label),
         TvSettingAction.Choose(AudioQuality.entries.map { q -> q.label to { prefs.setAudioQuality(q) } }),
     ),
     TvSettingRow(TvSetting(tr(R.string.tv_same_loudness), on = s.normalize, info = tr(R.string.tv_same_loudness_info)), TvSettingAction.Flip({ prefs.setNormalize(it) }, s.normalize)),
-) + tvCrossfadeRows(s, prefs) +
+) + tvCrossfadeRows(s, prefs) + tvQueueEndRow(s, prefs) + tvMonoRow(s, prefs) +
     TvSettingRow(TvSetting(tr(R.string.tv_stop_on_back), on = s.tv.stopOnBack), TvSettingAction.Flip({ prefs.setTvStopOnBack(it) }, s.tv.stopOnBack))
+
+/**
+ * #869: the playback log on the TV, under About: the phone's own stored switch, and "Send to your phone" ([send]) while
+ * the log is kept or a crash is ([crash]), as the phone offers its Share diagnostics and Last crash.
+ */
+internal fun tvLogRows(s: com.prism.music.data.prefs.AppSettings, prefs: com.prism.music.data.prefs.SettingsRepository, crash: Boolean, send: () -> Unit): List<TvSettingRow> = listOfNotNull(
+    TvSettingRow(
+        TvSetting(tr(R.string.playback_diagnostics), on = s.audioDiagnostics, info = tr(R.string.tv_log_keep_info)),
+        TvSettingAction.Flip({ prefs.setAudioDiagnostics(it) }, s.audioDiagnostics),
+    ),
+    TvSettingRow(TvSetting(tr(R.string.tv_log_send)), TvSettingAction.Run(send)).takeIf { s.audioDiagnostics || crash },
+)
 
 /** Choices offered for the lyrics' size and Prism's text size (as on the phone's Text size). */
 private val SIZES = listOf(0.85f, 1f, 1.15f, 1.3f)
@@ -173,6 +202,8 @@ fun TvSettingsPlace(nav: TvNav) {
     val app = context.applicationContext
     val sayLater: (String) -> Unit = { Toast.makeText(app, it, Toast.LENGTH_LONG).show() }
     fun percent(v: Float) = tr(R.string.tv_percent, (v * 100).toInt())
+    val here = remember { booleanArrayOf(false) }
+    androidx.compose.runtime.DisposableEffect(Unit) { here[0] = true; onDispose { here[0] = false } }
     // #535: what the caches hold, read off the main thread (again after a clear).
     var cacheVersion by remember { mutableIntStateOf(0) }
     val cacheBytes by androidx.compose.runtime.produceState<Long?>(null, cacheVersion) {
@@ -180,6 +211,7 @@ fun TvSettingsPlace(nav: TvNav) {
     }
 
     val downloadsNow by c.downloads.downloads.collectAsState()
+    val sleep = rememberTvSleep()
     // Each group's rows are built only while it's the open one (31 language names among them).
     val groups: List<Pair<TvSettingGroup, () -> List<TvSettingRow>>> = listOf(
         TvSettingGroup(tr(R.string.account), PrismIcons.Person, emptyList()) to { buildList {
@@ -196,7 +228,7 @@ fun TvSettingsPlace(nav: TvNav) {
                 TvSettingAction.Choose(listOf(tr(R.string.tv_language_tv) to { AppLanguage.pick(context, AppLanguage.PHONE) }) + AppLanguage.available.map { tag -> AppLanguage.nativeName(tag) to { AppLanguage.pick(context, tag) } }),
             ),
         ) },
-        TvSettingGroup(tr(R.string.sound), PrismIcons.Equalizer, emptyList()) to { tvSoundRows(settings, c.settings) },
+        TvSettingGroup(tr(R.string.sound), PrismIcons.Equalizer, emptyList()) to { listOf(tvSleepRow(c.player, sleep)) + tvSoundRows(settings, c.settings) },
         TvSettingGroup(tr(R.string.lyrics), PrismIcons.Lyrics, emptyList()) to { listOf(
             TvSettingRow(
                 TvSetting(tr(R.string.tv_lyrics_size), percent(settings.tv.lyricsScale)),
@@ -218,13 +250,17 @@ fun TvSettingsPlace(nav: TvNav) {
                 TvSetting(tr(R.string.lyrics_source), settings.lyricsSources.firstOrNull()?.label),
                 TvSettingAction.Choose(settings.lyricsSources.map { s -> s.label to { c.settings.setLyricsOrder(listOf(s) + settings.lyrics.order.filter { it != s }) } }),
             ),
-            tvTranslateRow(settings, c.settings),
-        ) },
+        ) + tvTranslateRows(settings, c.settings) },
         TvSettingGroup(tr(R.string.sing), PrismIcons.Mic, emptyList()) to { listOf(
             TvSettingRow(
                 TvSetting(tr(R.string.tv_sing_on_tv), sing.label(), info = tr(R.string.tv_sing_info)),
                 // On the app's scope: leaving Settings doesn't cut the check short (it switches Sing back off itself).
-                TvSettingAction.Run { c.scope.launch(kotlinx.coroutines.Dispatchers.Main) { sayLater(TvSing.check(c)) } },
+                // A card while Settings is open: a toast cut the answer off after two lines.
+                TvSettingAction.Run { c.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                    val answer = TvSing.check(c)
+                    if (here[0] && choosing == null && !pickingLight && !pickingLyricsStyle) info = TvSetting(tr(R.string.tv_sing_on_tv), info = answer)
+                    else sayLater(answer)
+                } },
             ),
         ) },
         TvSettingGroup(tr(R.string.tv_ambient_screen), PrismIcons.Moon, emptyList()) to { listOf(
@@ -282,7 +318,7 @@ fun TvSettingsPlace(nav: TvNav) {
         TvSettingGroup(tr(R.string.about_3), PrismIcons.Info, emptyList()) to { listOf(
             TvSettingRow(TvSetting(tr(R.string.tv_version, BuildConfig.VERSION_NAME)), TvSettingAction.Run {}),
             TvSettingRow(TvSetting(tr(R.string.check_for_updates)), TvSettingAction.Run { scope.launch { say(runCatching { c.updates.checkNow()?.let { tr(R.string.tv_update_ready, it) } ?: tr(R.string.you_re_up_to_date) }.getOrElse { it.message ?: tr(R.string.you_re_up_to_date) }) } }),
-        ) },
+        ) + tvLogRows(settings, c.settings, com.prism.music.CrashLog.lastAt(context) != null) { nav.go(TvRoute.SendLog) } },
     )
     val rows = groups.getOrNull(group)?.second?.invoke().orEmpty()
     Box(Modifier.fillMaxSize()) {
@@ -292,17 +328,18 @@ fun TvSettingsPlace(nav: TvNav) {
             onSetting = { i ->
                 when (val a = rows.getOrNull(i)?.action) {
                     is TvSettingAction.Flip -> a.set(!a.now)
-                    is TvSettingAction.Choose -> choosing = rows[i].setting.title to tvChoices(rows[i].setting.value, a.options)
+                    is TvSettingAction.Choose -> choosing = rows[i].setting.title to tvChoices(a.picked ?: rows[i].setting.value, a.options)
                     is TvSettingAction.Run -> a.run()
                     null -> Unit
                 }
             },
             onInfo = { i -> info = rows.getOrNull(i)?.setting },
+            panelOpen = choosing != null || info != null || pickingLight || pickingLyricsStyle,
         )
         choosing?.let { (title, options) ->
             BackHandler { choosing = null }
             TvPanelBox(LocalTvScreen.current + "/choice") {
-                TvActionPanel(title, options.map { o -> o.copy { o.onClick(); choosing = null } })
+                TvActionPanel(title, options.map { o -> o.copy(onClick = { o.onClick(); choosing = null }) })
             }
         }
         if (pickingLight) {
@@ -320,18 +357,20 @@ fun TvSettingsPlace(nav: TvNav) {
             BackHandler { info = null }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                 TvPanelBox(LocalTvScreen.current + "/info") {
-                    TvInfoCard(s.title, s.info.orEmpty(), Modifier.align(Alignment.Center).tvItem("$TAG_SETTINGS/infoclose", entry = true).clickable { info = null })
+                    TvInfoCard(s.title, s.info.orEmpty(), Modifier.align(Alignment.Center).tvItem("$TAG_SETTINGS/infoclose", entry = true)
+                        // No veil for having focus: it's the only thing here, and the veil was a square behind its round corners.
+                        .clickable(interactionSource = null, indication = null) { info = null })
                 }
             }
         }
     }
 }
 
-/** A panel's own focus memory (a screen key of its own). */
+/** A panel's own focus memory (a screen key of its own), empty each time: it opens on the choice in use, not on the one left before. */
 @Composable
 private fun TvPanelBox(screen: String, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
     val memory = LocalTvFocusMemory.current
-    remember(screen) { memory.opening(screen); true }
+    remember(screen) { memory.openingAnew(screen); true }
     // Focus stays in the panel (Settings' rows behind it can't be reached and pressed unseen).
     androidx.compose.runtime.CompositionLocalProvider(LocalTvScreen provides screen) { Box(Modifier.fillMaxSize().tvHoldsFocus(), content = content) }
 }

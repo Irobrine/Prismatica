@@ -54,7 +54,22 @@ fun TvSettingsScreen(
     onInfo: (Int) -> Unit,
     modifier: Modifier = Modifier,
     focusedSetting: Int? = null,
+    /** A picker or an explanation is over the settings: as it closes, focus goes back to the row it came from. */
+    panelOpen: Boolean = false,
 ) {
+    // Every group, row and ⓘ by name, and the row or ⓘ that had focus last.
+    val requesters = androidx.compose.runtime.remember { HashMap<String, androidx.compose.ui.focus.FocusRequester>() }
+    fun requester(name: String) = requesters.getOrPut(name) { androidx.compose.ui.focus.FocusRequester() }
+    val last = androidx.compose.runtime.remember { arrayOf<String?>(null) }
+    // A panel is over the settings, or has just gone: focus landing on a group by itself then changes nothing.
+    val away = androidx.compose.runtime.remember { booleanArrayOf(false) }
+    if (panelOpen) away[0] = true
+    androidx.compose.runtime.LaunchedEffect(panelOpen) {
+        if (panelOpen || !away[0]) return@LaunchedEffect
+        var tries = 0
+        while (tries++ < 20 && runCatching { last[0]?.let { requester(it).requestFocus() } }.getOrNull() != true) kotlinx.coroutines.delay(16)
+        away[0] = false
+    }
     val scheme = MaterialTheme.colorScheme
     val light = tvLight()
     Row(modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 27.dp).testTag(TAG_SETTINGS)) {
@@ -67,7 +82,7 @@ fun TvSettingsScreen(
                 ListItem(
                     selected = i == group,
                     onClick = { onGroup(i) },
-                    modifier = Modifier.tvCurrentMark(i == group, light).tvItem("$TAG_SETTINGS/group/$i", entry = i == group && focusedSetting == null).onFocusChanged { if (it.isFocused && i != group) onGroup(i) },
+                    modifier = Modifier.focusRequester(requester("group/$i")).tvCurrentMark(i == group, light).tvItem("$TAG_SETTINGS/group/$i", entry = i == group && focusedSetting == null).onFocusChanged { if (it.isFocused && i != group && !away[0]) onGroup(i) },
                     leadingContent = { Icon(g.icon, null, Modifier.size(22.dp)) },
                     headlineContent = { Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = ListItemDefaults.colors(
@@ -84,9 +99,16 @@ fun TvSettingsScreen(
         val settings = groups.getOrNull(group)?.settings.orEmpty()
         // Right from the groups enters a group's settings at its first one (the design's path), whatever its height.
         val firstSetting = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+        // Toward the groups: Left, or Right where they are on the right (Arabic, Hebrew, Persian, Urdu).
+        val toGroups = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) androidx.compose.ui.focus.FocusDirection.Right
+            else androidx.compose.ui.focus.FocusDirection.Left
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight().tvGlass(TvShapes.panel).testTag("$TAG_SETTINGS/panel")
-                .focusProperties { onEnter = { if (byDpad()) firstSetting.requestFocus() } }.focusGroup(),
+                .focusProperties {
+                    onEnter = { if (byDpad()) firstSetting.requestFocus() }
+                    // This way goes to the open page's own name, not to whichever is level with the row (that switched pages).
+                    onExit = { if (requestedFocusDirection == toGroups) runCatching { requester("group/$group").requestFocus() } }
+                }.focusGroup(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             // The panel's margin inside the list, so a focused row's growth and ring aren't cut off at its edges.
             contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
@@ -96,7 +118,8 @@ fun TvSettingsScreen(
                     ListItem(
                         selected = false,
                         onClick = { onSetting(i) },
-                        modifier = Modifier.weight(1f).then(if (i == 0) Modifier.focusRequester(firstSetting) else Modifier).then(Modifier.tvItem("$TAG_SETTINGS/setting/$i", entry = i == focusedSetting)),
+                        modifier = Modifier.weight(1f).then(if (i == 0) Modifier.focusRequester(firstSetting) else Modifier).focusRequester(requester("setting/$i"))
+                            .onFocusChanged { if (it.isFocused) last[0] = "setting/$i" }.then(Modifier.tvItem("$TAG_SETTINGS/setting/$i", entry = i == focusedSetting)),
                         headlineContent = { Text(s.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         supportingContent = s.value?.let { { Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis) } },
                         trailingContent = s.on?.let { on -> { Switch(checked = on, onCheckedChange = null) } },
@@ -106,7 +129,7 @@ fun TvSettingsScreen(
                     )
                     if (s.info != null) {
                         Spacer(Modifier.width(8.dp))
-                        TvIconButton(PrismIcons.Info, s.info, { onInfo(i) }, Modifier.tvItem("$TAG_SETTINGS/info/$i"))
+                        TvIconButton(PrismIcons.Info, s.info, { onInfo(i) }, Modifier.focusRequester(requester("info/$i")).onFocusChanged { if (it.isFocused) last[0] = "info/$i" }.tvItem("$TAG_SETTINGS/info/$i"))
                     }
                 }
             }
@@ -118,7 +141,7 @@ fun TvSettingsScreen(
 @Composable
 fun TvInfoCard(title: String, text: String, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.width(520.dp).tvGlass(TvShapes.panel, TvPanelFill).padding(32.dp).testTag("$TAG_SETTINGS/infocard")) {
+    Column(modifier.width(520.dp).tvGlass(TvShapes.panel, TvPanelOverPage).padding(32.dp).testTag("$TAG_SETTINGS/infocard")) {
         Text(title, style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface)
         Spacer(Modifier.size(12.dp))
         Text(text, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)

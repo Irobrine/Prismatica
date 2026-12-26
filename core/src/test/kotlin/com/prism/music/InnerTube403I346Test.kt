@@ -2,6 +2,9 @@ package com.prism.music
 
 import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.innertube.InnerTubeException
+import com.prism.music.data.innertube.RefusalStop
+import com.prism.music.data.innertube.YouTubeMusic
+import com.prism.music.data.innertube.YouTubeRefusedException
 import com.prism.music.data.prefs.AccountSettings
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +15,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -84,6 +88,73 @@ class InnerTube403I346Test {
             assertEquals(403, e.code)
         }
         assertEquals(2, fake.posts.size)
+    }
+
+    @Test fun aRunOfRefusedRequestsIsntSentTwice() = runBlocking {
+        val fake = Fake(ArrayDeque(List(20) { 403 }))
+        val api = InnerTube(fake.http, { Account() })
+        var time = 1_000_000L
+        api.clock = { time }
+        suspend fun ask(endpoint: String) = runCatching { api.post(endpoint, JsonObject(emptyMap())) }
+        repeat(5) { assertEquals(403, (ask("browse").exceptionOrNull() as InnerTubeException).code) }
+        assertEquals("the first twice, the others once", 6, fake.posts.size)
+        ask("search")
+        assertEquals("another kind has its own try", 8, fake.posts.size)
+        // A minute later a stale version is thought of again.
+        time += InnerTube.ONCE_MS
+        ask("browse")
+        assertEquals(10, fake.posts.size)
+        // One that works after the page was read again ends it.
+        fake.postAnswers.clear()
+        time += InnerTube.ONCE_MS
+        fake.postAnswers += listOf(403, 200, 403, 200)
+        repeat(2) { assertTrue(ask("browse").isSuccess) }
+        assertEquals(14, fake.posts.size)
+    }
+
+    /** Each letter typed asked again, twice (13 refused requests for one name, 1.9.1 check). */
+    @Test fun typingStopsAskingWhileSearchesAreRefused() = runBlocking {
+        val fake = Fake(ArrayDeque(List(40) { 403 }))
+        val api = InnerTube(fake.http, { Account() })
+        var time = 1_000_000L
+        api.clock = { time }
+        val ytm = YouTubeMusic(api)
+        suspend fun type(letters: String) = runCatching { ytm.searchSuggestionsWithItems(letters) }
+        type("d"); type("da"); type("daf"); type("daft")
+        assertEquals("the first letter's two, then none", 2, fake.posts.size)
+        time += InnerTube.ONCE_MS
+        fake.postAnswers.clear()
+        type("daft p")
+        assertEquals("a minute later it asks again", 3, fake.posts.size)
+        type("daft pu")
+        assertEquals("answered: every letter asks", 4, fake.posts.size)
+        // A refused search quiets typing too; one that is answered again lets it go on.
+        fake.postAnswers += listOf(403, 403)
+        runCatching { api.postAnonymous("search", JsonObject(emptyMap())) }
+        type("daft pun")
+        assertEquals(6, fake.posts.size)
+        api.postAnonymous("search", JsonObject(emptyMap()))
+        type("daft punk")
+        assertEquals(8, fake.posts.size)
+    }
+
+    @Test fun workOfPrismsOwnStopsWhenYouTubeRefuses() {
+        val plain = InnerTubeException("YouTube Music returned HTTP 403", 403)
+        assertTrue("Google's page: at once", RefusalStop().after(YouTubeRefusedException(403)))
+        assertTrue("too many requests: at once", RefusalStop().after(InnerTubeException("429", 429)))
+        val stop = RefusalStop()
+        assertFalse("one page can be refused by itself", stop.after(plain))
+        assertFalse(stop.after(null))
+        assertFalse("answered since", stop.refused)
+        assertFalse(stop.after(plain))
+        assertFalse("offline says nothing either way", stop.after(java.io.IOException("offline")))
+        assertFalse(stop.after(plain))
+        assertTrue("three", stop.after(plain))
+        assertTrue(stop.refused)
+        val offline = RefusalStop()
+        repeat(9) { assertFalse(offline.after(java.io.IOException("offline"))) }
+        assertFalse(offline.after(InnerTubeException("gone", 404)))
+        assertFalse(offline.refused)
     }
 
     @Test fun otherRefusalsAreNotRetried() = runBlocking {
