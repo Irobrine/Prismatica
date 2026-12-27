@@ -3,6 +3,7 @@ package com.prism.music
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.prism.music.data.AccountList
 import com.prism.music.data.SyncState
 import com.prism.music.data.db.SongEntity
 import com.prism.music.data.model.AlbumItem
@@ -229,6 +230,21 @@ class AccountSyncKeepsTest {
         signIn()
         c.library.sync()
         assertEquals(listOf("MPREb_1"), c.library.albums.value.map { it.id })
+    }
+
+    /** I493: a list that couldn't be read looked like one with nothing in it: why is kept with it, until it is read. */
+    @Test fun aListThatCouldntBeReadSaysWhy() = runBlocking {
+        library { _, body, _ -> if (FakeAccountNet.ALBUMS in body || FakeAccountNet.PLAYLISTS in body) 500 to "{}" else null }
+        signIn()
+        c.library.sync()
+        assertEquals("the sync itself went through", SyncState.DONE, c.library.syncState.value)
+        assertEquals(setOf(AccountList.ALBUMS, AccountList.PLAYLISTS), c.library.unread.value.keys)
+        library { _, body, _ -> if ("\"VLLM\"" in body) 500 to "{}" else null }
+        c.library.sync()
+        assertEquals("without the likes nothing is read", AccountList.entries.toSet(), c.library.unread.value.keys)
+        library()
+        c.library.sync()
+        assertEquals(emptyMap<AccountList, String>(), c.library.unread.value)
     }
 
     // ---- dataAa B1 C1

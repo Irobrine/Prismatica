@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.prism.music.R
+import com.prism.music.data.AccountList
 import com.prism.music.data.friendlyMessage
 import com.prism.music.data.innertube.SearchRank
 import com.prism.music.data.model.BrowseItem
@@ -106,8 +107,8 @@ fun TvSearchPlace(nav: TvNav) {
             result = null
             failed = e.friendlyMessage()
         }
-        answered = query
         whole = !typing
+        answered = query
     }
     val submit: (String) -> Unit = { q ->
         query = q; typing = false; submitted++
@@ -158,7 +159,9 @@ fun TvSearchPlace(nav: TvNav) {
 }
 
 /** Library's tabs, in order. */
-enum class TvLibraryTab { PLAYLISTS, ALBUMS, ARTISTS, LIKED, HISTORY }
+enum class TvLibraryTab(/** The account's list it shows; history is Prism's own. */ val read: AccountList?) {
+    PLAYLISTS(AccountList.PLAYLISTS), ALBUMS(AccountList.ALBUMS), ARTISTS(AccountList.ARTISTS), LIKED(AccountList.LIKES), HISTORY(null)
+}
 
 /**
  * Library (TV): your playlists (YouTube's and Prism's own), albums, artists, liked songs and history, as on the phone
@@ -191,7 +194,7 @@ fun TvLibraryPlace(nav: TvNav) {
     val labels = listOf(tr(R.string.playlists), tr(R.string.albums), tr(R.string.artists), tr(R.string.liked_songs), tr(R.string.history))
     val settings by c.settings.flow.collectAsState()
     val sync by c.library.syncState.collectAsState()
-    val syncError by c.library.lastError.collectAsState()
+    val unread by c.library.unread.collectAsState()
     val menu = LocalTvSongMenu.current
     TvLibraryScreen(
         labels, tab.ordinal, { tab = TvLibraryTab.entries[it] },
@@ -201,7 +204,9 @@ fun TvLibraryPlace(nav: TvNav) {
             if (i >= 0) open(c, nav, items[i], items, i, labels[tab.ordinal], radio = false) { scope.launch { it() } }
         },
         // Prism's own lists and history show signed out too; an empty tab says why, and how to fill it.
-        empty = { TvLibraryEmpty(settings.isLoggedIn, sync, syncError) { nav.go(TvRoute.Pair(signIn = true)) } },
+        empty = {
+            TvLibraryEmpty(settings.isLoggedIn, sync, tab.read?.let { unread[it] }, onRetry = { scope.launch { c.library.sync() } }) { nav.go(TvRoute.Pair(signIn = true)) }
+        },
         hold = { item -> menu.holdFor(c, nav, (items.firstOrNull { it.id == item.id } as? SongItem)?.song) },
     )
 }

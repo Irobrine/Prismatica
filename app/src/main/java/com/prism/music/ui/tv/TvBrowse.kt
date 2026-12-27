@@ -480,22 +480,24 @@ private fun rememberTvRetry(failed: String?): TvRetry {
 
 /**
  * An empty Library tab: signed out, why it's empty and "Sign in with your phone" ([onSignIn]); signed in, that it's
- * still loading, why it couldn't load ([error]), or that there's nothing here yet.
+ * still loading, why it couldn't load ([error], with Try again: [onRetry]), or that there's nothing here yet.
  */
 @Composable
-fun TvLibraryEmpty(signedIn: Boolean, sync: SyncState = SyncState.IDLE, error: String? = null, onSignIn: () -> Unit) {
+fun TvLibraryEmpty(signedIn: Boolean, sync: SyncState = SyncState.IDLE, error: String? = null, onRetry: () -> Unit = {}, onSignIn: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.padding(top = 24.dp).width(640.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
             when {
                 !signedIn -> tr(R.string.tv_library_signed_out)
                 sync == SyncState.SYNCING -> tr(R.string.loading_2)
-                sync == SyncState.ERROR && error != null -> error
+                error != null -> error
                 else -> tr(R.string.nothing_here_yet)
             },
             style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant,
         )
         if (!signedIn) TvButton(tr(R.string.tv_sign_in_with_phone), onSignIn, Modifier.tvItem("$TAG_LIBRARY/signin"), icon = PrismIcons.Phone, primary = true)
+        // It stays while the list is read again, so focus isn't lost.
+        else if (error != null) TvButton(tr(R.string.try_again), onRetry, Modifier.tvItem("$TAG_LIBRARY/retry"), icon = PrismIcons.Refresh)
     }
 }
 

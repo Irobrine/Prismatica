@@ -36,6 +36,7 @@ import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.tv.LocalTvFocusMemory
 import com.prism.music.ui.tv.LocalTvScreen
 import com.prism.music.ui.tv.TAG_COLLECTION
+import com.prism.music.ui.tv.TAG_LIBRARY
 import com.prism.music.ui.tv.TAG_SEARCH
 import com.prism.music.ui.tv.TvCollectionPage
 import com.prism.music.ui.tv.TvCollectionScreen
@@ -172,7 +173,6 @@ class TvPagesLoadTest {
         compose.waitUntil(10_000) { compose.mainClock.advanceTimeBy(500); says(why) }
     }
 
-    /** B8: a mix that can't start did nothing at all. */
     /** I489: a search YouTube refuses says so with Try again (it showed "Songs" and nothing under it), and that asks again. */
     @Test fun aRefusedSearchOffersTryAgain() {
         var refusing = true
@@ -219,6 +219,7 @@ class TvPagesLoadTest {
         }
     }
 
+    /** B8: a mix that can't start did nothing at all. */
     @Test fun aMixThatCantStartSaysSo() {
         c.network.setOfflineMode(true)
         val mix = PlaylistItem("RDAMVMabc", "My mix", "", null, isMix = true)
@@ -231,5 +232,16 @@ class TvPagesLoadTest {
         compose.setContent { TvTheme(AppSettings()) { TvLibraryEmpty(signedIn = true, sync = SyncState.SYNCING) {} } }
         compose.waitForIdle()
         assertTrue(says(tr(R.string.loading_2)))
+    }
+
+    /** I493: an account list that couldn't be read said "Nothing here yet", since the sync itself had gone through. */
+    @Test fun aLibraryThatCouldntBeReadSaysSoWithTryAgain() {
+        var again = 0
+        compose.setContent { TvTheme(AppSettings()) { TvLibraryEmpty(signedIn = true, sync = SyncState.DONE, error = "Couldn't read it", onRetry = { again++ }) {} } }
+        compose.waitForIdle()
+        assertTrue(says("Couldn't read it"))
+        compose.onNode(hasTestTag("$TAG_LIBRARY/retry")).requestFocus().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitForIdle()
+        assertEquals(1, again)
     }
 }

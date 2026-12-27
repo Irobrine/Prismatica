@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.data.LibraryRepository
 import com.prism.music.data.LibraryDownloaded
+import com.prism.music.data.AccountList
 import com.prism.music.data.SyncState
 import com.prism.music.data.model.ArtistItem
 import com.prism.music.data.model.SongItem
@@ -519,6 +520,7 @@ fun LibraryScreen(bottomPadding: Dp) {
     // #666: drop playlist ids from Songs "From" that no longer exist in the listener's library once loaded.
     val knownPlaylistIds = remember(myPlaylists) { myPlaylists.mapTo(HashSet()) { it.id } }
     val syncState by c.library.syncState.collectAsState()
+    val unread by c.library.unread.collectAsState()
     LaunchedEffect(songsFrom, knownPlaylistIds, syncState) {
         // Saved only once a sync has read the library this run and its lists are in: offline, or before they load, an
         // empty or partial list would throw away every pick (review of #666).
@@ -820,7 +822,9 @@ fun LibraryScreen(bottomPadding: Dp) {
                             }
                             PrismTextButton(onClick = { nav.go(Routes.LOGIN) }) { Text(tr(R.string.or_sign_in_to_sync_your)) }
                         } else {
-                            EmptyState(PrismIcons.LibraryFilled, tr(R.string.nothing_here_yet), tr(R.string.like_or_download_songs_or_star))
+                            val why = unread[when (tab) { LibTab.ALBUMS -> AccountList.ALBUMS; LibTab.ARTISTS -> AccountList.ARTISTS; else -> AccountList.LIKES }]
+                            if (why != null) ErrorState(why) { scope.launch { c.library.sync() } }
+                            else EmptyState(PrismIcons.LibraryFilled, tr(R.string.nothing_here_yet), tr(R.string.like_or_download_songs_or_star))
                         }
                     }
                 }
@@ -908,6 +912,9 @@ fun LibraryScreen(bottomPadding: Dp) {
                                 PrismTextButton(onClick = { nav.go(Routes.LOGIN) }) { Text(tr(R.string.or_sign_in_to_bring_your)) }
                             }
                         }
+                        // Signed in, but they couldn't be read (I493): not just a page without playlists.
+                        val why = unread[AccountList.PLAYLISTS]
+                        if (settings.isLoggedIn && why != null && myPlaylists.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { ErrorState(why) { scope.launch { c.library.sync() } } }
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             // The count and sort on a line of their own: beside the two buttons, on a 448 dp phone, the
                             // count was squeezed into a column a letter wide. I218 (#749): no padding at the end, so the chip row

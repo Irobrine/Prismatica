@@ -7,6 +7,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.prism.music.data.AccountList
+import com.prism.music.data.prefs.AppSettings
+import com.prism.music.ui.screens.LibraryScreen
 import com.prism.music.ui.screens.SearchScreen
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -79,5 +82,14 @@ class SearchRequestsTest : WidePagesHarness() {
         compose.waitForIdle()
         Thread.sleep(300)
         assertEquals(7, net.searches)
+    }
+
+    /** I493: signed in, with albums that couldn't be read, the tab said "Nothing here yet". */
+    @Test fun aLibraryThatCouldntBeReadSaysWhy() {
+        c.library.unread.value = mapOf(AccountList.ALBUMS to "Couldn't read it")
+        val albums = AppSettings(cookie = "SAPISID=made-up; __Secure-3PAPISID=made-up").let { it.copy(library = it.library.copy(startTab = "ALBUMS")) }
+        show(settings = albums) { LibraryScreen(0.dp) }
+        waitForText("Couldn't read it")
+        waitForText(tr(R.string.try_again))
     }
 }
