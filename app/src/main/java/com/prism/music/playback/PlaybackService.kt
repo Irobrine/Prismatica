@@ -2656,8 +2656,9 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /**
      * The song's music video id. Null with [lookupFailed] = true means YouTube
      * couldn't be reached (worth trying again); otherwise there simply isn't one.
+     * [byItself]: nobody asked for it, so it isn't searched for while YouTube refuses searches.
      */
-    suspend fun videoIdFor(song: Song): VideoLookup {
+    suspend fun videoIdFor(song: Song, byItself: Boolean = false): VideoLookup {
         // An episode from a feed has a picture only when its feed publishes a video file for it (I307b): its video is
         // that file, kept under the episode's own id.
         if (song.isRss) return VideoLookup(song.id.takeIf { c.hasRssVideo(song) })
@@ -2670,7 +2671,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         c.downloads.downloadedVideoId(song.id)?.let { return VideoLookup(it) }
         c.queue.counterparts[song.id]?.let { return VideoLookup(it) }
         if (song.id in c.queue.noVideo) return VideoLookup(null)
-        val found = runCatching { withContext(Dispatchers.IO) { c.ytm.findMusicVideo(song) } }
+        val found = runCatching { withContext(Dispatchers.IO) { c.ytm.findMusicVideo(song, byItself) } }
         found.getOrNull()?.let { c.queue.counterparts[song.id] = it; return VideoLookup(it) }
         found.exceptionOrNull()?.let { android.util.Log.w("PrismVideo", "video lookup for ${song.id} failed: $it") }
         if (found.isSuccess) c.queue.noVideo.add(song.id)
@@ -3003,7 +3004,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val song = item.toSong() ?: return
         if (videoOffFor(song)) return
         scope.launch {
-            val vid = if (song.isLive) song.id else videoIdFor(song).id ?: return@launch
+            val vid = if (song.isLive) song.id else videoIdFor(song, byItself = true).id ?: return@launch
             val at = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: return@launch
             val next = player.getMediaItemAt(at)
             if (!keepVideos() || next.mediaId != song.id || next.videoModeId != null || videoOffFor(song)) return@launch

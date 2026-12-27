@@ -209,8 +209,10 @@ fun SearchScreen(bottomPadding: Dp) {
             keyboard?.show()
         }
     }
-    LaunchedEffect(query) {
+    LaunchedEffect(query, focused) {
         if (query.isBlank()) { suggestions.clear(); suggestedItems.clear(); live = ""; return@LaunchedEffect }
+        // Only shown while typing: nothing is asked for them once the results are (or back on this page).
+        if (!focused) return@LaunchedEffect
         // The listener's own artists and searches come first (from the phone, at once), then YouTube's completions.
         val taste = typingTaste.value.await()
         val mySearches = recents.toList()
@@ -219,15 +221,17 @@ fun SearchScreen(bottomPadding: Dp) {
             com.prism.music.data.innertube.SearchRank.predict(query, taste, mySearches, limit = 2)
         }
         suggestions.clear(); suggestions.addAll(mine)
-        delay(140)
+        delay(250)
         val (s, items) = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { c.ytm.searchSuggestionsWithItems(query) } }
             .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; emptyList<String>() to emptyList() }
         suggestions.clear()
         suggestions.addAll((mine + s).distinctBy { com.prism.music.data.innertube.SearchRank.norm(it) }.take(if (items.isEmpty()) 4 else 3))
         suggestedItems.clear(); suggestedItems.addAll(com.prism.music.data.ExplicitFilter.items(c.settings.current.behavior.explicitContent, items).take(3))
     }
-    LaunchedEffect(query) {
-        if (query.isBlank()) return@LaunchedEffect
+    // I346: a search is seven requests or more, and its results show only once the typing is over. Asked at each pause of
+    // the typing as well, YouTube soon refused every search from the connection.
+    LaunchedEffect(query, focused) {
+        if (query.isBlank() || focused) return@LaunchedEffect
         delay(320)
         live = query.trim()
     }
@@ -279,7 +283,8 @@ fun SearchScreen(bottomPadding: Dp) {
     // A song tapped in the results keeps the queue with "Plays it now, keeps your queue" (#453; C50 found the Songs chip didn't).
     val onSong: (SongItem) -> Unit = { c.player.playTappedSingle(it.song) }
     val open: (BrowseItem) -> Unit = { item ->
-        saveQuery(live); focus.clearFocus()
+        // (From the typing list too, where [live] is still the search before.)
+        saveQuery(query); focus.clearFocus()
         SearchMemory.remember(context, item); opened = SearchMemory.opened(context)
         nav.open(item, onSong)
     }
@@ -377,7 +382,7 @@ fun SearchScreen(bottomPadding: Dp) {
                 // Each once (#330/#346: a row repeated crashed the list with "Key was already used").
                 items(suggestions.filterNot { it.equals(query.trim(), true) }.distinct(), key = { "s:$it" }) { s -> SuggestionRow(PrismIcons.Search, s, onFill = { query = it }) { submit(s) } }
                 // A tap opens or plays one straight away.
-                items(suggestedItems.distinctBy { it.id }, key = { "i:" + it.id }) { item -> ResultRow(item, swipe = true) { saveQuery(query); open(item) } }
+                items(suggestedItems.distinctBy { it.id }, key = { "i:" + it.id }) { item -> ResultRow(item, swipe = true) { open(item) } }
             }
             return@Column
         }

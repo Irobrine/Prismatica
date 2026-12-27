@@ -662,7 +662,7 @@ class MediaTree(private val c: AppContainer, private val feeds: CarFeeds = CarFe
         val liked = c.library.likedShown.value.filter { VoiceSearch.names("${it.title} ${it.artistText}", query) >= 2 }
             .take(SEARCH_EACH).map { playable(it, yours) }
         val taste = runCatching { c.taste.searchTaste() }.getOrDefault(com.prism.music.data.innertube.SearchRank.Taste.NONE)
-        val found = runCatching { c.ytm.searchTop(query, taste) }.getOrNull()
+        val found = runCatching { c.ytm.searchTop(query, taste, live = false) }.getOrNull()
         val top = found?.top?.let { tile(it, grouped(tr(R.string.top_results))) }
         val sections = found?.sections.orEmpty().filter { (f, _) -> f in SEARCH_KINDS }.flatMap { (f, items) ->
             val heading = grouped(f.label)
@@ -748,7 +748,7 @@ class MediaTree(private val c: AppContainer, private val feeds: CarFeeds = CarFe
     /** Whatever Search's Top result is for [text], played as tapping it would. */
     private suspend fun topPick(text: String): VoicePick? {
         val taste = runCatching { c.taste.searchTaste() }.getOrDefault(com.prism.music.data.innertube.SearchRank.Taste.NONE)
-        val found = c.ytm.searchTop(text, taste)
+        val found = c.ytm.searchTop(text, taste, live = false)
         val candidates = listOfNotNull(found.top) + found.sections.firstOrNull { it.first == SearchFilter.SONGS }?.second.orEmpty()
         for (item in candidates) {
             val pick = when (item) {

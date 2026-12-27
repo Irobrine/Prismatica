@@ -129,6 +129,26 @@ class ReviewFixesUiTest {
         assertEquals(LIKED_PLAYLIST_ID, (navigated.last() as Route.PlaylistPage).id)
     }
 
+    /** I493: one list that couldn't be read, while the others were, looked like an empty one. */
+    @Test
+    fun aLibraryTabThatCouldntBeReadSaysSoWithTryAgain() {
+        val refused = com.prism.music.data.innertube.YouTubeRefusedException(403)
+        val source = FakeSource(library = LibraryData(likedSongs = songs, failed = setOf(desktop.data.LibraryPart.ALBUMS), failedBy = refused))
+        rule.setContent {
+            PrismDesktopTheme(settings = HomeLibKit.settings { this }, systemDark = false) {
+                LibraryScreen(isLoggedIn = true, musicSource = source, onPlaySongs = { _, _ -> }, onNavigate = {}, onNewPlaylist = {}, listening = FakeListening())
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("library_tab_albums").performClick()
+        rule.onNodeWithTag("library_error").assertExists()
+        source.library = LibraryData(likedSongs = songs)
+        rule.onNodeWithTag("library_retry").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("library_error").assertDoesNotExist()
+        rule.onNodeWithTag("library_empty").assertExists()
+    }
+
     /** Typing asks once the typing pauses, not once a letter. */
     @Test
     fun searchWaitsForTheTypingToPause() {
