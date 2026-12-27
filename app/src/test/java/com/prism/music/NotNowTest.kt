@@ -187,7 +187,7 @@ class NotNowTest {
         compose.onNodeWithText("Not now (30 days)", useUnmergedTree = true).performClick()
         compose.waitForIdle()
         assertTrue(container.exclusions.isSongNotNow(song.id))
-        assertEquals("Left out for 30 days", notes.single().label)
+        assertEquals("Not suggested for 30 days", notes.single().label)
         notes.single().undo!!.invoke()
         assertFalse(container.exclusions.isSongNotNow(song.id))
     }
