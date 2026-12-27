@@ -3599,6 +3599,7 @@
     <string name="playing_here">Diputar di sini</string>
     <string name="didn_t_accept_the_pairing_try">%1$s tidak menerima penyambungan. Coba lagi.</string>
     <string name="couldn_t_reach_is_prism_open">Tidak dapat terhubung ke %1$s. Apakah Prism Music terbuka di sana, di Wi-Fi yang sama?</string>
+    <string name="pair_pc_firewall">Di komputer: Windows mungkin menanyakan apakah Prism Music boleh menggunakan jaringan Anda. Pilih Izinkan akses. Wi-Fi rumah Anda sebaiknya diatur ke Jaringan pribadi di pengaturan Windows. Wi-Fi tamu bisa memisahkan perangkat satu sama lain.</string>
     <string name="both_devices_need_the_latest_prism">Kedua perangkat butuh Prism Music versi terbaru</string>
     <string name="another_device">Perangkat lain</string>
     <string name="isn_t_paired_with_any_more">%1$s sudah tidak tersambung dengan %2$s</string>

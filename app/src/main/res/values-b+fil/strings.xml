@@ -3651,6 +3651,7 @@
     <string name="playing_here">Nagpe-play dito</string>
     <string name="didn_t_accept_the_pairing_try">Hindi tinanggap ng %1$s ang pairing. Subukan ulit.</string>
     <string name="couldn_t_reach_is_prism_open">Hindi maabot ang %1$s. Bukas ba roon ang Prism Music, sa iisang Wi-Fi?</string>
+    <string name="pair_pc_firewall">Sa computer: Maaaring itanong ng Windows kung puwedeng gamitin ng Prism Music ang network mo. Piliin ang Payagan. Dapat nakatakda sa Pribado ang Wi-Fi mo sa bahay sa mga setting ng Windows. Maaaring paghiwalayin ng guest Wi-Fi ang mga device.</string>
     <string name="both_devices_need_the_latest_prism">Kailangan ng dalawang device ang pinakabagong Prism Music</string>
     <string name="another_device">Ibang device</string>
     <string name="isn_t_paired_with_any_more">Hindi na naka-pair ang %1$s sa %2$s</string>

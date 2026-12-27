@@ -2,6 +2,10 @@ package desktop.ui.lyrics
 
 import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.lyrics.LyricWord
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,10 +45,15 @@ class LyricsTimingTest {
     }
 
     @Test
-    fun romanizerHandlesSupportedScriptsAndKeepsWordTimings() {
+    fun romanizerHandlesSupportedScriptsAndKeepsWordTimings(): Unit = runBlocking {
+        // The phone's romanizer (#941), without a connection: these scripts are spelled out here.
+        val engine = DesktopRomanizer.engine(
+            OkHttpClient.Builder().addInterceptor { throw java.io.IOException("offline") }.build(), null, CoroutineScope(SupervisorJob()),
+        )
+        suspend fun romanizeLine(l: LyricLine) = engine.romanize(l.text, listOf(l), emptySet()).single()
         val latinOnly = listOf(LyricLine(1_000L, "First made-up line"))
         assertFalse(DesktopRomanizer.canRomanize(latinOnly))
-        assertNull(DesktopRomanizer.romanizeLine(latinOnly.first()))
+        assertNull(romanizeLine(latinOnly.first()))
 
         // Synthetic non-Latin phrases (not song lyrics)
         val hangulWords = listOf(
@@ -53,7 +62,7 @@ class LyricsTimingTest {
         )
         val hangulLine = LyricLine(1_000L, "안녕 세상", 2_000L, hangulWords)
         assertTrue(DesktopRomanizer.canRomanize(listOf(hangulLine)))
-        val romanHangul = DesktopRomanizer.romanizeLine(hangulLine)
+        val romanHangul = romanizeLine(hangulLine)
         assertNotNull(romanHangul)
         assertEquals(2, romanHangul!!.words.size)
         assertEquals(1_000L, romanHangul.words[0].startMs)
@@ -64,14 +73,14 @@ class LyricsTimingTest {
 
         val kanaLine = LyricLine(2_000L, "こんにちは")
         assertTrue(DesktopRomanizer.canRomanize(listOf(kanaLine)))
-        assertEquals("konnichiha", DesktopRomanizer.romanizeLine(kanaLine)?.text)
+        assertEquals("konnichiha", romanizeLine(kanaLine)?.text)
 
         val cyrillicLine = LyricLine(3_000L, "привет")
         assertTrue(DesktopRomanizer.canRomanize(listOf(cyrillicLine)))
-        assertEquals("privet", DesktopRomanizer.romanizeLine(cyrillicLine)?.text)
+        assertEquals("privet", romanizeLine(cyrillicLine)?.text)
 
         val greekLine = LyricLine(4_000L, "καλημέρα")
         assertTrue(DesktopRomanizer.canRomanize(listOf(greekLine)))
-        assertEquals("kalimera", DesktopRomanizer.romanizeLine(greekLine)?.text)
+        assertEquals("kalimera", romanizeLine(greekLine)?.text)
     }
 }

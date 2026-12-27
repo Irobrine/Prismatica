@@ -3755,6 +3755,7 @@
     <string name="playing_here">Hraje tady</string>
     <string name="didn_t_accept_the_pairing_try">%1$s nepřijalo spárování. Zkus to znovu.</string>
     <string name="couldn_t_reach_is_prism_open">Nepodařilo se spojit s %1$s. Je tam Prism Music otevřený, na stejné Wi-Fi?</string>
+    <string name="pair_pc_firewall">Na počítači: Windows se může zeptat, zda Prism Music smí používat vaši síť. Zvolte Povolit. Vaše domácí Wi-Fi by měla být v nastavení Windows nastavena jako Soukromá síť. Wi-Fi pro hosty může zařízením bránit, aby se spojila.</string>
     <string name="both_devices_need_the_latest_prism">Obě zařízení potřebují nejnovější Prism Music</string>
     <string name="another_device">Jiné zařízení</string>
     <string name="isn_t_paired_with_any_more">%1$s už není spárované s %2$s</string>

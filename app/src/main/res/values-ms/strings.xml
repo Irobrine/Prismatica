@@ -3599,6 +3599,7 @@
     <string name="playing_here">Dimainkan di sini</string>
     <string name="didn_t_accept_the_pairing_try">%1$s tidak menerima gandingan. Cuba lagi.</string>
     <string name="couldn_t_reach_is_prism_open">Tidak dapat menghubungi %1$s. Adakah Prism Music dibuka di sana, pada Wi-Fi yang sama?</string>
+    <string name="pair_pc_firewall">Pada komputer: Windows mungkin bertanya sama ada Prism Music boleh menggunakan rangkaian anda. Pilih Benarkan akses. Wi-Fi rumah anda patut ditetapkan kepada Peribadi dalam tetapan Windows. Wi-Fi tetamu mungkin mengasingkan peranti antara satu sama lain.</string>
     <string name="both_devices_need_the_latest_prism">Kedua-dua peranti memerlukan Prism Music terkini</string>
     <string name="another_device">Peranti lain</string>
     <string name="isn_t_paired_with_any_more">%1$s tidak lagi digandingkan dengan %2$s</string>

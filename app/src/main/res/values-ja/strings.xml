@@ -3599,6 +3599,7 @@
     <string name="playing_here">ここで再生中</string>
     <string name="didn_t_accept_the_pairing_try">%1$s がペア設定を受け入れませんでした。もう一度お試しください。</string>
     <string name="couldn_t_reach_is_prism_open">%1$s に接続できませんでした。そちらで Prism Music が開いていて、同じ Wi-Fi に接続されていますか？</string>
+    <string name="pair_pc_firewall">パソコン側：Prism Music がネットワークを使ってよいか Windows から確認されることがあります。「許可する」を選んでください。自宅の Wi-Fi は Windows の設定で「プライベート ネットワーク」にしておいてください。ゲスト用 Wi-Fi では端末同士がつながらないことがあります。</string>
     <string name="both_devices_need_the_latest_prism">両方のデバイスに最新の Prism Music が必要です</string>
     <string name="another_device">別のデバイス</string>
     <string name="isn_t_paired_with_any_more">%1$s は %2$s とペア設定されていません</string>

@@ -3703,6 +3703,7 @@
     <string name="playing_here">A tocar aqui</string>
     <string name="didn_t_accept_the_pairing_try">%1$s não aceitou o emparelhamento. Tenta de novo.</string>
     <string name="couldn_t_reach_is_prism_open">Não foi possível chegar a %1$s. O Prism Music está aberto lá, na mesma rede Wi-Fi?</string>
+    <string name="pair_pc_firewall">No computador: O Windows pode perguntar se o Prism Music pode usar a tua rede. Escolhe Permitir. A tua rede Wi-Fi de casa deve estar definida como Rede privada nas definições do Windows. Uma rede Wi-Fi de convidados pode manter os dispositivos isolados.</string>
     <string name="both_devices_need_the_latest_prism">Os dois dispositivos precisam da versão mais recente do Prism Music</string>
     <string name="another_device">Outro dispositivo</string>
     <string name="isn_t_paired_with_any_more">%1$s já não está emparelhado com %2$s</string>

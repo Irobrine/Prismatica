@@ -3599,6 +3599,7 @@
     <string name="playing_here">Đang phát ở đây</string>
     <string name="didn_t_accept_the_pairing_try">%1$s không chấp nhận ghép nối. Hãy thử lại.</string>
     <string name="couldn_t_reach_is_prism_open">Không kết nối được %1$s. Prism Music có đang mở ở đó, trên cùng Wi-Fi không?</string>
+    <string name="pair_pc_firewall">Trên máy tính: Windows có thể hỏi liệu Prism Music có được dùng mạng của bạn không. Hãy chọn Cho phép. Wi-Fi ở nhà của bạn nên được đặt là Riêng tư trong cài đặt Windows. Wi-Fi dành cho khách có thể ngăn các thiết bị kết nối với nhau.</string>
     <string name="both_devices_need_the_latest_prism">Cả hai thiết bị cần Prism Music mới nhất</string>
     <string name="another_device">Thiết bị khác</string>
     <string name="isn_t_paired_with_any_more">%1$s không còn ghép nối với %2$s</string>

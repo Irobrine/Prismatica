@@ -3703,6 +3703,7 @@
     <string name="playing_here">מתנגן כאן</string>
     <string name="didn_t_accept_the_pairing_try">%1$s לא אישר את ההתאמה. נסה שוב.</string>
     <string name="couldn_t_reach_is_prism_open">אין גישה אל %1$s. האם Prism Music פתוח שם, באותה רשת Wi-Fi?</string>
+    <string name="pair_pc_firewall">במחשב: ייתכן ש-Windows ישאל אם Prism Music יכול להשתמש ברשת שלכם. בחרו באפשר. רשת ה-Wi-Fi בבית צריכה להיות מוגדרת כרשת פרטית בהגדרות Windows. רשת Wi-Fi לאורחים עלולה להפריד בין מכשירים.</string>
     <string name="both_devices_need_the_latest_prism">שני המכשירים צריכים את הגרסה האחרונה של Prism Music</string>
     <string name="another_device">מכשיר אחר</string>
     <string name="isn_t_paired_with_any_more">%1$s כבר לא מותאם עם %2$s</string>

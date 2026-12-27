@@ -45,6 +45,15 @@ fun HandoffDialogs() {
     bringFor?.takeIf { signInFor == null }?.let { tv -> TvBringAsk(tv) { handoff.askBring(null) } }
     val bringing by handoff.bringing.collectAsState()
     bringing?.let { b -> TvBringProgress(b, onTryAgain = { handoff.dismissBringing(); handoff.askBring(b.device) }, onClose = { handoff.dismissBringing() }) }
+    // #940: the computer's code was answered but the computer wasn't reached.
+    val unreached by handoff.computerUnreached.collectAsState()
+    unreached?.let { name ->
+        AlertDialog(
+            onDismissRequest = handoff::dismissComputerUnreached,
+            text = { Text(tr(R.string.couldn_t_reach_is_prism_open, name) + "\n\n" + tr(R.string.pair_pc_firewall), Modifier.testTag("computerUnreached")) },
+            confirmButton = { PrismTextButton(onClick = handoff::dismissComputerUnreached) { Text(tr(R.string.close)) } },
+        )
+    }
     // A pairing link (a TV's QR code, or any page or app that opens one): nothing happens until the listener says yes.
     val linkPair by handoff.linkPair.collectAsState()
     val settings by LocalContainer.current.settings.flow.collectAsState()

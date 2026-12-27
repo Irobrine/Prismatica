@@ -3651,6 +3651,7 @@
     <string name="playing_here">در حال پخش در اینجا</string>
     <string name="didn_t_accept_the_pairing_try">%1$s جفت‌سازی را نپذیرفت. دوباره امتحان کنید.</string>
     <string name="couldn_t_reach_is_prism_open">اتصال به %1$s ممکن نشد. آیا Prism Music آنجا باز است و روی همان Wi-Fi است؟</string>
+    <string name="pair_pc_firewall">در رایانه: ممکن است Windows بپرسد که آیا Prism Music می‌تواند از شبکهٔ شما استفاده کند. «اجازه دادن» را انتخاب کنید. Wi-Fi خانهٔ شما باید در تنظیمات Windows روی «خصوصی» باشد. Wi-Fi مهمان ممکن است دستگاه‌ها را از هم جدا نگه دارد.</string>
     <string name="both_devices_need_the_latest_prism">هر دو دستگاه به آخرین نسخه Prism Music نیاز دارند</string>
     <string name="another_device">دستگاهی دیگر</string>
     <string name="isn_t_paired_with_any_more">%1$s دیگر با %2$s جفت نیست</string>

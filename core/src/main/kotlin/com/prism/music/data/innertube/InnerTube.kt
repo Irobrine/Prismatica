@@ -186,10 +186,26 @@ class InnerTube(
     private var trimmed: Pair<ReadFor, Trim>? = null
     private val trimNow: Trim get() = trimmed?.takeIf { (account, _) -> account.still(current) }?.second ?: Trim.NONE
 
-    /** The phone's language as YouTube takes it. */
+    /**
+     * The phone's language as YouTube takes it. Where YouTube tells two kinds of one language apart, the kind goes
+     * along (#939): "zh" alone is answered in Simplified Chinese, "pt" alone in Brazil's Portuguese. The same split as
+     * Prism's own translations.
+     */
     private val hl: String get() = hlFor(trimNow)
-    private fun hlFor(trim: Trim): String =
-        if (trim == Trim.ALL) "en" else locale.language.lowercase().takeIf { it.matches(LANGUAGE_CODE) } ?: "en"
+    private fun hlFor(trim: Trim): String {
+        if (trim == Trim.ALL) return "en"
+        val l = locale
+        return when (val language = l.language.lowercase().takeIf { it.matches(LANGUAGE_CODE) } ?: "en") {
+            // The script says which characters are read, whatever the region; without one the region does.
+            "zh" -> when {
+                l.script == "Hans" || (l.script != "Hant" && l.country !in setOf("TW", "HK", "MO")) -> "zh-CN"
+                l.country == "HK" || l.country == "MO" -> "zh-HK"
+                else -> "zh-TW"
+            }
+            "pt" -> if (l.country.isEmpty() || l.country == "BR") "pt" else "pt-PT"
+            else -> language
+        }
+    }
 
     /**
      * The country picked in Settings (for places YouTube Music isn't offered), else the phone's. Regions that aren't

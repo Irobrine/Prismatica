@@ -289,11 +289,18 @@ fun main(args: Array<String>) {
             val lyricsRepo = remember { LyricsRepository(net.http, lyricsDao, ytm, { settingsRepo.current }).also { it.userLyrics = lyricTools.userLyrics } }
             val lyricsLoader = remember { RepositoryLyricsLoader(lyricsRepo) }
             // The phone's lyrics and backgrounds, shared (desktop.ui.shared): its lyric services and translation, on this connection.
+            // #941: romanized lyrics as on the phone, kept in the database. One for the window: the Japanese reader is large.
+            val romanizer = remember {
+                lazy {
+                    desktop.ui.lyrics.DesktopRomanizer.engine(net.http, database?.romanized, appScope)
+                }
+            }
             val sharedParts = remember {
                 desktop.ui.shared.SharedParts(
                     lyrics = { lyricsRepo },
                     translator = { com.prism.music.data.lyrics.LyricsTranslator(net.http, File(dataDir, "translations")) },
                     lyricTools = lyricTools,
+                    romanizer = { romanizer.value },
                 )
             }
             val imageLoader = remember { DesktopImageLoader(net.http, cacheDir = File(dataDir, "cache/covers")) }

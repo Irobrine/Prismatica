@@ -3599,6 +3599,7 @@
     <string name="playing_here">正在這裡播放</string>
     <string name="didn_t_accept_the_pairing_try">%1$s 沒有接受配對。請再試一次。</string>
     <string name="couldn_t_reach_is_prism_open">無法連線到 %1$s。該裝置上的 Prism Music 是否已開啟，並連到同一個 Wi-Fi？</string>
+    <string name="pair_pc_firewall">在電腦上：Windows 可能會詢問 Prism Music 能否使用你的網路。請選擇「允許」。你家裡的 Wi-Fi 應在 Windows 設定中設為「私人網路」。訪客 Wi-Fi 可能會讓裝置彼此無法連線。</string>
     <string name="both_devices_need_the_latest_prism">兩部裝置都需要最新版的 Prism Music</string>
     <string name="another_device">另一部裝置</string>
     <string name="isn_t_paired_with_any_more">%1$s 已不再與 %2$s 配對</string>

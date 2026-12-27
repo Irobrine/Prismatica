@@ -34,7 +34,7 @@ fun LiveFullPlayer(
     val p = away.player
     val parts = LocalSharedParts.current
     CompositionLocalProvider(
-        LocalSharedParts provides remember(parts) { SharedParts(parts.lyrics, parts.translator) },
+        LocalSharedParts provides remember(parts) { SharedParts(parts.lyrics, parts.translator, romanizer = parts.romanizer) },
         LocalMusicVideos provides null, LocalDesktopCanvas provides null, LocalSongExtras provides null, LocalSing provides null,
     ) {
         FullPlayerView(

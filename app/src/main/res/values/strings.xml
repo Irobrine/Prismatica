@@ -4167,6 +4167,7 @@
     <string name="playing_here">Playing here</string>
     <string name="didn_t_accept_the_pairing_try">%1$s didn\'t accept the pairing. Try again.</string>
     <string name="couldn_t_reach_is_prism_open">Couldn\'t reach %1$s. Is Prism Music open there, on the same Wi-Fi?</string>
+    <string name="pair_pc_firewall">On the computer: Windows may ask whether Prism Music can use your network. Choose Allow. Your home Wi-Fi should be set to Private network in Windows settings. A guest Wi-Fi can keep devices apart.</string>
     <string name="both_devices_need_the_latest_prism">Both devices need the latest Prism Music</string>
     <string name="another_device">Another device</string>
     <string name="isn_t_paired_with_any_more">%1$s isn\'t paired with %2$s any more</string>

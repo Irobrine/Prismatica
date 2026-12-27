@@ -3651,6 +3651,7 @@
     <string name="playing_here">Burada çalıyor</string>
     <string name="didn_t_accept_the_pairing_try">%1$s eşlemeyi kabul etmedi. Tekrar dene.</string>
     <string name="couldn_t_reach_is_prism_open">%1$s cihazına ulaşılamadı. Orada Prism Music açık ve aynı Wi-Fi\'da mı?</string>
+    <string name="pair_pc_firewall">Bilgisayarda: Windows, Prism Music\'in ağını kullanıp kullanamayacağını sorabilir. İzin ver\'i seç. Evdeki Wi-Fi\'ın Windows ayarlarında Özel ağ olarak ayarlanmış olmalı. Misafir Wi-Fi ağı cihazları birbirinden ayrı tutabilir.</string>
     <string name="both_devices_need_the_latest_prism">İki cihazda da Prism Music\'in en son sürümü olmalı</string>
     <string name="another_device">Başka bir cihaz</string>
     <string name="isn_t_paired_with_any_more">%1$s artık %2$s ile eşli değil</string>
