@@ -101,7 +101,7 @@
     <string name="d_override_theme_info">System follows Windows\' dark mode. Black is Dark on true black: whichever background you picked, its colors and patterns stay, quieter, over black. System and Light keep the black you picked last: pick Black, then System, for black pages at night.</string>
     <string name="d_override_hist_info">What Prism Music keeps of what you play and search, on this computer, and what it tells your YouTube Music history when you\'re signed in.</string>
     <string name="d_override_tune_familiar_new_info">Goes by your own history on this computer, so it\'s exact: songs you\'ve played against songs you haven\'t. Toward Familiar, your own music joins the radio too.</string>
-    <string name="d_override_tune_radios_info">For every radio and for autoplay. In the middle, a radio plays as it comes. Each slider only goes by what Prism Music knows about a song, and a song it knows nothing about isn\'t moved.</string>
+    <string name="d_override_tune_radios_info">For every radio and for autoplay. In the middle, radios play as usual. Each slider only goes by what Prism Music knows about a song, and a song it knows nothing about isn\'t moved.</string>
     <string name="d_override_artist_show_info">You and this artist: your first play, plays, time and top song, counted on this computer. Essentials for you: their top songs, moved by what you play. Your liked songs: the songs of theirs you\'ve liked, when there are some. Bio from Wikipedia: a short bio in your language, when Prism Music is sure it\'s them.</string>
     <string name="d_override_drag_section_info">Drag a section\'s grip to move it; click it to show or hide it.</string>
     <string name="d_override_speed_dial_ytm_info">Speed dial starts with YouTube Music\'s own tiles and fills up with what you play most on this computer. On, it keeps to YouTube Music\'s. When YouTube Music has none (signed out, or offline), yours still show.</string>
@@ -502,7 +502,7 @@
     <string name="d_pause_canvas_hidden">Pause Canvas while hidden</string>
     <string name="d_pause_canvas_hidden_info">While Prism Music is minimized or in the tray, no Canvas is looked up or downloaded. It can take a few seconds to show when you open Prism Music again.</string>
     <string name="d_same_as_windows">Same as Windows</string>
-    <string name="d_output_device_info">The speaker or headphones Prism Music plays on. If the device you pick is unplugged, the music goes on with the one Windows uses until yours is back. This is for this computer only.</string>
+    <string name="d_output_device_info">The speaker or headphones Prism Music plays on. If the device you pick is unplugged, the music switches to the one Windows uses until yours is back. This is for this computer only.</string>
     <!-- A party by link (#423) -->
     <string name="d_party_paste">Paste a party link</string>
     <string name="d_party_copied">Link copied. Paste it in a message to your friends.</string>
@@ -512,5 +512,5 @@
     <string name="d_whats_new_home_title">At home on your computer</string>
     <string name="d_whats_new_home">Previous, Play/Pause and Next sit under the taskbar preview, and F11 fills the screen. In %1$s, set keys that work while another program is in front. In %2$s, pick the speaker or headphones to play on.</string>
     <!-- Said after a song's name, when a music file in the queue was moved, deleted or is on another device -->
-    <string name="d_file_not_here">Its file isn\'t on this computer</string>
+    <string name="d_file_not_here">This file isn\'t on this computer</string>
 </resources>

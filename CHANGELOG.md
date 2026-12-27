@@ -11,11 +11,11 @@ The new things below are in the Android app; a line says so when it is on Window
 ### New
 
 - **Prism is now Prism Music:** the app has its full name under the icon, in every sentence and all 32 languages, on TV, on the Windows window and in the installer. "Prism" on its own is now the family of apps. Nothing else changes, and updates keep your library and settings.
-- **Radios that listen back:** skip two songs by one artist right away and that artist's songs move back in radios and Autoplay, further with each skip, and hearing one through brings them back. Like a song, and some of the next ones are close to it. Only songs Prism Music picked move, and it's forgotten when the session ends. "Adapt as I listen" under Playback turns it off.
+- **Radios that adapt to you:** skip two songs by one artist right away and that artist's songs move back in radios and Autoplay, further with each skip, and hearing one through brings them back. Like a song, and some of the next ones are close to it. Only songs Prism Music picked move, and it's forgotten when the session ends. "Adapt as I listen" under Playback turns it off.
 - **Radios that keep to your language:** when most of the last few songs you heard share a language, songs clearly in another one move back in radios and Autoplay. Prism Music goes by the letters in titles, lyrics already on your phone and genres it knows, so it can't always tell, and a mixed session is left alone. The same switch turns it off.
 - **Suggested songs under your playlists:** a few songs that fit, each added with one tap, at the end of a playlist you can change. Off until you turn it on under Recommendations & history (#880).
 - **Continue on Home:** albums, playlists and podcasts you stopped halfway, in one row. A tap carries on where you left off. On for new installs, offered once to everyone else.
-- **For now on Home:** a row of what you usually play around this hour, on weekdays or weekends, from the history on your phone. Add it in Customize Home.
+- **For right now on Home:** a row of what you usually play around this hour, on weekdays or weekends, from the history on your phone. Add it in Customize Home.
 - **Not now:** leave a song or an artist out of Prism Music's picks for 30 days from its ⋯ menu, without changing your taste. Undo right away, or bring it back under Exclusions.
 - **New episode alerts for podcasts:** turn on "New episodes" in a show's ⋯ menu, and Prism Music tells you when it has one. Off until you turn it on.
 - **Choose the layout:** Settings → Tabs & mini player → Layout can keep the phone's layout on a wide screen, or use the tablet's from 600 dp wide (#895).
@@ -51,7 +51,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Song menu on TV**: hold OK on a song to play it next, add it to the queue, like it, or go to its album or artist. In the queue you can also remove it.
 - **Playback buttons on the Windows taskbar**: Previous, Play/Pause and Next under the taskbar preview, and Previous in the tray menu.
 - **Smart playlists on TV** find new songs by their rules, where the TV has what they need. Rules about sound, downloads or the last days keep the list your phone sent.
-- **More control on TV**: sleep timer, When the queue ends and Mono sound, in the TV's settings; the sleep timer is in the player's menu too.
+- **More control on TV**: sleep timer, When the queue ends and Mono audio, in the TV's settings; the sleep timer is in the player's menu too.
 - **Black screen on TV**: in the player's menu, turns the picture black while the music plays on. Any key brings it back; the volume keys don't. When the sleep timer ends, it stays black (#636).
 - **Choose the sound device on Windows**: Settings → Player → Output device plays Prism Music on the speaker or headphones you pick. If they're unplugged, the music goes on with Windows' own until they're back.
 - **Shortcuts anywhere on Windows**: set your own keys for Play/Pause, Next, Previous, Like and the mini player that work while another program is in front. Off by default, in Settings → Keys & mouse.
@@ -66,11 +66,11 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Save as a file**: a playlist, your Liked songs or an album as an M3U8 or CSV file.
 - Settings says what the space for Smart Downloads counts, and Downloads shows how much is yours and how much Prism Music added (#870).
 - Fixed: a smart playlist without a limit reached your other devices limited to 50 songs.
-- **Fresh shuffle:** in Settings, Playback, set Shuffle to "Fresh first" and songs you heard in the last few days come later. Nothing is left out. Off until you pick it.
+- **Fewer repeats in shuffle:** in Settings, Playback, set Shuffle to "Fewer repeats" and songs you heard in the last few days come later. Nothing is left out. Off until you pick it.
 - **Two new playlist sorts:** Least played and Not played lately.
 - **Prism Music name on shared cards:** lyric cards now carry the same small name as your other shared pictures, and Settings, Accounts & sharing has one switch for all of them. On by default.
 - **The support card comes sooner:** the one-time card on Home now shows after 30 hours of listening instead of 100. If you've already seen it, it won't come back.
-- **Mono sound:** both ears hear everything, for one earbud or hearing on one side. Settings → Sound quality. Prism Spatial is off while it's on. Hi-res songs follow the next time Prism Music starts.
+- **Mono audio:** both ears hear everything, for one earbud or hearing on one side. Settings → Sound quality. Prism Spatial is off while it's on. Hi-res songs follow the next time Prism Music starts.
 - **Sleep timer by songs:** stop after 2, 3, 5 or 10 songs. Skipped songs don't count, and the player shows how many are left.
 - **Back to the line being sung:** scroll through the lyrics and a small button takes you back, also while the music is paused (#764).
 - **GitHub Sponsors:** Settings, Backup & about has a second way to support Prism Music, beside Ko-fi, on the phone and on Windows.
