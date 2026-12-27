@@ -92,7 +92,6 @@ private object OfflineParts {
     fun translator(): LyricsTranslator = LyricsTranslator(http)
     fun romanizer(): Romanizer = desktop.ui.lyrics.DesktopRomanizer.engine(http, null, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()))
 }
-}
 
 /** The phone's way from a Context to the app's parts; only the shared recap worker names it, and it never runs here. */
 val android.content.Context.container: AppContainer
