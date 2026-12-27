@@ -667,6 +667,7 @@ class LibraryRepository(private val c: AppContainer) {
                 whole = went >= ids.size
                 say = tr(R.string.restored_as_a_new_playlist) + if (whole) "" else " · " + tr(R.string.imp_matching_n_of_n, went, ids.size)
                 runCatching { c.transitions.move(copy.id, made) }
+                c.offline.copyPage(copy.id, made)
                 made
             }
             copy.folder?.takeIf { f -> c.prismLibrary.folders.value.any { it.id == f } }?.let { c.prismLibrary.moveToFolder(new, it) }

@@ -796,7 +796,7 @@ class AppContainer(val app: Application) {
     /** Playlists and saved albums kept on the phone (no account needed). */
     val prismLibrary = com.prism.music.data.PrismLibrary(java.io.File(app.filesDir, "library")).also { lib ->
         lib.addDeleteListener { library.playlistDeleted(it) }
-        lib.onDeleted = { id -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { transitions.forgetPlaylist(id) } } }
+        lib.onDeleted = { id -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { offline.dropPage(id); transitions.forgetPlaylist(id) } } }
     }
     /**
      * Sync 1b: Prism's playlists kept in the YouTube account (off as Prism comes). Follows Prism's playlists and the
