@@ -534,12 +534,15 @@ private fun YouTubeLiveGroup() {
     val on by live.on.collectAsState()
     val last by live.lastCheck.collectAsState()
     val guard by live.guard.state.collectAsState()
+    val why by live.guard.why.collectAsState()
     Group(tr(R.string.ytlive_group)) {
         if (!signedIn) {
             Item(tr(R.string.ytlive_title), tr(R.string.ytlive_sign_in), onClick = {}, icon = PrismIcons.History, info = tr(R.string.ytlive_info))
         } else {
             val detail = when {
                 !on -> tr(R.string.ytlive_sub_off)
+                why == com.prism.music.data.imports.LiveGuard.Why.REFUSED -> tr(R.string.youtube_is_refusing_connection)
+                why == com.prism.music.data.imports.LiveGuard.Why.OFFLINE -> tr(R.string.you_re_offline)
                 guard == com.prism.music.data.imports.LiveGuard.State.PAUSED -> tr(R.string.ytlive_sub_paused)
                 guard == com.prism.music.data.imports.LiveGuard.State.NOT_ANSWERING -> tr(R.string.ytlive_sub_retry)
                 last == null -> tr(R.string.ytlive_sub_first)

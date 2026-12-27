@@ -1,6 +1,7 @@
 package com.prism.music.data.imports
 
 import android.content.SharedPreferences
+import com.prism.music.data.innertube.InnerTubeException
 import com.prism.music.data.spotify.SpotifyGuard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,12 +19,29 @@ class LiveGuard(
 ) {
     enum class State { OK, NOT_ANSWERING, PAUSED }
 
+    /** Why the last try failed (I514): the page says it. */
+    enum class Why { REFUSED, OFFLINE, OTHER }
+
     private val failuresKey = FAILURES
     private val pausedKey = PAUSED_UNTIL
 
     private val _state = MutableStateFlow(stateNow())
     /** What the page says, worked out when asked for: a pause ends without a run. */
     val state: StateFlow<State> get() = _state.also { it.value = stateNow() }
+
+    private val _why = MutableStateFlow(whyNow())
+    /** Why the last try failed; null when it worked, or nothing was tried since a reset. */
+    val why: StateFlow<Why?> = _why
+
+    private fun whyNow() = prefs.getString(WHY, null)?.let { n -> Why.entries.firstOrNull { it.name == n } }
+
+    /** When the last try failed ([why]). */
+    val failedAt: Long get() = prefs.getLong(FAILED_AT, 0)
+
+    private fun note(why: Why) {
+        prefs.edit().putString(WHY, why.name).putLong(FAILED_AT, now()).apply()
+        _why.value = why
+    }
 
     val failures: Int get() = prefs.getInt(failuresKey, 0)
     val pausedUntil: Long get() = prefs.getLong(pausedKey, 0)
@@ -38,14 +56,16 @@ class LiveGuard(
     }
 
     fun succeeded() {
-        if (failures != 0 || pausedUntil != 0L) prefs.edit().remove(failuresKey).remove(pausedKey).apply()
+        if (failures != 0 || pausedUntil != 0L || _why.value != null) prefs.edit().remove(failuresKey).remove(pausedKey).remove(WHY).remove(FAILED_AT).apply()
+        _why.value = null
         _state.value = State.OK
     }
 
     /** A run failed with [e]. Returns true when that paused the source. */
     fun failed(e: Throwable): Boolean {
         // No internet isn't YouTube failing.
-        if (SpotifyGuard.noConnection(e)) return false
+        if (SpotifyGuard.noConnection(e)) { note(Why.OFFLINE); return false }
+        note(if (generateSequence(e) { it.cause }.take(8).any { (it as? InnerTubeException)?.refused == true }) Why.REFUSED else Why.OTHER)
         val n = failures + 1
         val edit = prefs.edit()
         val paused = n >= LIMIT
@@ -63,7 +83,8 @@ class LiveGuard(
 
     /** Turned off and on again, or signed out. */
     fun reset() {
-        prefs.edit().remove(failuresKey).remove(pausedKey).apply()
+        prefs.edit().remove(failuresKey).remove(pausedKey).remove(WHY).remove(FAILED_AT).apply()
+        _why.value = null
         _state.value = State.OK
     }
 
@@ -72,5 +93,7 @@ class LiveGuard(
         const val FAILURES = "guard_failures"
         const val PAUSED_UNTIL = "guard_paused_until"
         const val DAY_MS = 86_400_000L
+        private const val WHY = "guard_why"
+        private const val FAILED_AT = "guard_failed_at"
     }
 }

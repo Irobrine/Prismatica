@@ -130,6 +130,11 @@ class HistoryImports(private val c: AppContainer) {
     /** One read of the History page (the job's), if on, signed in and not paused. */
     suspend fun runYouTubeLive(): Int? = withContext(Dispatchers.IO) { youtubeLive.run() }
 
+    /** I514: the app was opened; one read when the job is late ([YouTubeLive.runIfLate]). */
+    suspend fun catchUpYouTubeLive(): Int? = withContext(Dispatchers.IO) {
+        youtubeLive.runIfLate(refusedNow = c.innerTube.refusal() != null)
+    }
+
     /** What Replay, Rewind and the Replay card count now. */
     fun replay(): PlayStats = stats(_counted.value)
 
