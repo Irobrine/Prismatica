@@ -2,6 +2,7 @@ package com.prism.music.playback
 
 import com.prism.music.tr
 import com.prism.music.data.friendlyMessage
+import com.prism.music.data.videoUnplayable
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -57,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -2178,6 +2180,12 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             if (!stillThere()) return@launch
             if (!player.hasNextMediaItem()) {
                 c.player.reportError(if (bare) why else tr(R.string.stopped_after_refusal, title, why))
+                // A link to no video: a player that says "Loading…" for good has nothing to show.
+                if (id != null && title == tr(R.string.loading_2) && player.mediaItemCount == 1 && !togetherNow() && cause.videoUnplayable()) {
+                    c.player.dropDeadLink(id)
+                    withTimeoutOrNull(3_000) { c.player.currentSong.first { it == null } }
+                    com.prism.music.linkMissed.tell()
+                }
                 return@launch
             }
             // (Not play(): paused meanwhile, the next song waits paused.)

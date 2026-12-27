@@ -401,6 +401,17 @@ data class ResolvedStream(
     val heldBack: com.prism.music.data.prefs.AudioQuality? = null,
 )
 
+/**
+ * Why a video didn't load, from NewPipe's [e] in its place: its "JSON response is too short" (its answer to a link to no
+ * video at all) is about its own reading. Then it's that the video is [gone], when YouTube said so (in English, whatever
+ * language it said it in: the apps put it in their own words), or nothing.
+ */
+internal fun whyNot(e: Exception, gone: Boolean): String? = when {
+    e !is org.schabi.newpipe.extractor.exceptions.ParsingException || e is ContentNotAvailableException -> e.message
+    gone -> "Video unavailable"
+    else -> null
+}
+
 /** [refused]: YouTube won't play it to this account any way it was asked ([RefusedSongs]): asking again at once gets the same. */
 class StreamException(message: String, cause: Throwable? = null, val refused: Boolean = false) : Exception(message, cause)
 
@@ -1250,7 +1261,7 @@ class StreamResolver(
                 newPipeBlockedUntil = System.currentTimeMillis() + BLOCK_BACKOFF_MS
                 CoreLog.w("StreamResolver", "YouTube is blocking anonymous web playback here; using other clients for a while: $e")
             }
-            val why = if (blocked) BLOCKED else e.message ?: CoreStrings.text(CoreText.COULDN_T_LOAD_THIS_TRACK)
+            val why = if (blocked) BLOCKED else whyNot(e, gone = goneDirectly.remove(videoId)) ?: CoreStrings.text(CoreText.COULDN_T_LOAD_THIS_TRACK)
             // Signed out, no way plays an age-restricted video: said now, not after the ways below have each been tried.
             if (!signedIn && e is AgeRestrictedContentException) throw ageRestricted(e)
             // #531: signed out, neither the visionOS app nor NewPipe (which asks as visionOS too) plays "made for kids"
@@ -1380,6 +1391,9 @@ class StreamResolver(
         diag("$videoId: signed-out TV link ${if (answer == 403) "still refused" else "served (HTTP $answer)"} after $ms ms")
     }
 
+    /** Videos the visionOS app was told don't exist, until NewPipe has been asked too. */
+    private val goneDirectly = ConcurrentHashMap.newKeySet<String>()
+
     /** Until when [directFormats] is skipped: YouTube was answering it with bot checks from this network. */
     @Volatile
     private var directOffUntil = 0L
@@ -1411,6 +1425,7 @@ class StreamResolver(
             val reason = res.str("playabilityStatus", "reason")
             CoreLog.i("StreamResolver", "Direct lookup of $videoId: $status ($reason)")
             runCatching { CoreLog.diag("stream", "$videoId, asked directly: $status ($reason)") }
+            if (status == "ERROR") goneDirectly += videoId
             // YouTube's own mark of an age gate, whatever language it words the reason in.
             if (!signedIn && (res.obj("playabilityStatus")?.get("desktopLegacyAgeGateReason") != null ||
                     status == "AGE_VERIFICATION_REQUIRED" || status == "AGE_CHECK_REQUIRED" ||

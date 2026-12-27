@@ -101,6 +101,30 @@ class RefusedRunServiceTest {
         } finally { c.player.testPlayer = null }
     }
 
+    /** A16, 27 Dec: a link to a made-up video left a player that said "Loading…" for good. */
+    @Test fun aDeadLinkLeavesThePlayer() {
+        val p = started(1)
+        c.player.testPlayer = p as androidx.media3.exoplayer.ExoPlayer
+        try {
+            c.player.dropDeadLink("local:another")
+            assertEquals("only the link's own song", 1, p.mediaItemCount)
+            c.player.dropDeadLink(songs[0].id)
+            assertEquals(0, p.mediaItemCount)
+        } finally { c.player.testPlayer = null }
+    }
+
+    /** A link YouTube told nothing about, whose sound failed for another reason: Play may still play it. */
+    @Test fun aLinkThatMayStillPlayStays() {
+        val s = Robolectric.buildService(PlaybackService::class.java).create().also { running = it }.get()
+        pass()
+        s.player.setMediaItem(Song("local:gone01", tr(R.string.loading_2)).toMediaItem().buildUpon().setUri("file:///not/here/01.m4a").build())
+        s.player.playWhenReady = true
+        s.player.prepare()
+        soon("the reason") { said.isNotEmpty() && !s.movingOn }
+        repeat(20) { pass() }
+        assertEquals(1, s.player.mediaItemCount)
+    }
+
     @Test fun songsNeverHeardArentRecentlyPlayed() {
         val p = started(4)
         soon("the last one") { p.currentMediaItemIndex == 3 }
