@@ -20,6 +20,7 @@ import com.prism.music.data.lyrics.LyricWord
 import com.prism.music.data.lyrics.Lyrics
 import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.Song
+import com.prism.music.data.lyrics.roman.Hangul
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.LyricsSource
 import com.prism.music.data.prefs.RomanizeMode
@@ -222,7 +223,7 @@ class FullPlayerLyricsUiTest {
         )
         val korean = LyricLine(1_000L, "안녕하세요")
         val lyrics = Lyrics(source = LyricsSource.LRCLIB, synced = true, lines = listOf(korean, LyricLine(5_000L, "こんにちは")))
-        val roman = DesktopRomanizer.romanizeLine(korean)!!.text
+        val roman = Hangul.romanize(korean.text)
 
         rule.setContent {
             PrismDesktopTheme {
@@ -243,6 +244,23 @@ class FullPlayerLyricsUiTest {
         rule.waitUntil(timeoutMillis = 3_000L) { rule.onAllNodesWithText(roman).fetchSemanticsNodes().isEmpty() }
     }
 
+    /** #941: a Japanese line's kanji stayed as they were ("君no運命no…"): read with the phone's dictionary, as there. */
+    @Test
+    fun japaneseKanjiAreReadOnThisComputer() {
+        val player = FakePlayer(
+            PlayerState(queue = listOf(songA), index = 0, positionMs = 2_000L, durationMs = 200_000L)
+        )
+        val lyrics = Lyrics(source = LyricsSource.LRCLIB, synced = true, lines = listOf(LyricLine(1_000L, "君の運命の人は僕じゃない")))
+        rule.setContent {
+            PrismDesktopTheme {
+                PrismDesktopShell(player = player, searchSource = emptySearch, lyricsLoader = LyricsLoader { lyrics }, initialFullPlayerOpen = true)
+            }
+        }
+        rule.waitUntil(timeoutMillis = 30_000L) {
+            rule.onAllNodesWithText("kimi no unmei no hito wa boku", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test
     fun romanizingOffInSettingsShowsNoLatinLettersUntilAskedForTheSong() {
         val player = FakePlayer(
@@ -250,7 +268,7 @@ class FullPlayerLyricsUiTest {
         )
         val korean = LyricLine(1_000L, "안녕하세요")
         val lyrics = Lyrics(source = LyricsSource.LRCLIB, synced = true, lines = listOf(korean, LyricLine(5_000L, "こんにちは")))
-        val roman = DesktopRomanizer.romanizeLine(korean)!!.text
+        val roman = Hangul.romanize(korean.text)
         val off = AppSettings().copy(romanize = RomanizeMode.OFF)
 
         rule.setContent {

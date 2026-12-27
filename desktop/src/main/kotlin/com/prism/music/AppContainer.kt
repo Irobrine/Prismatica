@@ -2,6 +2,7 @@ package com.prism.music
 
 import com.prism.music.data.lyrics.LyricsRepository
 import com.prism.music.data.lyrics.LyricsTranslator
+import com.prism.music.data.lyrics.Romanizer
 import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.playback.PlayerConnection
@@ -24,7 +25,8 @@ class AppContainer(
     /** The lyrics' translation (the phone's own LyricsTranslator, on the computer's connection). */
     translator: (() -> LyricsTranslator)? = null,
     val network: NetworkState = NetworkState(),
-    val romanizer: Romanizing = Romanizing(),
+    /** The phone's own Romanizer (#941), made when lyrics are first romanized. */
+    romanizer: (() -> Romanizer)? = null,
     val models: com.prism.music.data.ModelStore = com.prism.music.data.ModelStore(),
     val library: RecentSongs = RecentSongs(),
     /** What Replay counts (the phone's ImportsRepository.replay()): this computer's plays (desktop.replay.DesktopReplay). */
@@ -33,6 +35,7 @@ class AppContainer(
     val app: android.content.Context = android.content.Context(),
     val scope: kotlinx.coroutines.CoroutineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()),
 ) {
+    val romanizer: Romanizing = Romanizing(romanizer ?: OfflineParts::romanizer)
     val lyrics: LyricsRepository by lazy { lyrics?.invoke() ?: OfflineParts.lyrics() }
     val translator: LyricsTranslator by lazy { translator?.invoke() ?: OfflineParts.translator() }
 
@@ -61,10 +64,11 @@ class AppContainer(
 
     /**
      * The phone's Romanizer as far as the lyrics page reads it: the listener's per-song pick (true: romanize this song,
-     * false: don't) and whether Japanese still waits for its reading data (never on the desktop: it romanizes with its
-     * own dictionary, desktop.ui.lyrics.DesktopRomanizer).
+     * false: don't) and whether Japanese still waits for its reading data (never on the desktop: the dictionary is
+     * packed with it).
      */
-    class Romanizing {
+    class Romanizing(engine: () -> Romanizer) {
+        val engine: Romanizer by lazy(engine)
         val overrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
         val needsJapanese: StateFlow<Boolean> = MutableStateFlow(false)
     }
@@ -86,6 +90,8 @@ private object OfflineParts {
         return LyricsRepository(http, com.prism.music.data.db.MemoryLyricsDao(), ytm, settings)
     }
     fun translator(): LyricsTranslator = LyricsTranslator(http)
+    fun romanizer(): Romanizer = desktop.ui.lyrics.DesktopRomanizer.engine(http, null, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()))
+}
 }
 
 /** The phone's way from a Context to the app's parts; only the shared recap worker names it, and it never runs here. */

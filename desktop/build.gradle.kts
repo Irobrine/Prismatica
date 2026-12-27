@@ -211,6 +211,8 @@ val copyShared by tasks.registering(Sync::class) {
             "com/prism/music/data/Milestones.kt",
             "com/prism/music/data/MilestoneWatch.kt",
             "com/prism/music/data/FinishLyric.kt",
+            // #941: the phone's romanizer (Japanese readings, pinyin and the other scripts through Google, kept per song).
+            "com/prism/music/data/lyrics/Romanizer.kt",
             "com/prism/music/data/HistorySearch.kt",
             "com/prism/music/data/LibrarySearch.kt",
             "com/prism/music/data/imports/PlayStats.kt",
@@ -440,9 +442,8 @@ tasks.processResources {
 val graalSpike by configurations.creating
 
 dependencies {
-    // Prism's engine, the phone's own :core (settings.gradle.kts). Kuromoji's dictionary is downloaded on first use, as
-    // below, so it isn't packed.
-    implementation(project(":core")) { exclude(group = "com.atilika.kuromoji") }
+    // Prism's engine, the phone's own :core (settings.gradle.kts), with Kuromoji and its dictionary for Japanese readings.
+    implementation(project(":core"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation("com.squareup.okhttp3:okhttp:5.5.0")
@@ -488,8 +489,9 @@ dependencies {
     // desktop/offline (B25-B27): Ogg Vorbis files (JOrbis, LGPL-2.0-or-later) and your files' tags (JAudiotagger, LGPL-2.1).
     implementation("org.jcraft:jorbis:0.0.17")
     implementation("net.jthink:jaudiotagger:3.0.1")
-    // Japanese readings: downloaded on first use, as on Android (ModelStore), so not packed.
-    compileOnly("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
+    // Japanese readings (#941; Apache-2.0, IPADIC's own license). The phone downloads the dictionary on first use; here it
+    // is packed (about 13 MB of the installer).
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     graalSpike("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     // The database: Room with SQLite built in (the phone's Room version; Apache-2.0, SQLite itself public domain).
     implementation("androidx.room:room-runtime:2.8.5")

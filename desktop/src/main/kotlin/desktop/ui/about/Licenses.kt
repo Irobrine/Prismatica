@@ -66,6 +66,11 @@ object Licenses {
             "https://github.com/soiaf/Java-Apple-Lossless-decoder"),
         Library("kXML 2 (XML pull parser)", "Stefan Haustein", "MIT", listOf("kxml2"),
             "http://kxml.sourceforge.net", listOf("net.sf.kxml:kxml2")),
+        // Japanese readings for romanized lyrics (#941), with the dictionary inside.
+        Library("Kuromoji (Japanese readings for romanized lyrics)", "Atilika", "Apache-2.0", listOf("apache-2.0"),
+            "https://github.com/atilika/kuromoji", listOf("com.atilika.kuromoji")),
+        Library("IPADIC (Japanese dictionary, inside Kuromoji)", "Nara Institute of Science and Technology", "IPADIC license",
+            listOf("ipadic"), "https://github.com/atilika/kuromoji"),
         // Dual licensed; Prism uses it under Apache-2.0.
         Library("Java Native Access (JNA)", "Timothy Wall, Matthias Bläsing and others", "Apache-2.0 (or LGPL-2.1)",
             listOf("jna", "apache-2.0"), "https://github.com/java-native-access/jna", listOf("net.java.dev.jna")),
