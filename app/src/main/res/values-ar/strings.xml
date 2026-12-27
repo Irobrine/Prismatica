@@ -3859,6 +3859,7 @@
     <string name="playing_here">يُشغَّل هنا</string>
     <string name="didn_t_accept_the_pairing_try">لم يقبل %1$s الإقران. أعد المحاولة.</string>
     <string name="couldn_t_reach_is_prism_open">تعذّر الوصول إلى %1$s. هل Prism Music مفتوح هناك، على شبكة Wi-Fi نفسها؟</string>
+    <string name="pair_pc_firewall">على الكمبيوتر: قد يسألك Windows إن كان بإمكان Prism Music استخدام شبكتك. اختر «السماح». يجب ضبط شبكة Wi-Fi المنزلية على «شبكة خاصة» في إعدادات Windows. قد تمنع شبكة Wi-Fi للضيوف الأجهزة من الوصول إلى بعضها.</string>
     <string name="both_devices_need_the_latest_prism">يحتاج الجهازان إلى أحدث إصدار من Prism Music</string>
     <string name="another_device">جهاز آخر</string>
     <string name="isn_t_paired_with_any_more">لم يعد %1$s مقترنًا بـ %2$s</string>

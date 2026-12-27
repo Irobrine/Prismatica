@@ -3651,6 +3651,7 @@
     <string name="playing_here">Läuft hier</string>
     <string name="didn_t_accept_the_pairing_try">%1$s hat die Kopplung nicht angenommen. Versuch es noch mal.</string>
     <string name="couldn_t_reach_is_prism_open">%1$s nicht erreichbar. Ist Prism Music dort geöffnet, im selben WLAN?</string>
+    <string name="pair_pc_firewall">Am Computer: Windows fragt eventuell, ob Prism Music dein Netzwerk nutzen darf. Wähle Zulassen. Dein WLAN zu Hause sollte in den Windows-Einstellungen auf Privates Netzwerk stehen. Ein Gäste-WLAN kann Geräte voneinander trennen.</string>
     <string name="both_devices_need_the_latest_prism">Beide Geräte brauchen das neueste Prism Music</string>
     <string name="another_device">Ein anderes Gerät</string>
     <string name="isn_t_paired_with_any_more">%1$s ist nicht mehr mit %2$s gekoppelt</string>

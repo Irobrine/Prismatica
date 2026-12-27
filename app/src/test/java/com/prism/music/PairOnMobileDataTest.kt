@@ -47,19 +47,21 @@ class PairOnMobileDataTest {
     }
 
     /** What's said after a yes to pairing with a computer that doesn't answer (a port nothing listens on). */
-    private fun said(): String = runBlocking {
+    private fun said(sync: Boolean = false): String = runBlocking {
         val container = lazyOf(AppContainer(app))
         val handoff = container.value.handoff
         val port = ServerSocket(0).use { it.localPort }
         val field = Handoff::class.java.getDeclaredField("_linkPair").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
         (field.get(handoff) as MutableStateFlow<Handoff.LinkPair?>).value =
-            Handoff.LinkPair("DESK", InetAddress.getByName("127.0.0.1"), port, "123456", signIn = false)
+            Handoff.LinkPair("DESK", InetAddress.getByName("127.0.0.1"), port, "123456", signIn = false, sync = sync)
         val heard = MutableStateFlow<String?>(null)
         val listening = CoroutineScope(Dispatchers.Unconfined).launch {
             handoff.events.collect { if (it != tr(R.string.connecting_to, "DESK")) heard.value = it }
         }
         handoff.answerLinkPair(true)
+        // A computer (its QR carries y=1) that wasn't reached is said in a dialog, not a toast (#940).
+        if (sync) launch { handoff.computerUnreached.first { it != null }.let { heard.value = "dialog:$it" } }
         try { withTimeout(20_000) { heard.first { it != null }!! } } finally { listening.cancel(); container.closeAfterTest() }
     }
 
@@ -73,6 +75,12 @@ class PairOnMobileDataTest {
     @Test fun aVpnOverMobileDataIsStillMobileData() {
         networks(cellular, cellular + NetworkCapabilities.TRANSPORT_VPN)
         assertEquals("This phone is on mobile data. Turn on Wi-Fi and join the same network as DESK.", said())
+    }
+
+    /** #940: the phone couldn't reach the computer: the dialog says what to check there, instead of a toast. */
+    @Test fun aComputerNotReachedOnWiFiGetsTheDialog() {
+        networks(listOf(NetworkCapabilities.TRANSPORT_WIFI))
+        assertEquals("dialog:DESK", said(sync = true))
     }
 
     @Test fun onWiFiTheMessageIsAsBefore() {

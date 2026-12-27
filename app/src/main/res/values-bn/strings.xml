@@ -3651,6 +3651,7 @@
     <string name="playing_here">এখানে চলছে</string>
     <string name="didn_t_accept_the_pairing_try">%1$s পেয়ারিং গ্রহণ করেনি। আবার চেষ্টা করুন।</string>
     <string name="couldn_t_reach_is_prism_open">%1$s-এ পৌঁছানো যায়নি। সেখানে কি Prism Music খোলা, একই Wi-Fi-তে?</string>
+    <string name="pair_pc_firewall">কম্পিউটারে: Windows জিজ্ঞেস করতে পারে Prism Music আপনার নেটওয়ার্ক ব্যবহার করতে পারবে কি না। “অনুমতি দিন” বেছে নিন। Windows সেটিংসে আপনার বাড়ির Wi-Fi “ব্যক্তিগত” করে রাখুন। গেস্ট Wi-Fi ডিভাইসগুলোকে একে অপরের থেকে আলাদা রাখতে পারে।</string>
     <string name="both_devices_need_the_latest_prism">দুটি ডিভাইসেই সর্বশেষ Prism Music লাগবে</string>
     <string name="another_device">অন্য একটি ডিভাইস</string>
     <string name="isn_t_paired_with_any_more">%1$s আর %2$s-এর সাথে পেয়ার করা নেই</string>

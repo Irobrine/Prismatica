@@ -3755,6 +3755,7 @@
     <string name="playing_here">Грає тут</string>
     <string name="didn_t_accept_the_pairing_try">%1$s не прийняв підключення. Спробуй ще раз.</string>
     <string name="couldn_t_reach_is_prism_open">Не вдалося з\'єднатися з %1$s. Prism Music там відкритий і в тій самій мережі Wi-Fi?</string>
+    <string name="pair_pc_firewall">На комп\'ютері: Windows може запитати, чи може Prism Music користуватися вашою мережею. Виберіть «Дозволити». Ваша домашня мережа Wi-Fi має мати тип «Приватна мережа» в налаштуваннях Windows. Гостьова мережа Wi-Fi може ізолювати пристрої один від одного.</string>
     <string name="both_devices_need_the_latest_prism">На обох пристроях потрібна остання версія Prism Music</string>
     <string name="another_device">Інший пристрій</string>
     <string name="isn_t_paired_with_any_more">%1$s більше не підключено до %2$s</string>

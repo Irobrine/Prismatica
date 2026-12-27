@@ -3651,6 +3651,7 @@
     <string name="playing_here">Παίζει εδώ</string>
     <string name="didn_t_accept_the_pairing_try">Η συσκευή %1$s δεν δέχτηκε τη σύζευξη. Δοκίμασε ξανά.</string>
     <string name="couldn_t_reach_is_prism_open">Δεν ήταν δυνατή η σύνδεση με %1$s. Είναι ανοιχτό εκεί το Prism Music, στο ίδιο Wi-Fi;</string>
+    <string name="pair_pc_firewall">Στον υπολογιστή: Τα Windows ίσως ρωτήσουν αν το Prism Music μπορεί να χρησιμοποιεί το δίκτυό σας. Επιλέξτε Να επιτρέπεται η πρόσβαση. Το Wi-Fi του σπιτιού σας πρέπει να είναι Ιδιωτικό δίκτυο στις ρυθμίσεις των Windows. Ένα Wi-Fi επισκεπτών μπορεί να κρατά τις συσκευές απομονωμένες.</string>
     <string name="both_devices_need_the_latest_prism">Και οι δύο συσκευές χρειάζονται την πιο πρόσφατη έκδοση του Prism Music</string>
     <string name="another_device">Άλλη συσκευή</string>
     <string name="isn_t_paired_with_any_more">Η συσκευή %1$s δεν είναι πια συζευγμένη με %2$s</string>

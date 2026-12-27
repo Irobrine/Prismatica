@@ -3651,6 +3651,7 @@
     <string name="playing_here">Speelt hier af</string>
     <string name="didn_t_accept_the_pairing_try">%1$s heeft het koppelen niet geaccepteerd. Probeer het opnieuw.</string>
     <string name="couldn_t_reach_is_prism_open">Kan %1$s niet bereiken. Is Prism Music daar open, op dezelfde wifi?</string>
+    <string name="pair_pc_firewall">Op de computer: Windows kan vragen of Prism Music je netwerk mag gebruiken. Kies Toestaan. Je wifi thuis moet in de Windows-instellingen op Privénetwerk staan. Een gastnetwerk kan apparaten van elkaar gescheiden houden.</string>
     <string name="both_devices_need_the_latest_prism">Beide apparaten hebben de nieuwste Prism Music nodig</string>
     <string name="another_device">Een ander apparaat</string>
     <string name="isn_t_paired_with_any_more">%1$s is niet meer gekoppeld met %2$s</string>

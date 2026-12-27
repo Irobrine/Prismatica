@@ -3651,6 +3651,7 @@
     <string name="playing_here">یہاں چل رہا ہے</string>
     <string name="didn_t_accept_the_pairing_try">%1$s نے جوڑنا قبول نہیں کیا۔ دوبارہ کوشش کریں۔</string>
     <string name="couldn_t_reach_is_prism_open">%1$s تک رسائی نہیں ہو سکی۔ کیا وہاں Prism Music کھلا ہے، اسی Wi-Fi پر؟</string>
+    <string name="pair_pc_firewall">کمپیوٹر پر: Windows پوچھ سکتا ہے کہ کیا Prism Music آپ کا نیٹ ورک استعمال کر سکتا ہے۔ «اجازت دیں» منتخب کریں۔ آپ کا گھر کا Wi-Fi Windows کی ترتیبات میں «نجی» پر سیٹ ہونا چاہیے۔ مہمانوں والا Wi-Fi آلات کو ایک دوسرے سے الگ رکھ سکتا ہے۔</string>
     <string name="both_devices_need_the_latest_prism">دونوں ڈیوائسز میں تازہ ترین Prism Music ہونا چاہیے</string>
     <string name="another_device">کوئی اور ڈیوائس</string>
     <string name="isn_t_paired_with_any_more">%1$s اب %2$s کے ساتھ جڑا ہوا نہیں</string>

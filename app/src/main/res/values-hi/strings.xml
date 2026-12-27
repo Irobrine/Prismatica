@@ -3651,6 +3651,7 @@
     <string name="playing_here">यहां चल रहा है</string>
     <string name="didn_t_accept_the_pairing_try">%1$s ने पेयरिंग स्वीकार नहीं की। फिर से कोशिश करें।</string>
     <string name="couldn_t_reach_is_prism_open">%1$s तक नहीं पहुंच सके। क्या वहां Prism Music खुला है, उसी Wi-Fi पर?</string>
+    <string name="pair_pc_firewall">कंप्यूटर पर: Windows पूछ सकता है कि क्या Prism Music आपके नेटवर्क का उपयोग कर सकता है। “अनुमति दें” चुनें। Windows सेटिंग्स में आपका घर का Wi-Fi “निजी नेटवर्क” पर सेट होना चाहिए। गेस्ट Wi-Fi डिवाइस को एक-दूसरे से अलग रख सकता है।</string>
     <string name="both_devices_need_the_latest_prism">दोनों डिवाइस पर Prism Music का नया वर्शन चाहिए</string>
     <string name="another_device">दूसरा डिवाइस</string>
     <string name="isn_t_paired_with_any_more">%1$s अब %2$s से पेयर नहीं है</string>

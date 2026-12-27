@@ -3599,6 +3599,7 @@
     <string name="playing_here">กำลังเล่นที่นี่</string>
     <string name="didn_t_accept_the_pairing_try">%1$s ไม่ยอมรับการจับคู่ ลองอีกครั้ง</string>
     <string name="couldn_t_reach_is_prism_open">เชื่อมต่อ %1$s ไม่ได้ Prism Music เปิดอยู่ที่นั่นและใช้ Wi-Fi เดียวกันหรือเปล่า</string>
+    <string name="pair_pc_firewall">บนคอมพิวเตอร์: Windows อาจถามว่า Prism Music ใช้เครือข่ายของคุณได้หรือไม่ ให้เลือก อนุญาต และ Wi-Fi ที่บ้านของคุณควรตั้งเป็น เครือข่ายส่วนตัว ในการตั้งค่า Windows Wi-Fi สำหรับแขกอาจกันไม่ให้อุปกรณ์เชื่อมต่อกัน</string>
     <string name="both_devices_need_the_latest_prism">อุปกรณ์ทั้งสองเครื่องต้องใช้ Prism Music เวอร์ชันล่าสุด</string>
     <string name="another_device">อุปกรณ์อื่น</string>
     <string name="isn_t_paired_with_any_more">%1$s ไม่ได้จับคู่กับ %2$s แล้ว</string>

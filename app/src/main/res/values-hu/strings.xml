@@ -3651,6 +3651,7 @@
     <string name="playing_here">Itt szól</string>
     <string name="didn_t_accept_the_pairing_try">%1$s nem fogadta el a párosítást. Próbáld újra.</string>
     <string name="couldn_t_reach_is_prism_open">Nem sikerült elérni: %1$s. Nyitva van ott a Prism Music, ugyanazon a Wi-Fi-n?</string>
+    <string name="pair_pc_firewall">A számítógépen: A Windows megkérdezheti, használhatja-e a Prism Music a hálózatodat. Válaszd az Engedélyezés lehetőséget. Az otthoni Wi-Fi-t a Windows beállításaiban Magánhálózatra kell állítani. A vendég Wi-Fi elszigetelheti egymástól az eszközöket.</string>
     <string name="both_devices_need_the_latest_prism">Mindkét eszközön a legújabb Prism Music kell</string>
     <string name="another_device">Egy másik eszköz</string>
     <string name="isn_t_paired_with_any_more">%1$s már nincs párosítva ezzel: %2$s</string>

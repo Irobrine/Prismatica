@@ -3703,6 +3703,7 @@
     <string name="playing_here">Se redă aici</string>
     <string name="didn_t_accept_the_pairing_try">%1$s nu a acceptat asocierea. Încearcă din nou.</string>
     <string name="couldn_t_reach_is_prism_open">%1$s nu a putut fi accesat. E Prism Music deschis acolo, pe același Wi-Fi?</string>
+    <string name="pair_pc_firewall">Pe computer: Windows te poate întreba dacă Prism Music poate folosi rețeaua ta. Alege Se permite. Wi-Fi-ul de acasă ar trebui setat ca Privată în setările Windows. O rețea Wi-Fi pentru oaspeți poate izola dispozitivele între ele.</string>
     <string name="both_devices_need_the_latest_prism">Ambele dispozitive au nevoie de cel mai nou Prism Music</string>
     <string name="another_device">Alt dispozitiv</string>
     <string name="isn_t_paired_with_any_more">%1$s nu mai e asociat cu %2$s</string>

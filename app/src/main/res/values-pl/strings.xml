@@ -3755,6 +3755,7 @@
     <string name="playing_here">Gra tutaj</string>
     <string name="didn_t_accept_the_pairing_try">%1$s nie zaakceptował parowania. Spróbuj ponownie.</string>
     <string name="couldn_t_reach_is_prism_open">Nie udało się połączyć z: %1$s. Czy Prism Music jest tam otwarty, w tej samej sieci Wi-Fi?</string>
+    <string name="pair_pc_firewall">Na komputerze: Windows może zapytać, czy Prism Music może używać Twojej sieci. Wybierz Zezwalaj. Twoja domowa sieć Wi-Fi powinna być ustawiona jako Sieć prywatna w ustawieniach Windows. Sieć Wi-Fi dla gości może oddzielać urządzenia od siebie.</string>
     <string name="both_devices_need_the_latest_prism">Oba urządzenia potrzebują najnowszego Prism Music</string>
     <string name="another_device">Inne urządzenie</string>
     <string name="isn_t_paired_with_any_more">%1$s nie jest już sparowane z: %2$s</string>

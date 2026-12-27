@@ -3651,6 +3651,7 @@
     <string name="playing_here">Spelas här</string>
     <string name="didn_t_accept_the_pairing_try">%1$s godkände inte parkopplingen. Försök igen.</string>
     <string name="couldn_t_reach_is_prism_open">Det gick inte att nå %1$s. Är Prism Music öppet där, på samma Wi-Fi?</string>
+    <string name="pair_pc_firewall">På datorn: Windows kan fråga om Prism Music får använda ditt nätverk. Välj Tillåt. Ditt wifi hemma bör vara inställt på Privat i Windows-inställningarna. Ett gästnätverk kan hålla enheter åtskilda.</string>
     <string name="both_devices_need_the_latest_prism">Båda enheterna behöver senaste Prism Music</string>
     <string name="another_device">En annan enhet</string>
     <string name="isn_t_paired_with_any_more">%1$s är inte längre parkopplad med %2$s</string>
