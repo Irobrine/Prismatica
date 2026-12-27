@@ -8,6 +8,7 @@ import com.prism.music.data.model.CollectionPage
 import com.prism.music.data.model.Song
 import com.prism.music.playback.QueueKind
 import com.prism.music.playback.QueueSource
+import com.prism.music.ui.components.newPlaylistMessage
 import com.prism.music.ui.screens.playArtistTop
 import com.prism.music.ui.screens.stillKept
 import kotlinx.coroutines.CompletableDeferred
@@ -28,6 +29,12 @@ class ReportsLists192Test {
         id, if (album) CollectionKind.ALBUM else CollectionKind.PLAYLIST, "A list", "", thumbnail = null,
         songs = listOf(Song("a", "A"), Song("b", "B")), owned = owned,
     )
+
+    @Test fun aNewPlaylistThatCameShortSaysHowManyAreMissing() {
+        assertEquals("9 songs couldn't be added to Mix", newPlaylistMessage("Mix", 50, 59))
+        assertEquals("1 song couldn't be added to Mix", newPlaylistMessage("Mix", 58, 59))
+        assertEquals("Added to Mix", newPlaylistMessage("Mix", 59, 59))
+    }
 
     @Test fun aDeletedPlaylistHasNoCardUnderDownloads() {
         // Deleted here: kept for 30 days, and no card meanwhile (someone else's playlist too).
