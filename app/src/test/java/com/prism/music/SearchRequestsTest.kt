@@ -67,7 +67,13 @@ class SearchRequestsTest : WidePagesHarness() {
             compose.onNode(hasSetTextAction()).performTextInput(letter)
             // Each letter's own ask before the next: the first also reads the listener's artists, slowly on a busy
             // computer, and a letter typed meanwhile takes its place.
-            compose.waitUntil(10_000) { compose.mainClock.advanceTimeBy(300); net.suggestions > i }
+            val end = System.currentTimeMillis() + 10_000
+            while (net.suggestions <= i && System.currentTimeMillis() < end) {
+                compose.mainClock.advanceTimeBy(300)
+                // Runs what the main thread was handed too (the artists read come back there).
+                compose.waitForIdle()
+                Thread.sleep(50)
+            }
         }
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
