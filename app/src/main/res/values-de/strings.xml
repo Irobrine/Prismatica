@@ -2202,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">Füge Songs über das ⋯-Menü eines Songs hinzu: Sie kommen in die Warteschlange von %1$s.</string>
     <string name="leave">Verlassen</string>
     <string name="nothing_playing_yet">Es läuft noch nichts</string>
-    <string name="everyone_needs_prism_on_the_same">• Alle brauchen Prism Music im selben WLAN oder im Hotspot eines Handys.</string>
+    <string name="everyone_needs_prism_on_the_same">• Für eine Sitzung brauchen alle Prism Music im selben WLAN oder im Hotspot eines Handys. Freunden anderswo schickst du einen Party-Link.</string>
     <string name="each_phone_streams_the_music_itself">• Jedes Handy streamt die Musik selbst, Gäste nutzen also ihre eigenen Daten oder ihr WLAN.</string>
     <string name="phones_talk_to_each_other_directly">• Die Handys sprechen direkt miteinander. Es gibt keinen Prism-Music-Server, und nach dem Ende der Session wird nichts geteilt.</string>
     <string name="some_public_and_work_wi_fi">• Manche öffentlichen und Firmen-WLANs trennen Handys voneinander; ein Hotspot funktioniert dort.</string>
@@ -2471,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">Erstelle Playlists und speichere Alben: Ohne Konto bleiben sie auf diesem Handy</string>
     <string name="a_prism_account_settings_at_the">Ein Prism Account (Einstellungen, ganz oben) ist dein Name und dein Bild (ein Foto oder eins von Prism Music), alles auf diesem Handy; er kann eine Kopie deiner YouTube-Music-Mediathek behalten</string>
     <string name="blend_makes_a_playlist_of_two">Blend macht mit einem Freund eine Playlist aus zwei Geschmäckern: Scannt gegenseitig eure Codes und beide Handys bekommen sie</string>
-    <string name="listen_together_plays_in_step_with">Gemeinsam hören spielt synchron mit Freunden im selben WLAN</string>
+    <string name="listen_together_plays_in_step_with">Gemeinsam hören spielt synchron mit Freunden im selben WLAN, oder per Party-Link auch anderswo</string>
     <string name="your_listening_recapped_on_your_phone">Dein Hörverhalten im Rückblick, auf deinem Handy.</string>
     <string name="replay_your_top_songs_artists_and">Replay: deine Top-Songs, -Künstler und -Genres für jeden beliebigen Zeitraum</string>
     <string name="rewind_your_year_in_music_as">Rewind: dein Musikjahr als Story, jeden Dezember</string>
@@ -2792,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">Oder melde dich an, um deine YouTube-Music-Mediathek zu synchronisieren</string>
     <string name="your_listening_recap">Dein Hörrückblick</string>
     <string name="shows_and_episodes">Sendungen und Folgen</string>
-    <string name="with_friends_on_the_same_wi">Mit Freunden im selben WLAN</string>
+    <string name="with_friends_on_the_same_wi">Mit Freunden, ob nah oder fern</string>
     <string name="a_playlist_of_two_tastes">Eine Playlist aus zwei Geschmäckern</string>
     <string name="songs_found_by_listening">Durch Zuhören gefundene Songs</string>
     <string name="make_one_on_youtube_music">Erstelle eine auf YouTube Music</string>

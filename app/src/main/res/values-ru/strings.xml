@@ -2204,7 +2204,7 @@
     <string name="add_songs_from_any_song_s_2">Добавляй песни из меню ⋯ любой песни: они попадут в очередь %1$s.</string>
     <string name="leave">Выйти</string>
     <string name="nothing_playing_yet">Пока ничего не играет</string>
-    <string name="everyone_needs_prism_on_the_same">• У всех должен быть Prism Music в одной сети Wi-Fi или в точке доступа одного телефона.</string>
+    <string name="everyone_needs_prism_on_the_same">• Для сеанса у всех должен быть Prism Music в одной сети Wi-Fi или в точке доступа одного телефона. Друзьям в другом месте отправьте ссылку на вечеринку.</string>
     <string name="each_phone_streams_the_music_itself">• Каждый телефон сам загружает музыку, поэтому гости используют свой трафик или Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Телефоны общаются друг с другом напрямую. Сервера Prism Music нет, и после окончания сеанса ничего не передаётся.</string>
     <string name="some_public_and_work_wi_fi">• Некоторые общественные и рабочие сети Wi-Fi разделяют телефоны; там поможет точка доступа.</string>
@@ -2477,7 +2477,7 @@
     <string name="make_playlists_and_save_albums_without">Создавай плейлисты и сохраняй альбомы: без аккаунта они хранятся на этом телефоне</string>
     <string name="a_prism_account_settings_at_the">Prism Account (вверху настроек) — это твоё имя и картинка (фото или одна из картинок Prism Music), всё на этом телефоне; он может хранить копию твоей библиотеки YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend составляет плейлист на двоих с другом: отсканируйте коды друг друга — и он появится на обоих телефонах</string>
-    <string name="listen_together_plays_in_step_with">«Слушать вместе» играет синхронно с друзьями в одной сети Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">«Слушать вместе» играет синхронно с друзьями в одной сети Wi-Fi, а по ссылке на вечеринку — и где угодно</string>
     <string name="your_listening_recapped_on_your_phone">Итоги твоих прослушиваний прямо на телефоне.</string>
     <string name="replay_your_top_songs_artists_and">Replay: твои главные песни, исполнители и жанры за любой период</string>
     <string name="rewind_your_year_in_music_as">Rewind: твой год в музыке в виде истории, каждый декабрь</string>
@@ -2798,7 +2798,7 @@
     <string name="or_sign_in_to_sync_your">Или войди, чтобы синхронизировать библиотеку YouTube Music</string>
     <string name="your_listening_recap">Итоги твоих прослушиваний</string>
     <string name="shows_and_episodes">Подкасты и выпуски</string>
-    <string name="with_friends_on_the_same_wi">С друзьями в одной сети Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">С друзьями, рядом и далеко</string>
     <string name="a_playlist_of_two_tastes">Плейлист на двоих</string>
     <string name="songs_found_by_listening">Песни, найденные на слух</string>
     <string name="make_one_on_youtube_music">Создай его в YouTube Music</string>

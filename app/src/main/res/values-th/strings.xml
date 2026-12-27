@@ -2201,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">เพิ่มเพลงได้จากเมนู ⋯ ของเพลงใดก็ได้: เพลงจะเข้าไปในคิวของ %1$s</string>
     <string name="leave">ออก</string>
     <string name="nothing_playing_yet">ยังไม่มีเพลงที่กำลังเล่น</string>
-    <string name="everyone_needs_prism_on_the_same">• ทุกคนต้องมี Prism Music บน Wi-Fi เดียวกัน หรือบนฮอตสปอตของโทรศัพท์เครื่องใดเครื่องหนึ่ง</string>
+    <string name="everyone_needs_prism_on_the_same">• สำหรับเซสชัน ทุกคนต้องมี Prism Music บน Wi-Fi เดียวกัน หรือบนฮอตสปอตของโทรศัพท์เครื่องใดเครื่องหนึ่ง ส่วนเพื่อนที่อยู่ที่อื่น ให้ส่งลิงก์ปาร์ตี้</string>
     <string name="each_phone_streams_the_music_itself">• โทรศัพท์แต่ละเครื่องสตรีมเพลงเอง ผู้เข้าร่วมจึงใช้อินเทอร์เน็ตหรือ Wi-Fi ของตัวเอง</string>
     <string name="phones_talk_to_each_other_directly">• โทรศัพท์สื่อสารกันโดยตรง ไม่มีเซิร์ฟเวอร์ของ Prism Music และไม่มีอะไรถูกแชร์หลังจบเซสชัน</string>
     <string name="some_public_and_work_wi_fi">• Wi-Fi สาธารณะและที่ทำงานบางแห่งจะแยกโทรศัพท์ออกจากกัน ใช้ฮอตสปอตแทนได้</string>
@@ -2468,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">สร้างเพลย์ลิสต์และบันทึกอัลบั้ม: ถ้าไม่มีบัญชี จะเก็บไว้ในโทรศัพท์เครื่องนี้</string>
     <string name="a_prism_account_settings_at_the">Prism Account (การตั้งค่า ที่ด้านบน) คือชื่อและรูปของคุณ (รูปภาพหรือรูปจาก Prism Music) ทั้งหมดอยู่ในโทรศัพท์เครื่องนี้ และเก็บสำเนาคลังเพลง YouTube Music ของคุณได้</string>
     <string name="blend_makes_a_playlist_of_two">Blend สร้างเพลย์ลิสต์จากสองรสนิยมกับเพื่อน: สแกนรหัสของกันและกัน แล้วโทรศัพท์ทั้งสองเครื่องจะได้เพลย์ลิสต์</string>
-    <string name="listen_together_plays_in_step_with">ฟังด้วยกันจะเล่นพร้อมกันกับเพื่อนที่ใช้ Wi-Fi เดียวกัน</string>
+    <string name="listen_together_plays_in_step_with">ฟังด้วยกันจะเล่นพร้อมกันกับเพื่อนที่ใช้ Wi-Fi เดียวกัน หรืออยู่ที่ไหนก็ได้ผ่านลิงก์ปาร์ตี้</string>
     <string name="your_listening_recapped_on_your_phone">สรุปการฟังของคุณ ทำในโทรศัพท์ของคุณ</string>
     <string name="replay_your_top_songs_artists_and">Replay: เพลง ศิลปิน และแนวเพลงยอดนิยมของคุณในช่วงเวลาใดก็ได้</string>
     <string name="rewind_your_year_in_music_as">Rewind: ปีแห่งดนตรีของคุณในรูปแบบเรื่องราว ทุกเดือนธันวาคม</string>
@@ -2789,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">หรือลงชื่อเข้าใช้เพื่อซิงค์คลังเพลง YouTube Music ของคุณ</string>
     <string name="your_listening_recap">สรุปการฟังของคุณ</string>
     <string name="shows_and_episodes">รายการและตอน</string>
-    <string name="with_friends_on_the_same_wi">กับเพื่อนที่ใช้ Wi-Fi เดียวกัน</string>
+    <string name="with_friends_on_the_same_wi">กับเพื่อน ทั้งใกล้และไกล</string>
     <string name="a_playlist_of_two_tastes">เพลย์ลิสต์จากสองรสนิยม</string>
     <string name="songs_found_by_listening">เพลงที่ค้นพบจากการฟัง</string>
     <string name="make_one_on_youtube_music">สร้างบน YouTube Music</string>

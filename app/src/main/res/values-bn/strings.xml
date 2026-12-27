@@ -2202,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">যেকোনো গানের ⋯ মেনু থেকে গান যোগ করুন: সেগুলো %1$s-এর সারিতে যায়।</string>
     <string name="leave">বেরিয়ে যান</string>
     <string name="nothing_playing_yet">এখনও কিছু চলছে না</string>
-    <string name="everyone_needs_prism_on_the_same">• সবার একই Wi-Fi-তে, বা একটি ফোনের হটস্পটে Prism Music থাকা দরকার।</string>
+    <string name="everyone_needs_prism_on_the_same">• সেশনের জন্য সবার একই Wi-Fi-তে, বা একটি ফোনের হটস্পটে Prism Music থাকা দরকার। অন্য কোথাও থাকা বন্ধুদের পার্টি লিঙ্ক পাঠান।</string>
     <string name="each_phone_streams_the_music_itself">• প্রতিটি ফোন নিজেই গান স্ট্রিম করে, তাই অতিথিরা নিজেদের ডেটা বা Wi-Fi ব্যবহার করেন।</string>
     <string name="phones_talk_to_each_other_directly">• ফোনগুলো সরাসরি একে অপরের সাথে কথা বলে। কোনো Prism Music সার্ভার নেই, আর সেশন শেষ হলে কিছুই শেয়ার হয় না।</string>
     <string name="some_public_and_work_wi_fi">• কিছু পাবলিক আর অফিসের Wi-Fi ফোনগুলোকে আলাদা রাখে; সেখানে হটস্পট কাজ করে।</string>
@@ -2471,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">প্লেলিস্ট বানান আর অ্যালবাম সেভ করুন: অ্যাকাউন্ট ছাড়া এগুলো এই ফোনে রাখা হয়</string>
     <string name="a_prism_account_settings_at_the">Prism Account (সেটিংস, ওপরে) হলো আপনার নাম আর ছবি (একটি ফটো বা Prism Music-এর একটি), সব এই ফোনে; এটি আপনার YouTube Music লাইব্রেরির একটি কপি রাখতে পারে</string>
     <string name="blend_makes_a_playlist_of_two">Blend বন্ধুর সাথে দুজনের রুচির একটি প্লেলিস্ট বানায়: একে অপরের কোড স্ক্যান করুন আর দুই ফোনই পেয়ে যায়</string>
-    <string name="listen_together_plays_in_step_with">একসাথে শুনুন একই Wi-Fi-তে বন্ধুদের সাথে তাল মিলিয়ে চলে</string>
+    <string name="listen_together_plays_in_step_with">একসাথে শুনুন একই Wi-Fi-তে, বা পার্টি লিঙ্ক দিয়ে অন্য যেকোনো জায়গায় থাকা বন্ধুদের সাথে তাল মিলিয়ে চলে</string>
     <string name="your_listening_recapped_on_your_phone">আপনার শোনার সারসংক্ষেপ, আপনার ফোনেই।</string>
     <string name="replay_your_top_songs_artists_and">Replay: যেকোনো সময়ের জন্য আপনার সেরা গান, শিল্পী আর ঘরানা</string>
     <string name="rewind_your_year_in_music_as">Rewind: গানে আপনার বছর, একটি গল্প হিসেবে, প্রতি ডিসেম্বরে</string>
@@ -2792,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">অথবা আপনার YouTube Music লাইব্রেরি সিঙ্ক করতে সাইন ইন করুন</string>
     <string name="your_listening_recap">আপনার শোনার সারসংক্ষেপ</string>
     <string name="shows_and_episodes">শো আর পর্ব</string>
-    <string name="with_friends_on_the_same_wi">একই Wi-Fi-তে থাকা বন্ধুদের সাথে</string>
+    <string name="with_friends_on_the_same_wi">কাছের বা দূরের বন্ধুদের সাথে</string>
     <string name="a_playlist_of_two_tastes">দুজনের রুচির একটি প্লেলিস্ট</string>
     <string name="songs_found_by_listening">শুনে খুঁজে পাওয়া গান</string>
     <string name="make_one_on_youtube_music">YouTube Music-এ একটি বানান</string>

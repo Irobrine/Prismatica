@@ -2201,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">Thêm bài từ trình đơn ⋯ của bất kỳ bài nào: chúng sẽ vào danh sách chờ của %1$s.</string>
     <string name="leave">Rời đi</string>
     <string name="nothing_playing_yet">Chưa có gì đang phát</string>
-    <string name="everyone_needs_prism_on_the_same">• Mọi người cần có Prism Music trên cùng Wi-Fi, hoặc trên điểm phát sóng của một điện thoại.</string>
+    <string name="everyone_needs_prism_on_the_same">• Trong một phiên, mọi người cần có Prism Music trên cùng Wi-Fi, hoặc trên điểm phát sóng của một điện thoại. Với bạn bè ở nơi khác, hãy gửi liên kết tiệc.</string>
     <string name="each_phone_streams_the_music_itself">• Mỗi điện thoại tự phát trực tuyến nhạc, nên khách dùng dữ liệu hoặc Wi-Fi của riêng họ.</string>
     <string name="phones_talk_to_each_other_directly">• Các điện thoại kết nối trực tiếp với nhau. Không có máy chủ Prism Music, và không gì được chia sẻ khi phiên kết thúc.</string>
     <string name="some_public_and_work_wi_fi">• Một số Wi-Fi công cộng và Wi-Fi công ty ngăn các điện thoại thấy nhau; điểm phát sóng thì hoạt động được.</string>
@@ -2468,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">Tạo danh sách phát và lưu album: không có tài khoản thì chúng được lưu trên điện thoại này</string>
     <string name="a_prism_account_settings_at_the">Prism Account (Cài đặt, ở trên cùng) là tên và ảnh của bạn (ảnh chụp hoặc ảnh của Prism Music), tất cả trên điện thoại này; nó có thể giữ bản sao thư viện YouTube Music của bạn</string>
     <string name="blend_makes_a_playlist_of_two">Blend tạo danh sách phát từ gu nhạc của bạn và một người bạn: quét mã của nhau và cả hai điện thoại đều có</string>
-    <string name="listen_together_plays_in_step_with">Nghe cùng nhau phát đồng bộ với bạn bè trên cùng Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Nghe cùng nhau phát đồng bộ với bạn bè trên cùng Wi-Fi, hoặc ở bất cứ đâu bằng liên kết tiệc</string>
     <string name="your_listening_recapped_on_your_phone">Tổng kết thói quen nghe nhạc, ngay trên điện thoại.</string>
     <string name="replay_your_top_songs_artists_and">Replay: bài hát, nghệ sĩ và thể loại hàng đầu của bạn cho bất kỳ khoảng thời gian nào</string>
     <string name="rewind_your_year_in_music_as">Rewind: một năm âm nhạc của bạn, dưới dạng câu chuyện, mỗi tháng 12</string>
@@ -2789,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">Hoặc đăng nhập để đồng bộ thư viện YouTube Music</string>
     <string name="your_listening_recap">Tổng kết nghe nhạc của bạn</string>
     <string name="shows_and_episodes">Chương trình và tập</string>
-    <string name="with_friends_on_the_same_wi">Với bạn bè trên cùng Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Với bạn bè, gần hay xa</string>
     <string name="a_playlist_of_two_tastes">Danh sách phát từ hai gu nhạc</string>
     <string name="songs_found_by_listening">Bài hát tìm được bằng cách nghe</string>
     <string name="make_one_on_youtube_music">Tạo trên YouTube Music</string>

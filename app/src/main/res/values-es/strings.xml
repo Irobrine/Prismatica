@@ -2203,7 +2203,7 @@
     <string name="add_songs_from_any_song_s_2">Agrega canciones desde el menú ⋯ de cualquier canción: van a la cola de %1$s.</string>
     <string name="leave">Salir</string>
     <string name="nothing_playing_yet">Aún no suena nada</string>
-    <string name="everyone_needs_prism_on_the_same">• Todos necesitan Prism Music en la misma red Wi-Fi, o en el hotspot de un teléfono.</string>
+    <string name="everyone_needs_prism_on_the_same">• En una sesión, todos necesitan Prism Music en la misma red Wi-Fi, o en el hotspot de un teléfono. A los amigos que estén en otro sitio, envíales un enlace de fiesta.</string>
     <string name="each_phone_streams_the_music_itself">• Cada teléfono reproduce la música por su cuenta, así que los invitados usan sus propios datos o Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Los teléfonos se comunican directamente. No hay servidor de Prism Music, y nada se comparte cuando termina la sesión.</string>
     <string name="some_public_and_work_wi_fi">• Algunas redes Wi-Fi públicas y de trabajo mantienen separados los teléfonos; ahí funciona un hotspot.</string>
@@ -2474,7 +2474,7 @@
     <string name="make_playlists_and_save_albums_without">Crea playlists y guarda álbumes: sin cuenta se guardan en este teléfono</string>
     <string name="a_prism_account_settings_at_the">Una Prism Account (Configuración, arriba) es tu nombre y tu imagen (una foto o una de Prism Music), todo en este teléfono; puede guardar una copia de tu biblioteca de YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend crea una playlist con los gustos de dos amigos: escaneen el código del otro y ambos teléfonos la tienen</string>
-    <string name="listen_together_plays_in_step_with">Escuchar juntos reproduce en sincronía con amigos en la misma red Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Escuchar juntos reproduce en sincronía con amigos en la misma red Wi-Fi, o en cualquier otro lugar con un enlace de fiesta</string>
     <string name="your_listening_recapped_on_your_phone">Lo que escuchas, resumido en tu teléfono.</string>
     <string name="replay_your_top_songs_artists_and">Replay: tus canciones, artistas y géneros favoritos para cualquier período</string>
     <string name="rewind_your_year_in_music_as">Rewind: tu año en música, como una historia, cada diciembre</string>
@@ -2795,7 +2795,7 @@
     <string name="or_sign_in_to_sync_your">O inicia sesión para sincronizar tu biblioteca de YouTube Music</string>
     <string name="your_listening_recap">Tu resumen de lo que escuchas</string>
     <string name="shows_and_episodes">Programas y episodios</string>
-    <string name="with_friends_on_the_same_wi">Con amigos en la misma red Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Con amigos, cerca o lejos</string>
     <string name="a_playlist_of_two_tastes">Una playlist de dos gustos</string>
     <string name="songs_found_by_listening">Canciones encontradas escuchando</string>
     <string name="make_one_on_youtube_music">Crea una en YouTube Music</string>

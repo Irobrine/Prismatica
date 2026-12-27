@@ -2201,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">曲の ⋯ メニューから追加すると、%1$s のキューに入ります。</string>
     <string name="leave">退出</string>
     <string name="nothing_playing_yet">まだ何も再生していません</string>
-    <string name="everyone_needs_prism_on_the_same">• 全員が同じ Wi-Fi、または誰かのスマホのテザリングで Prism Music を使う必要があります。</string>
+    <string name="everyone_needs_prism_on_the_same">• セッションでは、全員が同じ Wi-Fi か誰かのスマホのテザリングで Prism Music を使う必要があります。離れた場所の友達には、パーティーのリンクを送りましょう。</string>
     <string name="each_phone_streams_the_music_itself">• 各スマホがそれぞれ音楽をストリーミングするので、ゲストは自分のデータ通信か Wi-Fi を使います。</string>
     <string name="phones_talk_to_each_other_directly">• スマホ同士が直接通信します。Prism Music のサーバーはなく、セッションが終われば何も共有されません。</string>
     <string name="some_public_and_work_wi_fi">• 公共や職場の Wi-Fi ではスマホ同士がつながらないことがあります。その場合はテザリングを使ってください。</string>
@@ -2468,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">プレイリストの作成やアルバムの保存：アカウントがなければこのスマホに保存されます</string>
     <string name="a_prism_account_settings_at_the">Prism Account（設定の一番上）は、あなたの名前と画像（写真または Prism Music の画像）で、すべてこのスマホにあります。YouTube Music のライブラリのコピーも保存できます</string>
     <string name="blend_makes_a_playlist_of_two">Blend は友達とふたりの好みを合わせたプレイリストを作ります。お互いのコードをスキャンすれば、両方のスマホに届きます</string>
-    <string name="listen_together_plays_in_step_with">「一緒に聴く」では、同じ Wi-Fi の友達と同期して再生します</string>
+    <string name="listen_together_plays_in_step_with">「一緒に聴く」では、同じ Wi-Fi の友達と、またはパーティーのリンクで離れた友達とも同期して再生します</string>
     <string name="your_listening_recapped_on_your_phone">あなたのリスニングをスマホ上で振り返り。</string>
     <string name="replay_your_top_songs_artists_and">Replay：好きな期間のトップソング、アーティスト、ジャンル</string>
     <string name="rewind_your_year_in_music_as">Rewind：毎年 12 月に、あなたの 1 年の音楽をストーリーで</string>
@@ -2789,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">または、ログインして YouTube Music のライブラリを同期</string>
     <string name="your_listening_recap">あなたのリスニングの振り返り</string>
     <string name="shows_and_episodes">番組とエピソード</string>
-    <string name="with_friends_on_the_same_wi">同じ Wi-Fi の友達と</string>
+    <string name="with_friends_on_the_same_wi">近くの友達とも、遠くの友達とも</string>
     <string name="a_playlist_of_two_tastes">ふたりの好みのプレイリスト</string>
     <string name="songs_found_by_listening">聴き取って見つけた曲</string>
     <string name="make_one_on_youtube_music">YouTube Music で作成</string>

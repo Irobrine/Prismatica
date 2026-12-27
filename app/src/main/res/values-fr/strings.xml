@@ -2203,7 +2203,7 @@
     <string name="add_songs_from_any_song_s_2">Ajoutez des titres depuis le menu ⋯ de n’importe quel titre : ils vont dans la file d’attente de %1$s.</string>
     <string name="leave">Quitter</string>
     <string name="nothing_playing_yet">Aucune lecture pour l’instant</string>
-    <string name="everyone_needs_prism_on_the_same">• Tout le monde doit avoir Prism Music sur le même Wi-Fi, ou sur le point d’accès d’un téléphone.</string>
+    <string name="everyone_needs_prism_on_the_same">• Pour une session, tout le monde doit avoir Prism Music sur le même Wi-Fi, ou sur le point d’accès d’un téléphone. Aux amis ailleurs, envoyez un lien de soirée.</string>
     <string name="each_phone_streams_the_music_itself">• Chaque téléphone diffuse lui-même la musique : les invités utilisent leurs propres données ou leur Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Les téléphones communiquent directement entre eux. Il n’y a pas de serveur Prism Music, et rien n’est partagé une fois la session terminée.</string>
     <string name="some_public_and_work_wi_fi">• Certains Wi-Fi publics et professionnels isolent les téléphones ; un point d’accès fonctionne dans ce cas.</string>
@@ -2474,7 +2474,7 @@
     <string name="make_playlists_and_save_albums_without">Créez des playlists et enregistrez des albums : sans compte, ils sont conservés sur ce téléphone</string>
     <string name="a_prism_account_settings_at_the">Un Prism Account (Paramètres, en haut), c’est votre nom et votre image (une photo ou l’une de celles de Prism Music), le tout sur ce téléphone ; il peut garder une copie de votre bibliothèque YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend crée une playlist de deux goûts avec un ami : scannez le code l’un de l’autre et les deux téléphones l’obtiennent</string>
-    <string name="listen_together_plays_in_step_with">Écouter ensemble lit en synchro avec des amis sur le même Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Écouter ensemble lit en synchro avec des amis sur le même Wi-Fi, ou ailleurs avec un lien de soirée</string>
     <string name="your_listening_recapped_on_your_phone">Vos écoutes, récapitulées sur votre téléphone.</string>
     <string name="replay_your_top_songs_artists_and">Replay : vos meilleurs titres, artistes et genres sur n’importe quelle période</string>
     <string name="rewind_your_year_in_music_as">Rewind : votre année en musique, sous forme d’histoire, chaque décembre</string>
@@ -2795,7 +2795,7 @@
     <string name="or_sign_in_to_sync_your">Ou connectez-vous pour synchroniser votre bibliothèque YouTube Music</string>
     <string name="your_listening_recap">Le récap de vos écoutes</string>
     <string name="shows_and_episodes">Émissions et épisodes</string>
-    <string name="with_friends_on_the_same_wi">Avec des amis sur le même Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Avec des amis, proches ou loin</string>
     <string name="a_playlist_of_two_tastes">Une playlist de deux goûts</string>
     <string name="songs_found_by_listening">Titres trouvés en écoutant</string>
     <string name="make_one_on_youtube_music">Créez-en une sur YouTube Music</string>

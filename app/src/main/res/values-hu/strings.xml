@@ -2202,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">Adj hozzá dalokat bármely dal ⋯ menüjéből: %1$s lejátszási sorába kerülnek.</string>
     <string name="leave">Kilépés</string>
     <string name="nothing_playing_yet">Még semmi nem szól</string>
-    <string name="everyone_needs_prism_on_the_same">• Mindenkinek Prism Music kell ugyanazon a Wi-Fi-n, vagy egy telefon hotspotján.</string>
+    <string name="everyone_needs_prism_on_the_same">• Egy munkamenethez mindenkinek Prism Music kell ugyanazon a Wi-Fi-n, vagy egy telefon hotspotján. A máshol lévő barátaidnak küldj bulilinket.</string>
     <string name="each_phone_streams_the_music_itself">• Minden telefon maga streameli a zenét, így a vendégek a saját adatukat vagy Wi-Fi-jüket használják.</string>
     <string name="phones_talk_to_each_other_directly">• A telefonok közvetlenül beszélnek egymással. Nincs Prism Music-szerver, és a munkamenet végén semmi nem marad megosztva.</string>
     <string name="some_public_and_work_wi_fi">• Egyes nyilvános és munkahelyi Wi-Fi-k elszigetelik a telefonokat; ott egy hotspot működik.</string>
@@ -2471,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">Készíts lejátszási listákat és ments albumokat: fiók nélkül ezen a telefonon maradnak</string>
     <string name="a_prism_account_settings_at_the">A Prism Account (Beállítások, felül) a neved és a képed (egy fotó vagy a Prism Music egyik képe), mind ezen a telefonon; másolatot tarthat a YouTube Music-könyvtáradról</string>
     <string name="blend_makes_a_playlist_of_two">A Blend két ízlés lejátszási listáját készíti el egy barátoddal: olvassátok be egymás kódját, és mindkét telefon megkapja</string>
-    <string name="listen_together_plays_in_step_with">A Közös hallgatás szinkronban szól az ugyanazon a Wi-Fi-n lévő barátaiddal</string>
+    <string name="listen_together_plays_in_step_with">A Közös hallgatás szinkronban szól az ugyanazon a Wi-Fi-n lévő barátaiddal, vagy bulilinkkel bárhol</string>
     <string name="your_listening_recapped_on_your_phone">A zenehallgatásod összefoglalója, a telefonodon.</string>
     <string name="replay_your_top_songs_artists_and">Replay: a legjobb dalaid, előadóid és műfajaid bármilyen időszakra</string>
     <string name="rewind_your_year_in_music_as">Rewind: az éved zenében, történetként, minden decemberben</string>
@@ -2792,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">Vagy jelentkezz be a YouTube Music-könyvtárad szinkronizálásához</string>
     <string name="your_listening_recap">Zenehallgatásod összefoglalója</string>
     <string name="shows_and_episodes">Műsorok és epizódok</string>
-    <string name="with_friends_on_the_same_wi">Barátokkal ugyanazon a Wi-Fi-n</string>
+    <string name="with_friends_on_the_same_wi">Barátokkal, közel vagy távol</string>
     <string name="a_playlist_of_two_tastes">Két ízlés egy lejátszási listában</string>
     <string name="songs_found_by_listening">Figyeléssel talált dalok</string>
     <string name="make_one_on_youtube_music">Készíts egyet a YouTube Musicban</string>

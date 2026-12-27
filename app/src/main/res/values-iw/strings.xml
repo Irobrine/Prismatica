@@ -2203,7 +2203,7 @@
     <string name="add_songs_from_any_song_s_2">הוסף שירים מתפריט ⋯ של כל שיר: הם נכנסים לתור של %1$s.</string>
     <string name="leave">יציאה</string>
     <string name="nothing_playing_yet">עדיין שום דבר לא מתנגן</string>
-    <string name="everyone_needs_prism_on_the_same">• כולם צריכים Prism Music באותה רשת Wi-Fi, או בנקודה חמה של אחד הטלפונים.</string>
+    <string name="everyone_needs_prism_on_the_same">• בשביל סשן כולם צריכים Prism Music באותה רשת Wi-Fi, או בנקודה חמה של אחד הטלפונים. לחברים במקום אחר, שלחו קישור למסיבה.</string>
     <string name="each_phone_streams_the_music_itself">• כל טלפון מזרים את המוזיקה בעצמו, ולכן האורחים משתמשים בנתונים או ב-Wi-Fi שלהם.</string>
     <string name="phones_talk_to_each_other_directly">• הטלפונים מתקשרים ישירות זה עם זה. אין שרת של Prism Music, ושום דבר לא משותף אחרי שהסשן נגמר.</string>
     <string name="some_public_and_work_wi_fi">• חלק מרשתות ה-Wi-Fi הציבוריות ובעבודה מפרידות בין טלפונים; שם נקודה חמה עובדת.</string>
@@ -2474,7 +2474,7 @@
     <string name="make_playlists_and_save_albums_without">צור פלייליסטים ושמור אלבומים: בלי חשבון הם נשמרים בטלפון הזה</string>
     <string name="a_prism_account_settings_at_the">Prism Account (הגדרות, למעלה) הוא השם והתמונה שלך (תמונה משלך או אחת של Prism Music), הכול בטלפון הזה; הוא יכול לשמור עותק של ספריית YouTube Music שלך</string>
     <string name="blend_makes_a_playlist_of_two">Blend יוצר פלייליסט של שני טעמים עם חבר: סורקים זה את הקוד של זה ושני הטלפונים מקבלים אותו</string>
-    <string name="listen_together_plays_in_step_with">האזנה משותפת מנגנת בסנכרון עם חברים באותה רשת Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">האזנה משותפת מנגנת בסנכרון עם חברים באותה רשת Wi-Fi, או בכל מקום אחר עם קישור למסיבה</string>
     <string name="your_listening_recapped_on_your_phone">סיכום ההאזנות שלך, בטלפון שלך.</string>
     <string name="replay_your_top_songs_artists_and">Replay: השירים, האומנים והז׳אנרים המובילים שלך לכל טווח זמן</string>
     <string name="rewind_your_year_in_music_as">Rewind: השנה שלך במוזיקה, כסיפור, בכל דצמבר</string>
@@ -2795,7 +2795,7 @@
     <string name="or_sign_in_to_sync_your">או היכנס לחשבון כדי לסנכרן את ספריית YouTube Music שלך</string>
     <string name="your_listening_recap">סיכום ההאזנות שלך</string>
     <string name="shows_and_episodes">תוכניות ופרקים</string>
-    <string name="with_friends_on_the_same_wi">עם חברים באותה רשת Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">עם חברים, קרוב או רחוק</string>
     <string name="a_playlist_of_two_tastes">פלייליסט של שני טעמים</string>
     <string name="songs_found_by_listening">שירים שנמצאו בהאזנה</string>
     <string name="make_one_on_youtube_music">צור אחד ב-YouTube Music</string>

@@ -2201,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">곡의 ⋯ 메뉴에서 곡을 추가하면 %1$s님의 대기열에 들어가요.</string>
     <string name="leave">나가기</string>
     <string name="nothing_playing_yet">아직 재생 중인 곡이 없어요</string>
-    <string name="everyone_needs_prism_on_the_same">• 모두 같은 Wi-Fi나 한 휴대전화의 핫스팟에서 Prism Music을 사용해야 해요.</string>
+    <string name="everyone_needs_prism_on_the_same">• 세션에서는 모두 같은 Wi-Fi나 한 휴대전화의 핫스팟에서 Prism Music을 사용해야 해요. 다른 곳에 있는 친구에게는 파티 링크를 보내세요.</string>
     <string name="each_phone_streams_the_music_itself">• 각 휴대전화가 직접 음악을 스트리밍하므로 게스트는 자기 데이터나 Wi-Fi를 써요.</string>
     <string name="phones_talk_to_each_other_directly">• 휴대전화끼리 직접 연결돼요. Prism Music 서버가 없고, 세션이 끝나면 아무것도 공유되지 않아요.</string>
     <string name="some_public_and_work_wi_fi">• 일부 공용 Wi-Fi나 회사 Wi-Fi는 휴대전화끼리 연결되지 않게 막아요. 그럴 때는 핫스팟을 쓰세요.</string>
@@ -2468,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">재생목록을 만들고 앨범을 저장하세요. 계정이 없으면 이 휴대전화에 저장돼요</string>
     <string name="a_prism_account_settings_at_the">Prism Account(설정 맨 위)는 내 이름과 사진(내 사진이나 Prism Music 사진)으로, 모두 이 휴대전화에 저장돼요. YouTube Music 보관함의 사본을 보관할 수도 있어요</string>
     <string name="blend_makes_a_playlist_of_two">Blend는 친구와 두 사람의 취향을 담은 재생목록을 만들어요. 서로의 코드를 스캔하면 두 휴대전화 모두에 생겨요</string>
-    <string name="listen_together_plays_in_step_with">함께 듣기로 같은 Wi-Fi의 친구와 맞춰서 들어요</string>
+    <string name="listen_together_plays_in_step_with">함께 듣기로 같은 Wi-Fi의 친구, 또는 파티 링크로 어디에 있는 친구와도 맞춰서 들어요</string>
     <string name="your_listening_recapped_on_your_phone">휴대전화에서 정리한 나의 감상 기록.</string>
     <string name="replay_your_top_songs_artists_and">Replay: 원하는 기간의 최애곡, 아티스트, 장르</string>
     <string name="rewind_your_year_in_music_as">Rewind: 매년 12월, 한 해의 음악을 스토리로</string>
@@ -2789,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">또는 로그인해서 YouTube Music 보관함 동기화</string>
     <string name="your_listening_recap">나의 감상 기록 요약</string>
     <string name="shows_and_episodes">프로그램 및 에피소드</string>
-    <string name="with_friends_on_the_same_wi">같은 Wi-Fi의 친구와 함께</string>
+    <string name="with_friends_on_the_same_wi">가까이든 멀리든 친구와 함께</string>
     <string name="a_playlist_of_two_tastes">두 사람의 취향을 담은 재생목록</string>
     <string name="songs_found_by_listening">듣고 찾은 노래</string>
     <string name="make_one_on_youtube_music">YouTube Music에서 만들기</string>
