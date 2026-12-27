@@ -1,5 +1,7 @@
 package com.prism.music.playback
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.prism.music.PrismApp
@@ -10,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +20,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.File
 
 /**
@@ -41,7 +45,19 @@ class SongsEverywhereQueueServiceTest {
         runBlocking { c.settings.editNow { it.clear() } }
     }
 
-    @Before fun setUp() = clean()
+    /** The test phone has a network: offline, a video isn't swapped for a song that would have to stream. */
+    private fun online() {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
+        c.network
+        shadowOf(cm).networkCallbacks.toList().forEach { it.onCapabilitiesChanged(cm.activeNetwork!!, caps) }
+        idle()
+        assertTrue(c.network.online.value)
+    }
+
+    @Before fun setUp() { clean(); online() }
 
     @After fun tearDown() {
         service?.let { runCatching { it.destroy() } }
