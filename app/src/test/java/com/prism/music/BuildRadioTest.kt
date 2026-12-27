@@ -181,6 +181,13 @@ class BuildRadioTest {
         assertTrue(queue().all { it.startsWith("p1-") })
     }
 
+    /** 1.9.2's check on the A16: a radio of two artists was called after the first alone. */
+    @Test fun theQueueIsNamedAfterTwoPicks() {
+        builder(Fake()).start(RadioRecipe((1..3).map(::artist)))
+        started()
+        assertEquals(tr(R.string.radio, "${artist(1).title}, ${artist(2).title}"), c.queue.source.value.title)
+    }
+
     @Test fun noPickAnsweringSaysSoAndPlaysNothing() {
         builder(Fake(empty = setOf(1, 2))).start(RadioRecipe(listOf(artist(1), artist(2))))
         until("said") { tr(R.string.couldn_t_start_the_radio) in errors }

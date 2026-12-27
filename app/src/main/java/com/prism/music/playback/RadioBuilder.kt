@@ -88,16 +88,16 @@ class RadioBuilder(
     }
 
     /**
-     * Starts [recipe]'s radio as [name] ([savedId]: a saved one, for its card to show it playing). False when it can't
+     * Starts [recipe]'s radio as [name] (else its first two picks: "Ellie Goulding, Roxette Radio"; [savedId]: a saved one, for its card to show it playing). False when it can't
      * ([blocked]), having said why.
      */
     fun start(recipe: RadioRecipe, name: String? = null, savedId: String? = null): Boolean {
-        val first = recipe.picks.firstOrNull() ?: return false
+        if (recipe.picks.isEmpty()) return false
         blocked()?.let { c.player.reportError(it); return false }
         job?.cancel()
         // The radio playing now has all it will get from its picks: autoplay carries it on should the new one never start.
         run?.filling = false
-        job = c.scope.launch(Dispatchers.Main.immediate) { build(recipe, name ?: tr(R.string.radio, first.title), "$ORIGIN${savedId ?: System.nanoTime()}") }
+        job = c.scope.launch(Dispatchers.Main.immediate) { build(recipe, name ?: tr(R.string.radio, com.prism.music.data.SavedRadios.defaultName(recipe)), "$ORIGIN${savedId ?: System.nanoTime()}") }
         return true
     }
 
