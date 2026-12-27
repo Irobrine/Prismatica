@@ -24,9 +24,13 @@ import java.util.concurrent.TimeoutException
 
 /**
  * The phone's [JsEngine] for [PlayerJsSolver] (in :core): WebView's V8 through androidx.javascriptengine, each context an
- * isolate with a heap of its own. yt-dlp's EJS comes from assets/ejs.
+ * isolate with a heap of its own. yt-dlp's EJS comes from assets/ejs. Where the library finds no sandbox ([sandboxHere]), a
+ * page of WebView itself does ([WebViewJsContext]).
  */
-class AndroidJsEngine(private val context: Context) : JsEngine {
+class AndroidJsEngine(
+    private val context: Context,
+    private val sandboxHere: () -> Boolean = JavaScriptSandbox::isSupported,
+) : JsEngine {
     override fun checkThread() {
         check(Looper.myLooper() != Looper.getMainLooper()) { "PlayerJsSolver.solve on the main thread" }
     }
@@ -34,8 +38,15 @@ class AndroidJsEngine(private val context: Context) : JsEngine {
     override fun ejs(name: String): String = context.assets.open("ejs/$name").use { it.readBytes().decodeToString() }
 
     override fun open(): JsContext {
-        if (!JavaScriptSandbox.isSupported()) throw StreamException("Update Android System WebView to play this song")
+        if (!sandboxHere()) return inAPage()
         val sb = connect()
+        // An early sandbox takes no script as long as YouTube's player.
+        if (!sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT) &&
+            !sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_FROM_FD)
+        ) {
+            runCatching { sb.close() }
+            return inAPage()
+        }
         // A heap of its own, set outright: left to the sandbox's default, it was killed for running out of memory while
         // EJS parsed YouTube's 2.5 MB player (GitHub #179, a OnePlus on Android 16: "isolate exceeded its heap memory
         // limit", every Premium and account-only song failed). Phones with little memory get less.
@@ -48,6 +59,11 @@ class AndroidJsEngine(private val context: Context) : JsEngine {
             throw e
         }
         return Isolate(sb, iso)
+    }
+
+    private fun inAPage(): JsContext {
+        CoreLog.i("PlayerJsSolver", "No JavaScript sandbox in this WebView; using a page of it")
+        return WebViewJsContext.open(context)
     }
 
     /**
@@ -134,9 +150,6 @@ class AndroidJsEngine(private val context: Context) : JsEngine {
         private fun evaluateLarge(script: String, timeoutS: Long): String {
             if (sandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT)) {
                 return await(iso.evaluateJavaScriptAsync(script), timeoutS)
-            }
-            if (!sandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_FROM_FD)) {
-                throw StreamException("Update Android System WebView to play this song")
             }
             val file = File(context.cacheDir, "player-solver.js")
             try {
