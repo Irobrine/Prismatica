@@ -77,6 +77,19 @@ The new things below are in the Android app; a line says so when it is on Window
 
 ### Fixed
 
+- **Search asks YouTube far less often,** so it should be refused less (#931, #932, #966). On the phone, results are fetched once you have finished typing. A refused search on TV says so, with Try again.
+- **A Library list that couldn't be read** says why, with Try again, instead of looking empty.
+- **Even loudness from the first second:** a song you play for the first time starts at its even volume, instead of changing a moment later (#904).
+- **Traditional Chinese and Portugal's Portuguese:** YouTube Music's titles now come in your kind of the language (#939).
+- **Romanized lyrics on Windows** now cover Japanese kanji, Chinese and more, as on the phone (#941).
+- **Pairing with a computer:** if your phone can't reach it, Prism Music says what to check there (#940).
+- **A link to a video that doesn't exist** says so and closes the player, instead of staying on "Loading…".
+- **Copying a long playlist** tries again when YouTube refuses a part, and says if songs are missing.
+- **Deleted playlists** leave Downloads.
+- **An artist's Play** takes all their top songs.
+- **Albums and singles that refused to be removed** from your library can be removed (#935).
+- **Library's Downloaded chip** shows your downloads.
+- **Loop a part** shows its tag in Immersive mode too.
 - **On TV:** Back returns to your place on an artist's page, closing a setting's list or its ⓘ returns to that setting, and Left no longer jumps to another settings page. A restored song shows its length, Home doesn't pull focus back from the side menu, and Sing's check can be read in full. A list of choices opens on the one in use, an audio file opened with Prism Music plays, and in Arabic, Hebrew and Persian the progress bar runs left to right and the remote's arrows close panels the right way.
 - **A music file that can't be opened any more** says so in plain words.
 - **After Android closes Prism Music while music plays** and restarts it by itself, the paused song no longer keeps it running in the background: after ten minutes it lets go, and the old player card goes too.
