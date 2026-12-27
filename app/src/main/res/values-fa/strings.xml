@@ -5785,6 +5785,10 @@
         <item quantity="one">افزودن به %d فهرست پخش</item>
         <item quantity="other">افزودن به %d فهرست پخش</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d آهنگ به %2$s افزوده نشد</item>
+        <item quantity="other">%1$d آهنگ به %2$s افزوده نشد</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">به %d فهرست پخش افزوده شد</item>
         <item quantity="other">به %d فهرست پخش افزوده شد</item>

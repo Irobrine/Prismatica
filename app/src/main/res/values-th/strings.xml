@@ -5690,6 +5690,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">เพิ่มลงใน %d เพลย์ลิสต์</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">เพิ่ม %1$d เพลงไปยัง %2$s ไม่ได้</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">เพิ่มลงใน %d เพลย์ลิสต์แล้ว</item>
     </plurals>

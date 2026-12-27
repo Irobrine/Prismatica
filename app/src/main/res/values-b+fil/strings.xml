@@ -5785,6 +5785,10 @@
         <item quantity="one">Idagdag sa %d playlist</item>
         <item quantity="other">Idagdag sa %d playlist</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d kanta ang hindi naidagdag sa %2$s</item>
+        <item quantity="other">%1$d na kanta ang hindi naidagdag sa %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Idinagdag sa %d playlist</item>
         <item quantity="other">Idinagdag sa %d playlist</item>

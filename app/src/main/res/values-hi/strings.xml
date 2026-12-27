@@ -5785,6 +5785,10 @@
         <item quantity="one">%d प्लेलिस्ट में जोड़ें</item>
         <item quantity="other">%d प्लेलिस्ट में जोड़ें</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d गाना %2$s में नहीं जोड़ा जा सका</item>
+        <item quantity="other">%1$d गाने %2$s में नहीं जोड़े जा सके</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">%d प्लेलिस्ट में जोड़ा गया</item>
         <item quantity="other">%d प्लेलिस्ट में जोड़ा गया</item>

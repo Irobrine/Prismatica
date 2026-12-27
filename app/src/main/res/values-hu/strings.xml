@@ -5785,6 +5785,10 @@
         <item quantity="one">Hozzáadás %d lejátszási listához</item>
         <item quantity="other">Hozzáadás %d lejátszási listához</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d dalt nem sikerült hozzáadni ide: %2$s</item>
+        <item quantity="other">%1$d dalt nem sikerült hozzáadni ide: %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Hozzáadva %d lejátszási listához</item>
         <item quantity="other">Hozzáadva %d lejátszási listához</item>

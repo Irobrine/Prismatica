@@ -5785,6 +5785,10 @@
         <item quantity="one">%d پلے لسٹ میں شامل کریں</item>
         <item quantity="other">%d پلے لسٹس میں شامل کریں</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d گانا %2$s میں شامل نہیں کیا جا سکا</item>
+        <item quantity="other">%1$d گانے %2$s میں شامل نہیں کیے جا سکے</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">%d پلے لسٹ میں شامل کر دیا گیا</item>
         <item quantity="other">%d پلے لسٹس میں شامل کر دیا گیا</item>

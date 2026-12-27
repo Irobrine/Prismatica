@@ -162,6 +162,40 @@ class StreamaCoreAuditTest {
         assertEquals(120, songsIn)
     }
 
+    private fun addAnswer(call: Call, taken: Int = Int.MAX_VALUE): Pair<Int, String> {
+        val results = call.body["actions"]!!.jsonArray.take(taken).joinToString(",") { """{"playlistEditVideoAddedResultData":{"videoId":"x","setVideoId":"y"}}""" }
+        return 200 to """{"status":"STATUS_SUCCEEDED","playlistEditResults":[$results]}"""
+    }
+
+    @Test fun theRestOfANewPlaylistIsTriedAgainWhenYouTubeRefusesIt() = runBlocking {
+        var tries = 0
+        val fake = Fake { call ->
+            when {
+                call.endpoint == "playlist/create" -> 200 to """{"playlistId":"PLnew"}"""
+                tries++ == 0 -> 200 to """{"status":"STATUS_FAILED"}"""
+                else -> addAnswer(call)
+            }
+        }
+        var songsIn = 0
+        fake.ytm().createPlaylist("Long", (1..59).map { "vid%08d".format(it) }) { songsIn = it }
+        assertEquals(59, songsIn)
+    }
+
+    @Test fun aSongYouTubeNeverTakesIsNotCountedAsIn() = runBlocking {
+        var tries = 0
+        val fake = Fake { call ->
+            when (call.endpoint) {
+                "playlist/create" -> 200 to """{"playlistId":"PLnew"}"""
+                // Eight of the nine go in; asked again, they're there already and the ninth is still left out.
+                "browse/edit_playlist" -> addAnswer(call, if (tries++ == 0) 8 else 0)
+                else -> 404 to "{}"
+            }
+        }
+        var songsIn = 0
+        fake.ytm().createPlaylist("Long", (1..59).map { "vid%08d".format(it) }) { songsIn = it }
+        assertEquals(58, songsIn)
+    }
+
     @Test fun otherVersionsAreFoundInAnyLanguage() = runBlocking {
         fun shelf(shelfTitle: String, album: String, id: String) = """{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"$shelfTitle"}]}}},
             "contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"$album"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"$id",

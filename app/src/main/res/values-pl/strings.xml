@@ -5975,6 +5975,12 @@
         <item quantity="many">Dodaj do %d playlist</item>
         <item quantity="other">Dodaj do %d playlisty</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">Nie udało się dodać %1$d utworu do %2$s</item>
+        <item quantity="few">Nie udało się dodać %1$d utworów do %2$s</item>
+        <item quantity="many">Nie udało się dodać %1$d utworów do %2$s</item>
+        <item quantity="other">Nie udało się dodać %1$d utworu do %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Dodano do %d playlisty</item>
         <item quantity="few">Dodano do %d playlist</item>

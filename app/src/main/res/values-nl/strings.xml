@@ -5785,6 +5785,10 @@
         <item quantity="one">Toevoegen aan %d playlist</item>
         <item quantity="other">Toevoegen aan %d playlists</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d nummer kon niet aan %2$s worden toegevoegd</item>
+        <item quantity="other">%1$d nummers konden niet aan %2$s worden toegevoegd</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Toegevoegd aan %d playlist</item>
         <item quantity="other">Toegevoegd aan %d playlists</item>
