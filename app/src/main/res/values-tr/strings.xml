@@ -5785,6 +5785,10 @@
         <item quantity="one">%d çalma listesine ekle</item>
         <item quantity="other">%d çalma listesine ekle</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d şarkı %2$s listesine eklenemedi</item>
+        <item quantity="other">%1$d şarkı %2$s listesine eklenemedi</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">%d çalma listesine eklendi</item>
         <item quantity="other">%d çalma listesine eklendi</item>

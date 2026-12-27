@@ -223,6 +223,25 @@ class AccountSyncKeepsTest {
         assertEquals(3, c.offline.library()!!.albums.size)
     }
 
+    /** I508 (#935): a single in Library whose card names no playlist couldn't be removed. */
+    @Test fun anAlbumWhoseCardNamesNoPlaylistCanStillBeRemoved() = runBlocking {
+        var removed = false
+        net.answer = { endpoint, body, _ ->
+            when {
+                endpoint == "like/removelike" -> { removed = "OLAK5uy_toma" in body; 200 to "{}" }
+                endpoint != "browse" -> null
+                FakeAccountNet.ALBUMS in body -> 200 to if (removed) FakeAccountNet.albums() else FakeAccountNet.albums("MPREb_toma")
+                "MPREb_toma" in body -> 200 to """{"microformat":{"microformatDataRenderer":{"urlCanonical":"https://music.youtube.com/playlist?list=OLAK5uy_toma"}},
+                    "contents":{"x":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Toma"}]}}}}}"""
+                else -> null
+            }
+        }
+        signIn()
+        c.library.albums.value = listOf(album("MPREb_toma"))
+        assertTrue(c.library.removeAlbum("MPREb_toma", null))
+        assertEquals(emptyList<String>(), c.library.albums.value.map { it.id })
+    }
+
     /** With nothing here yet, the part that did come is shown rather than an empty page. */
     @Test fun thePartThatCameShowsWhenThereWasNothing() = runBlocking {
         library { _, body, _ -> if ("\"albums2\"" in body) 500 to "{}" else null }

@@ -1952,17 +1952,41 @@ class YouTubeMusic(
                 "${if (api.brandChannel) "for the brand channel" else "for the account"}: ${if (id != null) "YouTube gave it an id" else "no id in the answer (${res.keys.sorted().joinToString()})"}",
         )
         if (id == null) return null
-        var songsIn = minOf(ids.size, 50)
-        // The playlist is made, so a failure from here on isn't "couldn't save": what went in stays.
-        if (ids.size > 50) try {
-            addSongsToPlaylist(id, ids.drop(50)).let { songsIn += it.added + it.alreadyThere }
+        onIn(minOf(ids.size, 50) + if (ids.size > 50) addRest(id, ids.drop(50)) else 0)
+        return id
+    }
+
+    /**
+     * Puts [rest] into the playlist just made, and says how many of them are in it. YouTube sometimes turns this step
+     * down right after making the playlist (I496, #935: 59 songs, 50 in the copy), so what isn't in yet is asked again
+     * after a short wait, twice. The playlist is made, so a failure here isn't "couldn't save": what went in stays.
+     */
+    private suspend fun addRest(playlistId: String, rest: List<String>): Int {
+        // Only what was added counts: the playlist is new, so a song YouTube skips as "there already" on the first
+        // try isn't in it. A later try skips the ones an earlier try put in.
+        var added = 0
+        for (wait in listOf(0L, 1_500L, 4_000L)) {
+            kotlinx.coroutines.delay(wait)
+            try {
+                added += addSongsToPlaylist(playlistId, rest).added
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CoreLog.w("playlists", "made, but the songs after the first 50 weren't added", e)
+            }
+            if (added >= rest.size) return rest.size
+        }
+        // A request whose answer was lost may have gone in all the same: the playlist itself says.
+        val inIt = try {
+            playlistSlots(playlistId).keys
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            CoreLog.w("playlists", "made, but the songs after the first 50 weren't added", e)
+            emptySet()
         }
-        onIn(songsIn)
-        return id
+        val count = maxOf(added, rest.count { it in inIt })
+        CoreLog.diag("playlists", "${rest.size - count} of the songs after the first 50 aren't in it")
+        return count
     }
 
     /** Renames an owned playlist, rewrites its description and/or changes who can open it ("PRIVATE", "UNLISTED", "PUBLIC"). */

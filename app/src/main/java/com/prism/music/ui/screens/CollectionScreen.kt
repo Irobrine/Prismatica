@@ -1923,17 +1923,20 @@ private fun DownloadedCollections(visible: List<Song>, sort: SortMode, query: St
     val done = remember(all) { all.filterValues { it.state == Download.STATE_COMPLETED }.keys }
     val skipped by c.downloadSkips.ids.collectAsState()
     val standIns by c.downloadStandIns.collectAsState()
+    val deleted by c.prismLibrary.deleted.collectAsState()
+    val library by c.library.playlists.collectAsState()
+    val account = if (c.settings.current.isLoggedIn) library else emptyList()
     val kept by produceState<List<Pair<String, CollectionPage>>?>(null) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.offline.pages() }
     }
-    val (albums, playlists) = remember(kept, done, visible, sort, query, filtered, skipped, standIns) {
+    val (albums, playlists) = remember(kept, done, visible, sort, query, filtered, skipped, standIns, deleted, account) {
         val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         fun matches(p: CollectionPage) = words.isEmpty() ||
             "${p.title} ${p.artists.joinToString(" ") { it.name }}".lowercase().let { hay -> words.all { it in hay } }
         // A single's page is one song: that's already in the list below.
         val (keptAlbums, keptPlaylists) = kept.orEmpty()
             // Songs marked to skip don't keep a list out of here (#221).
-            .filter { (_, p) -> p.songs.size >= 2 && com.prism.music.download.PlaylistDownloads.allDownloaded(p.songs.filter { !it.unavailable }.ifEmpty { p.songs }, skipped, standIns) { it in done || standIns[it] in done } && matches(p) }
+            .filter { (id, p) -> stillKept(id, p, deleted.map { it.id }, account.map { it.id }) && p.songs.size >= 2 && com.prism.music.download.PlaylistDownloads.allDownloaded(p.songs.filter { !it.unavailable }.ifEmpty { p.songs }, skipped, standIns) { it in done || standIns[it] in done } && matches(p) }
             .distinctBy { it.second.id }
             .partition { it.second.kind == CollectionKind.ALBUM }
         // One card per album name and artist: YouTube lists some albums twice (two editions, two ids), and the songs
@@ -1971,6 +1974,21 @@ private fun DownloadedCollections(visible: List<Song>, sort: SortMode, query: St
         }
         SectionHeader(tr(R.string.songs))
     }
+}
+
+/**
+ * I497 (#935): whether a kept page still has a card under Downloads. A deleted playlist's songs stay on the phone, but
+ * its page opens empty: not while it is in "Recently deleted" ([deleted]), and not one of the listener's own that the
+ * account's [library] no longer lists (deleted before that was kept, or elsewhere). An empty [library] (signed out, not
+ * read yet) says nothing.
+ */
+internal fun stillKept(id: String, page: CollectionPage, deleted: List<String>, library: List<String>): Boolean {
+    if (page.kind == CollectionKind.ALBUM) return true
+    fun among(list: List<String>) = list.any { com.prism.music.data.PrismLibrary.samePlaylist(it, id) }
+    if (among(deleted)) return false
+    // Liked songs and Episodes for later are no playlists of the library's list.
+    if (!page.owned || library.isEmpty() || id.removePrefix("VL") in setOf("LM", "SE")) return true
+    return among(library)
 }
 
 /** "More by …": the artist's other albums and singles, fetched once this part of the page is reached. */

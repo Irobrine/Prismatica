@@ -5690,6 +5690,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">Thêm vào %d danh sách phát</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">Không thể thêm %1$d bài hát vào %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">Đã thêm vào %d danh sách phát</item>
     </plurals>

@@ -5785,6 +5785,10 @@
         <item quantity="one">Προσθήκη σε %d playlist</item>
         <item quantity="other">Προσθήκη σε %d playlist</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d τραγούδι δεν προστέθηκε στη λίστα %2$s</item>
+        <item quantity="other">%1$d τραγούδια δεν προστέθηκαν στη λίστα %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Προστέθηκε σε %d playlist</item>
         <item quantity="other">Προστέθηκε σε %d playlist</item>

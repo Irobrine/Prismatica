@@ -667,6 +667,7 @@ class LibraryRepository(private val c: AppContainer) {
                 whole = went >= ids.size
                 say = tr(R.string.restored_as_a_new_playlist) + if (whole) "" else " · " + tr(R.string.imp_matching_n_of_n, went, ids.size)
                 runCatching { c.transitions.move(copy.id, made) }
+                c.offline.copyPage(copy.id, made)
                 made
             }
             copy.folder?.takeIf { f -> c.prismLibrary.folders.value.any { it.id == f } }?.let { c.prismLibrary.moveToFolder(new, it) }
@@ -845,7 +846,8 @@ class LibraryRepository(private val c: AppContainer) {
         val run = reads
         keptLoad.join()
         val entry = albums.value.filterIsInstance<AlbumItem>().firstOrNull { it.id == albumId }
-        val ids = listOfNotNull(pagePlaylistId, entry?.playlistId).distinct()
+        // I508 (#935): a library card without a play button brings no playlist id. Then by its page's ([setLibrarySaved]).
+        val ids = listOfNotNull(pagePlaylistId, entry?.playlistId).distinct().ifEmpty { listOfNotNull(entry?.id) }
         if (ids.isEmpty()) return@withContext false
         val ok = ids.map { runCatching { c.ytm.setLibrarySaved(it, false) }.isSuccess }.any { it }
         if (!ok) return@withContext false

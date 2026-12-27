@@ -43,6 +43,9 @@ class LibraryDownloadedTest {
     @Test fun songsKeepTheirOrder() {
         val list = listOf(song("a", "A"), song("b", "B"), song("c", "C"))
         assertEquals(listOf("c", "a"), LibraryDownloaded.songs(list.reversed(), setOf("a", "c")::contains).map { it.id })
+        // I509 (#935): nothing liked and one download: Downloaded shows it.
+        val download = list.take(1)
+        assertEquals(download, LibraryDownloaded.songs(emptyList(), setOf("a")::contains, download))
     }
 
     @Test fun albumsWithADownloadedSong() {

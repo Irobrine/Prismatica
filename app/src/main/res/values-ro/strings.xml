@@ -5880,6 +5880,11 @@
         <item quantity="few">Adaugă în %d playlisturi</item>
         <item quantity="other">Adaugă în %d de playlisturi</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d melodie nu a putut fi adăugată în %2$s</item>
+        <item quantity="few">%1$d melodii nu au putut fi adăugate în %2$s</item>
+        <item quantity="other">%1$d de melodii nu au putut fi adăugate în %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Adăugat în %d playlist</item>
         <item quantity="few">Adăugat în %d playlisturi</item>
