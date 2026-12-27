@@ -200,18 +200,20 @@ class RewindStoryTextFitTest {
         assertEquals("upright", 1f, com.prism.music.ui.screens.storyScale(384f, 832f), 0f)
         assertEquals("a small phone upright", 1f, com.prism.music.ui.screens.storyScale(320f, 640f), 0f)
         assertEquals("a tablet", 1f, com.prism.music.ui.screens.storyScale(1280f, 800f), 0f)
-        assertEquals("sideways", 0.6f, com.prism.music.ui.screens.storyScale(832f, 384f), 0.001f)
+        assertEquals("sideways", 0.5f, com.prism.music.ui.screens.storyScale(832f, 380f), 0.001f)
+        assertTrue("half a split screen", com.prism.music.ui.screens.storyScale(384f, 400f) < 0.6f)
     }
 
-    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun theStorySidewaysHasAPhonesWidth() {
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun theStorySidewaysHasAPhonesSize() {
         var width = 0f
+        var height = 0f
         compose.setContent {
             com.prism.music.ui.screens.StoryDialog({}) {
-                androidx.compose.foundation.layout.BoxWithConstraints { width = maxWidth.value }
+                androidx.compose.foundation.layout.BoxWithConstraints { width = maxWidth.value; height = maxHeight.value }
             }
         }
         compose.waitForIdle()
-        assertEquals(360f, width, 2f)
+        assertTrue("$width x $height", width >= 360f && height >= 740f)
     }
 
     /** "10 new artists": the sixth face was cut to a sliver. All six fit, on the narrowest phones too. */

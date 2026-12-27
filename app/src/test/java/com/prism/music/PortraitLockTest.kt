@@ -94,6 +94,21 @@ class PortraitLockTest {
         settle { requested() == portrait }
     }
 
+    /** 1.9.2: Rewind's story is made for an upright phone: held so while it's open, whatever the switch, then let go. */
+    @Test fun aStoryHoldsThePhoneUprightWhileItsOpen() {
+        val open = mutableStateOf(false)
+        compose.setContent {
+            PortraitLockEffect(false)
+            if (open.value) com.prism.music.ui.HoldUpright()
+        }
+        compose.waitForIdle()
+        assertEquals(free, requested())
+        open.value = true
+        settle { requested() == portrait }
+        open.value = false
+        settle { requested() == free }
+    }
+
     /** Android Auto's own connection provider, as androidx.car.app's CarConnection reads it (2: projecting). */
     class Connection : ContentProvider() {
         @Volatile var state = 0

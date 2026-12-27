@@ -553,10 +553,11 @@ internal fun StoryDialog(onDismiss: () -> Unit, content: @Composable () -> Unit)
             view.keepScreenOn = true
             onDispose { view.keepScreenOn = false }
         }
+        com.prism.music.ui.HoldUpright()
         // A story is a phone-shaped thing: on a wide window it stays 9:16 in the middle, on black.
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             val width = minOf(maxWidth, maxHeight * 9f / 16f)
-            // A phone held sideways leaves a column too narrow for the slides: they're drawn smaller, all in proportion.
+            // A flat window leaves a column too small for the slides: they're drawn smaller, all in proportion.
             val density = androidx.compose.ui.platform.LocalDensity.current
             val small = storyScale(maxWidth.value, maxHeight.value)
             androidx.compose.runtime.CompositionLocalProvider(
@@ -570,16 +571,15 @@ internal fun StoryDialog(onDismiss: () -> Unit, content: @Composable () -> Unit)
 }
 
 /**
- * 1.9.2 (the A16's check): how much smaller a story is drawn in a [width] by [height] dp window. The slides are made for a
- * column of about 360 dp; where the window's height leaves less than that (a phone held sideways, a flat split screen), the
- * whole story shrinks to it instead of cutting names and running over itself. A narrow phone held upright keeps its size.
+ * 1.9.2 (the A16's check): how much smaller a story is drawn in a [width] by [height] dp window. The slides are made for an
+ * upright phone, about 760 dp high. A phone is held upright while a story is open ([com.prism.music.ui.HoldUpright]); where
+ * that can't be (a flat split screen, a car, a small tablet on its side) the whole story shrinks in proportion instead of
+ * cutting names and its lowest lines. A window that is itself upright and narrow keeps its size.
  */
-internal fun storyScale(width: Float, height: Float): Float {
-    val column = height * 9f / 16f
-    return if (column >= width || column >= STORY_WIDTH) 1f else (column / STORY_WIDTH).coerceAtLeast(0.3f)
-}
+internal fun storyScale(width: Float, height: Float): Float =
+    if (height * 9f / 16f >= width || height >= STORY_HEIGHT) 1f else (height / STORY_HEIGHT).coerceAtLeast(0.3f)
 
-private const val STORY_WIDTH = 360f
+private const val STORY_HEIGHT = 760f
 
 @Composable
 private fun StoryContent(story: ReplayStory, onDismiss: () -> Unit) {
@@ -1500,14 +1500,22 @@ internal fun Fact(label: String, value: String, delayMs: Int) {
     androidx.compose.foundation.layout.BoxWithConstraints(
         Modifier.fillMaxWidth().reveal(delayMs).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        val most = maxWidth * 0.8f
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // Smaller where a long word ("TOP-KÜNSTLER") would otherwise break inside itself; the value never takes it all.
-            FitText(label.uppercase(), kicker(11.sp).copy(color = Color.White.copy(alpha = 0.75f)), Modifier.weight(1f), oneLine = false)
-            Text(
-                value, style = body.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                modifier = Modifier.padding(start = 8.dp).widthIn(max = most),
-            )
+        val title = kicker(11.sp).copy(color = Color.White.copy(alpha = 0.75f))
+        val bold = body.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val room = constraints.maxWidth
+        val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.roundToPx() }
+        // Side by side only where both fit on one line; else the value under its label ("TOP-KÜNSTLER" broke inside itself).
+        val together = remember(label, value, title, bold, room, gap) {
+            fun wide(t: String, style: TextStyle) = measurer.measure(t, style, maxLines = 1, softWrap = false).size.width
+            wide(label.uppercase(), title) + wide(value, bold) + gap <= room
+        }
+        if (together) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label.uppercase(), style = title, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(value, style = bold, maxLines = 1)
+        } else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label.uppercase(), style = title)
+            Text(value, style = bold)
         }
     }
 }
