@@ -393,7 +393,7 @@ internal fun WideCover(
                 canvas?.let { clip -> CanvasPlayer(clip, canvasSaved, isPlaying, Modifier.fillMaxSize(), onCoverChanged = { canvasCover = it }, hold = covered) }
             }
         }
-        (if (actions != null) actions.seekFlash() else seekFlash)?.let { f -> SeekLabel(f, Modifier.align(if (f.ahead) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 18.dp)) }
+        (if (actions != null) actions.seekFlash() else seekFlash)?.let { f -> SeekLabel(f, Modifier.align(f.side).padding(horizontal = 18.dp)) }
     }
 }
 

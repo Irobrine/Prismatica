@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -159,6 +160,16 @@ class ReplaySectionsTest {
         val rows = compose.onAllNodes(hasTestTag(ReplayTags.CLOCK_SONG)).fetchSemanticsNodes()
             .map { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" ") { it.text } }
         assertTrue("$rows", rows[0].contains("Alpha") && rows[1].contains("Bravo"))
+    }
+
+    /** A16, 27 Dec: drawing the clock or the calendar closed the app (their picture's "PRISM MUSIC" read the density while recording). */
+    @Test fun theClockAndTheCalendarDraw() {
+        seedOctober()
+        show()
+        loaded()
+        until("both") { count(ReplayTags.CLOCK_BUSIEST) == 1 && count(ReplayTags.CALENDAR) == 1 }
+        assertTrue(node(ReplayTags.CLOCK).captureToImage().width > 0)
+        assertTrue(node(ReplayTags.CALENDAR).captureToImage().width > 0)
     }
 
     /** Right to left the hour labels run from the right (Row mirrors them): the grid and a tap must too, as in the story. */

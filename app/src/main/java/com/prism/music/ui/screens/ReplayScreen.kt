@@ -1089,15 +1089,18 @@ private suspend fun loadCalendar(stats: PlayStats, period: Period, from: Long, t
  */
 private fun Modifier.recordCard(layer: GraphicsLayer, bg: Color, name: TextLayoutResult?, widthPx: Int = 1080): Modifier = drawWithContent {
     val s = widthPx / size.width
+    // Read out here: inside the record, Compose's density and direction ask themselves without end (A16, 27 Dec: Replay crashed).
+    val side = 20.dp.toPx()
+    val rtl = layoutDirection == LayoutDirection.Rtl
+    val (wide, high) = size
     layer.record(size = IntSize(widthPx, (size.height * s).roundToInt())) {
         drawRect(bg)
         scale(s, s, pivot = Offset.Zero) {
             this@drawWithContent.drawContent()
             // In the picture only, in the room under the section, at its far end: nothing on screen moves for it.
             if (name != null) {
-                val side = 20.dp.toPx()
-                val x = if (layoutDirection == LayoutDirection.Rtl) side else size.width - side - name.size.width
-                drawText(name, topLeft = Offset(x, size.height - name.size.height))
+                val x = if (rtl) side else wide - side - name.size.width
+                drawText(name, topLeft = Offset(x, high - name.size.height))
             }
         }
     }

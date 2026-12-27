@@ -1080,13 +1080,13 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /**
      * Android closed Prism mid-play and started this service again by itself: the queue is back, paused, and the service
      * still counts as in the foreground, with its notification (seen for 31 hours). Media3's ten minutes after a pause only
-     * start from something playing, and nothing does here, so they are counted here: left alone that long, the service
-     * leaves the foreground as after any pause. The notification still up is the one from before Android closed Prism (it
+     * start from something playing, and nothing does here, so it is counted here: left alone for [RESTARTED_ALONE_MS], the
+     * service leaves the foreground as after any pause (ten minutes at first; the card said Pause all that time, A16). The notification still up is the one from before Android closed Prism (it
      * says playing, and can't be swiped away): Media3 then draws the paused queue's own over it.
      */
     private fun letGoIfLeftAlone() {
         scope.launch {
-            delay(MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS)
+            delay(RESTARTED_ALONE_MS)
             // Played, got ready for a car, closed, casting or in Listen together since: not left alone.
             if (!restoredIdle || player.playWhenReady || c.castingNow || c.together.state.value != com.prism.music.playback.together.TogetherState.Idle) return@launch
             AudioDiagnostics.log("control", "the queue Android's restart brought back was left alone: out of the foreground")
@@ -4659,6 +4659,9 @@ private const val STANDBY_NOTIFICATION_ID = 1569
 /** "Play when a device connects": the plain notification it starts with, and how long the playing one has to take over. */
 private const val RESUME_NOTIFICATION_ID = 1570
 private const val RESUME_NOTE_MS = 5_000L
+
+/** How long a queue that Android's own restart brought back keeps the foreground, untouched. */
+private const val RESTARTED_ALONE_MS = 10_000L
 
 internal fun decoderLost(error: PlaybackException): Boolean =
     (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED || error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) &&

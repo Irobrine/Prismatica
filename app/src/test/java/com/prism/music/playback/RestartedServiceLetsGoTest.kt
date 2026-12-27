@@ -55,13 +55,13 @@ class RestartedServiceLetsGoTest {
         return s
     }
 
-    private fun minutes(n: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(n))
+    private fun seconds(n: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(n))
 
-    @Test fun leftAloneForTenMinutesItLeavesTheForegroundAndKeepsItsNotification() {
+    @Test fun leftAloneItSoonLeavesTheForegroundAndKeepsItsNotification() {
         val s = start(null)
-        minutes(9)
-        assertFalse("still within the ten minutes", shadowOf(s).isForegroundStopped)
-        minutes(2)
+        seconds(8)
+        assertFalse("not at once", shadowOf(s).isForegroundStopped)
+        seconds(4)
         assertTrue("out of the foreground", shadowOf(s).isForegroundStopped)
         assertFalse("the notification stays, as after a pause", shadowOf(s).notificationShouldRemoved)
         assertFalse(s.player.playWhenReady)
@@ -69,15 +69,15 @@ class RestartedServiceLetsGoTest {
 
     @Test fun playedInTheMeantimeItStays() {
         val s = start(null)
-        minutes(5)
+        seconds(5)
         s.player.play()
-        minutes(6)
+        seconds(20)
         assertFalse(shadowOf(s).isForegroundStopped)
     }
 
     @Test fun aStartSomebodyAskedForIsNotCounted() {
         val s = start(Intent(app, PlaybackService::class.java))
-        minutes(11)
+        seconds(12)
         assertFalse(shadowOf(s).isForegroundStopped)
     }
 
@@ -88,9 +88,9 @@ class RestartedServiceLetsGoTest {
         val s = start(null)
         val old = android.app.Notification.Builder(app, "old").setSmallIcon(com.prism.music.R.drawable.ic_notification).setContentTitle("Old").setOngoing(true).build()
         app.getSystemService(android.app.NotificationManager::class.java).notify(id, old)
-        minutes(11)
+        seconds(12)
         var up = notes.getNotification(id)
-        repeat(50) { if (up?.extras?.getString(android.app.Notification.EXTRA_TITLE) == "Old") { Thread.sleep(20); minutes(0); up = notes.getNotification(id) } }
+        repeat(50) { if (up?.extras?.getString(android.app.Notification.EXTRA_TITLE) == "Old") { Thread.sleep(20); seconds(0); up = notes.getNotification(id) } }
         assertEquals("the queue's own song", "Track b", up.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
         assertEquals("it can be swiped away", 0, up.flags and (android.app.Notification.FLAG_ONGOING_EVENT or android.app.Notification.FLAG_NO_CLEAR))
         assertFalse(s.player.playWhenReady)

@@ -464,7 +464,7 @@ private fun LiveUpright(
                     if (settings.drawsCover(inHeader) && !roomHidden) LiveCover(
                         art, artShape, Modifier.graphicsLayer { alpha = if (heroUp) 1f - heroShown() else if (!settings.shows(PlayerPart.COVER)) p() else 1f },
                     )
-                    seekFlash?.takeIf { !inHeader }?.let { f -> SeekLabel(f, Modifier.align(if (f.ahead) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 18.dp)) }
+                    seekFlash?.takeIf { !inHeader }?.let { f -> SeekLabel(f, Modifier.align(f.side).padding(horizontal = 18.dp)) }
                     flash?.let { f ->
                         LaunchedEffect(f) { delay(700); flash = null }
                         PlayFlashSign(f, artShape, Modifier.matchParentSize())
