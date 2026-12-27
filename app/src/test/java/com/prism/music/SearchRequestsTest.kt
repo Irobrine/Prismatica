@@ -63,14 +63,15 @@ class SearchRequestsTest : WidePagesHarness() {
 
     @Test fun typingSearchesOnceItsSent() {
         show { SearchScreen(0.dp) }
-        for (letter in listOf("m", "i", "r", "a")) {
+        listOf("m", "i", "r", "a").forEachIndexed { i, letter ->
             compose.onNode(hasSetTextAction()).performTextInput(letter)
-            compose.mainClock.advanceTimeBy(600)
-            compose.waitForIdle()
-            Thread.sleep(300)
+            // Each letter's own ask before the next: the first also reads the listener's artists, slowly on a busy
+            // computer, and a letter typed meanwhile takes its place.
+            compose.waitUntil(10_000) { compose.mainClock.advanceTimeBy(300); net.suggestions > i }
         }
-        // The last letter's ask can take longer on a busy computer.
-        compose.waitUntil(10_000) { net.suggestions >= 4 }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        Thread.sleep(300)
         assertEquals("searches while typing", 0, net.searches)
         assertEquals("one ask for suggestions a letter", 4, net.suggestions)
         compose.onNode(hasSetTextAction()).performImeAction()
