@@ -50,14 +50,14 @@ internal object TvSearchHistory {
     }
 }
 
-/** How long typing pauses before the results are asked for (each key on a TV keyboard is slow; this keeps up). */
-private const val TYPE_PAUSE_MS = 450L
+/** How long typing pauses before songs are asked for: longer than from one key of a TV keyboard to the next. */
+private const val TYPE_PAUSE_MS = 700L
 
 /** The rows Search shows under the top result and the songs, in this order (as the phone's Top results). */
 private val SEARCH_ROWS = listOf(SearchFilter.ALBUMS, SearchFilter.ARTISTS, SearchFilter.PLAYLISTS, SearchFilter.VIDEOS)
 
 /**
- * Search (TV): typing on the TV's keyboard (results come as you type), or by voice (the microphone button opens the
+ * Search (TV): typing on the TV's keyboard (songs come as you type, the rest once it's sent), or by voice (the microphone button opens the
  * TV's speech recognizer; the remote's own Assistant button works anywhere through "Play … on Prism"). The results
  * are the phone's Top results, leaned toward what the listener plays.
  */
@@ -76,17 +76,28 @@ fun TvSearchPlace(nav: TvNav) {
     var submitted by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // Sent again as well: a search that failed is asked again.
     var sent by remember { androidx.compose.runtime.mutableIntStateOf(submitted) }
-    LaunchedEffect(query, submitted) {
+    // [result] is all of it, not only the songs asked for while typing.
+    var whole by remember { mutableStateOf(false) }
+    LaunchedEffect(query, submitted, typing) {
         val tapped = submitted != sent
         sent = submitted
-        if (query.isBlank()) { result = null; failed = null; return@LaunchedEffect }
-        delay(TYPE_PAUSE_MS)
+        if (query.isBlank()) { result = null; failed = null; answered = ""; return@LaunchedEffect }
+        if (!tapped && answered == query && (typing || whole)) return@LaunchedEffect
+        // I346: every kind asked for at nearly each letter of a TV's keyboard was 70 requests for one name, until YouTube
+        // refused every search from the connection. While typing only the songs are, and not for a single letter.
+        if (typing) {
+            if (query.trim().length < 2) return@LaunchedEffect
+            delay(TYPE_PAUSE_MS)
+        }
         // Typed, not sent: nothing goes while YouTube refuses searches.
         val refused = if (tapped) null else c.ytm.refusal("search")
-        if (refused != null) { result = null; failed = refused.friendlyMessage(); answered = query; return@LaunchedEffect }
+        if (refused != null) { result = null; failed = refused.friendlyMessage(); answered = query; whole = !typing; return@LaunchedEffect }
         val taste = runCatching { c.taste.searchTaste() }.getOrDefault(SearchRank.Taste.NONE)
         try {
-            result = withContext(Dispatchers.Default) { c.ytm.searchTop(query.trim(), taste) }
+            result = withContext(Dispatchers.Default) {
+                if (typing) TopSearch(null, listOf(SearchFilter.SONGS to c.ytm.search(query.trim(), SearchFilter.SONGS).items))
+                else c.ytm.searchTop(query.trim(), taste, live = false)
+            }
             failed = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -96,6 +107,7 @@ fun TvSearchPlace(nav: TvNav) {
             failed = e.friendlyMessage()
         }
         answered = query
+        whole = !typing
     }
     val submit: (String) -> Unit = { q ->
         query = q; typing = false; submitted++
@@ -137,8 +149,9 @@ fun TvSearchPlace(nav: TvNav) {
         onSubmit = { submit(query) },
         onStopTyping = { typing = false },
         submitted = submitted,
-        current = answered == query,
-        message = failed ?: tr(R.string.no_results).takeIf { answered == query && r != null && r.top == null && songs.isEmpty() && rows.isEmpty() },
+        current = answered == query && whole,
+        onRetry = if (failed != null) ({ typing = false; submitted++ }) else null,
+        message = failed ?: tr(R.string.no_results).takeIf { answered == query && whole && r != null && r.top == null && songs.isEmpty() && rows.isEmpty() },
         holdSong = { s -> menu.holdFor(c, nav, songs.firstOrNull { it.id == s.id }?.song) },
         holdItem = { item -> menu.holdFor(c, nav, ((listOfNotNull(r?.top) + rows.flatMap { it.second }).firstOrNull { it.id == item.id } as? SongItem)?.song) },
     )

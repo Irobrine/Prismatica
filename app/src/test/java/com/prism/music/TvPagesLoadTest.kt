@@ -9,17 +9,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.input.key.Key
 import com.prism.music.data.SyncState
 import com.prism.music.data.friendlyMessage
+import com.prism.music.data.innertube.YouTubeRefusedException
 import com.prism.music.data.innertube.str
 import com.prism.music.data.model.CollectionKind
 import com.prism.music.data.model.CollectionPage
@@ -69,7 +73,7 @@ class TvPagesLoadTest {
 
     private val made = lazy { AppContainer(RuntimeEnvironment.getApplication()) }
     private val c by made
-    @After fun close() { TvHomeShelves.clear(); made.closeAfterTest() }
+    @After fun close() { TestHooks.network = null; TvHomeShelves.clear(); made.closeAfterTest() }
 
     private fun nav() = TvNav(mutableStateListOf<TvRoute>(), TvFocusMemory()) { "" }
 
@@ -169,6 +173,52 @@ class TvPagesLoadTest {
     }
 
     /** B8: a mix that can't start did nothing at all. */
+    /** I489: a search YouTube refuses says so with Try again (it showed "Songs" and nothing under it), and that asks again. */
+    @Test fun aRefusedSearchOffersTryAgain() {
+        var refusing = true
+        val net = CountingNet { if (refusing) null else CountingNet.SONGS }
+        TestHooks.network = net.interceptor
+        TvSearchHistory.add(RuntimeEnvironment.getApplication(), "mira")
+        searchPage()
+        compose.waitUntil(5_000) { shown("$TAG_SEARCH/recent/0") }
+        compose.onNode(hasTestTag("$TAG_SEARCH/recent/0")).requestFocus().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitUntil(10_000) { compose.mainClock.advanceTimeBy(500); shown("$TAG_SEARCH/retry") }
+        assertTrue(says(YouTubeRefusedException(403).friendlyMessage()))
+        refusing = false
+        compose.onNode(hasTestTag("$TAG_SEARCH/retry")).requestFocus().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitUntil(10_000) { compose.mainClock.advanceTimeBy(500); says("Song s0000000001") }
+        assertTrue(!shown("$TAG_SEARCH/retry"))
+    }
+
+    /** I346: at each letter of a TV's keyboard every kind was asked for, seven requests. */
+    @Test fun typingOnTheTvAsksForSongsOnly() {
+        val net = CountingNet { CountingNet.SONGS }
+        TestHooks.network = net.interceptor
+        searchPage()
+        compose.waitUntil(5_000) { shown("$TAG_SEARCH/field") }
+        compose.onNode(hasTestTag("$TAG_SEARCH/field")).requestFocus().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        for (letter in listOf("m", "i", "r", "a")) {
+            compose.onNode(hasSetTextAction()).performTextInput(letter)
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.waitForIdle()
+            Thread.sleep(300)
+        }
+        assertTrue("typing \"mira\" sent ${net.searches}", net.searches in 1..3)
+        val typed = net.searches
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.waitUntil(10_000) { compose.mainClock.advanceTimeBy(500); net.searches >= typed + 5 }
+        Thread.sleep(500)
+        assertEquals("the other kinds, once it's sent", typed + 5, net.searches)
+    }
+
+    private fun searchPage() = compose.setContent {
+        TvTheme(AppSettings()) {
+            val memory = remember { TvFocusMemory() }
+            CompositionLocalProvider(LocalContainer provides c, LocalTvFocusMemory provides memory, LocalTvScreen provides "s") { TvSearchPlace(nav()) }
+        }
+    }
+
     @Test fun aMixThatCantStartSaysSo() {
         c.network.setOfflineMode(true)
         val mix = PlaylistItem("RDAMVMabc", "My mix", "", null, isMix = true)

@@ -105,6 +105,8 @@ fun TvSearchScreen(
     current: Boolean = true,
     /** Why there's nothing to show: the search failed, or found nothing. */
     message: String? = null,
+    /** Asks again, when it failed: Try again under [message]. */
+    onRetry: (() -> Unit)? = null,
     /** A held OK on a song row, and on a card (the top result and the rows below). */
     holdSong: (TvSong) -> TvHold? = { null },
     holdItem: (TvItem) -> TvHold? = { null },
@@ -176,7 +178,8 @@ fun TvSearchScreen(
                         Text(tr(R.string.top_result), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = scheme.primary, modifier = Modifier.padding(bottom = 12.dp))
                         TvCard(top.art, top.title, top.subtitle, { onItem(top) }, Modifier.focusRequester(firstResult).tvItem("$TAG_SEARCH/top").tvHold(holdItem(top)), round = top.kind == TvItem.Kind.ARTIST, width = 200.dp)
                     }
-                    if (message != null) Text(message, style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
+                    if (message != null && onRetry != null) TvLoadFailed(message, onRetry, "$TAG_SEARCH/retry", Modifier)
+                    else if (message != null) Text(message, style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
                     else if (songs.isNotEmpty()) Column(Modifier.weight(1f)) {
                         TvRowTitle(tr(R.string.songs))
                         Column(Modifier.rememberedFocus(), verticalArrangement = Arrangement.spacedBy(2.dp)) {

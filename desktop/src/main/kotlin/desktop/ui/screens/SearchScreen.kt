@@ -121,8 +121,9 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         uiState = SearchUiState.Loading
-        // The box searches as you type: only a pause asks YouTube.
-        delay(250)
+        // The box searches as you type: only a pause asks YouTube (I346: a short one, at nearly every letter, was soon
+        // too many searches for it). Try again and a search picked below go at once.
+        if (!tapped) delay(500)
         // Typed, not asked for: nothing goes while YouTube refuses searches.
         val refused = if (tapped) null else searchSource.refusal()
         if (refused != null) {

@@ -218,7 +218,7 @@ class ClipFinder(private val net: Net) {
             answers: PlayerAnswers? = null,
         ): ClipFinder =
             ClipFinder(object : Net {
-                override suspend fun findVideo(song: Song) = ytm.findMusicVideo(song)
+                override suspend fun findVideo(song: Song) = ytm.findMusicVideo(song, byItself = true)
                 override suspend fun otherVideos(song: Song, not: Set<String>) = ytm.otherMusicVideos(song, not) { ClipGate.titleSays(song.title, it) }
                 override suspend fun videoChoices(song: Song) = ytm.musicVideoChoices(song).map { VideoChoice(it.id, it.title, it.artistText) }
 
