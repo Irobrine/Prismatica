@@ -596,8 +596,8 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     }
     // #216: "Hide them" leaves explicit songs out of the list (they're never played either way).
     val explicit = settings.behavior.explicitContent
-    val visible = remember(songs, genreFilter, sort, query, explicit, downloadKind, savedVideos, songsOnly, playData, if (genreFilter != null || sort == SortMode.GENRE || groupByGenre) genreVersion else 0) {
-        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val shown: (String) -> List<Song> = { typed ->
+        val words = typed.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val filtered = filterPlaylistSongs(page.songs, songsOnly).filter { s ->
             com.prism.music.data.ExplicitFilter.shows(explicit, s) &&
             downloadKind.shows(s, videoSaved(s)) &&
@@ -616,6 +616,9 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
             SortMode.NOT_PLAYED_LATELY -> playData?.let { d -> PlaySorts.notPlayedLately(filtered, Song::id, d) } ?: filtered
             SortMode.OLDEST -> filtered.asReversed()
         }
+    }
+    val visible = remember(songs, genreFilter, sort, query, explicit, downloadKind, savedVideos, songsOnly, playData, if (genreFilter != null || sort == SortMode.GENRE || groupByGenre) genreVersion else 0) {
+        shown(query)
     }
     // The page's own id goes with the queue: exclusions ("leave this playlist out of my taste") and Smart Shuffle's
     // "Add to this playlist" know which playlist is playing.
@@ -1331,7 +1334,10 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
                                 extraActions = removeAction(s) + skipAction(s) + transitionAction(i),
                                 showAlbum = showAlbums,
                                 position = i,
-                            ) { playFrom(visible, s, source) }
+                            ) {
+                                // I517 (#952): a search only finds the song; what plays after it is what follows it in the list.
+                                playFrom(if (query.isBlank()) visible else shown(""), s, source)
+                            }
                         }
                         // 1.8.8: this song runs into the next by the listener's own transition.
                         if (transitionPairs.isNotEmpty()) transitionPairAt(i)?.takeIf { (it.from.id to it.to.id) in transitionPairs }?.let { p ->

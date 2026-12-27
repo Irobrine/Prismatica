@@ -78,6 +78,7 @@ The new things below are in the Android app; a line says so when it is on Window
 ### Fixed
 
 - **Search asks YouTube far less often,** so it should be refused less (#931, #932, #966). On the phone, results are fetched once you have finished typing. A refused search on TV says so, with Try again.
+- **Fire TV and other devices with their own WebView:** songs no longer stop at "Update Android System WebView to play this song" when the device can't be updated (#968).
 - **A Library list that couldn't be read** says why, with Try again, instead of looking empty.
 - **Even loudness from the first second:** a song you play for the first time starts at its even volume, instead of changing a moment later (#904).
 - **Traditional Chinese and Portugal's Portuguese:** YouTube Music's titles now come in your kind of the language (#939).
@@ -152,6 +153,8 @@ The new things below are in the Android app; a line says so when it is on Window
 - **When YouTube refuses your internet connection,** Prism Music now says so plainly and stops asking again and again. Your own taps are still tried, but typing no longer asks at every letter. The season's mixes and the look for your artists' new releases stop at the first refusal too, and rest for hours.
 - **Switching Smart Downloads off** also stops the songs it still had waiting.
 - **Skipping from other apps' music controls** works with a watch app installed too. Before, they could only jump 10 seconds.
+- **Searching inside a playlist:** the song you pick plays on into the whole playlist, not only the songs the search found (#952).
+- **Downloads you haven't played,** on Home, shows other songs every day (#954).
 - **Songs everywhere** now applies to the next song in a queue you already started.
 - **After importing your history,** Prism Music shows the switch that counts it in Replay and Rewind.
 - **YouTube Music (live)** catches up when you open Prism Music, and says why it couldn't read your history.
