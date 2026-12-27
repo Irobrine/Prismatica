@@ -97,7 +97,7 @@ class SearchRequestsI346Test {
         isRefused { ytm.searchTop("mira") }
         assertEquals(first + 1, searches)
         refusing = false
-        assertEquals("Made Up", ytm.searchTop("mira").sections.first().second.first().title)
+        assertEquals("Made Up", ytm.searchTop("mira").top?.title)
         assertEquals("that one counts as the page's card", first + 1 + 7, searches)
     }
 
