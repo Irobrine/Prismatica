@@ -151,6 +151,11 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Google speaker groups:** streamed songs go to a group as they come, about a tenth of the data, which should end the constant buffering (#793).
 - **When YouTube refuses your internet connection,** Prism Music now says so plainly and stops asking again and again. Your own taps are still tried, but typing no longer asks at every letter. The season's mixes and the look for your artists' new releases stop at the first refusal too, and rest for hours.
 - **Switching Smart Downloads off** also stops the songs it still had waiting.
+- **Skipping from other apps' music controls** works with a watch app installed too. Before, they could only jump 10 seconds.
+- **Songs everywhere** now applies to the next song in a queue you already started.
+- **After importing your history,** Prism Music shows the switch that counts it in Replay and Rewind.
+- **YouTube Music (live)** catches up when you open Prism Music, and says why it couldn't read your history.
+- **Listen together** now says that friends somewhere else can join with a party link.
 
 ## 1.9.1
 

@@ -534,7 +534,10 @@ private fun YouTubeLiveGroup() {
     val on by live.on.collectAsState()
     val last by live.lastCheck.collectAsState()
     val guard by live.guard.state.collectAsState()
-    val why by live.guard.why.collectAsState()
+    val lastWhy by live.guard.why.collectAsState()
+    val online by c.network.online.collectAsState()
+    // "You're offline" only while that's so, not until the next read.
+    val why = lastWhy.takeUnless { online && it == com.prism.music.data.imports.LiveGuard.Why.OFFLINE }
     Group(tr(R.string.ytlive_group)) {
         if (!signedIn) {
             Item(tr(R.string.ytlive_title), tr(R.string.ytlive_sign_in), onClick = {}, icon = PrismIcons.History, info = tr(R.string.ytlive_info))

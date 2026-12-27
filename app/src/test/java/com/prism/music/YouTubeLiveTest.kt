@@ -268,7 +268,7 @@ class YouTubeLiveTest {
         live.runIfLate()
         assertEquals(2, asked)
         assertEquals(
-            "YouTube is refusing requests from your internet connection right now. Try again later, or on another connection.",
+            tr(R.string.youtube_is_refusing_connection),
             com.prism.music.ui.screens.settings.youTubeLiveRowValue(0, true, live.guard.state.value, null, now, live.guard.why.value),
         )
     }
@@ -281,7 +281,7 @@ class YouTubeLiveTest {
         assertEquals(LiveGuard.Why.OFFLINE, live.guard.why.value)
         assertEquals("You're offline", com.prism.music.ui.screens.settings.youTubeLiveRowValue(0, true, LiveGuard.State.OK, null, now, live.guard.why.value))
         down = false
-        live.run()
+        assertEquals("back online: read at the next opening, not hours later", 0, live.runIfLate())
         assertNull("a read that works clears it", live.guard.why.value)
     }
 

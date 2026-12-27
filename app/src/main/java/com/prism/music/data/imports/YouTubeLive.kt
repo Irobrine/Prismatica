@@ -240,7 +240,9 @@ class YouTubeLive(
     private fun late(): Boolean {
         val t = now()
         if (guard.why.value == LiveGuard.Why.REFUSED && t - guard.failedAt in 0 until RefusalStop.REST_MS) return false
-        val last = maxOf(snapshot()?.at ?: 0, guard.failedAt)
+        // A try without internet never reached YouTube: it doesn't put the next one off.
+        val tried = if (guard.why.value == LiveGuard.Why.OFFLINE) 0 else guard.failedAt
+        val last = maxOf(snapshot()?.at ?: 0, tried)
         return t - last >= LATE_MS
     }
 

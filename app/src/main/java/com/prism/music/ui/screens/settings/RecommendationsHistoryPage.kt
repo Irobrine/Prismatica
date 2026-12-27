@@ -263,7 +263,10 @@ private fun RhCountHistoryFrom(sources: List<CountSources.Row>, value: String, c
         val liveOn by live.on.collectAsState()
         val liveLast by live.lastCheck.collectAsState()
         val liveGuard by live.guard.state.collectAsState()
-        val liveWhy by live.guard.why.collectAsState()
+        val lastWhy by live.guard.why.collectAsState()
+        val online by c.network.online.collectAsState()
+        // "You're offline" only while that's so, not until the next read.
+        val liveWhy = lastWhy.takeUnless { online && it == LiveGuard.Why.OFFLINE }
         sources.forEach { row ->
             val source = row.source
             if (row.state == CountSources.State.COUNTABLE) SwitchRow(
