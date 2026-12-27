@@ -28,6 +28,15 @@ class WebViewPageTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun engine() = AndroidJsEngine(context, sandboxHere = { false })
 
+    private fun webView() = android.webkit.WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
+
+    /** Android 11's own WebView (83) can't read the solver's scripts: said as what helps, not as a broken song. */
+    @Test fun aWebViewTooOldSaysWhatHelps() {
+        assumeTrue(webView() in 1..84)
+        val e = assertThrows(com.prism.music.data.stream.StreamException::class.java) { engine().open() }
+        assertEquals("Update Android System WebView to play this song", e.message)
+    }
+
     private fun onMain(block: () -> Unit) {
         val done = CountDownLatch(1)
         Handler(Looper.getMainLooper()).post { block(); done.countDown() }
@@ -35,6 +44,7 @@ class WebViewPageTest {
     }
 
     @Test fun whatOneScriptDefinesTheNextOneUses() {
+        assumeTrue(webView() >= 85)
         val cx = engine().open()
         try {
             assertEquals("42", cx.evaluate("var six = 6; function by(n) { return six * n; } '' + by(7)", 15))
@@ -46,6 +56,7 @@ class WebViewPageTest {
     }
 
     @Test fun aScriptThatThrowsLeavesThePageGood() {
+        assumeTrue(webView() >= 85)
         val cx = engine().open()
         try {
             val e = assertThrows(JsScriptException::class.java) { cx.evaluate("null.nothing", 15) }
@@ -55,6 +66,7 @@ class WebViewPageTest {
     }
 
     @Test fun thePageLoadsNothingAndCantLeave() {
+        assumeTrue(webView() >= 85)
         val cx = engine().open()
         try {
             cx.evaluate("var stays = 'here'; var got = ''; var i = new Image(); i.onerror = function () { got = 'nothing' }; i.src = 'https://www.youtube.com/favicon.ico'; location.href = 'https://www.youtube.com/'; ''", 15)
@@ -66,6 +78,7 @@ class WebViewPageTest {
     /** Android ends the page's process when it wants the memory: the app goes on, and the next page works. */
     @Test fun aPageWhoseProcessEndsSaysSoAndTheAppGoesOn() {
         assumeTrue(android.os.Build.VERSION.SDK_INT >= 29)
+        assumeTrue(webView() >= 85)
         val cx = engine().open() as WebViewJsContext
         assertEquals("1", cx.evaluate("'1'", 15))
         onMain { cx.page!!.webViewRenderProcess!!.terminate() }
@@ -78,6 +91,7 @@ class WebViewPageTest {
 
     /** YouTube's player today gives the same answers in the page as in the sandbox. */
     @Live @Test fun thePlayerAnswersAsInTheSandbox() {
+        assumeTrue(webView() >= 85)
         val http = OkHttpClient()
         val sig = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".repeat(2).take(106)
         val sandbox = PlayerJsSolver(http, AndroidJsEngine(context))

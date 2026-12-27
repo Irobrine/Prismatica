@@ -98,7 +98,12 @@ internal class WebViewJsContext private constructor(private val main: Handler) :
         /** How long the page may take to be there: WebView's first start on a slow TV takes seconds. */
         private const val START_TIMEOUT_S = 30L
 
-        /** A page ready for scripts. Blocking, never on the main thread. Throws [StreamException] where there's no WebView at all. */
+        private const val PROBE_TIMEOUT_S = 15L
+
+        /** The newest writing EJS uses (`??=`, since Chromium 85). */
+        private const val NEW_ENOUGH = """(function(){try{return Function("var a = null; a ??= 'yes'; return a")()}catch(e){return "no"}})()"""
+
+        /** A page ready for scripts. Blocking, never on the main thread. Throws [StreamException] where there's no WebView, or one too old. */
         fun open(context: Context): WebViewJsContext {
             val main = Handler(Looper.getMainLooper())
             val cx = WebViewJsContext(main)
@@ -113,6 +118,8 @@ internal class WebViewJsContext private constructor(private val main: Handler) :
             }
             try {
                 await(cx.loaded, START_TIMEOUT_S)
+                // A WebView older than Chromium 85, August 2020 (Android 11's own is 83), can't read EJS at all: there the listener is told what helps.
+                if (cx.evaluate(NEW_ENOUGH, PROBE_TIMEOUT_S) != "yes") throw StreamException("Update Android System WebView to play this song")
             } catch (e: Exception) {
                 cx.close()
                 throw e
