@@ -252,6 +252,16 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             container.prismOpened.collect { runCatching { container.library.pullOnReturn() } }
         }
+        // I514: YouTube Music (live) is read when Prism is opened if its job is late. Its preferences are looked at
+        // first, so nothing is built for the many who never turn it on; offline mode asks nothing.
+        container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            container.prismOpened.collect {
+                runCatching {
+                    val on = com.prism.music.data.imports.YouTubeLive.isOn(getSharedPreferences(com.prism.music.data.imports.YouTubeLive.PREFS, android.content.Context.MODE_PRIVATE))
+                    if (on && !container.network.isOfflineMode()) container.imports.catchUpYouTubeLive()
+                }
+            }
+        }
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             container.settings.flow.map { it.isLoggedIn }.distinctUntilChanged().collect { signedIn ->
                 runCatching {

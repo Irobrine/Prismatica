@@ -2206,7 +2206,7 @@
     <string name="add_songs_from_any_song_s_2">أضف الأغاني من قائمة ⋯ لأي أغنية: تذهب إلى قائمة انتظار %1$s.</string>
     <string name="leave">مغادرة</string>
     <string name="nothing_playing_yet">لا شيء قيد التشغيل بعد</string>
-    <string name="everyone_needs_prism_on_the_same">• يحتاج الجميع إلى Prism Music على شبكة Wi-Fi نفسها، أو على نقطة اتصال هاتف واحد.</string>
+    <string name="everyone_needs_prism_on_the_same">• تحتاج الجلسة إلى أن يكون لدى الجميع Prism Music على شبكة Wi-Fi نفسها، أو على نقطة اتصال هاتف واحد. للأصدقاء في مكان آخر، أرسل رابط حفلة.</string>
     <string name="each_phone_streams_the_music_itself">• يبث كل هاتف الموسيقى بنفسه، لذا يستخدم الضيوف بياناتهم أو Wi-Fi الخاصة بهم.</string>
     <string name="phones_talk_to_each_other_directly">• تتواصل الهواتف مع بعضها مباشرة. لا يوجد خادم لـ Prism Music، ولا يُشارك أي شيء بعد انتهاء الجلسة.</string>
     <string name="some_public_and_work_wi_fi">• بعض شبكات Wi-Fi العامة وشبكات العمل تعزل الهواتف عن بعضها، ونقطة الاتصال تعمل هناك.</string>
@@ -2483,7 +2483,7 @@
     <string name="make_playlists_and_save_albums_without">أنشئ قوائم تشغيل واحفظ ألبومات: بدون حساب تُحفظ على هذا الهاتف</string>
     <string name="a_prism_account_settings_at_the">Prism Account (الإعدادات، في الأعلى) هو اسمك وصورتك (صورة فوتوغرافية أو واحدة من صور Prism Music)، وكله على هذا الهاتف، ويمكنه الاحتفاظ بنسخة من مكتبتك على YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend يصنع قائمة تشغيل من ذوقين مع صديق: امسحا رمزي بعضكما ويحصل عليها الهاتفان</string>
-    <string name="listen_together_plays_in_step_with">«الاستماع معًا» يشغّل بالتزامن مع أصدقاء على شبكة Wi-Fi نفسها</string>
+    <string name="listen_together_plays_in_step_with">«الاستماع معًا» يشغّل بالتزامن مع أصدقاء على شبكة Wi-Fi نفسها، أو في أي مكان آخر عبر رابط حفلة</string>
     <string name="your_listening_recapped_on_your_phone">ملخص استماعك، على هاتفك.</string>
     <string name="replay_your_top_songs_artists_and">Replay: أفضل أغانيك وفنانيك وأنواعك لأي فترة زمنية</string>
     <string name="rewind_your_year_in_music_as">Rewind: عامك في الموسيقى، كقصة، في كل ديسمبر</string>
@@ -2804,7 +2804,7 @@
     <string name="or_sign_in_to_sync_your">أو سجّل الدخول لمزامنة مكتبتك على YouTube Music</string>
     <string name="your_listening_recap">ملخص استماعك</string>
     <string name="shows_and_episodes">البرامج والحلقات</string>
-    <string name="with_friends_on_the_same_wi">مع أصدقاء على شبكة Wi-Fi نفسها</string>
+    <string name="with_friends_on_the_same_wi">مع الأصدقاء، القريبين والبعيدين</string>
     <string name="a_playlist_of_two_tastes">قائمة تشغيل من ذوقين</string>
     <string name="songs_found_by_listening">أغانٍ تم العثور عليها بالاستماع</string>
     <string name="make_one_on_youtube_music">أنشئ واحدة على YouTube Music</string>

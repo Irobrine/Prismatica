@@ -2201,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">Tambahkan lagu dari menu ⋯ lagu mana pun: lagunya masuk ke antrean %1$s.</string>
     <string name="leave">Keluar</string>
     <string name="nothing_playing_yet">Belum ada yang diputar</string>
-    <string name="everyone_needs_prism_on_the_same">• Semua orang butuh Prism Music di Wi-Fi yang sama, atau di hotspot salah satu ponsel.</string>
+    <string name="everyone_needs_prism_on_the_same">• Untuk satu sesi, semua orang butuh Prism Music di Wi-Fi yang sama, atau di hotspot salah satu ponsel. Untuk teman di tempat lain, kirim tautan pesta.</string>
     <string name="each_phone_streams_the_music_itself">• Setiap ponsel streaming musiknya sendiri, jadi tamu memakai data atau Wi-Fi mereka sendiri.</string>
     <string name="phones_talk_to_each_other_directly">• Ponsel berkomunikasi langsung satu sama lain. Tidak ada server Prism Music, dan tidak ada yang dibagikan setelah sesi berakhir.</string>
     <string name="some_public_and_work_wi_fi">• Beberapa Wi-Fi publik dan kantor memisahkan ponsel; hotspot bisa dipakai di sana.</string>
@@ -2468,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">Buat playlist dan simpan album: tanpa akun, semuanya disimpan di ponsel ini</string>
     <string name="a_prism_account_settings_at_the">Prism Account (Setelan, di bagian atas) adalah nama dan gambarmu (foto atau salah satu milik Prism Music), semuanya di ponsel ini; bisa menyimpan salinan koleksi YouTube Music kamu</string>
     <string name="blend_makes_a_playlist_of_two">Blend membuat playlist dari dua selera bersama teman: pindai kode masing-masing dan kedua ponsel mendapatkannya</string>
-    <string name="listen_together_plays_in_step_with">Dengar Bersama memutar musik selaras dengan teman di Wi-Fi yang sama</string>
+    <string name="listen_together_plays_in_step_with">Dengar Bersama memutar musik selaras dengan teman di Wi-Fi yang sama, atau di mana saja lewat tautan pesta</string>
     <string name="your_listening_recapped_on_your_phone">Rangkuman dengaranmu, di ponselmu.</string>
     <string name="replay_your_top_songs_artists_and">Replay: lagu, artis, dan genre teratasmu untuk rentang waktu apa pun</string>
     <string name="rewind_your_year_in_music_as">Rewind: tahunmu dalam musik, sebagai cerita, setiap Desember</string>
@@ -2789,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">Atau login untuk menyinkronkan koleksi YouTube Music kamu</string>
     <string name="your_listening_recap">Rangkuman dengaranmu</string>
     <string name="shows_and_episodes">Acara dan episode</string>
-    <string name="with_friends_on_the_same_wi">Bersama teman di Wi-Fi yang sama</string>
+    <string name="with_friends_on_the_same_wi">Bersama teman, dekat atau jauh</string>
     <string name="a_playlist_of_two_tastes">Playlist dari dua selera</string>
     <string name="songs_found_by_listening">Lagu yang ditemukan dengan mendengarkan</string>
     <string name="make_one_on_youtube_music">Buat di YouTube Music</string>

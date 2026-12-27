@@ -235,6 +235,56 @@ class YouTubeLiveTest {
         assertEquals(1, livePlays())
     }
 
+    // ---- I514: read when the app opens and the job is late
+
+    @Test fun aLateJobIsReadOnceWhenTheAppOpens() = runBlocking {
+        page = historyPage("Today" to listOf("a", "b", "c"))
+        val live = live()
+        live.sync()
+        reads = 0
+        now += YouTubeLive.LATE_MS - 1
+        assertNull("not late yet", live.runIfLate())
+        now += 1
+        assertNull("Google refused something just now", live.runIfLate(refusedNow = true))
+        assertEquals(0, reads)
+        assertEquals(0, live.runIfLate())
+        assertNull("just read", live.runIfLate())
+        assertEquals("one request", 1, reads)
+        // Three days without one, as reported.
+        now += 3 * 86_400_000L
+        live.runIfLate()
+        assertEquals(2, reads)
+    }
+
+    @Test fun aRefusalIsNotFollowedByAReadAndThePageSaysWhy() = runBlocking {
+        var asked = 0
+        val live = live { asked++; throw com.prism.music.data.innertube.YouTubeRefusedException(429) }
+        assertNull(live.runIfLate())
+        assertEquals(LiveGuard.Why.REFUSED, live.guard.why.value)
+        now += com.prism.music.data.innertube.RefusalStop.REST_MS - 1
+        assertNull(live.runIfLate())
+        assertEquals("left alone after a refusal", 1, asked)
+        now += 1
+        live.runIfLate()
+        assertEquals(2, asked)
+        assertEquals(
+            "YouTube is refusing requests from your internet connection right now. Try again later, or on another connection.",
+            com.prism.music.ui.screens.settings.youTubeLiveRowValue(0, true, live.guard.state.value, null, now, live.guard.why.value),
+        )
+    }
+
+    @Test fun noConnectionIsSaidButNeverPauses() = runBlocking {
+        var down = true
+        val live = live { if (down) throw java.net.UnknownHostException("music.youtube.com") else emptyList() }
+        repeat(LiveGuard.LIMIT + 1) { assertNull(live.run()) }
+        assertEquals(LiveGuard.State.OK, live.guard.state.value)
+        assertEquals(LiveGuard.Why.OFFLINE, live.guard.why.value)
+        assertEquals("You're offline", com.prism.music.ui.screens.settings.youTubeLiveRowValue(0, true, LiveGuard.State.OK, null, now, live.guard.why.value))
+        down = false
+        live.run()
+        assertNull("a read that works clears it", live.guard.why.value)
+    }
+
     // ---- Kill switch and scheduling
 
     @Test fun failuresPauseItForADay() = runBlocking {

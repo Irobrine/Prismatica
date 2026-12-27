@@ -2494,7 +2494,7 @@
     <string name="add_songs_from_any_song_s_2">Add songs from any song\'s ⋯ menu: they go to %1$s\'s queue.</string>
     <string name="leave">Leave</string>
     <string name="nothing_playing_yet">Nothing playing yet</string>
-    <string name="everyone_needs_prism_on_the_same">• Everyone needs Prism Music on the same Wi-Fi, or on one phone\'s hotspot.</string>
+    <string name="everyone_needs_prism_on_the_same">• A session needs everyone on the same Wi-Fi, or on one phone\'s hotspot, with Prism Music. For friends somewhere else, send a party link.</string>
     <string name="each_phone_streams_the_music_itself">• Each phone streams the music itself, so guests use their own data or Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Phones talk to each other directly. There\'s no Prism Music server, and nothing is shared once the session ends.</string>
     <string name="some_public_and_work_wi_fi">• Some public and work Wi-Fi keeps phones apart; a hotspot works there.</string>
@@ -2765,7 +2765,7 @@
     <string name="make_playlists_and_save_albums_without">Make playlists and save albums: without an account they\'re kept on this phone</string>
     <string name="a_prism_account_settings_at_the">A Prism Account (Settings, at the top) is your name and picture (a photo or one of the app\'s), all on this phone; it can keep a copy of your YouTube Music library</string>
     <string name="blend_makes_a_playlist_of_two">Blend makes a playlist of two tastes with a friend: scan each other\'s code and both phones get it</string>
-    <string name="listen_together_plays_in_step_with">Listen together plays in step with friends on the same Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Listen together plays in step with friends on the same Wi-Fi, or anywhere else with a party link</string>
     <string name="your_listening_recapped_on_your_phone">Your listening, recapped on your phone.</string>
     <string name="replay_your_top_songs_artists_and">Replay: your top songs, artists and genres for any stretch of time</string>
     <string name="rewind_your_year_in_music_as">Rewind: your year in music, as a story, each December</string>
@@ -3106,7 +3106,7 @@
     <string name="or_sign_in_to_sync_your">Or sign in to sync your YouTube Music library</string>
     <string name="your_listening_recap">Your listening recap</string>
     <string name="shows_and_episodes">Shows and episodes</string>
-    <string name="with_friends_on_the_same_wi">With friends on the same Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">With friends, near or far</string>
     <string name="a_playlist_of_two_tastes">A playlist of two tastes</string>
     <string name="songs_found_by_listening">Songs found by listening</string>
     <string name="make_one_on_youtube_music">Make one on YouTube Music</string>

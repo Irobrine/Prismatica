@@ -2202,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">کسی بھی گانے کے ⋯ مینو سے گانے شامل کریں: وہ %1$s کی قطار میں جاتے ہیں۔</string>
     <string name="leave">چھوڑیں</string>
     <string name="nothing_playing_yet">ابھی کچھ نہیں چل رہا</string>
-    <string name="everyone_needs_prism_on_the_same">• ہر کسی کے پاس ایک ہی Wi-Fi پر، یا ایک فون کے ہاٹ اسپاٹ پر Prism Music ہونا چاہیے۔</string>
+    <string name="everyone_needs_prism_on_the_same">• سیشن کے لیے ہر کسی کے پاس ایک ہی Wi-Fi پر، یا ایک فون کے ہاٹ اسپاٹ پر Prism Music ہونا چاہیے۔ کہیں اور موجود دوستوں کو پارٹی لنک بھیجیں۔</string>
     <string name="each_phone_streams_the_music_itself">• ہر فون خود موسیقی اسٹریم کرتا ہے، اس لیے مہمان اپنا ڈیٹا یا Wi-Fi استعمال کرتے ہیں۔</string>
     <string name="phones_talk_to_each_other_directly">• فونز براہِ راست ایک دوسرے سے بات کرتے ہیں۔ کوئی Prism Music سرور نہیں، اور سیشن ختم ہونے کے بعد کچھ شیئر نہیں ہوتا۔</string>
     <string name="some_public_and_work_wi_fi">• کچھ عوامی اور دفتری Wi-Fi فونز کو الگ رکھتے ہیں؛ وہاں ہاٹ اسپاٹ کام کرتا ہے۔</string>
@@ -2471,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">پلے لسٹس بنائیں اور البمز محفوظ کریں: اکاؤنٹ کے بغیر یہ اسی فون پر رکھے جاتے ہیں</string>
     <string name="a_prism_account_settings_at_the">Prism Account (ترتیبات، سب سے اوپر) آپ کا نام اور تصویر ہے (ایک فوٹو یا Prism Music کی کوئی تصویر)، سب اسی فون پر؛ یہ آپ کی YouTube Music لائبریری کی کاپی رکھ سکتا ہے</string>
     <string name="blend_makes_a_playlist_of_two">Blend کسی دوست کے ساتھ دو ذوقوں کی پلے لسٹ بناتا ہے: ایک دوسرے کا کوڈ اسکین کریں اور دونوں فونز کو مل جاتی ہے</string>
-    <string name="listen_together_plays_in_step_with">ساتھ سنیں ایک ہی Wi-Fi پر دوستوں کے ساتھ ہم آہنگ چلاتا ہے</string>
+    <string name="listen_together_plays_in_step_with">ساتھ سنیں ایک ہی Wi-Fi پر، یا پارٹی لنک سے کہیں بھی موجود دوستوں کے ساتھ ہم آہنگ چلاتا ہے</string>
     <string name="your_listening_recapped_on_your_phone">آپ کی سماعت کا خلاصہ، آپ کے فون پر۔</string>
     <string name="replay_your_top_songs_artists_and">Replay: کسی بھی مدت کے لیے آپ کے ٹاپ گانے، فنکار اور اصناف</string>
     <string name="rewind_your_year_in_music_as">Rewind: موسیقی میں آپ کا سال، ایک کہانی کی صورت میں، ہر دسمبر</string>
@@ -2792,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">یا اپنی YouTube Music لائبریری سنک کرنے کے لیے سائن ان کریں</string>
     <string name="your_listening_recap">آپ کی سماعت کا خلاصہ</string>
     <string name="shows_and_episodes">شوز اور ایپیسوڈز</string>
-    <string name="with_friends_on_the_same_wi">ایک ہی Wi-Fi پر دوستوں کے ساتھ</string>
+    <string name="with_friends_on_the_same_wi">دوستوں کے ساتھ، قریب ہوں یا دور</string>
     <string name="a_playlist_of_two_tastes">دو ذوقوں کی ایک پلے لسٹ</string>
     <string name="songs_found_by_listening">سن کر ڈھونڈے گئے گانے</string>
     <string name="make_one_on_youtube_music">YouTube Music پر ایک بنائیں</string>

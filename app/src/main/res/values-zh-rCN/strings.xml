@@ -2201,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">从任意歌曲的 ⋯ 菜单添加歌曲：它们会进入 %1$s 的队列。</string>
     <string name="leave">离开</string>
     <string name="nothing_playing_yet">还没有在播放</string>
-    <string name="everyone_needs_prism_on_the_same">• 每个人都需要在同一 Wi-Fi 或同一台手机的热点下使用 Prism Music。</string>
+    <string name="everyone_needs_prism_on_the_same">• 会话中，每个人都需要在同一 Wi-Fi 或同一台手机的热点下使用 Prism Music。身在别处的朋友，发派对链接给他们。</string>
     <string name="each_phone_streams_the_music_itself">• 每台手机各自在线播放音乐，所以访客使用的是自己的流量或 Wi-Fi。</string>
     <string name="phones_talk_to_each_other_directly">• 手机之间直接通信。没有 Prism Music 服务器，会话结束后不会共享任何内容。</string>
     <string name="some_public_and_work_wi_fi">• 有些公共和公司 Wi-Fi 会隔离手机；这种情况下可以使用热点。</string>
@@ -2468,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">创建播放列表、收藏专辑：没有账号时它们保存在这台手机上</string>
     <string name="a_prism_account_settings_at_the">Prism Account（在设置顶部）就是你的名字和头像（一张照片或 Prism Music 提供的头像），全部保存在这台手机上；它可以保存一份你的 YouTube Music 音乐库副本</string>
     <string name="blend_makes_a_playlist_of_two">Blend 与朋友一起生成融合两种口味的播放列表：互相扫描代码，两台手机上都会有</string>
-    <string name="listen_together_plays_in_step_with">一起听：与同一 Wi-Fi 下的朋友同步播放</string>
+    <string name="listen_together_plays_in_step_with">一起听：与同一 Wi-Fi 下的朋友同步播放，身在别处的朋友也能通过派对链接加入</string>
     <string name="your_listening_recapped_on_your_phone">你的收听回顾，在你的手机上生成。</string>
     <string name="replay_your_top_songs_artists_and">Replay：任意时间段内你的热门歌曲、艺人和流派</string>
     <string name="rewind_your_year_in_music_as">Rewind：每年 12 月，以故事形式呈现你的年度音乐</string>
@@ -2789,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">或登录以同步你的 YouTube Music 音乐库</string>
     <string name="your_listening_recap">你的收听回顾</string>
     <string name="shows_and_episodes">节目和单集</string>
-    <string name="with_friends_on_the_same_wi">与同一 Wi-Fi 下的朋友一起</string>
+    <string name="with_friends_on_the_same_wi">与远近的朋友一起</string>
     <string name="a_playlist_of_two_tastes">融合两种口味的播放列表</string>
     <string name="songs_found_by_listening">通过聆听找到的歌曲</string>
     <string name="make_one_on_youtube_music">在 YouTube Music 上创建一个</string>
