@@ -551,6 +551,12 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         scope.launch { c.settings.flow.map { it.audioDiagnostics }.distinctUntilChanged().collect { on -> AudioDiagnostics.setEnabled(on) { AudioDiagnostics.about(c) } } }
         // The buttons beside play follow Settings → Player → Buttons as soon as they're changed.
         scope.launch { c.settings.flow.map { it.sessionButtons }.distinctUntilChanged().drop(1).collect { updateButtons() } }
+        // I511: "Songs, not videos" switched on with a queue already there: the next song is looked at again at once, not
+        // only when the songs move on. The one playing, and a video lined up as its video on purpose, stay.
+        scope.launch {
+            c.settings.flow.map { it.radioSongsOnly to it.songsEverywhere }.distinctUntilChanged().drop(1)
+                .collect { (songsOnly, _) -> if (songsOnly) prefetchNext() }
+        }
         sightWatch()
         scope.launch {
             kotlinx.coroutines.flow.combine(c.settings.flow, c.network.metered) { s, metered ->
