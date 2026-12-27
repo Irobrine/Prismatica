@@ -48,6 +48,8 @@ class ReportsLists192Test {
         assertTrue(stillKept("PLgone", page("PLgone"), emptyList(), emptyList()))
         assertTrue(stillKept("MPREb_x", page("MPREb_x", album = true), emptyList(), listOf("PLhere")))
         assertTrue(stillKept("LM", page("LM"), emptyList(), listOf("PLhere")))
+        // Prism's own playlists aren't the account's.
+        assertTrue(stillKept("prism:abc", page("prism:abc"), emptyList(), listOf("PLhere")))
     }
 
     @Test fun anArtistsPlayStartsAtOnceAndTakesTheWholeListWhenItComes() {

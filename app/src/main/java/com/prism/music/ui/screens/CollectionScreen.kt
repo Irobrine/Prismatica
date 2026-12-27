@@ -1986,8 +1986,8 @@ internal fun stillKept(id: String, page: CollectionPage, deleted: List<String>, 
     if (page.kind == CollectionKind.ALBUM) return true
     fun among(list: List<String>) = list.any { com.prism.music.data.PrismLibrary.samePlaylist(it, id) }
     if (among(deleted)) return false
-    // Liked songs and Episodes for later are no playlists of the library's list.
-    if (!page.owned || library.isEmpty() || id.removePrefix("VL") in setOf("LM", "SE")) return true
+    // Liked songs, Episodes for later and Prism's own playlists are not in the account's list.
+    if (!page.owned || library.isEmpty() || com.prism.music.data.PrismLibrary.isPrismList(id.removePrefix("VL")) || id.removePrefix("VL") in setOf("LM", "SE")) return true
     return among(library)
 }
 
