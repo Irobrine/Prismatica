@@ -1728,6 +1728,11 @@ class StreamResolver(
         val expiresIn = data.str("expiresInSeconds")?.toLongOrNull() ?: 3600
         // #168: the same answer carries the description, where a long video's chapters are.
         res.str("videoDetails", "videoId")?.let { id -> res.str("videoDetails", "shortDescription")?.let { Descriptions.put(id, it) } }
+        // The visionOS app's answer has it on each sound format, the web's in the player's settings.
+        (res.str("playerConfig", "audioConfig", "loudnessDb")
+            ?: data.arr("adaptiveFormats")?.firstNotNullOfOrNull { f -> (f as? JsonObject)?.takeIf { it.str("mimeType")?.startsWith("audio/") == true }?.str("loudnessDb") })
+            ?.toFloatOrNull()?.takeIf { it.isFinite() }
+            ?.let { db -> res.str("videoDetails", "videoId")?.let { id -> heardLoudness?.invoke(id, db) } }
         return Formats(
             audio = adaptive.filter { it.mime.startsWith("audio/") },
             videoOnly = adaptive.filter { it.mime.startsWith("video/") },
@@ -1830,6 +1835,13 @@ class StreamResolver(
     /** Blocking; called from ExoPlayer loader threads. */
     /** The version the listener picked to hear for a song ([com.prism.music.data.SongVersions]), or null for its own. */
     @Volatile var versionOf: (String) -> String? = { null }
+
+    /**
+     * Told a video's loudness (YouTube's `loudnessDb`: dB from its reference level), which comes with the same answer as
+     * its links, so before its sound starts (#904: a song played for the first time began at its own volume and changed a
+     * second later, once a request of its own had brought the figure). Called on the asking thread.
+     */
+    @Volatile var heardLoudness: ((videoId: String, db: Float) -> Unit)? = null
 
     /** The picture last picked for each music video (its itag, client and length), for the player's diagnostics (#411). */
     private val pictures = ConcurrentHashMap<String, String>()

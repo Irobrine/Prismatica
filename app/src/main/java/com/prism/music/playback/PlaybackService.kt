@@ -542,6 +542,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         }
         scope.launch { c.settings.flow.map { it.skipSilence to it.sound.skipSilenceEpisodes }.distinctUntilChanged().collect { applySkipSilence() } }
         scope.launch { c.settings.flow.map { it.sound.normalizeTarget to it.sound.normalizeAlbums }.distinctUntilChanged().drop(1).collect { applyNormalization() } }
+        scope.launch { c.loudnessHeard.collect { (id, db) -> if (trackedSong?.id == id && settling()) { songLoudness = db; applyNormalization() } } }
         sessionPlayer.gentle = ::gentle
         // I41: a pause asked while "Pause for navigation voice" holds the music paused cancels the resume.
         sessionPlayer.pauseAsked = { pauseOnDuck?.listenerPaused() }
