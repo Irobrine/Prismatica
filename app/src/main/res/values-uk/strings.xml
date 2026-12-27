@@ -5975,6 +5975,12 @@
         <item quantity="many">Додати до %d плейлистів</item>
         <item quantity="other">Додати до %d плейлиста</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">Не вдалося додати %1$d пісню в %2$s</item>
+        <item quantity="few">Не вдалося додати %1$d пісні в %2$s</item>
+        <item quantity="many">Не вдалося додати %1$d пісень в %2$s</item>
+        <item quantity="other">Не вдалося додати %1$d пісні в %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Додано до %d плейлиста</item>
         <item quantity="few">Додано до %d плейлистів</item>

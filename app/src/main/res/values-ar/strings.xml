@@ -6165,6 +6165,14 @@
         <item quantity="many">إضافة إلى %d قائمة تشغيل</item>
         <item quantity="other">إضافة إلى %d قائمة تشغيل</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="zero">تعذّرت إضافة %1$d أغنية إلى %2$s</item>
+        <item quantity="one">تعذّرت إضافة أغنية واحدة (%1$d) إلى %2$s</item>
+        <item quantity="two">تعذّرت إضافة أغنيتين (%1$d) إلى %2$s</item>
+        <item quantity="few">تعذّرت إضافة %1$d أغانٍ إلى %2$s</item>
+        <item quantity="many">تعذّرت إضافة %1$d أغنية إلى %2$s</item>
+        <item quantity="other">تعذّرت إضافة %1$d أغنية إلى %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="zero">تمت الإضافة إلى %d قائمة تشغيل</item>
         <item quantity="one">تمت الإضافة إلى %d قائمة تشغيل</item>

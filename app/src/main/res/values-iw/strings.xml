@@ -5880,6 +5880,11 @@
         <item quantity="two">הוספה ל-%d פלייליסטים</item>
         <item quantity="other">הוספה ל-%d פלייליסטים</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">לא ניתן היה להוסיף שיר אחד (%1$d) אל %2$s</item>
+        <item quantity="two">לא ניתן היה להוסיף %1$d שירים אל %2$s</item>
+        <item quantity="other">לא ניתן היה להוסיף %1$d שירים אל %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">נוסף ל-%d פלייליסט</item>
         <item quantity="two">נוסף ל-%d פלייליסטים</item>

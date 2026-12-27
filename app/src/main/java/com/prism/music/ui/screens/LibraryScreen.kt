@@ -427,20 +427,23 @@ fun LibraryScreen(bottomPadding: Dp) {
         else com.prism.music.data.SongsFrom.merge(liked, songsFrom.playlists.map { id -> prismLists.firstOrNull { it.id == id }?.songs ?: fromLoaded[id].orEmpty() }, songsFrom)
     }
     var choosingFrom by remember { mutableStateOf(false) }
-    val sortedSongs = remember(songsBase, songSort) {
-        when (songSort) {
-            SongSort.RECENT -> songsBase
-            SongSort.TITLE -> songsBase.sortedBy { it.title.lowercase() }
-            SongSort.ARTIST -> songsBase.sortedWith(compareBy<com.prism.music.data.model.Song> { it.primaryArtist.lowercase() }.thenBy { it.album?.title?.lowercase() ?: "" })
-            SongSort.ALBUM -> songsBase.sortedWith(compareBy<com.prism.music.data.model.Song> { it.album?.title?.lowercase() ?: "\uFFFF" }.thenBy { it.title.lowercase() })
-        }
-    }
     // #537: Songs' "Downloaded" chip.
     var songsDownloaded by rememberSaveable { mutableStateOf(false) }
     val onlyDownloadedSongs = songsDownloaded && anyDownloads
-    val shownSongs = remember(sortedSongs, songQuery, onlyDownloadedSongs, doneIds, standIns) {
-        val base = if (onlyDownloadedSongs) LibraryDownloaded.songs(sortedSongs, songDone) else sortedSongs
-        if (songQuery.isBlank()) base else base.filter { s -> libraryMatches(songQuery, s.title, s.artistText, s.album?.title.orEmpty()) }
+    val songsPick = remember(songsBase, mine, onlyDownloadedSongs, doneIds, standIns) {
+        if (!onlyDownloadedSongs) songsBase
+        else LibraryDownloaded.songs(songsBase, songDone, mine.filter { songDone(it.id) })
+    }
+    val sortedSongs = remember(songsPick, songSort) {
+        when (songSort) {
+            SongSort.RECENT -> songsPick
+            SongSort.TITLE -> songsPick.sortedBy { it.title.lowercase() }
+            SongSort.ARTIST -> songsPick.sortedWith(compareBy<com.prism.music.data.model.Song> { it.primaryArtist.lowercase() }.thenBy { it.album?.title?.lowercase() ?: "" })
+            SongSort.ALBUM -> songsPick.sortedWith(compareBy<com.prism.music.data.model.Song> { it.album?.title?.lowercase() ?: "\uFFFF" }.thenBy { it.title.lowercase() })
+        }
+    }
+    val shownSongs = remember(sortedSongs, songQuery) {
+        if (songQuery.isBlank()) sortedSongs else sortedSongs.filter { s -> libraryMatches(songQuery, s.title, s.artistText, s.album?.title.orEmpty()) }
     }
     val albumSongs = remember(mine) { mine.filter { it.album?.id != null }.groupBy { it.album!!.id!! } }
     // Downloaded songs per album: by the album's id, and by its title for albums YouTube lists under another edition's id.
@@ -806,7 +809,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                 val empty = when (tab) {
                     LibTab.ALBUMS -> albums.isEmpty()
                     LibTab.ARTISTS -> artists.isEmpty()
-                    LibTab.SONGS -> songsBase.isEmpty() && songsFrom.isDefault
+                    LibTab.SONGS -> songsPick.isEmpty() && songsFrom.isDefault
                     else -> false
                 }
                 if (empty) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -820,7 +823,8 @@ fun LibraryScreen(bottomPadding: Dp) {
                             }
                             PrismTextButton(onClick = { nav.go(Routes.LOGIN) }) { Text(tr(R.string.or_sign_in_to_sync_your)) }
                         } else {
-                            EmptyState(PrismIcons.LibraryFilled, tr(R.string.nothing_here_yet), tr(R.string.like_or_download_songs_or_star))
+                            // I509 (#935): starred artists show under Artists, not here.
+                            EmptyState(PrismIcons.LibraryFilled, tr(R.string.nothing_here_yet), tr(if (tab == LibTab.SONGS) R.string.like_songs_from_the_player_and else R.string.like_or_download_songs_or_star))
                         }
                     }
                 }
@@ -1050,7 +1054,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                 }
                             }
                         }
-                        if (songsBase.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                        if (songsPick.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 com.prism.music.ui.components.SearchField(songQuery, if (songsFrom.isDefault) tr(R.string.search_liked_songs) else tr(R.string.search_these_songs), { q -> songQuery = q }, Modifier.weight(1f))
                                 // D54: the tab has no ⋯ menu, so it's a button here, only while the playing song is one of the songs shown.
@@ -1064,7 +1068,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                 com.prism.music.ui.components.RoundAction(PrismIcons.Play, tr(R.string.widget_play)) { if (shownSongs.isNotEmpty()) c.player.playQueue(shownSongs, 0, source) }
                             }
                         }
-                        if (songsBase.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                        if (songsPick.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                             // With playlists' songs too, the first order is liked songs, then each playlist's own order.
                             SortBar(com.prism.music.data.model.songCount(shownSongs.size), SongSort.entries, songSort, {
                                 if (it == SongSort.RECENT && !songsFrom.isDefault) tr(R.string.original_order) else it.label
@@ -1075,7 +1079,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                             // Striped and lined by the row it's on, so both columns match.
                             SongRow(s, Modifier.locatePulse(locate, s.id), position = if (two) i / 2 else i) { c.player.playTapped(shownSongs, i, source) }
                         }
-                        if (songsBase.isNotEmpty() && shownSongs.isEmpty() && songQuery.isNotBlank()) nothingFound(tr(R.string.songs), songQuery)
+                        if (songsPick.isNotEmpty() && shownSongs.isEmpty() && songQuery.isNotBlank()) nothingFound(tr(R.string.songs), songQuery)
                     }
                     LibTab.ALBUMS -> {
                         findField(albumQuery, tr(R.string.search_albums), albums.size) { albumQuery = it }
@@ -1226,7 +1230,7 @@ fun LibraryScreen(bottomPadding: Dp) {
             ) { _ -> gridState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { rowMarks.value[it.key as? String] } }
             // D54. Above the songs: where they're from, then (with any songs) the search and the sort.
             if (tab == LibTab.SONGS) LocatePlayingRow(locate, gridState, inList = playingAt >= 0, songId = playingRowId, bottomPadding = bottomPadding) {
-                playingAt + 1 + (if (songsBase.isNotEmpty()) 2 else 0)
+                playingAt + 1 + (if (songsPick.isNotEmpty()) 2 else 0)
             }
             if (tab == LibTab.HISTORY) HistoryUndoBar(
                 historyUndo, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = bottomPadding + 8.dp),

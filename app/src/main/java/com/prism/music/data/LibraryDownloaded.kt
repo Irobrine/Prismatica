@@ -10,7 +10,11 @@ import com.prism.music.download.PlaylistDownloads
  * songs of Prism's own playlists and of the pages kept for offline).
  */
 object LibraryDownloaded {
-    fun songs(list: List<Song>, done: (String) -> Boolean): List<Song> = list.filter { done(it.id) }
+    /**
+     * The downloaded ones of [list]; with none of them, every download ([all]): a chip that says "Downloaded" over an
+     * empty page read as broken to someone with downloads and no like among them (I509, #935).
+     */
+    fun songs(list: List<Song>, done: (String) -> Boolean, all: List<Song> = emptyList()): List<Song> = list.filter { done(it.id) }.ifEmpty { all }
 
     /** An album with at least one downloaded song, by its id or (another edition's id) by its title. */
     fun <T : BrowseItem> albums(list: List<T>, perId: Map<String, Int>, perTitle: Map<String, Int>, keptWithDownloads: Set<String> = emptySet()): List<T> =

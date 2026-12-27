@@ -5785,6 +5785,10 @@
         <item quantity="one">%d টি প্লেলিস্টে যোগ করুন</item>
         <item quantity="other">%d টি প্লেলিস্টে যোগ করুন</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%2$s-এ %1$dটি গান যোগ করা যায়নি</item>
+        <item quantity="other">%2$s-এ %1$dটি গান যোগ করা যায়নি</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">%d টি প্লেলিস্টে যোগ করা হয়েছে</item>
         <item quantity="other">%d টি প্লেলিস্টে যোগ করা হয়েছে</item>

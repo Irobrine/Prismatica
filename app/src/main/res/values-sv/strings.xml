@@ -5785,6 +5785,10 @@
         <item quantity="one">Lägg till i %d spellista</item>
         <item quantity="other">Lägg till i %d spellistor</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d låt kunde inte läggas till i %2$s</item>
+        <item quantity="other">%1$d låtar kunde inte läggas till i %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Lades till i %d spellista</item>
         <item quantity="other">Lades till i %d spellistor</item>

@@ -3883,6 +3883,10 @@
         <item quantity="one">Add to %d playlist</item>
         <item quantity="other">Add to %d playlists</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d song couldn\'t be added to %2$s</item>
+        <item quantity="other">%1$d songs couldn\'t be added to %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Added to %d playlist</item>
         <item quantity="other">Added to %d playlists</item>

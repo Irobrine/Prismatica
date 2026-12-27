@@ -5690,6 +5690,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">Tambahkan ke %d playlist</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">%1$d lagu tidak bisa ditambahkan ke %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">Ditambahkan ke %d playlist</item>
     </plurals>
