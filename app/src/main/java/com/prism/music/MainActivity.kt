@@ -110,6 +110,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.prism.music.data.friendlyMessage
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.hiRes
 import com.prism.music.data.prefs.AppSettings
@@ -117,6 +118,7 @@ import com.prism.music.data.prefs.MiniPlayerStyle
 import com.prism.music.data.prefs.NavBarStyle
 import com.prism.music.data.prefs.NavLabels
 import com.prism.music.data.prefs.NavTab
+import com.prism.music.data.videoUnplayable
 import com.prism.music.download.SmartDownloadWorker
 import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Navigator
@@ -1742,13 +1744,26 @@ internal suspend fun playLinked(c: AppContainer, videoId: String) {
         },
         saved = { c.db.songs().get(videoId)?.toSong() },
     )
+    // YouTube told nothing about it: asked for its sound first, so a link to no video leaves what's playing alone.
+    val dead = song?.let { linkIsDead(it, tr(R.string.loading_2)) { withContext(Dispatchers.IO) { c.streams.resolve(videoId) } } }
     withContext(Dispatchers.Main) {
-        if (song != null) c.player.playSingle(song)
+        if (dead != null) {
+            c.player.reportError(dead.friendlyMessage(tr(R.string.playback_failed)))
+            linkMissed.tell()
+        } else if (song != null) c.player.playSingle(song)
         else {
             android.widget.Toast.makeText(c.app, tr(R.string.offline_not_on_phone), android.widget.Toast.LENGTH_SHORT).show()
             linkMissed.tell()
         }
     }
+}
+
+/** Why [song], a link's [loading] stand-in, can't be played at all; null when it can, may later, or is a song YouTube named. */
+internal suspend fun linkIsDead(song: Song, loading: String, resolve: suspend () -> Unit): Throwable? {
+    if (song.title != loading) return null
+    val e = runCatching { resolve() }.exceptionOrNull() ?: return null
+    if (e is kotlinx.coroutines.CancellationException) throw e
+    return e.takeIf { it.videoUnplayable() }
 }
 
 /** A link's song that couldn't play ([playLinked]), told once to the screen that opened the player for it, even one that only starts now. */

@@ -39,6 +39,21 @@ class DeadLinkTest {
         assertFalse("it may play later", e.videoUnplayable())
     }
 
+    /** A16, 27 Dec: the song playing and its queue went for a link to no video. It's looked at first now. */
+    @Test fun aLinkIsLookedAtBeforeItTakesOver() = kotlinx.coroutines.runBlocking {
+        val fake = StreamFakeYouTube(ApplicationProvider.getApplicationContext(), account = false).also { yt = it }
+        val id = "Zz9qqX0pLmA"
+        val standIn = com.prism.music.data.model.Song(id, "Loading…")
+        everyClient.forEach { fake.status[it] = StreamFakeYouTube.UNAVAILABLE }
+        assertEquals("This video isn't available", linkIsDead(standIn, "Loading…") { fake.streams.resolve(id) }?.friendlyMessage("fallback"))
+        val asked = fake.asked.size
+        assertEquals("a song YouTube named plays as before", null, linkIsDead(standIn.copy(title = "Real"), "Loading…") { fake.streams.resolve(id) })
+        assertEquals("and isn't asked for", asked, fake.asked.size)
+        assertEquals("no internet isn't a dead link", null, linkIsDead(standIn, "Loading…") { throw java.net.UnknownHostException() })
+        fake.status.clear()
+        assertEquals("one that plays", null, linkIsDead(standIn, "Loading…") { fake.streams.resolve("Zz9qqX0pLmB") })
+    }
+
     private companion object {
         val everyClient = com.prism.music.data.innertube.InnerTube.PlayerClient.entries.map { it.name } + "VISIONOS"
     }

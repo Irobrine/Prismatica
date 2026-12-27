@@ -3420,7 +3420,7 @@
     <string name="the_gallery_needs_a_newer_prism">The gallery needs a newer Prism Music</string>
     <string name="by_2">by %1$s</string>
     <string name="a_look">A Look</string>
-    <string name="how_prism_comes_outfit_the_split">The original: Prism Music\'s own font, spectrum colors, soft corners</string>
+    <string name="how_prism_comes_outfit_the_split">The original: own font, spectrum colors, soft corners</string>
     <string name="paper">Paper</string>
     <string name="light_serif_type_ink_instead_of">Light, serif type, ink instead of color, warm paper</string>
     <string name="midnight">Midnight</string>
@@ -5236,7 +5236,7 @@
     <string name="adapt_radio_info">Skip two songs by the same artist right away, and radios and Autoplay save that artist for later. Each extra skip moves them back further. Listen to one of their songs to the end and they\'re back. Like a song, and some of the next ones will be similar. This only moves songs Prism Music picked, never yours, and it starts over with each session.</string>
     <string name="adapt_radio_language_info">If most of your last few songs are in one language, songs in other languages play later too. Prism Music goes by the letters in titles, the lyrics on your phone and the genres it knows, so it isn\'t always right.</string>
     <string name="tune_radios">Tune your radios</string>
-    <string name="tune_radios_info">For every radio and for autoplay. In the middle, radios play as usual. Each slider only goes by what your phone really knows about a song, and a song it knows nothing about isn\'t moved.</string>
+    <string name="tune_radios_info">For every radio and for Autoplay. In the middle, radios play as usual. Each slider only goes by what your phone really knows about a song, and a song it knows nothing about isn\'t moved.</string>
     <string name="tune_as_it_comes">Default</string>
     <string name="tune_familiar_new">Familiar or new</string>
     <string name="tune_familiar">Familiar</string>

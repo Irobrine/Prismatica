@@ -5,6 +5,9 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.prism.music.data.AccountList
@@ -56,6 +59,7 @@ internal class CountingNet(private val answer: () -> String?) {
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w400dp-h800dp", application = Application::class)
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class SearchRequestsTest : WidePagesHarness() {
     private val net = CountingNet { CountingNet.SONGS }.also { TestHooks.network = it.interceptor }
 
@@ -72,7 +76,29 @@ class SearchRequestsTest : WidePagesHarness() {
         }
     }
 
+    /** Offline, as a test's phone is to begin with, Search opens on "On this phone" and asks YouTube nothing. */
+    private fun online() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        org.robolectric.Shadows.shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        org.robolectric.Shadows.shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
+        org.junit.Assert.assertTrue(c.network.isOnline())
+    }
+
+    /** A hardware keyboard's Enter searches as the on-screen key does. */
+    @Test fun enterOnAKeyboardSearches() {
+        online()
+        show { SearchScreen(0.dp) }
+        compose.onNode(hasSetTextAction()).performTextInput("mira")
+        soon("suggestions") { net.suggestions > 0 }
+        compose.onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+        soon("the search and its kinds") { net.searches >= 7 }
+        soon("the results") { compose.onAllNodes(hasText("Song s0000000001")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun typingSearchesOnceItsSent() {
+        online()
         show { SearchScreen(0.dp) }
         listOf("m", "i", "r", "a").forEachIndexed { i, letter ->
             compose.onNode(hasSetTextAction()).performTextInput(letter)
