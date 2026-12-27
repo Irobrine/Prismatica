@@ -61,19 +61,24 @@ class SearchRequestsTest : WidePagesHarness() {
 
     @After fun off() { TestHooks.network = null }
 
+    /** Until [ok], with the clock moving and the main thread getting its turn (what was read elsewhere comes back there). */
+    private fun soon(what: String, ok: () -> Boolean) {
+        val end = System.currentTimeMillis() + 15_000
+        while (!ok()) {
+            org.junit.Assert.assertTrue("never: $what (${net.suggestions} suggestions, ${net.searches} searches)", System.currentTimeMillis() < end)
+            compose.mainClock.advanceTimeBy(300)
+            compose.waitForIdle()
+            Thread.sleep(50)
+        }
+    }
+
     @Test fun typingSearchesOnceItsSent() {
         show { SearchScreen(0.dp) }
         listOf("m", "i", "r", "a").forEachIndexed { i, letter ->
             compose.onNode(hasSetTextAction()).performTextInput(letter)
             // Each letter's own ask before the next: the first also reads the listener's artists, slowly on a busy
             // computer, and a letter typed meanwhile takes its place.
-            val end = System.currentTimeMillis() + 10_000
-            while (net.suggestions <= i && System.currentTimeMillis() < end) {
-                compose.mainClock.advanceTimeBy(300)
-                // Runs what the main thread was handed too (the artists read come back there).
-                compose.waitForIdle()
-                Thread.sleep(50)
-            }
+            soon("suggestions for letter ${i + 1}") { net.suggestions > i }
         }
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
@@ -81,8 +86,8 @@ class SearchRequestsTest : WidePagesHarness() {
         assertEquals("searches while typing", 0, net.searches)
         assertEquals("one ask for suggestions a letter", 4, net.suggestions)
         compose.onNode(hasSetTextAction()).performImeAction()
-        compose.waitUntil(10_000) { compose.mainClock.advanceTimeBy(500); net.searches >= 7 }
-        waitForText("Song s0000000001")
+        soon("the search and its kinds") { net.searches >= 7 }
+        soon("the results") { compose.onAllNodes(hasText("Song s0000000001")).fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(500)
         assertEquals("one search: the page's card, and each kind once", 7, net.searches)
         // The Songs chip shows what was just asked for.
