@@ -846,7 +846,8 @@ class LibraryRepository(private val c: AppContainer) {
         val run = reads
         keptLoad.join()
         val entry = albums.value.filterIsInstance<AlbumItem>().firstOrNull { it.id == albumId }
-        val ids = listOfNotNull(pagePlaylistId, entry?.playlistId).distinct()
+        // I508 (#935): a library card without a play button brings no playlist id. Then by its page's ([setLibrarySaved]).
+        val ids = listOfNotNull(pagePlaylistId, entry?.playlistId).distinct().ifEmpty { listOfNotNull(entry?.id) }
         if (ids.isEmpty()) return@withContext false
         val ok = ids.map { runCatching { c.ytm.setLibrarySaved(it, false) }.isSuccess }.any { it }
         if (!ok) return@withContext false
