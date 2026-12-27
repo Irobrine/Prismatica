@@ -963,6 +963,23 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         c.scope.launch(Dispatchers.IO) { ids.forEach { c.db.songs().setSmart(it, false) }; refreshSmartIds() }
     }
 
+    /**
+     * Smart Downloads was switched off: its picks that aren't here yet don't come any more (1.9.2: a slice of up to 1.5 GB
+     * went on downloading). The finished ones stay, as does everything the listener downloaded.
+     */
+    fun dropWaitingSmart() {
+        c.scope.launch(Dispatchers.IO) {
+            awaitLoaded()
+            // From the table, not [smartIds]: a run that was adding its picks this moment hasn't told that one yet.
+            val waiting = runCatching { c.db.songs().smartDownloads().map { it.id } }.getOrDefault(emptyList())
+                .filter { id -> _media.value[id].let { it != null && it.state != Download.STATE_COMPLETED } }
+            if (waiting.isEmpty()) return@launch
+            waiting.forEach { c.db.songs().setSmart(it, false) }
+            withContext(Dispatchers.Main) { waiting.forEach { manager.removeDownload(it) } }
+            refreshSmartIds()
+        }
+    }
+
     /** Smart Downloads' picks and the song cache, emptied (the songs you downloaded yourself stay). */
     fun clearSmartDownloads() {
         removeMany(_smartIds.value.filter { id -> _media.value[id] != null })

@@ -150,6 +150,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Casting your own files:** a song that plays from your own FLAC on the phone now goes to the speaker from that file too (#902).
 - **Google speaker groups:** streamed songs go to a group as they come, about a tenth of the data, which should end the constant buffering (#793).
 - **When YouTube refuses your internet connection,** Prism Music now says so plainly and stops asking again and again. Your own taps are still tried, but typing no longer asks at every letter. The season's mixes and the look for your artists' new releases stop at the first refusal too, and rest for hours.
+- **Switching Smart Downloads off** also stops the songs it still had waiting.
 
 ## 1.9.1
 

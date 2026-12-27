@@ -223,4 +223,39 @@ class DownloadQualityTest {
             db.close()
         }
     }
+
+    /** 1.9.2: Smart Downloads switched off went on with what it had queued. */
+    @Test
+    fun switchedOffItsWaitingPicksGoAndYoursStay() = runBlocking {
+        val db = DesktopDatabase.open(File(tmp.newFolder("offdb"), "prism.db"))
+        val dl = DesktopDownloads(tmp.newFolder("offdl"), FileFetcher(StreamHttp().http, SongSource { _, _ -> error("no") }), scope)
+        dl.holdOffline(true) // keep queued without hitting network
+        try {
+            db.write { d ->
+                d.songs().upsert(
+                    com.prism.music.data.db.SongEntity(
+                        id = "pick", title = "Pick", artistName = "Artist", artistId = null,
+                        albumTitle = null, albumId = null, durationSec = 210, thumbnail = null, liked = true, likedAt = 1_000L,
+                    )
+                )
+            }
+            var on = true
+            val smart = DesktopSmartDownloads(
+                database = db, downloads = dl, settings = { AppSettings(smartDownloads = on, offlineGb = 1f) },
+                radio = { emptyList() }, blocked = { false },
+                prefs = android.content.FilePrefs(File(tmp.root, "off.json")), mayFetch = { true },
+            )
+            dl.download(com.prism.music.data.model.Song("mine", "Mine", durationSec = 200))
+            smart.run(force = true)
+            assertEquals(setOf("pick"), dl.smartIds())
+            on = false
+            smart.dropWaiting()
+            assertEquals(emptySet<String>(), dl.smartIds())
+            assertEquals(null, dl.stateOf("pick"))
+            assertEquals(DownloadState.QUEUED, dl.stateOf("mine"))
+        } finally {
+            dl.close()
+            db.close()
+        }
+    }
 }

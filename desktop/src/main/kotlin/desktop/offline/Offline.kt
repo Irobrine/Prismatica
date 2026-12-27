@@ -188,7 +188,7 @@ class Offline(
     /** Smart Downloads switched or its space changed (the phone's setSmart / setSpace). */
     fun smartChanged(on: Boolean) {
         scope?.launch(Dispatchers.IO) {
-            if (on) runCatching { smart?.run(force = true) } else songCache?.trim()
+            if (on) runCatching { smart?.run(force = true) } else { runCatching { smart?.dropWaiting() }; songCache?.trim() }
         }
     }
 

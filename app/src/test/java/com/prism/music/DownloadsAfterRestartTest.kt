@@ -188,4 +188,21 @@ class DownloadsAfterRestartTest {
         container.keptPlaylists.set("PLtest", keep = false)
         assertTrue("not noted as read: $reads", reads.isEmpty())
     }
+
+    /** 1.9.2: Smart Downloads switched off went on with what it had queued, up to 1.5 GB of it. */
+    @Test fun smartDownloadsSwitchedOffDropsWhatIsStillWaiting() {
+        was("here", Download.STATE_COMPLETED)
+        was("waiting", Download.STATE_QUEUED)
+        was("mine", Download.STATE_QUEUED)
+        runBlocking {
+            listOf("here", "waiting").forEach { id -> container.db.songs().put(Song(id, "Title")) { it.copy(smartDownload = true) } }
+            container.db.songs().put(Song("mine", "Title"))
+        }
+        container.downloads.dropWaitingSmart()
+        until("the waiting pick is gone") { state("waiting") == null }
+        repeat(10) { idle() }
+        assertEquals("a finished pick stays", Download.STATE_COMPLETED, state("here"))
+        assertTrue("the listener's own stays", state("mine") != null)
+        assertEquals(listOf("here"), runBlocking { container.db.songs().smartDownloads().map { it.id } })
+    }
 }

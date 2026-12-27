@@ -199,7 +199,8 @@ fun DownloadsDataPage(bottomPadding: Dp, find: String? = null, showBack: Boolean
         prefs.setSmartDownloads(it)
         smartOn = it
         SmartDownloadWorker.schedule(context, it, cellular = smartCellular)
-        if (it) SmartDownloadWorker.runNow(context, cellular = smartCellular) else c.trimSongCache()
+        if (it) SmartDownloadWorker.runNow(context, cellular = smartCellular)
+        else { c.downloads.dropWaitingSmart(); c.trimSongCache() }
     }
     // What the song cache holds, for the "used" figures.
     var cacheBytes by remember { mutableLongStateOf(c.songCacheBytes()) }

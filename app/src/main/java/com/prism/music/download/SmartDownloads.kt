@@ -168,6 +168,8 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 st == Download.STATE_COMPLETED && id !in target && rotated < 25 -> { c.downloads.remove(id, byListener = false); rotated++ }
             }
         }
+        // Switched off while this run was asking YouTube for its recommendations.
+        if (!runs(c.settings.current.smartDownloads, c.isTv)) return Result.success()
         c.downloads.noteAutomatic("smart downloads", toAdd)
         toAdd.forEach { song ->
             c.db.songs().put(song) { it.copy(smartDownload = true) }
@@ -201,6 +203,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             val wm = WorkManager.getInstance(context)
             if (!enabled) {
                 wm.cancelUniqueWork("smart_downloads")
+                wm.cancelUniqueWork("smart_downloads_now")
                 return
             }
             val req = PeriodicWorkRequestBuilder<SmartDownloadWorker>(12, TimeUnit.HOURS).setConstraints(constraints(cellular)).build()
