@@ -193,7 +193,11 @@ fun TvHomePlace(nav: TvNav, onSearch: () -> Unit) {
             }
         },
         onSearch = onSearch,
-        hold = { r, i -> menu.holdFor(c, nav, (rows.getOrNull(r)?.items?.getOrNull(i) as? SongItem)?.song) },
+        hold = { r, i ->
+            val item = rows.getOrNull(r)?.items?.getOrNull(i)
+            // Replay's "Your top song" is a list of that one song.
+            menu.holdFor(c, nav, (item as? SongItem)?.song ?: item?.id?.let { plays[it] }?.songs?.singleOrNull())
+        },
         heroAt = arranged.heroAt,
         onCustomize = { nav.go(TvRoute.HomeEditor) },
     )

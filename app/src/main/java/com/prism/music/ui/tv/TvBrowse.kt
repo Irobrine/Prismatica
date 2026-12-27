@@ -247,6 +247,8 @@ fun TvLibraryScreen(
     empty: (@Composable () -> Unit)? = null,
     hold: (TvItem) -> TvHold? = { null },
 ) {
+    // As a song's menu goes, focus passes over the tabs on its way back to the song (1.9.2): that picks no tab.
+    val menu = LocalTvSongMenu.current
     Column(modifier.fillMaxSize().padding(start = 48.dp, top = 27.dp).testTag(TAG_LIBRARY)) {
         val light = tvLight()
         TabRow(
@@ -264,7 +266,7 @@ fun TvLibraryScreen(
             tabs.forEachIndexed { i, t ->
                 // Light on the dark page, the tab shown brightest (the split light under it); focused, white on the pill.
                 Tab(
-                    selected = i == tab, onFocus = { onTab(i) }, onClick = { onTab(i) }, modifier = Modifier.tvItem("$TAG_LIBRARY/tab/$i", entry = i == tab),
+                    selected = i == tab, onFocus = { if (menu?.busy != true) onTab(i) }, onClick = { onTab(i) }, modifier = Modifier.tvItem("$TAG_LIBRARY/tab/$i", entry = i == tab),
                     colors = androidx.tv.material3.TabDefaults.underlinedIndicatorTabColors(
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant, selectedContentColor = MaterialTheme.colorScheme.onSurface,
                         focusedContentColor = MaterialTheme.colorScheme.onSurface, focusedSelectedContentColor = MaterialTheme.colorScheme.onSurface,

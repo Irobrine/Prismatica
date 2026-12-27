@@ -69,6 +69,8 @@ class SearchRequestsTest : WidePagesHarness() {
             compose.waitForIdle()
             Thread.sleep(300)
         }
+        // The last letter's ask can take longer on a busy computer.
+        compose.waitUntil(10_000) { net.suggestions >= 4 }
         assertEquals("searches while typing", 0, net.searches)
         assertEquals("one ask for suggestions a letter", 4, net.suggestions)
         compose.onNode(hasSetTextAction()).performImeAction()

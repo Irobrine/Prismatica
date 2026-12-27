@@ -41,10 +41,14 @@ import com.prism.music.ui.tv.LocalTvScreen
 import com.prism.music.ui.tv.LocalTvSongMenu
 import com.prism.music.ui.tv.TAG_ACTIONS
 import com.prism.music.ui.tv.TAG_COLLECTION
+import com.prism.music.ui.tv.TAG_LIBRARY
 import com.prism.music.ui.tv.TAG_QUEUE
 import com.prism.music.ui.tv.TvCollectionPage
 import com.prism.music.ui.tv.TvCollectionScreen
 import com.prism.music.ui.tv.TvFocusMemory
+import com.prism.music.ui.tv.TvItem
+import com.prism.music.ui.tv.TvLibraryEmpty
+import com.prism.music.ui.tv.TvLibraryScreen
 import com.prism.music.ui.tv.TvNav
 import com.prism.music.ui.tv.TvPanel
 import com.prism.music.ui.tv.TvQueuePlace
@@ -53,6 +57,7 @@ import com.prism.music.ui.tv.TvSong
 import com.prism.music.ui.tv.TvSongMenu
 import com.prism.music.ui.tv.TvSongMenuHost
 import com.prism.music.ui.tv.TvTheme
+import com.prism.music.ui.tv.holdFor
 import com.prism.music.ui.tv.tvHoldHint
 import com.prism.music.ui.tv.tvSongActions
 import kotlinx.coroutines.flow.first
@@ -151,6 +156,28 @@ class TvSongMenuTest {
         val file = File("build/tv1/$name.png").apply { parentFile!!.mkdirs() }
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** 1.9.2: Back from a song's menu in Library > Liked songs landed on the Playlists tab, which took the songs away. */
+    @Test fun inTheLibraryBackFromTheMenuStaysOnTheSongAndItsTab() {
+        val tab = androidx.compose.runtime.mutableIntStateOf(1)
+        show {
+            val menu = LocalTvSongMenu.current
+            TvLibraryScreen(
+                listOf("Playlists", "Liked songs"), tab.intValue, { tab.intValue = it },
+                if (tab.intValue == 1) songs.map { TvItem(it.id, it.title, it.artistText, null, TvItem.Kind.SONG) } else emptyList(), {},
+                empty = { TvLibraryEmpty(signedIn = false) {} },
+                hold = { item -> menu.holdFor(c, nav, songs.firstOrNull { it.id == item.id }) },
+            )
+        }
+        compose.waitUntil(10_000) { shown("$TAG_LIBRARY/grid/2") }
+        hold("$TAG_LIBRARY/grid/2")
+        back()
+        compose.waitUntil(5_000) { !shown(TAG_ACTIONS) && focusedOn("$TAG_LIBRARY/grid/2") }
+        assertEquals("still Liked songs", 1, tab.intValue)
+        // Moving to a tab by hand still picks it.
+        focus("$TAG_LIBRARY/tab/0")
+        assertEquals(0, tab.intValue)
     }
 
     @Test fun aNormalOkStillPlays() {
