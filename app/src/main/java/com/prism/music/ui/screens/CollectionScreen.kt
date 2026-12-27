@@ -644,6 +644,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     val online by c.network.online.collectAsState()
     val ready = remember(songs, downloads, online) { if (online) null else songs.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
     val playable = remember(visible, ready) { playableCollectionSongs(visible, ready) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val playFrom: (List<Song>, Song, QueueSource) -> Unit = { list, s, src ->
         when {
             ready != null && s.id !in ready -> Toast.makeText(context, tr(R.string.you_re_offline_and_this_song), Toast.LENGTH_SHORT).show()
@@ -1336,6 +1337,8 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
                                 position = i,
                             ) {
                                 // I517 (#952): a search only finds the song; what plays after it is what follows it in the list.
+                                // The search is over: the keyboard goes, or it stays up over the player.
+                                if (query.isNotEmpty()) focus.clearFocus()
                                 playFrom(if (query.isBlank()) visible else songsFor(""), s, source)
                             }
                         }

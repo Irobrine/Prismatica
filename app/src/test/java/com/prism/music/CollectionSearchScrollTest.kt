@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -117,6 +118,8 @@ class CollectionSearchScrollTest {
             compose.waitUntil(5_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); player.mediaItemCount > 0 }
             assertEquals(songs.map { it.id }, (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
             assertEquals("the song tapped is the one that plays", "vid00000003", player.currentMediaItem?.mediaId)
+            // 1.9.2's check: the keyboard stayed up over the player.
+            compose.onNode(androidx.compose.ui.test.hasSetTextAction()).assertIsNotFocused()
         } finally {
             container.player.testPlayer = null
             player.release()
