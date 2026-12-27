@@ -3658,15 +3658,14 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /** The pitch music plays at: Sing's key while Sing is on (−6…+6 semitones), else the song's own. */
     private fun singPitch(): Float = if (c.sing.onNow) Math.pow(2.0, c.sing.semitones.value / 12.0).toFloat() else 1f
 
-    /** A Wear OS watch's companion app (Pixel Watch, Wear OS) is on the phone ([updateButtons]). */
-    private val watchPaired by lazy {
-        WATCH_COMPANIONS.any { p -> runCatching { packageManager.getPackageInfo(p, 0) }.isSuccess }
-    }
-
     /**
      * Buttons beside play/pause/skip, in the listener's order (Settings → Player → Buttons, 1.7.4; like, shuffle, repeat,
      * lyrics, start radio and "not for me" by default). The phone's media controls show the first two; the watch keeps
      * previous/next beside play (see the session extras); Android Auto shows them all.
+     *
+     * Previous and next are never named here (I513): a button of ours in the back or forward slot makes Media3 take the
+     * standard skip actions off the phone's media session, and other apps with music controls could then only jump 10
+     * seconds. Those actions are what the watch shows beside play too.
      */
     private fun updateButtons() {
         if (!::session.isInitialized) return
@@ -3674,7 +3673,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val liked = id != null && id in c.library.likedIds.value
         fun button(icon: Int, name: String, command: SessionCommand) =
             CommandButton.Builder(icon).setDisplayName(name).setSessionCommand(command).setSlots(CommandButton.SLOT_OVERFLOW).build()
-        val custom = c.settings.current.sessionButtons.map { b ->
+        val buttons = c.settings.current.sessionButtons.map { b ->
             when (b) {
                 SessionButton.LIKE -> button(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED, if (liked) tr(R.string.remove_from_liked) else tr(R.string.widget_like), likeCommand)
                 SessionButton.SHUFFLE -> button(if (player.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF, if (player.shuffleModeEnabled) tr(R.string.shuffle_off) else tr(R.string.shuffle), shuffleCommand)
@@ -3691,16 +3690,6 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 SessionButton.AHEAD_30 -> button(CommandButton.ICON_SKIP_FORWARD_30, tr(R.string.ahead_30_seconds), ahead30Command)
             }
         }
-        // Previous/next named for their slots outright: with only custom buttons, a controller that lays out by slots (the
-        // Pixel Watch's media controls) filled the back/forward places with like and shuffle (1.6.1). But with them
-        // Media3 takes the standard skip actions off the phone's media session, so widgets and "Dynamic Island" apps
-        // that read those couldn't skip (Reddit R4). So they're only named when a watch's companion app is on the phone.
-        val buttons = (if (watchPaired) listOf(
-            CommandButton.Builder(CommandButton.ICON_PREVIOUS).setDisplayName(tr(R.string.widget_previous))
-                .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS).setSlots(CommandButton.SLOT_BACK).build(),
-            CommandButton.Builder(CommandButton.ICON_NEXT).setDisplayName(tr(R.string.widget_next))
-                .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT).setSlots(CommandButton.SLOT_FORWARD).build(),
-        ) else emptyList()) + custom
         session.setMediaButtonPreferences(buttons)
         pushWidgets()
     }
@@ -4598,9 +4587,6 @@ internal fun unavailableHere(error: Throwable): Boolean =
         e is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException ||
             e.message?.let { m -> UNAVAILABLE.any { m.contains(it, ignoreCase = true) } } == true
     }
-
-/** Wear OS watches' companion apps (also in the manifest's `<queries>`): their media controls lay buttons out by slot. */
-private val WATCH_COMPANIONS = listOf("com.google.android.apps.wear.companion", "com.google.android.wearable.app")
 
 /** How a stream refusal reads when only an account (age, Premium) or another network would help, not another recording. */
 private val NEEDS_MORE_THAN_A_VIDEO = listOf("age-restricted", "Premium", "limiting playback", "sign in to confirm")
