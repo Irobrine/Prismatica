@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -191,6 +192,12 @@ internal object DoorLoop {
 
     private suspend fun makeLoop(c: AppContainer, song: Song, net: Boolean, into: File): Made? {
         val art = (if (net) asThePlayer(c, song) else onThePhone(c, song)) ?: return null
+        val job = kotlinx.coroutines.currentCoroutineContext()
+        return fileOf(c, art, net, into) { job.isActive && (!net || netAllowed(c)) }
+    }
+
+    /** [art] as one file that is nothing but the loop, in [into]; anything missing or broken is an IOException. */
+    internal fun fileOf(c: AppContainer, art: CanvasArtwork, net: Boolean, into: File, going: () -> Boolean): Made {
         val clip = art.clip
         if (clip != null) {
             val source = File(art.url.removePrefix("file://").substringBeforeLast('#'))
@@ -199,23 +206,22 @@ internal object DoorLoop {
             val box = clip.bars.takeIf { it.any }?.let { floatArrayOf(it.left, it.top, 1 - it.right, 1 - it.bottom) }
             return Made(box, clip.cropX, "from the music video, ${clip.height}")
         }
-        val job = kotlinx.coroutines.currentCoroutineContext()
         val whole = File(into.path + ".whole")
         try {
-            var why: Exception? = null
+            var why: IOException? = null
             for (url in listOfNotNull(art.url, art.fallbackUrl)) {
                 try {
-                    WholeClip(url, c.canvasStore.sources(url, net)) { job.isActive && (!net || netAllowed(c)) }.write(whole, any = !net)
+                    WholeClip(url, c.canvasStore.sources(url, net), going).write(whole, any = !net)
                     val video = LoopWriter.read(whole)
                     val made = LoopWriter.write(video, 0, Long.MAX_VALUE, into)
-                    if (made.lengthUs > WholeClip.MAX_US) throw java.io.IOException("too long")
+                    if (made.lengthUs > WholeClip.MAX_US) throw IOException("too long")
                     return Made(null, null, "${if (art.spotify) "Spotify's canvas" else "animated cover"}, ${video.width}x${video.height}")
-                } catch (e: java.io.IOException) {
-                    if (!job.isActive) throw e
+                } catch (e: IOException) {
+                    if (!going()) throw e
                     why = e
                 }
             }
-            throw why ?: return null
+            throw why ?: IOException("no address")
         } finally {
             whole.delete()
         }

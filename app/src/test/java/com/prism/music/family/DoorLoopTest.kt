@@ -10,6 +10,10 @@ import androidx.media3.common.Player
 import com.prism.family.FamilyDoor
 import com.prism.music.AppContainer
 import com.prism.music.closeAfterTest
+import com.prism.music.data.canvas.Bars
+import com.prism.music.data.canvas.CanvasArtwork
+import com.prism.music.data.canvas.LoopWriter
+import com.prism.music.data.canvas.VideoClip
 import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.Song
 import org.junit.After
@@ -18,6 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -229,6 +234,7 @@ class DoorLoopTest {
         play(b)
         assertNull("the old address opens nothing", DoorLoop.file(name))
         assertEquals(emptyList<File>(), files())
+        pass(5_000)
         ask(); until("a loop for the next") { ask().loop() != null }
         assertNotEquals("no address twice", address, ask().loop())
         assertEquals(1, files().size)
@@ -267,6 +273,29 @@ class DoorLoopTest {
         assertNull(DoorLoop.file(name))
         ask(); until("again") { ask().loop() != null }
         assertNotEquals(name, ask().loop()!!.substringAfterLast('/'))
+    }
+
+    /** The seconds of a kept Prism Canvas file that are its loop: 60 frames of 40 ms, a key frame every 20. */
+    @Test fun aKeptClipIsCutToItsLoop() {
+        val kept = File(javaClass.classLoader!!.getResource("canvas-loops/plain.mp4")!!.toURI())
+        val into = File.createTempFile("loop", ".mp4").apply { deleteOnExit() }
+        val clip = VideoClip("video123456", startMs = 60_800, endMs = 61_600, height = 720, cropX = 0.25f, bars = Bars(top = 0.1f, bottom = 0.2f), fileStartMs = 60_000)
+        val got = DoorLoop.fileOf(c, CanvasArtwork("file://${kept.path}#60800-61600", clip = clip), net = false, into) { true }
+        assertEquals(listOf(0f, 0.1f, 1f, 0.8f), got.box!!.toList())
+        assertEquals(0.25f, got.x!!, 0f)
+        val loop = LoopWriter.read(into)
+        assertEquals("starts at its key frame, and is listed for ten minutes", 0L, loop.samples.first().pts)
+        assertTrue("${loop.samples.size}", loop.us(loop.samples.last().pts) in 598_000_000L..600_000_000L)
+        // Without bars the whole frame counts.
+        assertNull(DoorLoop.fileOf(c, CanvasArtwork("file://${kept.path}#0-2400", clip = clip.copy(startMs = 60_000, endMs = 62_400, bars = Bars.NONE)), net = false, into) { true }.box)
+    }
+
+    @Test fun aCoverThatIsNotOnThePhoneIsNoLoopWithoutTheNetwork() {
+        val into = File.createTempFile("loop", ".mp4").apply { deleteOnExit() }
+        assertThrows(java.io.IOException::class.java) {
+            DoorLoop.fileOf(c, CanvasArtwork("https://covers.example/a.mp4", fallbackUrl = "https://covers.example/a.m3u8"), net = false, into) { true }
+        }
+        assertFalse(File(into.path + ".whole").exists())
     }
 
     @Test fun filesLeftBehindGoAtTheStart() {
