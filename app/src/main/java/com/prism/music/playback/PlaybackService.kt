@@ -1573,6 +1573,9 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     internal var speedPlays = true
         private set
 
+    /** Held back by a call while a song still loads: nothing else changes then, so nothing else tells the widgets. */
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = pushWidgets()
+
     override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
         if (playbackParameters.speed == 1f) restoreMusicSpeed()
         tellDoor()
@@ -3728,7 +3731,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         else {
             widgetsBehind = false
             com.prism.music.widget.Widgets.update(
-                this, song, player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE,
+                this, song, player.showsOn,
                 song != null && song.id in c.library.likedIds.value,
                 player.currentPosition, player.duration.takeIf { it > 0 },
             )
@@ -3739,8 +3742,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     /** The family door's copy of what's playing (it only announces what changed). */
     private fun tellDoor(song: Song? = player.currentMediaItem?.toSong()) = com.prism.music.family.DoorNow.seen(
-        this, player, song,
-        player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE,
+        this, player, song, player.showsOn,
         song != null && song.id in c.library.likedIds.value,
     )
 

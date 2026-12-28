@@ -26,18 +26,24 @@ import android.os.Process
 object FamilyDoor {
     const val ACTION = "com.prism.family.DOOR"
     /** The door's version, in every answer ([V]). */
-    const val VERSION = 1
+    const val VERSION = 2
     /** The version of this folder, the same in every app that copies it ([FamilyCard]'s note). */
-    const val CODE_VERSION = 1
+    const val CODE_VERSION = 2
 
     // What can be asked. Everything but HELLO and LOOK may be left out by an app.
     /** Who this is: [NAME], [COLORS], [OFFERS]. */
     const val HELLO = "hello"
     /** What's going on now: [TITLE], [SUBTITLE], [PICTURE], [COLOR], [ACTIVE], the line's [START], [END], [AT],
-     *  [AT_TIME] and [SPEED], [TAP], [BUTTONS], [MORE]; and asked with [ARG_LINE], [LINE] and [NEXT_LINE_AT]. */
+     *  [AT_TIME] and [SPEED], [TAP], [BUTTONS], [MORE]; since version 2 [COLOR_LIGHT] and [STOPS_AT] too. Asked with
+     *  [ARG_LINE] also [LINE] and [NEXT_LINE_AT], with [ARG_LINES] [LINES] and [LINE_TIMES].
+     *  Its `arg` is words with a space between them ([asks]). A door of version 1 knows only the one word [ARG_LINE], alone:
+     *  send more, or another, only to one whose last answer had [V] 2 or higher. */
     const val NOW = "now"
-    /** The `arg` of [NOW] that asks for the line of text too, for a caller that shows it. */
+    /** A word in the `arg` of [NOW]: the line of text too, for a caller that shows it. */
     const val ARG_LINE = "line"
+    /** A word in the `arg` of [NOW] (version 2): all the lines too. Asked once for each song when they come into view, and
+     *  again after [NOW] is told as changed; not at every line. */
+    const val ARG_LINES = "lines"
     /** Whether there's something new: [ITEMS], each with [ID], [TITLE], [TAP] and perhaps [SUBTITLE] and [PICTURE]. Empty when there isn't. */
     const val NEWS = "news"
     /** The shared part of a Look, as [FamilyLook] has it, in [LOOK_DOC]. */
@@ -64,6 +70,9 @@ object FamilyDoor {
     const val ID = "id"
     /** Boolean: the thing asked for with [ITEM] is still there. False: it's gone and can be taken away. */
     const val ITEM_FOUND = "found"
+    /** Boolean, beside [ITEM_FOUND] true in the answer to [ITEM] (version 2): it's still there, but has nothing in it now. Keep it,
+     *  and say so when it's tapped. False: there is something. Left out: not known, or it isn't a thing that holds others. */
+    const val EMPTY = "empty"
     const val TITLE = "title"
     const val SUBTITLE = "subtitle"
     /** A `content://` address the caller can open as a picture (JPEG or PNG), with no internet of its own. */
@@ -71,6 +80,8 @@ object FamilyDoor {
     /** An opaque color that goes with the picture: the page color the app itself shows with it on a dark page, the same one
      *  whether the phone is light or dark. Left out until it's known; [NOW] is told as changed when it is. */
     const val COLOR = "color"
+    /** As [COLOR], for a light page: the page color the app itself shows with the picture there, readable on white (version 2). */
+    const val COLOR_LIGHT = "color_light"
     /** Boolean: it's running (a song playing, a timer counting). */
     const val ACTIVE = "active"
     /** The line's start and end, and how far it was ([AT]) at [AT_TIME] (`SystemClock.elapsedRealtime`), all in ms. */
@@ -83,6 +94,15 @@ object FamilyDoor {
     /** One line of text that changes as it goes (the lyric being sung), and [NEXT_LINE_AT]: the [AT] at which it changes. */
     const val LINE = "line"
     const val NEXT_LINE_AT = "next_line_at"
+    /** String array: every line [LINE] goes through, in order, an empty one where it has none (version 2). Left out: there are
+     *  none, it isn't known yet, or they're more than [MAX_LINES] or [MAX_LETTERS]. */
+    const val LINES = "lines"
+    /** LongArray as long as [LINES]: the [AT] at which each begins. Never falling; where two are the same, the later one counts.
+     *  May be below 0. Left out: these lines have no times. */
+    const val LINE_TIMES = "line_times"
+    /** Long, `SystemClock.elapsedRealtime` in ms, always ahead: when it stops by itself (a sleep timer). Left out: no such time,
+     *  or it's not known (it stops after a song). [NOW] is told as changed when it's set, moved or taken off (version 2). */
+    const val STOPS_AT = "stops_at"
     /** The [PendingIntent] a tap sends, with [FamilyCaller.tap]. */
     const val TAP = "tap"
     /** Up to three: Bundles with [ID], [TITLE], [ICON], [ON] (for one that is on or off) and [TAP]. */
@@ -108,6 +128,12 @@ object FamilyDoor {
     const val MAX_ITEMS = 12
     /** The longest search a door reads. */
     const val MAX_WORDS = 200
+    /** The most [LINES], and the most letters in them all. */
+    const val MAX_LINES = 600
+    const val MAX_LETTERS = 40_000
+
+    /** Whether [arg], the words of a question to [NOW], has [word] in it. Words the app doesn't know are skipped. */
+    fun asks(arg: String?, word: String): Boolean = arg != null && word in arg.split(' ')
 
     fun authority(pkg: String) = "$pkg.family"
 

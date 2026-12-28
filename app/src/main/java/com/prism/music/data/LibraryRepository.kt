@@ -108,6 +108,12 @@ class LibraryRepository(private val c: AppContainer) {
 
     private fun endReads(): Job = synchronized(this) { reads.also { it.cancel(); reads = newReads() } }
 
+    /** The [reads] in which the account's likes were read to their end. */
+    @Volatile private var likesReadIn: Job? = null
+
+    /** The likes of the account signed in now were all read since this start: none on the phone then means there are none. */
+    val likesRead: Boolean get() = likesReadIn.let { it != null && it === reads }
+
     /** [change] a list with what [run] read, unless the account it was read from is gone by now. */
     private inline fun ifStill(run: Job, change: () -> Unit) = synchronized(this) { if (run.isActive) change() }
 
@@ -429,6 +435,8 @@ class LibraryRepository(private val c: AppContainer) {
             val (settled, remote) = takeLikes(fetched, read.complete, before)
             // On the account: the listener's own, not only another device's.
             com.prism.music.sync.PhoneSync.noteReceivedLikes(receivedLikesPrefs, remove = remote.map { it.id })
+            // (No likes, from a YouTube that no longer takes the sign-in, says nothing about them.)
+            if (read.complete && c.innerTube.seen.value?.of(c.settings.current)?.signedIn != false) likesReadIn = run
             if (!read.complete) com.prism.music.playback.AudioDiagnostics.log("likes", "read ${fetched.size} likes, not all of them: none taken away")
             if (settled.resend.isNotEmpty()) com.prism.music.playback.AudioDiagnostics.log("likes", "${settled.resend.size} not on the account yet: sent again")
             settled.resend.forEach { (id, liked) -> run.ensureActive(); runCatching { c.ytm.like(id, liked) } }

@@ -208,6 +208,31 @@ class AccountSyncKeepsTest {
         assertEquals("and stay the only ones", listOf(song(9)), c.db.songs().likeTimes().map { it.id })
     }
 
+    /** I543: "no liked songs" is only said once this account's likes were read to their end. */
+    @Test fun noLikesIsOnlySaidOnceTheAccountsWereRead() = runBlocking {
+        val held = FakeAccountNet.Held()
+        library { _, body, who ->
+            when {
+                "\"VLLM\"" !in body -> null
+                who == "1" -> { held.here(); 200 to FakeAccountNet.songs(emptyList()) }
+                else -> 200 to FakeAccountNet.songs(emptyList())
+            }
+        }
+        fun empty() = com.prism.music.family.DoorLists.item(c, "action:likes")!!.let { it.getBoolean("found") to it.get("empty") }
+        assertEquals("signed out, the phone knows", true to true, empty())
+        signIn()
+        assertEquals("not read yet", true to null, empty())
+        c.library.sync()
+        assertEquals("read, and none", true to true, empty())
+        c.library.switchAccount(YtAccount("Made-up channel", null, null, null, 1, "other||user"))
+        until("reading the next one's") { held.reached.count == 0L }
+        assertEquals("another channel's aren't known", true to null, empty())
+        held.go.countDown()
+        until("read") { empty() == true to true }
+        c.library.forgetAccount()
+        assertEquals("nor after signing out", false, c.library.likesRead)
+    }
+
     // ---- dataAa B7, streama B1 B2
 
     /** A list whose next page failed was taken as the whole list: the rest left Library, and the offline copy with it. */

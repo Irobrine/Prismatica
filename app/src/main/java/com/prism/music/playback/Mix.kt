@@ -29,6 +29,15 @@ internal val Player.wantsSound: Boolean
     get() = playWhenReady && playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
 
 /**
+ * Whether the widgets and the other Prism apps show the music as on: playing or loading, not paused, over or held back by
+ * Android. I542 (1.9.2): a call, or another app taking the sound for a moment, leaves playWhenReady true with nothing
+ * to hear, which they showed as loading for as long as it lasted. Media3's own rule for a play button.
+ */
+internal val Player.showsOn: Boolean
+    get() = playWhenReady && playbackState != Player.STATE_ENDED && playbackState != Player.STATE_IDLE &&
+        (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE || playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_SCRUBBING)
+
+/**
  * Crossfade (after Spotify's): when a song runs into the next one, the ending song fades out while the next one fades
  * in, both at their own speed, instead of one stopping and the next starting. Its length is the listener's, or with
  * [auto] it's worked out for each pair of songs ([autoLengthMs]): over the ending song's own fade-out when it has

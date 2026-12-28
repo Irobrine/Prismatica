@@ -118,6 +118,14 @@ class FamilyDoorTest {
         assertNull(door.openFile(uri, "r"))
     }
 
+    @Test fun aQuestionToNowIsWholeWords() {
+        val line = FamilyDoor.ARG_LINE
+        for (arg in listOf("line", "line loop", "loop  line", "new line old")) assertTrue(arg, FamilyDoor.asks(arg, line))
+        for (arg in listOf(null, "", " ", "lines", "LINE", "outline")) assertFalse("$arg", FamilyDoor.asks(arg, line))
+        assertTrue(FamilyDoor.asks("line lines", FamilyDoor.ARG_LINES))
+        assertFalse(FamilyDoor.asks("line", FamilyDoor.ARG_LINES))
+    }
+
     @Test fun aFaultInsideIsNoAnswerAndLongWordsAreCut() {
         install(DEV, DEV_CARD, DEBUG_CERT)
         assertNull(knock(DEV, "crash"))

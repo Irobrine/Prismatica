@@ -21,6 +21,7 @@ import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.Song
 import com.prism.music.ui.components.ArtPalette
 import com.prism.music.playback.SavedQueue
+import com.prism.music.playback.showsOn
 import com.prism.music.widget.Widgets
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -175,15 +176,40 @@ class DoorNowTest {
         assertEquals(expected, changes())
     }
 
-    private class OneSong(private val item: MediaItem, private val phase: Int = Player.STATE_READY) : SimpleBasePlayer(Looper.getMainLooper()) {
+    private class OneSong(
+        private val item: MediaItem, private val phase: Int = Player.STATE_READY,
+        private val held: Int = Player.PLAYBACK_SUPPRESSION_REASON_NONE, private val wanted: Boolean = true,
+    ) : SimpleBasePlayer(Looper.getMainLooper()) {
         override fun getState(): State = State.Builder()
             .setAvailableCommands(Player.Commands.Builder().addAllCommands().build())
             .setPlaylist(listOf(MediaItemData.Builder("one").setMediaItem(item).setDurationUs(200_000_000).build()))
             .setContentPositionMs(5_000)
             .setShuffleModeEnabled(true)
             .setPlaybackState(phase)
-            .setPlayWhenReady(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(wanted, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackSuppressionReason(held)
             .build()
+    }
+
+    /** I542: a song a call (or Android) holds back was told as loading, for as long as that lasted. */
+    @Test fun aSongHeldBackIsPausedNotLoading() {
+        val item = MediaItem.Builder().setMediaId(song.id).build()
+        val call = Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+        fun told(player: Player, song: Song = this.song): Bundle { DoorNow.seen(app, player, song, player.showsOn, liked = false); return answer() }
+        assertTrue("playing", told(OneSong(item)).getBoolean(FamilyDoor.ACTIVE))
+        assertFalse("a call in between", told(OneSong(item, held = call)).getBoolean(FamilyDoor.ACTIVE))
+        assertFalse("while it loads too", told(OneSong(item, Player.STATE_BUFFERING, call)).getBoolean(FamilyDoor.ACTIVE))
+        val loading = told(OneSong(item, Player.STATE_BUFFERING))
+        assertTrue("really loading", loading.getBoolean(FamilyDoor.ACTIVE))
+        assertEquals(0f, loading.getFloat(FamilyDoor.SPEED), 0f)
+        assertTrue("the finger on the bar", told(OneSong(item, held = Player.PLAYBACK_SUPPRESSION_REASON_SCRUBBING)).getBoolean(FamilyDoor.ACTIVE))
+        assertFalse("over", told(OneSong(item, Player.STATE_ENDED)).getBoolean(FamilyDoor.ACTIVE))
+        // Refused for good, Media3 pauses it. The song picked is shown all the same.
+        val before = changes()
+        val refused = told(OneSong(item, wanted = false), song.copy(id = "picked12345", title = "Picked"))
+        assertFalse("refused", refused.getBoolean(FamilyDoor.ACTIVE))
+        assertEquals("Picked", refused.getString(FamilyDoor.TITLE))
+        assertEquals("told at once", before + 1, changes())
     }
 
     /** Audit B9: the launcher counts the place on by the speed, and ran ahead while the song was loading. */
@@ -239,8 +265,14 @@ class DoorNowTest {
         DoorNow.palette(app, "https://example.com/other.jpg", ArtPalette(Color.Red, Color.Red))
         assertFalse(answer().containsKey(FamilyDoor.COLOR))
         assertEquals(1, changes())
+        assertFalse(answer().containsKey(FamilyDoor.COLOR_LIGHT))
         DoorNow.palette(app, song.thumbnail!!, ArtPalette(Color.Red, Color.Red))
         assertEquals(255, android.graphics.Color.alpha(answer().getInt(FamilyDoor.COLOR)))
+        // Each readable on its own page, and not the same one.
+        val (dark, light) = listOf(FamilyDoor.COLOR, FamilyDoor.COLOR_LIGHT).map { Color(answer().getInt(it)) }
+        assertTrue(com.prism.music.ui.theme.contrastRatio(dark, Color.Black) >= 4.5f)
+        assertTrue(com.prism.music.ui.theme.contrastRatio(light, Color.White) >= 4.5f)
+        assertTrue(dark != light)
         assertEquals(2, changes())
         // The same cover worked out again says nothing new.
         DoorNow.palette(app, song.thumbnail!!, ArtPalette(Color.Red, Color.Red))
@@ -287,6 +319,96 @@ class DoorNowTest {
         val plain = lineAt(15_000)
         assertFalse(plain.containsKey(FamilyDoor.LINE))
         assertFalse(plain.containsKey(FamilyDoor.NEXT_LINE_AT))
+    }
+
+    private fun Bundle.lines() = getStringArray(FamilyDoor.LINES)?.toList()
+    private fun Bundle.times() = getLongArray(FamilyDoor.LINE_TIMES)?.toList()
+
+    @Test fun allTheLinesWhenAskedForThem() {
+        lyrics(lrc)
+        c.lyricOffsets.edit().putLong(song.id, 2_000).commit()
+        DoorNow.report(app, playing(position = 18_500))
+        for (arg in listOf(null, FamilyDoor.ARG_LINE)) assertFalse(answer(arg).containsKey(FamilyDoor.LINES))
+        val all = answer(FamilyDoor.ARG_LINES)
+        assertEquals(listOf("First line", "Second line", "Third line"), all.lines())
+        // On the position's scale, as the line's next change is.
+        assertEquals(listOf(8_000L, 18_000L, 28_000L), all.times())
+        assertFalse(all.containsKey(FamilyDoor.LINE))
+        val both = answer("line lines")
+        assertEquals("Second line", both.getString(FamilyDoor.LINE))
+        assertEquals(3, both.lines()!!.size)
+    }
+
+    @Test fun lyricsWithoutTimesHaveOnlyTheirLines() {
+        DoorNow.report(app, playing())
+        assertNull(answer(FamilyDoor.ARG_LINES).lines())
+        lyrics("Just words\n\nwith no times")
+        val plain = answer(FamilyDoor.ARG_LINES)
+        assertEquals(listOf("Just words", "", "with no times"), plain.lines())
+        assertNull(plain.times())
+    }
+
+    @Test fun lyricsWithoutTimesAreToldOnceToWhoShowsThemAll() {
+        online()
+        val services = Services("Just words\nwith no times")
+        DoorNow.report(app, playing())
+        assertNull(answer(FamilyDoor.ARG_LINES).lines())
+        until("told") { changes() == 2 }
+        // Asked again for being told: that's the end of it.
+        repeat(3) { assertEquals(2, answer(FamilyDoor.ARG_LINES).lines()!!.size); Thread.sleep(30) }
+        assertEquals(1, services.asked.size)
+        assertEquals(2, changes())
+    }
+
+    @Test fun lyricsWithoutTimesAreNoNewsForTheLineAlone() {
+        online()
+        val services = Services("Just words\nwith no times")
+        askedWhilePlaying()
+        until("asked") { services.asked.size == 1 }
+        Thread.sleep(300)
+        assertEquals(1, changes())
+    }
+
+    @Test fun otherLyricsOrAnotherTimingAreToldToWhoShowsThemAll() {
+        lyrics(lrc)
+        DoorNow.watch(c)
+        DoorNow.report(app, playing())
+        // Nobody shows them: nothing to tell.
+        lyrics(lrc.replace("Third", "Last"))
+        Thread.sleep(700)
+        assertEquals(1, changes())
+        assertEquals("Last line", answer(FamilyDoor.ARG_LINES).lines()!!.last())
+        lyrics(lrc)
+        until("other words") { changes() == 2 }
+        assertEquals("Third line", answer(FamilyDoor.ARG_LINES).lines()!!.last())
+        c.settings.setLyricsOffsetMs(500)
+        until("another timing") { changes() == 3 }
+        assertEquals(9_500L, answer(FamilyDoor.ARG_LINES).times()!!.first())
+        // The same again, or another song's: nothing new.
+        lyrics(lrc)
+        runBlocking { c.lyrics.saveUserLyrics(song.copy(id = "another1234"), lrc) }
+        Thread.sleep(700)
+        assertEquals(3, changes())
+        // (The settings are shared with the other tests.)
+        c.settings.setLyricsOffsetMs(0)
+        until("as it was") { changes() == 4 }
+    }
+
+    @Test fun whenTheSleepTimerStopsTheMusic() {
+        DoorNow.watch(c)
+        DoorNow.report(app, playing())
+        assertFalse(answer().containsKey(FamilyDoor.STOPS_AT))
+        shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(100)
+        c.player.setSleepTimer(10)
+        until("set: told") { changes() == 2 }
+        val left = answer().getLong(FamilyDoor.STOPS_AT) - SystemClock.elapsedRealtime()
+        assertTrue("$left", left in 500_000..600_000)
+        c.player.setSleepTimer(0)
+        until("off: told") { changes() == 3 }
+        assertFalse(answer().containsKey(FamilyDoor.STOPS_AT))
+        // After a song there's no time to give.
+        c.player.setSleepEndOfSong(true)
+        assertFalse(answer().containsKey(FamilyDoor.STOPS_AT))
     }
 
     /** Lyrics found by asking the services, [delayed] until told: how often they were asked, and for what. */

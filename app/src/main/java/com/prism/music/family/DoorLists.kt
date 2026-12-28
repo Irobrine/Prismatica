@@ -156,11 +156,35 @@ object DoorLists {
             }
         } ?: return null
         return when {
-            thing != null -> bundle(c, thing, "").apply { putBoolean(FamilyDoor.ITEM_FOUND, true) }
+            thing != null -> bundle(c, thing, "").apply {
+                putBoolean(FamilyDoor.ITEM_FOUND, true)
+                if (kind == ACTION) empty(c, id)?.let { putBoolean(FamilyDoor.EMPTY, it) }
+            }
             // Gone for certain (only the lookups that can be sure say so).
             known -> Bundle().apply { putBoolean(FamilyDoor.ITEM_FOUND, false) }
             else -> null
         }
+    }
+
+    /**
+     * I543: whether Liked songs or Downloads has nothing in it. Null: it can't be told for certain (not read yet), or it isn't
+     * one of the two. Never holds the answer up: what isn't read by then is left out.
+     */
+    private fun empty(c: AppContainer, id: String): Boolean? = when (id) {
+        LIKES -> within(c, waitMs / 3) {
+            when {
+                c.db.songs().liked().isNotEmpty() -> false
+                // Signed in, the account can have likes the phone hasn't heard of yet.
+                !c.settings.current.isLoggedIn || c.library.likesRead -> true
+                else -> null
+            }
+        }
+        DOWNLOADS -> when {
+            c.downloads.downloads.value.isNotEmpty() || c.downloads.videos.value.isNotEmpty() -> false
+            c.downloads.isLoaded -> true
+            else -> null
+        }
+        else -> null
     }
 
     // ------------------------------------------------------------ Telling of changes
@@ -175,6 +199,7 @@ object DoorLists {
     @Synchronized fun tell(c: AppContainer) {
         if (telling.get() === c) return
         telling = java.lang.ref.WeakReference(c)
+        DoorNow.watch(c)
         c.scope.launch(Dispatchers.IO) { changes(c).debounce(SETTLE_MS).collect { FamilyDoor.changed(c.app, FamilyDoor.SHELF) } }
     }
 
@@ -251,7 +276,7 @@ object DoorLists {
     // ------------------------------------------------------------ Reading what the phone holds
 
     /** [read] off this thread, given up on after [waitMs] (it finishes on its own, so the next ask finds things ready). */
-    private fun <T> within(c: AppContainer, read: suspend () -> T): T? {
+    private fun <T> within(c: AppContainer, waitMs: Long = this.waitMs, read: suspend () -> T): T? {
         val job = c.scope.async(Dispatchers.IO) { runCatching { read() }.getOrNull() }
         return runBlocking { withTimeoutOrNull(waitMs) { job.await() } }
     }
