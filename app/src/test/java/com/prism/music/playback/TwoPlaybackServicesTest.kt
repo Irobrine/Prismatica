@@ -82,6 +82,36 @@ class TwoPlaybackServicesTest {
         assertEquals("the first one still plays", PlaybackService::class.java, PlaybackServices.running)
     }
 
+    private val playButton = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON)
+        .putExtra(android.content.Intent.EXTRA_KEY_EVENT, android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+
+    /** I549: Play on headphones with Prism closed and nothing saved: Android closed Prism for never going to the foreground. */
+    @Test fun playWithNothingSavedGoesToTheForegroundAndLeaves() {
+        val queue = java.io.File(org.robolectric.RuntimeEnvironment.getApplication().filesDir, "queue.json")
+        for (left in listOf(null, "", "{\"songs\":[],\"index\":0,\"positionMs\":0}")) {
+            if (left == null) queue.delete() else queue.writeText(left)
+            val only = start(PlaybackService::class.java)
+            only.get().onStartCommand(playButton, 0, 3)
+            shadowOf(Looper.getMainLooper()).idle()
+            val shadow = shadowOf(only.get())
+            assertEquals("$left", 1569, shadow.lastForegroundNotificationId)
+            assertTrue("$left", shadow.isForegroundStopped)
+            assertTrue("$left", shadow.isStoppedBySelf)
+            destroy(only)
+        }
+        queue.delete()
+    }
+
+    @Test fun playWithASavedQueueIsLeftToMedia3() {
+        val queue = java.io.File(org.robolectric.RuntimeEnvironment.getApplication().filesDir, "queue.json")
+        queue.writeText("{\"songs\":[{\"id\":\"abc12345678\",\"title\":\"A\",\"artists\":[]}],\"index\":0,\"positionMs\":0}")
+        val only = start(PlaybackService::class.java)
+        only.get().onStartCommand(playButton, 0, 3)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("not the empty way", shadowOf(only.get()).lastForegroundNotificationId != 1569 && !shadowOf(only.get()).isStoppedBySelf)
+        queue.delete()
+    }
+
     @Test fun eachVariantsSessionHasItsOwnId() {
         val first = start(PlaybackServiceGold::class.java)
         assertEquals(PlaybackServiceGold::class.java.name, first.get().onGetSession(someone)?.id)

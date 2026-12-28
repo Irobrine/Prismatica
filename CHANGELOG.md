@@ -166,6 +166,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **After importing your history,** Prism Music shows the switch that counts it in Replay and Rewind.
 - **YouTube Music (live)** catches up when you open Prism Music, and says why it couldn't read your history.
 - **Listen together** now says that friends somewhere else can join with a party link.
+- Pressing Play on headphones or a watch with Prism Music closed and nothing left in the queue no longer ends in a crash.
 
 ## 1.9.1
 
