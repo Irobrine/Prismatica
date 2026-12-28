@@ -123,6 +123,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Widgets and lock screen:** the lock screen player comes on time after a quick unlock, a widget tap no longer opens the player later, and widgets use less memory and battery. A new widget shows what is playing from the start.
 - **The queue stays where you scrolled** when the song changes.
 - **Shuffle takes the queue back to the song that's playing**, instead of leaving you far down the list (#973).
+- **Signing in to Discord:** the page no longer closes by itself when Discord wants you to sign in again (#974).
 - **Right to left:** in Arabic, Hebrew and Persian, Previous and Next point the right way again in the player, the mini player, the lock screen, widgets and TV, and match the progress bar. Arabic names in big titles stay joined.
 - **A lighter player:** it does less work when you open lyrics or the queue, and checks volume and output less often.
 - **Canvas:** raising the quality sharpens the loops you already had, and a song's first loop can come sooner. It also no longer drops out for a moment when a downloaded song's album arrives late.
