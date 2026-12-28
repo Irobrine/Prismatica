@@ -124,6 +124,8 @@ The new things below are in the Android app; a line says so when it is on Window
 - **The queue stays where you scrolled** when the song changes.
 - **Shuffle takes the queue back to the song that's playing**, instead of leaving you far down the list (#973).
 - **Signing in to Discord:** the page no longer closes by itself when Discord wants you to sign in again (#974).
+- **Very long playlists** no longer stop partway without a word: Prism Music tries again, and if YouTube still doesn't answer, it says how many songs are in, with Try again (#976).
+- **Song lengths in the queue** are filled in for songs that came without one, once they're known (#972).
 - **Right to left:** in Arabic, Hebrew and Persian, Previous and Next point the right way again in the player, the mini player, the lock screen, widgets and TV, and match the progress bar. Arabic names in big titles stay joined.
 - **A lighter player:** it does less work when you open lyrics or the queue, and checks volume and output less often.
 - **Canvas:** raising the quality sharpens the loops you already had, and a song's first loop can come sooner. It also no longer drops out for a moment when a downloaded song's album arrives late.

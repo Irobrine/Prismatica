@@ -161,6 +161,16 @@ internal fun queueTextOf(player: ExoPlayer, q: QueueState): () -> String {
 }
 
 /**
+ * [item]'s song with the length the player read ([durationMs]), when the song came without one; null when there's nothing
+ * to keep. Only for the song's own sound: its video, a picked version or a video's sound ([otherSound]) run their own.
+ */
+internal fun lengthToKeep(item: MediaItem, durationMs: Long, live: Boolean, otherSound: Boolean): Song? {
+    if (durationMs < 1000 || live || otherSound || item.videoModeId != null) return null
+    val song = item.toSong()?.takeIf { it.durationSec <= 0 && !it.isLive && !it.isRss } ?: return null
+    return song.copy(durationSec = (durationMs / 1000).toInt())
+}
+
+/**
  * A stored song that came without its length gets the one the player read ([ms]; not known yet: left as it is), so a
  * restored queue shows it before it's played.
  */
@@ -1250,6 +1260,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (::mix.isInitialized) mix.wake()
+        // A song loaded ahead may have its length already, and no new "ready" follows a gapless move.
+        keepLength()
         // Song ↔ video and the like swap the item but it's still the same listen: the play time
         // keeps adding up, and nothing that starts a new song (history, lyrics, prefetch) runs again.
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && mediaItem != null &&
@@ -1691,6 +1703,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // The processors that follow songs across gapless moves count by the timeline as it is now (a queue change
         // doesn't flush them), and learn a song's length once it's known.
         edges.timelineChanged(timeline)
+        keepLength()
         // C3 (#741): this player has held songs, so emptying it later is the listener's and gets saved.
         if (!timeline.isEmpty) heldSongs = true
         vocals.timelineChanged(timeline)
@@ -1731,7 +1744,21 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             android.util.Log.i("PrismStream", "${player.currentMediaItem?.mediaId} stalled ${now - stalledAt} ms at ${player.currentPosition} ms")
             stalledAt = 0
         }
-        if (playbackState == Player.STATE_READY) { carQuietPrepare = false; checkLength() }
+        if (playbackState == Player.STATE_READY) { carQuietPrepare = false; checkLength(); keepLength() }
+    }
+
+    /** The song whose length was last kept ([keepLength]). */
+    private var lengthKept: String? = null
+
+    /** I547 (#972): a song that came without its length keeps the one the player reads, for the queue's "Song lengths". */
+    private fun keepLength() {
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId == lengthKept) return
+        val id = item.mediaId
+        val otherSound = c.versions.of(id) != null || c.soundFrom[id] != null
+        val song = lengthToKeep(item, player.duration, player.isCurrentMediaItemLive, otherSound) ?: return
+        lengthKept = id
+        scope.launch(Dispatchers.IO) { c.db.songs().put(song) }
     }
 
     /** The song whose length was last checked against what's playing ([checkLength]). */
