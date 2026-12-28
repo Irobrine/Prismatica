@@ -1051,11 +1051,25 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             when (intent?.action) {
                 ResumeOnConnect.ACTION_RESUME -> resumeOnConnect(tapped = false)
                 ResumeOnConnect.ACTION_RESUME_TAPPED -> resumeOnConnect(tapped = true)
+                Intent.ACTION_MEDIA_BUTTON -> if (player.mediaItemCount == 0 && savedResumption(this) == null) return nothingToPlay(startId)
             }
             return super.onStartCommand(intent, flags, startId)
         }
         runCatching { standbyForeground() }.onFailure {
             AudioDiagnostics.log("control", "a second playback service could not go to the foreground: ${it.javaClass.simpleName}")
+        }
+        stopSelf(startId)
+        return START_NOT_STICKY
+    }
+
+    /**
+     * I549 (1.9.2): Play on headphones or a watch with Prism closed and no queue saved. Media3 has nothing to play, so it never
+     * goes to the foreground, and Android closed Prism for that half a minute later ([standbyForeground] has the same).
+     */
+    private fun nothingToPlay(startId: Int): Int {
+        AudioDiagnostics.log("control", "Play was pressed with nothing saved to play")
+        runCatching { standbyForeground() }.onFailure {
+            AudioDiagnostics.log("control", "nothing to play, and no way to the foreground: ${it.javaClass.simpleName}")
         }
         stopSelf(startId)
         return START_NOT_STICKY
