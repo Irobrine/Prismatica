@@ -92,6 +92,31 @@ class DiscordPresence(
         if (prefs.contains(PLAIN)) scope.launch(kotlinx.coroutines.Dispatchers.IO) { token() }
     }
 
+    /**
+     * Asks Discord who [token] belongs to, sent as Discord's own page sends it: true it's taken, false it's refused, null
+     * there's no telling (offline, an error, or a refusal that isn't Discord's own, as a network's block page). The token
+     * is never logged.
+     */
+    suspend fun accepts(token: String, userAgent: String?): Boolean? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url("$apiBase/users/@me").header("Authorization", token)
+                .apply { if (userAgent != null) header("User-Agent", userAgent.filter { it in ' '..'~' }) }
+                .build()
+            http.newBuilder().callTimeout(java.time.Duration.ofSeconds(8)).build().newCall(req).execute().use { r ->
+                when {
+                    r.isSuccessful -> true
+                    // Discord answers in JSON.
+                    (r.code == 401 || r.code == 403) && r.body.string().trimStart().startsWith("{") -> false
+                    else -> null
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun signIn(token: String) {
         synchronized(tokenLock) {
             // Sealed before it's written; if it can't be sealed it isn't kept at all (never written plain).
