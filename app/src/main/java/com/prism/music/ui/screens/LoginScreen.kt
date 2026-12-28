@@ -438,11 +438,11 @@ private const val DISCORD_LOGIN_URL = "https://discord.com/login"
  * own, so Discord's script is gone and can't write the session back; only that site's storage is touched, never cookies
  * (YouTube's sign-in is one). The comment keeps it from counting as a page that came back empty.
  */
-internal val DISCORD_FORGET_PAGE = "<html><body>" +
-    "<!-- Prism: the sign-in this page had kept was refused by Discord, so it is forgotten here before Discord's own " +
-    "sign-in page opens again. Nothing else in this browser view is touched. -->" +
-    "<script>try{localStorage.clear();sessionStorage.clear();}catch(e){}" +
-    "location.replace('$DISCORD_LOGIN_URL');</script></body></html>"
+internal val DISCORD_FORGET_PAGE = """<html><body>
+<!-- Prism: the sign-in this page had kept was refused by Discord, so it is forgotten here before Discord's own
+sign-in page opens again. Nothing else in this browser view is touched. -->
+<script>try{localStorage.clear();sessionStorage.clear();}catch(e){}
+location.replace('$DISCORD_LOGIN_URL');</script></body></html>"""
 
 /**
  * The signed-in session from Discord's web app. Discord hides `localStorage` from its own window once it's open, but a
