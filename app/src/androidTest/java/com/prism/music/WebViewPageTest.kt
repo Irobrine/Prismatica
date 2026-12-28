@@ -34,7 +34,7 @@ class WebViewPageTest {
     @Test fun aWebViewTooOldSaysWhatHelps() {
         assumeTrue(webView() in 1..84)
         val e = assertThrows(com.prism.music.data.stream.StreamException::class.java) { engine().open() }
-        assertEquals("Update Android System WebView to play this song", e.message)
+        assertEquals(tr(R.string.update_webview_to_play), e.message)
     }
 
     private fun onMain(block: () -> Unit) {

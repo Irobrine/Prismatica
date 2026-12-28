@@ -6399,4 +6399,5 @@
     <string name="tour_192_lyrics_point_3">有逐字歌词时，“%1$s”会制作一段最长 15 秒的无声视频</string>
     <string name="tour_192_lyrics_point_4">Prism Music 会记住你选的样式和形状</string>
     <string name="tour_192_lyrics_coach">打开歌词，长按一行，然后点按“%1$s”。</string>
+    <string name="update_webview_to_play">请更新 Android System WebView 以播放这首歌</string>
 </resources>

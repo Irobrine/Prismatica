@@ -6609,4 +6609,5 @@
     <string name="tour_192_lyrics_point_3">Cu versuri cuvânt cu cuvânt, %1$s face un videoclip fără sunet de cel mult 15 secunde</string>
     <string name="tour_192_lyrics_point_4">Prism Music ține minte stilul și forma alese</string>
     <string name="tour_192_lyrics_coach">Deschide versurile, ține apăsat un vers, apoi atinge %1$s.</string>
+    <string name="update_webview_to_play">Actualizează Android System WebView pentru a reda această melodie</string>
 </resources>

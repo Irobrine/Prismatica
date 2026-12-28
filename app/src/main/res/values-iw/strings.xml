@@ -6609,4 +6609,5 @@
     <string name="tour_192_lyrics_point_3">עם מילים מסונכרנות מילה אחר מילה, %1$s יוצר סרטון ללא קול של עד 15 שניות</string>
     <string name="tour_192_lyrics_point_4">Prism Music זוכר את הסגנון ואת הצורה שבחרת</string>
     <string name="tour_192_lyrics_coach">פותחים את המילים, לוחצים לחיצה ארוכה על שורה ומקישים על %1$s.</string>
+    <string name="update_webview_to_play">כדי לנגן את השיר הזה, עדכן את Android System WebView</string>
 </resources>

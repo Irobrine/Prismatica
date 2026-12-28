@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">لفظ بہ لفظ بول ہوں تو %1$s زیادہ سے زیادہ 15 سیکنڈ کی بے آواز ویڈیو بناتا ہے</string>
     <string name="tour_192_lyrics_point_4">Prism Music آپ کا چنا ہوا اسٹائل اور شکل یاد رکھتا ہے</string>
     <string name="tour_192_lyrics_coach">بول کھولیں، کسی سطر کو دبائے رکھیں، پھر %1$s پر ٹیپ کریں۔</string>
+    <string name="update_webview_to_play">یہ گانا چلانے کے لیے Android System WebView اپ ڈیٹ کریں</string>
 </resources>

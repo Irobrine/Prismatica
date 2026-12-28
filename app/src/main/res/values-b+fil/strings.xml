@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">Sa lyrics na salita-por-salita, gumagawa ang %1$s ng video na walang tunog at hanggang 15 segundo</string>
     <string name="tour_192_lyrics_point_4">Natatandaan ng Prism Music ang estilo at hugis na pinili mo</string>
     <string name="tour_192_lyrics_coach">Buksan ang lyrics, pindutin nang matagal ang isang linya, saka i-tap ang %1$s.</string>
+    <string name="update_webview_to_play">I-update ang Android System WebView para i-play ang kantang ito</string>
 </resources>

@@ -6399,4 +6399,5 @@
     <string name="tour_192_lyrics_point_3">단어별 가사가 있으면 %1$s 버튼으로 소리 없는 15초 이내 동영상을 만들어요</string>
     <string name="tour_192_lyrics_point_4">Prism Music이 고른 스타일과 모양을 기억해요</string>
     <string name="tour_192_lyrics_coach">가사를 열고 한 줄을 길게 누른 다음 %1$s 버튼을 누르세요.</string>
+    <string name="update_webview_to_play">이 노래를 재생하려면 Android System WebView를 업데이트해 주세요</string>
 </resources>

@@ -17,6 +17,7 @@ import com.prism.music.data.PlaylistCovers
 import com.prism.music.data.RewindCalendar
 import com.prism.music.data.SongVersions
 import com.prism.music.data.StoryParts
+import com.prism.music.data.lyrics.Lyrics
 import com.prism.music.data.model.hiRes
 import com.prism.music.data.model.Song
 import com.prism.music.playback.ArtworkProvider
@@ -33,8 +34,10 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /** What's playing and what's new, for the family door ([MusicDoor]). */
@@ -58,6 +61,12 @@ object DoorNow {
     @Volatile private var current: Playing? = null
     /** What callers were last told about: a change is measured from this, so a slow drift adds up to one. */
     @Volatile private var told: Playing? = null
+
+    /** The song whose lyrics were last looked up for the door: once a song, however often it's asked about. */
+    private val lookedUp = AtomicReference<String?>(null)
+
+    /** Lyrics for a song with none on the phone, saved there as they're found (tests put their own in). */
+    @Volatile internal var findLyrics: suspend (AppContainer, Song) -> Lyrics? = { c, song -> c.lyrics.auto(song) }
 
     /** Page colors the app has worked out, by cover address. */
     private val colors = object : LinkedHashMap<String, Int>(16, 0.75f, true) {
@@ -204,10 +213,12 @@ object DoorNow {
         putParcelable(FamilyDoor.TAP, tap)
     }
 
-    /** The line being sung, from the lyrics already on the phone: no service is asked for the door. */
+    /** The line being sung, from the lyrics already on the phone. With none there, they're looked up for the next time it's asked. */
     private fun line(c: AppContainer, p: Playing, out: Bundle) {
         val at = positionAt(p, SystemClock.elapsedRealtime()) ?: return
-        val lyrics = within(c, WAIT_MS) { c.lyrics.savedOnly(p.song) }?.value ?: return
+        val read = within(c, WAIT_MS) { c.lyrics.savedOnly(p.song) } ?: return
+        if (read.value?.synced != true) lookUp(c, p)
+        val lyrics = read.value ?: return
         if (!lyrics.synced || !FloatingLyricsRules.follows(lyrics.lines)) return
         val video = p.videoId
         val offset = c.lyricOffsets.getLong(p.song.id + if (video != null) ":video" else "", 0L)
@@ -216,6 +227,23 @@ object DoorNow {
         FloatingLyricsRules.shownAt(lyrics.lines, t)?.line?.takeIf { it != FloatingLyricsRules.BREAK }?.let { out.putString(FamilyDoor.LINE, it) }
         // In the position's own scale, not the lyrics'.
         FloatingLyricsRules.nextChangeIn(lyrics.lines, t)?.let { out.putLong(FamilyDoor.NEXT_LINE_AT, at + it) }
+    }
+
+    /**
+     * Lyrics were only looked up by Prism's own player on screen, so a song started from a widget never had a line.
+     * The door doesn't wait for this: it says there's something new once they're in. Mobile data as the player has it (#95).
+     */
+    private fun lookUp(c: AppContainer, p: Playing) {
+        val song = p.song
+        if (!p.playing || song.isEpisode || song.isLive || !c.network.isOnline()) return
+        if (c.network.metered.value && !c.settings.current.lyrics.onMobileData) return
+        if (lookedUp.getAndSet(song.id) == song.id) return
+        c.scope.launch(Dispatchers.IO) {
+            val found = runCatching { findLyrics(c, song) }.getOrNull()
+            // The connection went while looking: another try the next time it's asked.
+            if (found == null && !c.network.isOnline()) lookedUp.compareAndSet(song.id, null)
+            if (found?.synced == true && current?.song?.id == song.id) FamilyDoor.changed(c.app, FamilyDoor.NOW)
+        }
     }
 
     private fun isLiked(c: AppContainer, id: String): Boolean? {
@@ -306,6 +334,8 @@ object DoorNow {
     internal fun forget() {
         current = null
         told = null
+        lookedUp.set(null)
+        findLyrics = { c, song -> c.lyrics.auto(song) }
         synchronized(colors) { colors.clear() }
     }
 

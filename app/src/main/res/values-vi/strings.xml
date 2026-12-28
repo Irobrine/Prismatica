@@ -6399,4 +6399,5 @@
     <string name="tour_192_lyrics_point_3">Với lời theo từng từ, %1$s tạo video không tiếng dài tối đa 15 giây</string>
     <string name="tour_192_lyrics_point_4">Prism Music ghi nhớ kiểu và hình dạng bạn đã chọn</string>
     <string name="tour_192_lyrics_coach">Mở lời bài hát, nhấn giữ một dòng, rồi nhấn %1$s.</string>
+    <string name="update_webview_to_play">Cập nhật Android System WebView để phát bài hát này</string>
 </resources>

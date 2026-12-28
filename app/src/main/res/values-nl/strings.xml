@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">Bij songteksten per woord maakt %1$s een video zonder geluid van hoogstens 15 seconden</string>
     <string name="tour_192_lyrics_point_4">Prism Music onthoudt de stijl en vorm die je koos</string>
     <string name="tour_192_lyrics_coach">Open de songtekst, houd een regel vast en tik op %1$s.</string>
+    <string name="update_webview_to_play">Werk Android System WebView bij om dit nummer af te spelen</string>
 </resources>

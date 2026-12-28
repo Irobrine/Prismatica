@@ -6588,4 +6588,5 @@
     <string name="tour_192_lyrics_point_3">With word-by-word lyrics, %1$s makes a silent video of up to 15 seconds</string>
     <string name="tour_192_lyrics_point_4">Prism Music remembers the style and shape you picked</string>
     <string name="tour_192_lyrics_coach">Open the lyrics, hold a line, then tap %1$s.</string>
+    <string name="update_webview_to_play">Update Android System WebView to play this song</string>
 </resources>

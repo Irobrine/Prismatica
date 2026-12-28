@@ -22,6 +22,7 @@ import com.prism.music.data.model.Song
 import com.prism.music.ui.components.ArtPalette
 import com.prism.music.playback.SavedQueue
 import com.prism.music.widget.Widgets
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -286,6 +287,103 @@ class DoorNowTest {
         val plain = lineAt(15_000)
         assertFalse(plain.containsKey(FamilyDoor.LINE))
         assertFalse(plain.containsKey(FamilyDoor.NEXT_LINE_AT))
+    }
+
+    /** Lyrics found by asking the services, [delayed] until told: how often they were asked, and for what. */
+    private inner class Services(private val lrc: String?, private val gate: CompletableDeferred<Unit> = CompletableDeferred(Unit)) {
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+
+        init {
+            DoorNow.findLyrics = { c, song ->
+                asked += song.id
+                gate.await()
+                if (lrc != null) c.lyrics.saveUserLyrics(song, lrc)
+                c.lyrics.savedOnly(song)
+            }
+        }
+    }
+
+    private fun until(what: String, met: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!met()) { if (System.currentTimeMillis() > end) throw AssertionError("Not in time: $what"); Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle() }
+    }
+
+    private fun askedWhilePlaying(song: Song = this.song): Bundle {
+        DoorNow.report(app, playing(song, position = 15_000))
+        return answer(FamilyDoor.ARG_LINE)
+    }
+
+    private fun online(metered: Boolean = false) {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        if (!metered) shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
+        // The container is there already: told as Android tells it.
+        shadowOf(cm).networkCallbacks.toList().forEach { it.onCapabilitiesChanged(cm.activeNetwork!!, caps) }
+        assertTrue("online for the test", c.network.online.value)
+        assertEquals(metered, c.network.metered.value)
+    }
+
+    @Test fun lyricsNotOnThePhoneAreLookedUpAndTold() {
+        online()
+        val gate = CompletableDeferred<Unit>()
+        val services = Services(lrc, gate)
+        // Answered at once, without a line.
+        assertNull(askedWhilePlaying().getString(FamilyDoor.LINE))
+        until("asked") { services.asked.size == 1 }
+        // Asked about again while they're looked up: not a second time.
+        repeat(3) { answer(FamilyDoor.ARG_LINE) }
+        val before = changes()
+        gate.complete(Unit)
+        until("told") { changes() > before }
+        assertEquals("First line", answer(FamilyDoor.ARG_LINE).getString(FamilyDoor.LINE))
+        assertEquals(listOf(song.id), services.asked)
+        // And the next song's.
+        val next = song.copy(id = "next1234567", title = "Next")
+        askedWhilePlaying(next)
+        until("the next song asked") { services.asked.size == 2 }
+        assertEquals(next.id, services.asked[1])
+    }
+
+    @Test fun aSongWithoutLyricsIsAskedAboutOnce() {
+        online()
+        val services = Services(null)
+        askedWhilePlaying()
+        until("asked") { services.asked.size == 1 }
+        val before = changes()
+        repeat(3) { answer(FamilyDoor.ARG_LINE); Thread.sleep(30) }
+        assertEquals(1, services.asked.size)
+        assertEquals("nothing new to tell", before, changes())
+    }
+
+    @Test fun lyricsAreNotLookedUpUnasked() {
+        online()
+        val services = Services(lrc)
+        // The line wasn't asked for, the song stands still, or it's an episode or a live stream.
+        DoorNow.report(app, playing()); answer()
+        lineAt(15_000)
+        askedWhilePlaying(song.copy(id = "episode1234", isEpisode = true))
+        askedWhilePlaying(song.copy(id = "live1234567", isLive = true))
+        // Already on the phone.
+        lyrics(lrc)
+        assertEquals("First line", askedWhilePlaying().getString(FamilyDoor.LINE))
+        Thread.sleep(100)
+        assertEquals(emptyList<String>(), services.asked.toList())
+    }
+
+    @Test fun onMobileDataLyricsKeepToTheSetting() {
+        online(metered = true)
+        val services = Services(lrc)
+        c.settings.setLyricsOnMobileData(false)
+        until("setting") { !c.settings.current.lyrics.onMobileData }
+        askedWhilePlaying()
+        Thread.sleep(100)
+        assertEquals(0, services.asked.size)
+        c.settings.setLyricsOnMobileData(true)
+        until("setting") { c.settings.current.lyrics.onMobileData }
+        answer(FamilyDoor.ARG_LINE)
+        until("asked") { services.asked.size == 1 }
     }
 
     private fun items() = DoorNow.news(c)!!.list(FamilyDoor.ITEMS)

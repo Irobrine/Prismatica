@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">Med låttext ord för ord gör %1$s en video utan ljud på högst 15 sekunder</string>
     <string name="tour_192_lyrics_point_4">Prism Music kommer ihåg stilen och formen du valde</string>
     <string name="tour_192_lyrics_coach">Öppna låttexten, håll på en rad och tryck på %1$s.</string>
+    <string name="update_webview_to_play">Uppdatera Android System WebView för att spela den här låten</string>
 </resources>

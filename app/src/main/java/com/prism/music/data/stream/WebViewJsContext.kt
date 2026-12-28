@@ -9,7 +9,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.prism.music.R
 import com.prism.music.core.CoreLog
+import com.prism.music.tr
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -113,13 +115,13 @@ internal class WebViewJsContext private constructor(private val main: Handler) :
                 } catch (e: Throwable) {
                     // Android throws its own MissingWebViewPackageException, and some makers' versions an Error.
                     CoreLog.w("PlayerJsSolver", "No WebView to run the player in: $e")
-                    cx.loaded.completeExceptionally(StreamException("Update Android System WebView to play this song", e))
+                    cx.loaded.completeExceptionally(StreamException(tr(R.string.update_webview_to_play), e))
                 }
             }
             try {
                 await(cx.loaded, START_TIMEOUT_S)
                 // A WebView older than Chromium 85, August 2020 (Android 11's own is 83), can't read EJS at all: there the listener is told what helps.
-                if (cx.evaluate(NEW_ENOUGH, PROBE_TIMEOUT_S) != "yes") throw StreamException("Update Android System WebView to play this song")
+                if (cx.evaluate(NEW_ENOUGH, PROBE_TIMEOUT_S) != "yes") throw StreamException(tr(R.string.update_webview_to_play))
             } catch (e: Exception) {
                 cx.close()
                 throw e

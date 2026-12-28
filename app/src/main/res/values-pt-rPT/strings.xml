@@ -6609,4 +6609,5 @@
     <string name="tour_192_lyrics_point_3">Com letra palavra a palavra, %1$s cria um vídeo sem som de até 15 segundos</string>
     <string name="tour_192_lyrics_point_4">O Prism Music lembra-se do estilo e do formato que escolheste</string>
     <string name="tour_192_lyrics_coach">Abre a letra, mantém premida uma linha e toca em %1$s.</string>
+    <string name="update_webview_to_play">Atualize o Android System WebView para reproduzir esta música</string>
 </resources>

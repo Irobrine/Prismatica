@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">Bei Wort-für-Wort-Songtexten macht %1$s ein stummes Video von höchstens 15 Sekunden</string>
     <string name="tour_192_lyrics_point_4">Prism Music merkt sich den gewählten Stil und die Form</string>
     <string name="tour_192_lyrics_coach">Öffne den Songtext, halte eine Zeile gedrückt und tippe auf %1$s.</string>
+    <string name="update_webview_to_play">Aktualisiere Android System WebView, um diesen Song abzuspielen</string>
 </resources>

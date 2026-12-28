@@ -6609,4 +6609,5 @@
     <string name="tour_192_lyrics_point_3">Avec des paroles mot à mot, %1$s crée une vidéo sans son de 15 secondes au plus</string>
     <string name="tour_192_lyrics_point_4">Prism Music retient le style et la forme choisis</string>
     <string name="tour_192_lyrics_coach">Ouvrez les paroles, maintenez une ligne, puis appuyez sur %1$s.</string>
+    <string name="update_webview_to_play">Mettez à jour Android System WebView pour écouter ce titre</string>
 </resources>

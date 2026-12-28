@@ -6714,4 +6714,5 @@
     <string name="tour_192_lyrics_point_3">Przy tekście słowo po słowie %1$s tworzy film bez dźwięku o długości do 15 sekund</string>
     <string name="tour_192_lyrics_point_4">Prism Music pamięta wybrany styl i kształt</string>
     <string name="tour_192_lyrics_coach">Otwórz tekst, przytrzymaj wers i stuknij %1$s.</string>
+    <string name="update_webview_to_play">Zaktualizuj Android System WebView, aby odtworzyć ten utwór</string>
 </resources>

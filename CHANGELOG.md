@@ -89,6 +89,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Deleted playlists** leave Downloads.
 - **An artist's Play** takes all their top songs.
 - **Albums and singles that refused to be removed** from your library can be removed (#935).
+- **Mixes from your own music** stay the same all day, instead of changing after every song you play (#972).
 - **Library's Downloaded chip** shows your downloads.
 - **Loop a part** shows its tag in Immersive mode too.
 - **On TV:** Back returns to your place on an artist's page, closing a setting's list or its ⓘ returns to that setting, and Left no longer jumps to another settings page. A restored song shows its length, Home doesn't pull focus back from the side menu, and Sing's check can be read in full. A list of choices opens on the one in use, an audio file opened with Prism Music plays, and in Arabic, Hebrew and Persian the progress bar runs left to right and the remote's arrows close panels the right way.

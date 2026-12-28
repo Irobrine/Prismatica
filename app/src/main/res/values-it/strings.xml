@@ -6609,4 +6609,5 @@
     <string name="tour_192_lyrics_point_3">Con il testo parola per parola, %1$s crea un video muto di massimo 15 secondi</string>
     <string name="tour_192_lyrics_point_4">Prism Music ricorda lo stile e la forma che hai scelto</string>
     <string name="tour_192_lyrics_coach">Apri il testo, tieni premuta una riga, poi tocca %1$s.</string>
+    <string name="update_webview_to_play">Aggiorna Android System WebView per riprodurre questo brano</string>
 </resources>

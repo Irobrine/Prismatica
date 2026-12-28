@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">शब्द-दर-शब्द बोल हों, तो %1$s ज़्यादा से ज़्यादा 15 सेकंड का बिना आवाज़ वाला वीडियो बनाता है</string>
     <string name="tour_192_lyrics_point_4">Prism Music आपका चुना हुआ स्टाइल और आकार याद रखता है</string>
     <string name="tour_192_lyrics_coach">बोल खोलें, किसी लाइन को दबाकर रखें, फिर %1$s टैप करें।</string>
+    <string name="update_webview_to_play">यह गाना चलाने के लिए Android System WebView अपडेट करें</string>
 </resources>

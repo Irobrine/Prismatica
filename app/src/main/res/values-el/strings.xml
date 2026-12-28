@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">Με στίχους λέξη προς λέξη, το %1$s φτιάχνει ένα βίντεο χωρίς ήχο έως 15 δευτερόλεπτα</string>
     <string name="tour_192_lyrics_point_4">Το Prism Music θυμάται το στυλ και το σχήμα που διάλεξες</string>
     <string name="tour_192_lyrics_coach">Άνοιξε τους στίχους, κράτα πατημένη μια γραμμή και πάτα %1$s.</string>
+    <string name="update_webview_to_play">Ενημέρωσε το Android System WebView για να παίξει αυτό το τραγούδι</string>
 </resources>

@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">Szavankénti dalszövegnél a(z) %1$s legfeljebb 15 másodperces, hang nélküli videót készít</string>
     <string name="tour_192_lyrics_point_4">A Prism Music megjegyzi a választott stílust és formát</string>
     <string name="tour_192_lyrics_coach">Nyisd meg a dalszöveget, tartsd nyomva egy sorát, majd koppints: %1$s.</string>
+    <string name="update_webview_to_play">A dal lejátszásához frissítsd az Android System WebView-t</string>
 </resources>

@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">Kelime kelime sözlerde %1$s en fazla 15 saniyelik sessiz bir video yapar</string>
     <string name="tour_192_lyrics_point_4">Prism Music seçtiğin stili ve şekli hatırlar</string>
     <string name="tour_192_lyrics_coach">Sözleri aç, bir satıra basılı tut, sonra %1$s düğmesine dokun.</string>
+    <string name="update_webview_to_play">Bu şarkıyı çalmak için Android System WebView\'u güncelle</string>
 </resources>

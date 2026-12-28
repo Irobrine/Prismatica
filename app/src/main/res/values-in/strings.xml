@@ -6399,4 +6399,5 @@
     <string name="tour_192_lyrics_point_3">Dengan lirik kata per kata, %1$s membuat video tanpa suara maksimal 15 detik</string>
     <string name="tour_192_lyrics_point_4">Prism Music mengingat gaya dan bentuk pilihanmu</string>
     <string name="tour_192_lyrics_coach">Buka lirik, tahan satu baris, lalu ketuk %1$s.</string>
+    <string name="update_webview_to_play">Perbarui Android System WebView untuk memutar lagu ini</string>
 </resources>

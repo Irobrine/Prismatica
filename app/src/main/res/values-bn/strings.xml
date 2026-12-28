@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">শব্দে শব্দে মেলানো লিরিক্স থাকলে, %1$s সর্বোচ্চ ১৫ সেকেন্ডের শব্দহীন ভিডিও বানায়</string>
     <string name="tour_192_lyrics_point_4">আপনার বাছা স্টাইল ও আকার Prism Music মনে রাখে</string>
     <string name="tour_192_lyrics_coach">লিরিক্স খুলুন, একটি লাইন চেপে ধরুন, তারপর %1$s ট্যাপ করুন।</string>
+    <string name="update_webview_to_play">এই গানটি চালাতে Android System WebView আপডেট করুন</string>
 </resources>

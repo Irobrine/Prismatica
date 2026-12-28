@@ -6399,4 +6399,5 @@
     <string name="tour_192_lyrics_point_3">単語ごとの歌詞がある曲は、「%1$s」で最長 15 秒の音なし動画を作れます</string>
     <string name="tour_192_lyrics_point_4">選んだスタイルと形は Prism Music が覚えています</string>
     <string name="tour_192_lyrics_coach">歌詞を開いて行を長押しし、「%1$s」をタップします。</string>
+    <string name="update_webview_to_play">この曲を再生するには、Android System WebView を更新してください</string>
 </resources>

@@ -6504,4 +6504,5 @@
     <string name="tour_192_lyrics_point_3">با متن کلمه‌به‌کلمه، %1$s ویدیویی بی‌صدا و حداکثر ۱۵ ثانیه‌ای می‌سازد</string>
     <string name="tour_192_lyrics_point_4">Prism Music سبک و شکلی را که انتخاب کرده‌اید به یاد می‌سپارد</string>
     <string name="tour_192_lyrics_coach">متن ترانه را باز کنید، روی یک سطر نگه دارید، سپس روی %1$s بزنید.</string>
+    <string name="update_webview_to_play">برای پخش این آهنگ، Android System WebView را به‌روز کنید</string>
 </resources>

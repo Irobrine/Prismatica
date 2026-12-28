@@ -28,7 +28,11 @@ import kotlin.math.ln
  * strongly the songs it was recommended from are favourites.
  * Everything runs on the phone; nothing about your listening leaves it.
  */
-class PlayLikelihood(events: List<PlayEventEntity>, songs: Map<String, Song>, private val liked: Set<String>, now: Long = System.currentTimeMillis()) {
+class PlayLikelihood(
+    events: List<PlayEventEntity>, songs: Map<String, Song>, private val liked: Set<String>, private val now: Long = System.currentTimeMillis(),
+    /** Whether the hour it is now counts. Not for a list that stays the same all day. */
+    private val byHour: Boolean = true,
+) {
     private class Stats(var decayed: Double = 0.0, var completionSum: Double = 0.0, var n: Int = 0, var last: Long = 0, var atThisHour: Int = 0)
 
     private val bySong = HashMap<String, Stats>()
@@ -51,7 +55,7 @@ class PlayLikelihood(events: List<PlayEventEntity>, songs: Map<String, Song>, pr
             if (e.timestamp > st.last) st.last = e.timestamp
             cal.timeInMillis = e.timestamp
             val h = cal.get(Calendar.HOUR_OF_DAY)
-            if (kotlin.math.abs(h - hour).let { minOf(it, 24 - it) } <= 2) st.atThisHour++
+            if (byHour && kotlin.math.abs(h - hour).let { minOf(it, 24 - it) } <= 2) st.atThisHour++
             songs[e.songId]?.primaryArtist?.takeIf { it.isNotBlank() }?.let { artistWeight.merge(it.lowercase(), w, Double::plus) }
         }
         maxArtist = artistWeight.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
@@ -68,7 +72,7 @@ class PlayLikelihood(events: List<PlayEventEntity>, songs: Map<String, Song>, pr
             z += 1.5 * ln(1 + st.decayed)
             z += 2.2 * ((st.completionSum / st.n) - 0.55) // finishing it vs skipping it
             z += 0.6 * (st.atThisHour.toDouble() / st.n)
-            val idleDays = (System.currentTimeMillis() - st.last) / 86_400_000.0
+            val idleDays = (now - st.last) / 86_400_000.0
             if (idleDays > 60) z -= 0.8
         }
         if (song.id in liked) z += 1.1

@@ -6714,4 +6714,5 @@
     <string name="tour_192_lyrics_point_3">U textu po jednotlivých slovech vytvoří %1$s video bez zvuku o délce až 15 sekund</string>
     <string name="tour_192_lyrics_point_4">Prism Music si pamatuje styl a tvar, který sis vybral</string>
     <string name="tour_192_lyrics_coach">Otevři text, podrž řádek a pak klepni na %1$s.</string>
+    <string name="update_webview_to_play">Tuto skladbu přehraješ po aktualizaci Android System WebView</string>
 </resources>

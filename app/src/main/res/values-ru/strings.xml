@@ -6714,4 +6714,5 @@
     <string name="tour_192_lyrics_point_3">Если текст размечен по словам, «%1$s» сделает видео без звука длиной до 15 секунд</string>
     <string name="tour_192_lyrics_point_4">Prism Music запоминает выбранные стиль и форму</string>
     <string name="tour_192_lyrics_coach">Открой текст, удерживай строку и нажми «%1$s».</string>
+    <string name="update_webview_to_play">Обновите Android System WebView, чтобы включить эту песню</string>
 </resources>

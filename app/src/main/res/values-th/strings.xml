@@ -6399,4 +6399,5 @@
     <string name="tour_192_lyrics_point_3">ถ้ามีเนื้อเพลงแบบคำต่อคำ %1$s จะสร้างวิดีโอไม่มีเสียงยาวไม่เกิน 15 วินาที</string>
     <string name="tour_192_lyrics_point_4">Prism Music จำสไตล์และรูปทรงที่คุณเลือกไว้</string>
     <string name="tour_192_lyrics_coach">เปิดเนื้อเพลง แตะค้างที่บรรทัดหนึ่ง แล้วแตะ %1$s</string>
+    <string name="update_webview_to_play">อัปเดต Android System WebView เพื่อเล่นเพลงนี้</string>
 </resources>

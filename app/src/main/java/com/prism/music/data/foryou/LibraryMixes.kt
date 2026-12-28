@@ -50,10 +50,10 @@ internal object LibraryMixes {
         fun weight(s: Song) = (score[s.id] ?: 0.0) * l.rest(s.id)
 
         // Each mix is drawn by weighted chance (the day's own draw), resting what was heard lately, instead of the same top forty.
-        fun draw(songs: List<Song>, salt: String) = Variety.sample(songs, SIZE, Variety.daySeed(l.day, salt), sharpness = 1.5, weight = ::weight)
+        fun draw(songs: List<Song>, salt: String) = Variety.sample(songs, SIZE, Variety.daySeed(l.day, salt), sharpness = 1.5, keyOf = Song::id, weight = ::weight)
         // The songs a long mix can add: not resting, in their own draw's order.
         fun rested(songs: List<Song>, salt: String) = songs.filterNot { l.resting(it.id) }
-            .let { Variety.sample(it, it.size, Variety.daySeed(l.day, "$salt+"), sharpness = 1.5, weight = ::weight) }
+            .let { Variety.sample(it, it.size, Variety.daySeed(l.day, "$salt+"), sharpness = 1.5, keyOf = Song::id, weight = ::weight) }
         fun artistOf(s: Song) = s.primaryArtist.lowercase()
         fun longer(base: List<Song>, pool: List<Song>, salt: String) = if (!long) base
             else Variety.extend(base, rested(pool, salt), emptyList(), MadeForYou.LONG_MIX, { false }, ::artistOf, LocalRadio::sameSong)
