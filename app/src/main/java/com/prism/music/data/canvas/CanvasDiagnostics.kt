@@ -3,6 +3,10 @@ package com.prism.music.data.canvas
 import com.prism.music.data.db.CanvasClipEntity
 import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.AppSettings
+import com.prism.music.ui.player.heldByHeat
+import com.prism.music.ui.player.heldBySaver
+import com.prism.music.ui.player.isCritical
+import com.prism.music.ui.player.isHot
 import java.util.Locale
 
 /**
@@ -22,7 +26,20 @@ fun canvasDiagnostics(
     spotify: Boolean = false,
     /** 1.8.7.6: the song's "Spotify canvas" switched off from the player. */
     spotifyHidden: Boolean = false,
-): String = canvasSettingLine(stored) + "\n" + "Canvas now: " + canvasNow(stored, used, metered, videoMode, song, hidden, coverHidden, cover, row, kept, now, spotify, spotifyHidden)
+    /** I494 (1.9.2): what holds a canvas still now ([canvasHeldBy]). */
+    held: List<String> = emptyList(),
+): String = canvasSettingLine(stored) + "\n" + "Canvas now: " + canvasNow(stored, used, metered, videoMode, song, hidden, coverHidden, cover, row, kept, now, spotify, spotifyHidden) +
+    (if (held.isEmpty()) "" else "; held still by " + held.joinToString(" and "))
+
+/** What keeps every canvas on one frame, as the player goes by it ([com.prism.music.ui.player.canvasMoves]): a loop that is there and doesn't move. */
+fun canvasHeldBy(used: AppSettings, powerSave: Boolean, thermalStatus: Int): List<String> {
+    val p = used.behavior.canvas
+    return listOfNotNull(
+        "Reduce motion".takeIf { used.reduceMotion },
+        "battery saver".takeIf { heldBySaver(powerSave, p.movesInSaver) },
+        "a hot phone".takeIf { heldByHeat(isHot(thermalStatus), isCritical(thermalStatus), p.movesWarm) },
+    )
+}
 
 /** "Canvas: full screen, music videos on (video first), videos on mobile data off, performance mode off". */
 fun canvasSettingLine(stored: AppSettings): String {

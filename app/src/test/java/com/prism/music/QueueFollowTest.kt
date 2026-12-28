@@ -100,6 +100,28 @@ class QueueFollowTest {
         assertEquals(before, top("Song 22"), 1f)
     }
 
+    private fun shuffle() {
+        c.player.toggleShuffle()
+        c.player.refreshForTest()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+    }
+
+    /** I546 (#973): shuffled from far down the list, it stayed there, at songs dealt to the end. */
+    @Test fun goesToNowPlayingAfterShuffle() {
+        scrollTo(22)
+        assertTrue(compose.onAllNodesWithText("Song 5", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        shuffle()
+        assertTrue(top("Song 5") < 300f)
+    }
+
+    @Test fun staysAfterShuffleWhileSongsArePicked() {
+        compose.onNodeWithText("Song 5", useUnmergedTree = true).performTouchInput { longClick() }
+        scrollTo(22)
+        shuffle()
+        assertTrue(compose.onAllNodesWithText("Song 5", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
     @Test fun staysWhileSongsArePicked() {
         scrollTo(3)
         compose.onNodeWithText("Song 3", useUnmergedTree = true).performTouchInput { longClick() }
