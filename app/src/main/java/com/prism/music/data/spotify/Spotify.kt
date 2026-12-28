@@ -305,6 +305,7 @@ class Spotify(private val c: AppContainer) {
         dir.deleteRecursively()
         // 1.8.7.6: the canvases Spotify's canvas remembered go with the connection.
         c.canvas.spotify?.forget()
+        com.prism.music.family.DoorLoop.check(c)
         share.forget()
         guards.values.forEach { it.reset() }
         _options.value = optionsNow()

@@ -4,12 +4,15 @@ import android.app.PendingIntent
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import java.io.File
 
 /**
  * The family door: what one Prism app shows another. Each app has one, a content provider at `<its package>.family` with
@@ -35,7 +38,8 @@ object FamilyDoor {
     const val HELLO = "hello"
     /** What's going on now: [TITLE], [SUBTITLE], [PICTURE], [COLOR], [ACTIVE], the line's [START], [END], [AT],
      *  [AT_TIME] and [SPEED], [TAP], [BUTTONS], [MORE]; since version 2 [COLOR_LIGHT] and [STOPS_AT] too. Asked with
-     *  [ARG_LINE] also [LINE] and [NEXT_LINE_AT], with [ARG_LINES] [LINES] and [LINE_TIMES].
+     *  [ARG_LINE] also [LINE] and [NEXT_LINE_AT], with [ARG_LINES] [LINES] and [LINE_TIMES], with [ARG_LOOP] [LOOP],
+     *  [LOOP_BOX] and [LOOP_X].
      *  Its `arg` is words with a space between them ([asks]). A door of version 1 knows only the one word [ARG_LINE], alone:
      *  send more, or another, only to one whose last answer had [V] 2 or higher. */
     const val NOW = "now"
@@ -44,6 +48,12 @@ object FamilyDoor {
     /** A word in the `arg` of [NOW] (version 2): all the lines too. Asked once for each song when they come into view, and
      *  again after [NOW] is told as changed; not at every line. */
     const val ARG_LINES = "lines"
+    /** A word in the `arg` of [NOW], for a door whose [V] is [LOOP_SINCE] or higher: the moving picture too. The app may look for
+     *  one and fetch it because of this word, so send it only while a moving picture is wanted and can be seen: at once,
+     *  and once more four seconds later if the same thing is still on without one. [NOW] is told as changed when there is one. */
+    const val ARG_LOOP = "loop"
+    /** The first [VERSION] that knows [ARG_LOOP]. */
+    const val LOOP_SINCE = 2
     /** Whether there's something new: [ITEMS], each with [ID], [TITLE], [TAP] and perhaps [SUBTITLE] and [PICTURE]. Empty when there isn't. */
     const val NEWS = "news"
     /** The shared part of a Look, as [FamilyLook] has it, in [LOOK_DOC]. */
@@ -82,6 +92,16 @@ object FamilyDoor {
     const val COLOR = "color"
     /** As [COLOR], for a light page: the page color the app itself shows with the picture there, readable on white (version 2). */
     const val COLOR_LIGHT = "color_light"
+    /** The moving picture that goes with this answer's [PICTURE]: a `content://` address on the door itself, to open with
+     *  [FamilyCaller.open]. A silent MP4 with nothing in it but the loop, played from its start and over again. The same address
+     *  is the same loop; another loop has another address, and none is used twice. Left out, or it can't be opened: show [PICTURE]. */
+    const val LOOP = "loop"
+    /** FloatArray: left, top, right and bottom of the real picture in the [LOOP]'s frame, as shares (0 to 1) of it: what lies
+     *  outside is black bars. Left out: the whole frame. */
+    const val LOOP_BOX = "loop_box"
+    /** Float: once [LOOP_BOX] covers the view, how much of the width left over is cut off on the left: 0 none, 1 all of it.
+     *  Left out: 0.5, as much on both sides. What is too tall is cut the same above and below. */
+    const val LOOP_X = "loop_x"
     /** Boolean: it's running (a song playing, a timer counting). */
     const val ACTIVE = "active"
     /** The line's start and end, and how far it was ([AT]) at [AT_TIME] (`SystemClock.elapsedRealtime`), all in ms. */
@@ -147,12 +167,15 @@ object FamilyDoor {
 }
 
 /**
- * An app's door. The app says what's behind it in [answer]; who may knock is settled here, on every call, before
+ * An app's door. The app says what's behind it in [answer] and [loop]; who may knock is settled here, on every call, before
  * anything of the app is touched. Nothing can be read, written or opened any other way.
  */
 abstract class FamilyDoorProvider : ContentProvider() {
     /** The answer to [method], or null when the app doesn't offer it. Runs on a binder thread; keep it well under [FamilyDoor.PATIENCE_MS]. */
     protected abstract fun answer(context: Context, method: String, arg: String?): Bundle?
+
+    /** The file behind the [FamilyDoor.LOOP] address that ends in [name], or null when there's none (any more). */
+    protected open fun loop(context: Context, name: String): File? = null
 
     override fun onCreate(): Boolean = true
 
@@ -180,5 +203,23 @@ abstract class FamilyDoorProvider : ContentProvider() {
     final override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     final override fun delete(uri: Uri, selection: String?, args: Array<out String>?): Int = 0
     final override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?): Int = 0
-    final override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? = null
+
+    /** A [FamilyDoor.LOOP], to read, for a family app. Nothing else opens, whichever way it's asked for. */
+    final override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+        val ctx = context ?: return null
+        val path = uri.pathSegments
+        if (mode != "r" || path.size != 2 || path[0] != FamilyDoor.LOOP || !invited(ctx)) return null
+        val identity = Binder.clearCallingIdentity()
+        return try {
+            runCatching { loop(ctx, path[1])?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) } }.getOrNull()
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
+    }
+    final override fun openFile(uri: Uri, mode: String, signal: CancellationSignal?): ParcelFileDescriptor? = openFile(uri, mode)
+    final override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? =
+        openFile(uri, mode)?.let { AssetFileDescriptor(it, 0, AssetFileDescriptor.UNKNOWN_LENGTH) }
+    final override fun openAssetFile(uri: Uri, mode: String, signal: CancellationSignal?): AssetFileDescriptor? = openAssetFile(uri, mode)
+    final override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor? = openAssetFile(uri, "r")
+    final override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?, signal: CancellationSignal?): AssetFileDescriptor? = openAssetFile(uri, "r")
 }

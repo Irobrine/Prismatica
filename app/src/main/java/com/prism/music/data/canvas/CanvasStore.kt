@@ -100,6 +100,19 @@ class CanvasStore(
         return DataSource.Factory { FileOrNetwork(androidx.media3.datasource.FileDataSource(), net.createDataSource()) }
     }
 
+    /**
+     * [clip]'s bytes for making one file of them ([WholeClip]): as the player reads them, or with [net] false only what lies on
+     * the phone (a byte that isn't there is an error).
+     */
+    internal fun sources(clip: String, net: Boolean): DataSource.Factory = if (net) dataSourceFactory({ clip }, { false }) else CacheDataSource.Factory()
+        .setCache(savedCache)
+        .setCacheKeyFactory(savedKeys { clip })
+        .setCacheWriteDataSinkFactory(null)
+        .setUpstreamDataSourceFactory(CacheDataSource.Factory().setCache(recentCache).setCacheWriteDataSinkFactory(null))
+
+    /** The playing song's loop made for Prism's other apps ([com.prism.music.family.DoorLoop]): one file at a time. */
+    internal val doorLoops = File(context.cacheDir, "door_loop")
+
     private class FileOrNetwork(private val file: DataSource, private val net: DataSource) : DataSource {
         private var open: DataSource? = null
         override fun addTransferListener(l: androidx.media3.datasource.TransferListener) { file.addTransferListener(l); net.addTransferListener(l) }
@@ -198,7 +211,7 @@ class CanvasStore(
     }
 
     val savedBytes: Long get() = runCatching { savedCache.cacheSpace }.getOrDefault(0)
-    val recentBytes: Long get() = runCatching { recentCache.cacheSpace }.getOrDefault(0)
+    val recentBytes: Long get() = runCatching { recentCache.cacheSpace }.getOrDefault(0) + (doorLoops.listFiles()?.sumOf { it.length() } ?: 0)
 
     fun clearSaved() {
         repo.clearSaved()
@@ -207,5 +220,6 @@ class CanvasStore(
 
     fun clearRecent() {
         runCatching { recentCache.keys.toList().forEach { recentCache.removeResource(it) } }
+        doorLoops.listFiles()?.forEach { it.delete() }
     }
 }
