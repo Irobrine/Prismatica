@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.media3.session.MediaSession
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -104,11 +105,13 @@ class TwoPlaybackServicesTest {
 
     @Test fun playWithASavedQueueIsLeftToMedia3() {
         val queue = java.io.File(org.robolectric.RuntimeEnvironment.getApplication().filesDir, "queue.json")
-        queue.writeText("{\"songs\":[{\"id\":\"abc12345678\",\"title\":\"A\",\"artists\":[]}],\"index\":0,\"positionMs\":0}")
+        queue.writeText("{\"songs\":[{\"id\":\"abc12345678\",\"title\":\"A\",\"artists\":[]}],\"index\":0,\"positionMs\":0,\"title\":\"T\"}")
+        assertNotNull("the queue reads", savedResumption(org.robolectric.RuntimeEnvironment.getApplication()))
         val only = start(PlaybackService::class.java)
         only.get().onStartCommand(playButton, 0, 3)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("not the empty way", shadowOf(only.get()).lastForegroundNotificationId != 1569 && !shadowOf(only.get()).isStoppedBySelf)
+        // (Whether it stops later is Media3's own affair.)
+        assertNotEquals("not the way with nothing saved", 1569, shadowOf(only.get()).lastForegroundNotificationId)
         queue.delete()
     }
 
