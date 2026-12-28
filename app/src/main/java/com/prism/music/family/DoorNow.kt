@@ -112,6 +112,7 @@ object DoorNow {
 
     internal fun report(context: Context, now: Playing) {
         current = now
+        DoorLoop.seen(now)
         val last = told
         if (last != null && !differs(last, now)) return
         told = now
@@ -189,6 +190,7 @@ object DoorNow {
             val line = FamilyDoor.asks(arg, FamilyDoor.ARG_LINE)
             val lines = FamilyDoor.asks(arg, FamilyDoor.ARG_LINES)
             if (line || lines) lyrics(c, p, line, lines, this)
+            if (FamilyDoor.asks(arg, FamilyDoor.ARG_LOOP)) DoorLoop.put(c, p, this)
         }
     }
 
@@ -199,6 +201,7 @@ object DoorNow {
     /** What [report] can't see changing: the sleep timer, and the lyrics someone shows whole. Once a process ([DoorLists.tell]). */
     @OptIn(FlowPreview::class)
     internal fun watch(c: AppContainer) {
+        DoorLoop.watch(c)
         c.scope.launch(Dispatchers.IO) { c.player.sleepAt.drop(1).collect { FamilyDoor.changed(c.app, FamilyDoor.NOW) } }
         c.scope.launch(Dispatchers.IO) {
             merge(
@@ -416,6 +419,7 @@ object DoorNow {
         told = null
         lookedUp.set(null)
         shown = null
+        DoorLoop.forget()
         findLyrics = { c, song -> c.lyrics.auto(song) }
         synchronized(colors) { colors.clear() }
     }

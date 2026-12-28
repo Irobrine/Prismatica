@@ -5,9 +5,12 @@ import android.app.PendingIntent
 import android.content.ContentProviderClient
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -59,6 +62,39 @@ object FamilyCaller {
             }
         }
         return runCatching { answer.get(FamilyDoor.PATIENCE_MS, TimeUnit.MILLISECONDS) }.getOrNull()
+    }
+
+    /** Files being opened, apart from the questions: one that takes long mustn't keep the next question waiting. */
+    private val opening = Semaphore(3)
+    /** How long opening a file may take. */
+    private const val OPEN_MS = 3_000L
+
+    /**
+     * Opens [address], a [FamilyDoor.LOOP] that [pkg] gave, to read; the caller closes it. Null when it isn't there any more,
+     * isn't an address on that app's door, or takes too long. Not for the main thread. As with [ask], should the other app
+     * crash or be closed, this one doesn't go with it; what is already open can be read to its end.
+     */
+    fun open(context: Context, pkg: String, address: String): ParcelFileDescriptor? {
+        val uri = Uri.parse(address)
+        if (uri.scheme != "content" || uri.authority != FamilyDoor.authority(pkg) || !FamilyCard.isFamily(context, pkg)) return null
+        if (!opening.tryAcquire()) return null
+        val app = context.applicationContext
+        val file = threads.submit<ParcelFileDescriptor?> {
+            try {
+                app.contentResolver.acquireUnstableContentProviderClient(uri)?.use { it.openFile(uri, "r") }
+            } catch (_: Exception) {
+                null
+            } finally {
+                opening.release()
+            }
+        }
+        return try {
+            file.get(OPEN_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            // Nobody waits for it now: closed as soon as it comes.
+            threads.execute { runCatching { file.get()?.close() } }
+            null
+        }
     }
 
     /** How long the other app is held on to after a tap: long enough to start from nothing and reach its player. */
