@@ -58,6 +58,31 @@ class PrismDownloadServiceBackgroundTest {
         assertEquals(PrismDownloadService::class.java.name, shadowApp.nextStartedService?.component?.className)
     }
 
+    private val notifications get() = app.getSystemService(android.app.NotificationManager::class.java)
+    private fun leaveOneUp() = notifications.notify(
+        com.prism.music.download.DOWNLOAD_NOTIFICATION_ID,
+        android.app.Notification.Builder(app, com.prism.music.download.DOWNLOAD_CHANNEL)
+            .setContentTitle("Removing 20 downloads").setSmallIcon(R.drawable.ic_notification).build(),
+    )
+    private fun left() = Shadows.shadowOf(notifications).getNotification(com.prism.music.download.DOWNLOAD_NOTIFICATION_ID)
+
+    /** I550: what Media3 posts between the service being stopped and gone stayed for hours ("Removing 20 downloads"). */
+    @Test fun theNotificationGoesWithTheService() {
+        app.container.downloads
+        val controller = Robolectric.buildService(PrismDownloadService::class.java).create()
+        controller.get().onStartCommand(null, 0, 1)
+        leaveOneUp()
+        controller.destroy()
+        assertNull("the service is gone, its notification stayed", left())
+    }
+
+    /** I550: one that an earlier run left (or 1.9.1, before the update) goes when Prism Music starts. */
+    @Test fun oneLeftByAnEarlierRunGoesAtTheStart() {
+        leaveOneUp()
+        com.prism.music.download.DownloadRepository(app, app.container, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()))
+        assertNull(left())
+    }
+
     @Test fun nonNullIntentWhileNotVisibleStopsWithoutForeground() {
         val intent = Intent(app, PrismDownloadService::class.java)
         val controller = Robolectric.buildService(PrismDownloadService::class.java, intent)

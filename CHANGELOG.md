@@ -159,6 +159,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Google speaker groups:** streamed songs go to a group as they come, about a tenth of the data, which should end the constant buffering (#793).
 - **When YouTube refuses your internet connection,** Prism Music now says so plainly and stops asking again and again. Your own taps are still tried, but typing no longer asks at every letter. The season's mixes and the look for your artists' new releases stop at the first refusal too, and rest for hours.
 - **Switching Smart Downloads off** also stops the songs it still had waiting.
+- **"Removing downloads" goes away when it's done.** The notification could stay for hours after Smart Downloads made room in the background.
 - **Skipping from other apps' music controls** works with a watch app installed too. Before, they could only jump 10 seconds.
 - **Searching inside a playlist:** the song you pick plays on into the whole playlist, not only the songs the search found (#952).
 - **Downloads you haven't played,** on Home, shows other songs every day (#954).

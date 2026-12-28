@@ -349,6 +349,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
 
     init {
         ensureDownloadChannel(context)
+        // I550: one left by a run that ended before its service could take it down (the service itself comes up after this).
+        clearDownloadNotification(context)
         firstRead = scope.launch(Dispatchers.IO) {
             val map = mutableMapOf<String, DownloadInfo>()
             val parts = mutableMapOf<String, Download>()
@@ -1076,6 +1078,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
  */
 internal const val DOWNLOAD_NOTIFICATION_ID = 1157
 
+/** Takes down a downloads notification that nothing holds any more (Android keeps the one of a service that's running). */
+internal fun clearDownloadNotification(context: Context) = NotificationManagerCompat.from(context).cancel(DOWNLOAD_NOTIFICATION_ID)
+
 @OptIn(UnstableApi::class)
 class PrismDownloadService : DownloadService(
     DOWNLOAD_NOTIFICATION_ID, DEFAULT_FOREGROUND_NOTIFICATION_UPDATE_INTERVAL, null, 0, 0,
@@ -1097,6 +1102,15 @@ class PrismDownloadService : DownloadService(
         }
         super.onStartCommand(intent, flags, startId)
         return START_NOT_STICKY
+    }
+
+    /**
+     * I550: between being stopped and gone, Media3 can post the notification once more (a removal that ends just then).
+     * It belonged to nothing by that time and stayed: "Removing 20 downloads", hours after Smart Downloads had tidied up.
+     */
+    override fun onDestroy() {
+        super.onDestroy()
+        clearDownloadNotification(this)
     }
 
     override fun getDownloadManager(): DownloadManager = container.downloads.manager
