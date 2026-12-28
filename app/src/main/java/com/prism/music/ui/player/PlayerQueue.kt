@@ -320,6 +320,17 @@ fun InlineQueue(onRevealPlayer: () -> Unit, onHidePlayer: () -> Unit, modifier: 
                 listState.animateScrollToItem(nowItem)
             }
         }
+        // I546 (#973): Shuffle deals the songs anew around the one playing, whose place can stay the same: the list goes to it
+        // from wherever it was. Not as the queue opens, and never from under the listener's finger or picks.
+        val nowRow by androidx.compose.runtime.rememberUpdatedState(nowItem)
+        var shuffledBefore by remember { mutableStateOf(shuffled) }
+        LaunchedEffect(shuffled) {
+            if (shuffled == shuffledBefore) return@LaunchedEffect
+            shuffledBefore = shuffled
+            // The songs' new order comes a moment after the switch.
+            kotlinx.coroutines.delay(SHUFFLED_MS)
+            if (selected == null && !holding.value && !listState.isScrollInProgress && listState.firstVisibleItemIndex != nowRow) listState.animateScrollToItem(nowRow)
+        }
         LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().nestedScroll(controlsOnScroll), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (!headings) item(key = "h-gap") { Spacer(Modifier.height(8.dp)) }
             val rows = SectionRows(selected, toggle, startSelecting, { menuFor = it }, locked, onDragStart = onHidePlayer, settings.view.queueLengths, settings.view.queueTidy, dragging, listState, holding)
@@ -401,6 +412,9 @@ private fun LazyListScope.earlierSection(
         }
     }
 }
+
+/** How long the queue waits after Shuffle before it goes to Now Playing. */
+private const val SHUFFLED_MS = 100L
 
 /** How many played songs the queue lists above Now Playing (the latest ones). */
 private const val MAX_PLAYED = 100

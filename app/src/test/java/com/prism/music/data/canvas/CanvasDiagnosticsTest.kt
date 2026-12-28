@@ -49,6 +49,21 @@ class CanvasDiagnosticsTest {
         assertEquals("Canvas now: the music video plays (video mode), no canvas", now(videoMode = true))
     }
 
+    /** I494: "the clip is there and doesn't move", and the text never said what held it. */
+    @Test fun whatHoldsItStill() {
+        val used = stored()
+        assertEquals(emptyList<String>(), canvasHeldBy(used, powerSave = false, thermalStatus = 2))
+        assertEquals(listOf("Reduce motion", "battery saver", "a hot phone"), canvasHeldBy(used.copy(reduceMotion = true), powerSave = true, thermalStatus = 3))
+        // Allowed to move all the same; too hot is too hot.
+        val moves = stored(prefs = CanvasPrefs(movesInSaver = true, movesWarm = true))
+        assertEquals(emptyList<String>(), canvasHeldBy(moves, powerSave = true, thermalStatus = 3))
+        assertEquals(listOf("a hot phone"), canvasHeldBy(moves, powerSave = true, thermalStatus = 4))
+        assertEquals(
+            "Canvas now: nothing playing; held still by battery saver",
+            canvasDiagnostics(used, used, false, false, null, false, null, null, emptyList(), now, held = listOf("battery saver")).lines()[1],
+        )
+    }
+
     @Test fun anAnimatedCoverAndWhyNoLoopWasAsked() {
         val cover = CanvasArtwork("https://mvod.itunes.apple.com/itunes-assets/x.m3u8")
         assertEquals("Canvas now: animated cover from mvod.itunes.apple.com; no loop: not asked: the animated cover shows first", now(cover = cover))

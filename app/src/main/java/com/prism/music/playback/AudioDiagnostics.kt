@@ -253,6 +253,11 @@ object AudioDiagnostics {
             cover = song?.let { c.canvas.cached(it, spotifyOk = it.id !in c.canvas.hiddenSpotify.value, prismOk = it.id !in c.canvas.hidden.value) }, row = row, kept = kept,
             coverHidden = song != null && song.id in c.canvas.hidden.value,
             spotify = c.canvas.spotifyAsked(), spotifyHidden = song != null && song.id in c.canvas.hiddenSpotify.value,
+            held = c.app.getSystemService(android.os.PowerManager::class.java).let { power ->
+                com.prism.music.data.canvas.canvasHeldBy(
+                    c.settings.current, power?.isPowerSaveMode == true, if (Build.VERSION.SDK_INT >= 29 && power != null) power.currentThermalStatus else 0,
+                )
+            },
         )
     }.getOrElse { "Canvas: couldn't read (${it.javaClass.simpleName})" }
 
