@@ -3,14 +3,17 @@ package com.prism.music.family
 import com.prism.family.FamilyDoor
 import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.lyrics.Lyrics
-import com.prism.music.data.lyrics.LyricsSource
+import com.prism.music.data.prefs.LyricsSource
 import com.prism.music.ui.floating.FloatingLyricsRules
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /** A song's whole lyrics for the family door ([DoorWords]). */
+@RunWith(RobolectricTestRunner::class)
 class DoorWordsTest {
     private fun words(lines: List<LyricLine>, synced: Boolean = true, shift: Long = 0) = DoorWords.of(Lyrics(LyricsSource.LRCLIB, synced, lines), shift)
     private fun line(at: Long, text: String, end: Long = -1) = LyricLine(at, text, end)

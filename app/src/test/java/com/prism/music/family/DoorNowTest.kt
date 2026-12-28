@@ -330,13 +330,14 @@ class DoorNowTest {
         DoorNow.report(app, playing(position = 18_500))
         for (arg in listOf(null, FamilyDoor.ARG_LINE)) assertFalse(answer(arg).containsKey(FamilyDoor.LINES))
         val all = answer(FamilyDoor.ARG_LINES)
-        assertEquals(listOf("First line", "Second line", "Third line"), all.lines())
+        // The break before the singing and the one after it are entries too.
+        assertEquals(listOf("", "First line", "Second line", "Third line", ""), all.lines())
         // On the position's scale, as the line's next change is.
-        assertEquals(listOf(8_000L, 18_000L, 28_000L), all.times())
+        assertEquals(listOf(-2_000L, 8_000L, 18_000L, 28_000L), all.times()!!.dropLast(1))
         assertFalse(all.containsKey(FamilyDoor.LINE))
         val both = answer("line lines")
         assertEquals("Second line", both.getString(FamilyDoor.LINE))
-        assertEquals(3, both.lines()!!.size)
+        assertEquals(all.lines(), both.lines())
     }
 
     @Test fun lyricsWithoutTimesHaveOnlyTheirLines() {
@@ -377,13 +378,14 @@ class DoorNowTest {
         lyrics(lrc.replace("Third", "Last"))
         Thread.sleep(700)
         assertEquals(1, changes())
-        assertEquals("Last line", answer(FamilyDoor.ARG_LINES).lines()!!.last())
+        fun last() = answer(FamilyDoor.ARG_LINES).lines()!!.last { it.isNotEmpty() }
+        assertEquals("Last line", last())
         lyrics(lrc)
         until("other words") { changes() == 2 }
-        assertEquals("Third line", answer(FamilyDoor.ARG_LINES).lines()!!.last())
+        assertEquals("Third line", last())
         c.settings.setLyricsOffsetMs(500)
         until("another timing") { changes() == 3 }
-        assertEquals(9_500L, answer(FamilyDoor.ARG_LINES).times()!!.first())
+        assertEquals(9_500L, answer(FamilyDoor.ARG_LINES).times()!![1])
         // The same again, or another song's: nothing new.
         lyrics(lrc)
         runBlocking { c.lyrics.saveUserLyrics(song.copy(id = "another1234"), lrc) }
