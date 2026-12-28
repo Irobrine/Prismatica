@@ -94,7 +94,7 @@ class DoorLoopTest {
         app, DoorNow.Playing(song, playing, false, false, Player.REPEAT_MODE_OFF, 10_000, 200_000, SystemClock.elapsedRealtime(), 1f, video),
     )
 
-    private fun wait(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+    private fun pass(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
     private fun ask(arg: String? = "line loop"): Bundle = DoorNow.now(c, arg)!!
     private fun Bundle.loop() = getString(FamilyDoor.LOOP)
     private fun changes() = shadowOf(app.contentResolver).notifiedUris.count { it.uri.lastPathSegment == FamilyDoor.NOW }
@@ -103,7 +103,7 @@ class DoorLoopTest {
     /** The song on for ten seconds and its loop fetched. */
     private fun fetched(): String {
         onNet = found
-        play(); wait(10_000)
+        play(); pass(10_000)
         assertNull(ask().loop())
         until("a loop") { ask().loop() != null }
         return ask().loop()!!
@@ -111,7 +111,7 @@ class DoorLoopTest {
 
     @Test fun onlyTheWordLoopStartsAnything() {
         onPhone = found; onNet = found
-        play(); wait(10_000)
+        play(); pass(10_000)
         for (arg in listOf(null, "", "line", "lines", "line lines", "loops")) assertNull(ask(arg).loop())
         quiet()
         assertEquals(emptyList<Pair<String, Boolean>>(), searches.toList())
@@ -123,7 +123,7 @@ class DoorLoopTest {
 
     @Test fun whatIsOnThePhoneIsGivenAndToldOnceWithoutTheNetwork() {
         onPhone = found
-        play(); wait(500)
+        play(); pass(500)
         val before = changes()
         assertNull("the first answer doesn't wait", ask().loop())
         until("told") { changes() > before }
@@ -132,7 +132,7 @@ class DoorLoopTest {
         assertEquals(listOf(0f, 0.125f, 1f, 0.875f), answer.getFloatArray(FamilyDoor.LOOP_BOX)!!.toList())
         assertEquals(0.3f, answer.getFloat(FamilyDoor.LOOP_X), 0f)
         assertEquals("loop of ${a.id}", DoorLoop.file(answer.loop()!!.substringAfterLast('/'))!!.readText())
-        wait(10_000)
+        pass(10_000)
         repeat(5) { assertEquals(answer.loop(), ask().loop()) }
         quiet()
         assertEquals(listOf(a.id to false), searches.toList())
@@ -151,9 +151,9 @@ class DoorLoopTest {
         onNet = found
         play(); ask()
         until("looked on the phone") { searches.size == 1 }
-        wait(2_000); ask(); quiet()
+        pass(2_000); ask(); quiet()
         assertEquals(listOf(a.id to false), searches.toList())
-        wait(1_500); ask()
+        pass(1_500); ask()
         until("a loop") { ask().loop() != null }
         assertEquals(listOf(a.id to false, a.id to true), searches.toList())
     }
@@ -162,7 +162,7 @@ class DoorLoopTest {
         for (failing in listOf(false, true)) {
             fails = failing; searches.clear()
             val song = if (failing) b else a
-            play(song); wait(10_000)
+            play(song); pass(10_000)
             val before = changes()
             ask()
             until("both searches") { searches.size == 2 }
@@ -175,18 +175,18 @@ class DoorLoopTest {
     }
 
     @Test fun aSongThatComesUpAgainIsTriedAgain() {
-        play(a); wait(10_000); ask(); until("a") { searches.size == 2 }
-        play(b); wait(10_000); ask(); until("b") { searches.size == 4 }
-        play(a); wait(1_000); ask(); until("a, looked at") { searches.size == 5 }
-        wait(3_000); ask(); until("a, fetched") { searches.size == 6 }
+        play(a); pass(10_000); ask(); until("a") { searches.size == 2 }
+        play(b); pass(10_000); ask(); until("b") { searches.size == 4 }
+        play(a); pass(1_000); ask(); until("a, looked at") { searches.size == 5 }
+        pass(3_000); ask(); until("a, fetched") { searches.size == 6 }
         assertEquals(listOf(a.id, a.id, b.id, b.id, a.id, a.id), searches.map { it.first })
     }
 
     @Test fun nothingIsFetchedWhilePausedOrWhereItMayNot() {
         val power = shadowOf(app.getSystemService(Context.POWER_SERVICE) as PowerManager)
-        play(playing = false); wait(10_000); ask()
+        play(playing = false); pass(10_000); ask()
         until("looked on the phone") { searches.size == 1 }
-        play(); wait(10_000)
+        play(); pass(10_000)
         power.setIsPowerSaveMode(true); ask(); quiet()
         power.setIsPowerSaveMode(false); online(metered = true); ask(); quiet()
         online(); c.settings.setDataSaver(true); until("saver") { c.settings.current.dataSaver }; ask(); quiet()
@@ -214,11 +214,11 @@ class DoorLoopTest {
             Triple("Performance mode", { c.settings.setPerformanceMode(true) }, { c.settings.setPerformanceMode(false) }),
         )) {
             on(); until(what) { !c.settings.current.behavior.canvas.enabled }
-            play(); wait(10_000); assertNull(what, ask().loop()); quiet(); assertNull(what, ask().loop())
+            play(); pass(10_000); assertNull(what, ask().loop()); quiet(); assertNull(what, ask().loop())
             off(); until("$what, back") { c.settings.current.behavior.canvas.enabled }
         }
-        play(video = "video123456"); wait(10_000); ask(); quiet()
-        play(b.copy(isEpisode = true)); wait(10_000); ask(); quiet()
+        play(video = "video123456"); pass(10_000); ask(); quiet()
+        play(b.copy(isEpisode = true)); pass(10_000); ask(); quiet()
         assertEquals(emptyList<Pair<String, Boolean>>(), searches.toList())
     }
 
