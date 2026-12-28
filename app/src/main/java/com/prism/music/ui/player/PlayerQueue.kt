@@ -796,10 +796,15 @@ internal fun QueueRow(
             Text(shown.title, style = MaterialTheme.typography.titleMedium, color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(shown.artistText, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (showLength && song.durationSec > 0) {
+        // I547 (#972): a song that came without its length shows the one kept for it (the library's, or what the player read).
+        val seconds = if (!showLength || song.durationSec > 0 || song.isLive) song.durationSec else {
+            val songs = com.prism.music.ui.theme.LocalContainer.current.db.songs()
+            remember(song.id) { songs.lengthFlow(song.id) }.collectAsState(null).value ?: 0
+        }
+        if (showLength && seconds > 0) {
             Spacer(Modifier.width(8.dp))
             Text(
-                com.prism.music.data.model.formatDuration(song.durationSec), style = MaterialTheme.typography.labelMedium,
+                com.prism.music.data.model.formatDuration(seconds), style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.55f), maxLines = 1,
             )
             Spacer(Modifier.width(8.dp))
