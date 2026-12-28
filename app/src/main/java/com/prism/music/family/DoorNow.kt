@@ -32,8 +32,13 @@ import com.prism.music.widget.WidgetActionReceiver
 import com.prism.music.widget.Widgets
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,9 +73,17 @@ object DoorNow {
     /** Lyrics for a song with none on the phone, saved there as they're found (tests put their own in). */
     @Volatile internal var findLyrics: suspend (AppContainer, Song) -> Lyrics? = { c, song -> c.lyrics.auto(song) }
 
+    /** The song whose whole lyrics someone asked for, and what the last answer said of them (null: that there are none). */
+    private class Shown(val songId: String, val words: DoorWords?)
+    @Volatile private var shown: Shown? = null
+    private val showing = Any()
+
+    /** A cover's page colors, on a dark and on a light page. */
+    private data class PageColors(val dark: Int, val light: Int)
+
     /** Page colors the app has worked out, by cover address. */
-    private val colors = object : LinkedHashMap<String, Int>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Int>) = size > 48
+    private val colors = object : LinkedHashMap<String, PageColors>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, PageColors>) = size > 48
     }
 
     /** Set on the door's buttons, so the widgets' receiver acts on the song the door showed. */
@@ -113,8 +126,11 @@ object DoorNow {
 
     /** A cover's colors were just worked out for a screen: kept for [now], and told if it's the song's cover. */
     fun palette(context: Context, url: String, palette: ArtPalette) {
-        // The page's own color on a dark page, as ArtworkAccent has it. A grey cover has none.
-        val color = palette.accent(dark = true)?.let { readableOn(it, Color.Black).toArgb() } ?: return
+        // The page's own color, as ArtworkAccent has it. A grey cover has none.
+        val color = PageColors(
+            dark = palette.accent(dark = true)?.let { readableOn(it, Color.Black).toArgb() } ?: return,
+            light = palette.accent(dark = false)?.let { readableOn(it, Color.White).toArgb() } ?: return,
+        )
         val before = synchronized(colors) { colors.put(url, color) }
         if (before != color && current?.let { PlaylistCovers.artOf(it.song) } == url) FamilyDoor.changed(context, FamilyDoor.NOW)
     }
@@ -152,7 +168,10 @@ object DoorNow {
             putString(FamilyDoor.TITLE, song.title)
             song.artistText.takeIf { it.isNotBlank() }?.let { putString(FamilyDoor.SUBTITLE, it) }
             picture(art)?.let { putString(FamilyDoor.PICTURE, it) }
-            art?.let { synchronized(colors) { colors[it] } }?.let { putInt(FamilyDoor.COLOR, it) }
+            art?.let { synchronized(colors) { colors[it] } }?.let {
+                putInt(FamilyDoor.COLOR, it.dark)
+                putInt(FamilyDoor.COLOR_LIGHT, it.light)
+            }
             putBoolean(FamilyDoor.ACTIVE, p.playing)
             putLong(FamilyDoor.START, 0)
             // A live stream has no end.
@@ -162,11 +181,29 @@ object DoorNow {
                 putLong(FamilyDoor.AT_TIME, p.atTime)
                 putFloat(FamilyDoor.SPEED, p.speed)
             }
+            stopsAt(c.player.sleepAt.value)?.let { putLong(FamilyDoor.STOPS_AT, it) }
             putParcelable(FamilyDoor.TAP, openTap(c.app, PLAYER_LINK, CODE_PLAYER))
             val liked = p.liked ?: isLiked(c, p.song.id)
             putParcelableArrayList(FamilyDoor.BUTTONS, buttons(c.app, p, liked))
             putParcelableArrayList(FamilyDoor.MORE, more(c.app, p))
-            if (arg == FamilyDoor.ARG_LINE) line(c, p, this)
+            val line = FamilyDoor.asks(arg, FamilyDoor.ARG_LINE)
+            val lines = FamilyDoor.asks(arg, FamilyDoor.ARG_LINES)
+            if (line || lines) lyrics(c, p, line, lines, this)
+        }
+    }
+
+    /** The sleep timer's end, kept by the clock on the wall, on the clock the door goes by. Null: off, or over. */
+    private fun stopsAt(wall: Long): Long? =
+        (wall - System.currentTimeMillis()).takeIf { wall > 0 && it > 0 }?.let { SystemClock.elapsedRealtime() + it }
+
+    /** What [report] can't see changing: the sleep timer, and the lyrics someone shows whole. Once a process ([DoorLists.tell]). */
+    @OptIn(FlowPreview::class)
+    internal fun watch(c: AppContainer) {
+        c.scope.launch(Dispatchers.IO) { c.player.sleepAt.drop(1).collect { FamilyDoor.changed(c.app, FamilyDoor.NOW) } }
+        c.scope.launch(Dispatchers.IO) {
+            merge(
+                c.player.lyricShift.drop(1).map { }, c.lyrics.picks.drop(1).map { }, c.db.invalidationTracker.createFlow("lyrics", emitInitialState = false).map { },
+            ).debounce(SETTLE_MS).collect { again(c) }
         }
     }
 
@@ -213,17 +250,59 @@ object DoorNow {
         putParcelable(FamilyDoor.TAP, tap)
     }
 
-    /** The line being sung, from the lyrics already on the phone. With none there, they're looked up for the next time it's asked. */
-    private fun line(c: AppContainer, p: Playing, out: Bundle) {
-        val at = positionAt(p, SystemClock.elapsedRealtime()) ?: return
-        val read = within(c, WAIT_MS) { c.lyrics.savedOnly(p.song) } ?: return
+    /** The lyrics already on the phone: the line being sung, all of them, or both. With none there, they're looked up for the next time it's asked. */
+    private fun lyrics(c: AppContainer, p: Playing, line: Boolean, lines: Boolean, out: Bundle) {
+        val id = p.song.id
+        if (lines) synchronized(showing) { if (shown?.songId != id) shown = Shown(id, null) }
+        val job = start(c) { c.lyrics.savedOnly(p.song) }
+        val read = await(job, WAIT_MS)
+        if (read == null) {
+            if (!lines) return
+            // Not in time: what was last said of them, and told once they're read, if they aren't that.
+            shown?.takeIf { it.songId == id }?.words?.let { put(it, out) }
+            c.scope.launch(Dispatchers.IO) { if (job.await() != null) again(c) }
+            return
+        }
         if (read.value?.synced != true) lookUp(c, p)
-        val lyrics = read.value ?: return
-        if (!lyrics.synced || !FloatingLyricsRules.follows(lyrics.lines)) return
+        if (lines) {
+            val words = read.value?.let { DoorWords.of(it, shiftOf(c, p)) }
+            synchronized(showing) { if (shown?.songId == id) shown = Shown(id, words) }
+            words?.let { put(it, out) }
+        }
+        if (line) read.value?.let { line(it, p, shiftOf(c, p), out) }
+    }
+
+    private fun put(words: DoorWords, out: Bundle) {
+        out.putStringArray(FamilyDoor.LINES, words.lines.toTypedArray())
+        words.times?.let { out.putLongArray(FamilyDoor.LINE_TIMES, it.toLongArray()) }
+    }
+
+    /** The whole lyrics someone shows aren't what they were last told: says so. Never for "still none", so it can't go round. */
+    private suspend fun again(c: AppContainer): Boolean {
+        val id = shown?.songId ?: return false
+        val p = (current ?: saved(c.app))?.takeIf { it.song.id == id } ?: return false
+        val lyrics = runCatching { c.lyrics.savedOnly(p.song) }.getOrElse { return false }
+        val words = lyrics?.let { DoorWords.of(it, shiftOf(c, p)) }
+        synchronized(showing) {
+            if (shown?.songId != id || shown?.words == words) return false
+            shown = Shown(id, words)
+        }
+        FamilyDoor.changed(c.app, FamilyDoor.NOW)
+        return true
+    }
+
+    /** Added to the place in the song to get the lyrics' time. */
+    private fun shiftOf(c: AppContainer, p: Playing): Long {
         val video = p.videoId
         val offset = c.lyricOffsets.getLong(p.song.id + if (video != null) ":video" else "", 0L)
         val lag = video?.takeIf { it != p.song.id }?.let { c.videoSync.cached(p.song.id, it) } ?: 0L
-        val t = at + lyricShiftOf(offset, c.settings.current.behavior.lyricsOffsetMs, lag)
+        return lyricShiftOf(offset, c.settings.current.behavior.lyricsOffsetMs, lag)
+    }
+
+    private fun line(lyrics: Lyrics, p: Playing, shift: Long, out: Bundle) {
+        val at = positionAt(p, SystemClock.elapsedRealtime()) ?: return
+        if (!lyrics.synced || !FloatingLyricsRules.follows(lyrics.lines)) return
+        val t = at + shift
         FloatingLyricsRules.shownAt(lyrics.lines, t)?.line?.takeIf { it != FloatingLyricsRules.BREAK }?.let { out.putString(FamilyDoor.LINE, it) }
         // In the position's own scale, not the lyrics'.
         FloatingLyricsRules.nextChangeIn(lyrics.lines, t)?.let { out.putLong(FamilyDoor.NEXT_LINE_AT, at + it) }
@@ -242,7 +321,8 @@ object DoorNow {
             val found = runCatching { findLyrics(c, song) }.getOrNull()
             // The connection went while looking: another try the next time it's asked.
             if (found == null && !c.network.isOnline()) lookedUp.compareAndSet(song.id, null)
-            if (found?.synced == true && current?.song?.id == song.id) FamilyDoor.changed(c.app, FamilyDoor.NOW)
+            // Lyrics without times are news only to someone who shows them whole.
+            if (!again(c) && found?.synced == true && current?.song?.id == song.id) FamilyDoor.changed(c.app, FamilyDoor.NOW)
         }
     }
 
@@ -335,6 +415,7 @@ object DoorNow {
         current = null
         told = null
         lookedUp.set(null)
+        shown = null
         findLyrics = { c, song -> c.lyrics.auto(song) }
         synchronized(colors) { colors.clear() }
     }
@@ -342,6 +423,7 @@ object DoorNow {
     private const val PLAYER_LINK = "prism://player"
     private const val WAIT_MS = 350L
     private const val SEEK_MS = 2_000L
+    private const val SETTLE_MS = 300L
     private const val NEWS_DAYS = 14
 
     // The widgets use 1 to 5.

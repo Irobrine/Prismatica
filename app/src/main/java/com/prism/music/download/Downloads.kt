@@ -341,6 +341,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     /** Waits until [downloads] and [videos] hold what was here before Prism started. */
     suspend fun awaitLoaded() = loaded.await()
 
+    /** Whether [downloads] and [videos] hold that now. */
+    val isLoaded: Boolean get() = loaded.isCompleted
+
     /** The first read of what's downloaded: until it's done, [downloads] is empty whatever the phone holds. */
     internal val firstRead: kotlinx.coroutines.Job
 
