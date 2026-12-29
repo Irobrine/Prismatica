@@ -331,6 +331,44 @@ class AccountSyncKeepsTest {
         assertEquals(setOf("PLnew", "PLone", "PLtwo"), c.library.playlists.value.map { it.id }.toSet())
     }
 
+    // ---- "Not for me" on a liked song (1.9.2)
+
+    /** Signed in, with song 1 liked; [told] gets the ratings in the order YouTube takes them. */
+    private suspend fun likedAndTold(told: MutableList<String>, unlike: () -> Int) {
+        net.answer = { endpoint, _, _ ->
+            if (!endpoint.startsWith("like/")) null else {
+                val code = if (endpoint == "like/removelike") unlike() else 200
+                told += endpoint
+                code to "{}"
+            }
+        }
+        signIn()
+        c.db.songs().upsertAll(listOf(liked(song(1), 1_000)))
+        until("liked") { c.library.isLiked(song(1)) }
+    }
+
+    /** The two were sent side by side: a "removelike" arriving second took the "Not for me" back on YouTube. */
+    @Test fun notForMeOnALikedSongUnlikesFirst() = runBlocking {
+        val told = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val held = FakeAccountNet.Held()
+        likedAndTold(told) { held.here(); 200 }
+        c.library.setDisliked(Song(song(1), "Song"), true)
+        until("unliking") { held.reached.count == 0L }
+        delay(300)
+        held.go.countDown()
+        until("both told") { told.size == 2 }
+        assertEquals(listOf("like/removelike", "like/dislike"), told.toList())
+        until("unliked here") { !c.library.isLiked(song(1)) }
+    }
+
+    @Test fun theDislikeGoesWhenTheUnlikeFails() = runBlocking {
+        val told = java.util.Collections.synchronizedList(mutableListOf<String>())
+        likedAndTold(told) { 500 }
+        c.library.setDisliked(Song(song(1), "Song"), true)
+        until("disliked") { "like/dislike" in told }
+        assertEquals("like/removelike", told.first())
+    }
+
     // ---- F9: Recently deleted
 
     /** A playlist "PLone" of [n] songs that can be deleted and made again; [other] answers first. */

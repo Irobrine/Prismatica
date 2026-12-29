@@ -261,13 +261,16 @@ class LibraryRepository(private val c: AppContainer) {
         dislikedIds.value = next
         dislikePrefs.edit().putStringSet("ids", next).apply()
         com.prism.music.sync.SyncSignal.changed()
-        if (disliked && isLiked(song.id)) setLiked(song, false)
+        val unlike = disliked && isLiked(song.id) && !song.isRss
+        if (unlike) c.sessionTaste.unliked(song)
         c.scope.launch(Dispatchers.IO) {
             if (disliked && c.downloads.downloads.value.containsKey(song.id) && songs.get(song.id)?.smartDownload == true) {
                 c.downloads.remove(song.id, byListener = false)
             }
-            // Tells YouTube Music too, so its recommendations learn from it.
-            if (c.settings.current.isLoggedIn) runCatching { c.ytm.dislike(song.id, disliked) }
+            // The unlike first, then the dislike: a "removelike" that arrives second takes the dislike back.
+            if (unlike) runCatching { likeNow(song, false) }
+            // Tells YouTube Music too, so its recommendations learn from it (unless it was taken back meanwhile).
+            if (c.settings.current.isLoggedIn && isDisliked(song.id) == disliked) runCatching { c.ytm.dislike(song.id, disliked) }
         }
     }
 

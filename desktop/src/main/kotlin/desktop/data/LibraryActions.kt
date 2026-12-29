@@ -384,6 +384,17 @@ object LibraryStrings {
 }
 
 /**
+ * What "Not for me" ([disliked]; false: taken back) tells the account: the unlike of a liked song first, then the
+ * dislike, since a "removelike" that arrives second takes the dislike back. The dislike goes also when the unlike
+ * fails, and not when it was taken back meanwhile ([stillSo]). Returns the unlike's result, if there was one.
+ */
+internal suspend fun LibraryActions.tellNotForMe(song: Song, disliked: Boolean, stillSo: () -> Boolean): LibraryActionResult? {
+    val unliked = if (disliked && song.id in likedIds.value) runCatching { setLiked(song, false) }.getOrNull() else null
+    if (stillSo()) tellDislike(song, disliked)
+    return unliked
+}
+
+/**
  * In-memory fake [LibraryActions] for UI tests and previews. Never touches the network.
  */
 class FakeLibraryActions(

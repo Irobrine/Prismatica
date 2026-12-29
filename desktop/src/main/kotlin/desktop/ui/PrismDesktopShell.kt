@@ -63,6 +63,7 @@ import desktop.ui.components.SongActions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import desktop.ui.input.ShortcutActions
+import desktop.data.tellNotForMe
 import desktop.data.queuePanelHidden
 import desktop.data.setQueuePanelHidden
 import desktop.ui.input.handleDesktopKeyEvent
@@ -475,9 +476,8 @@ fun PrismDesktopShell(
     val offlineNow = desktop.offline.LocalOffline.current
     androidx.compose.runtime.SideEffect {
         forYou.putAway?.onDisliked = { song, disliked ->
-            if (disliked && song.id in actions.likedIds.value) toggleLikeFor(song)
             offlineNow?.downloads?.let { if (disliked && song.id in it.smartIds()) it.remove(song.id) }
-            scope.launch { actions.tellDislike(song, disliked) }
+            scope.launch { actions.tellNotForMe(song, disliked) { forYou.putAway?.isDisliked(song.id) == disliked }?.let { handleResult(it) } }
         }
     }
 
