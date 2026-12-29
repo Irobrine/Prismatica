@@ -175,12 +175,14 @@ private fun SettingsHost(bottomPadding: Dp, target: SettingsTarget?) {
     androidx.compose.runtime.LaunchedEffect(window.choice, window.listDetail) {
         if (window.choice != lastChoice && wasBeside && !window.listDetail) {
             val page = SettingsPageId.of(open) ?: SettingsPageId.entries.first()
-            nav.go(Routes.settings(page.key, openFind))
+            nav.go(Routes.settings(page.key, openFind?.substringBefore(SETTINGS_SHEET_MARK)))
         }
         lastChoice = window.choice
         wasBeside = window.listDetail
     }
     if (!window.listDetail) {
+        // The page beside the list is gone: built again (turned back), it must not open a searched sheet a second time.
+        androidx.compose.runtime.SideEffect { openFind = openFind?.substringBefore(SETTINGS_SHEET_MARK) }
         SettingsRoot(bottomPadding, showBack) { page, group -> nav.go(Routes.settings(page.key, group)) }
         return
     }

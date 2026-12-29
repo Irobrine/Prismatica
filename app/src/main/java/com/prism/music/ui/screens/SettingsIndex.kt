@@ -45,7 +45,10 @@ data class SettingEntry(
     val pageTitle: String get() = routeTitle ?: page?.title ?: tr(R.string.settings)
 
     /** Where a tap on the result goes; null for the root's own (the account), which is found in place. */
-    val opens: String? get() = route ?: page?.let { com.prism.music.ui.Routes.settings(it.key, group.ifBlank { null }?.let { g -> if (sheet == null) g else g + SETTINGS_SHEET_MARK + sheet }) }
+    val opens: String? get() = route ?: page?.let { com.prism.music.ui.Routes.settings(it.key, find) }
+
+    /** What [page] is opened at: the group, and after SETTINGS_SHEET_MARK the sheet in it, if the row is in one. */
+    val find: String? get() = group.ifBlank { null }?.let { g -> if (sheet == null) g else g + SETTINGS_SHEET_MARK + sheet }
 
     /** The line for a page itself (found by its name, and by the names of the old pages it took over). */
     val isPage: Boolean get() = page != null && route == null && group.isBlank() && title == page.title

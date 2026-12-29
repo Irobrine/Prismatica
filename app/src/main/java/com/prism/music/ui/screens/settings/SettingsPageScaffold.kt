@@ -282,12 +282,14 @@ fun SettingsPageScaffold(
     val goTo: (Int) -> Unit = { entry ->
         scope.launch { if (ui.reduceMotion) listState.scrollToItem(first + entry, landing) else listState.animateScrollToItem(first + entry, landing) }
     }
-    val found = find?.let { f -> entries.indexOfFirst { it.key == f || it.title == f } }?.takeIf { it >= 0 }
+    // A result for a setting inside a sheet also names the sheet, after SETTINGS_SHEET_MARK: the group is before it.
+    val findGroup = find?.substringBefore(com.prism.music.ui.screens.SETTINGS_SHEET_MARK)
+    val found = findGroup?.let { f -> entries.indexOfFirst { it.key == f || it.title == f } }?.takeIf { it >= 0 }
     // Lands once: back on the page (Back from a screen it opened, a rotation) it stays where it was scrolled to, and
     // the group glows only on that first landing.
     var landed by rememberSaveable(find) { mutableStateOf(false) }
     val mayGlow = remember(find) { !landed }
-    val targetRow = remember(find, findRow) { findRow ?: SettingsSearchTarget.consume(find) }
+    val targetRow = remember(find, findRow) { findRow ?: SettingsSearchTarget.consume(findGroup) }
     val rowTracker = remember(targetRow) { targetRow?.let(::SearchRowTracker) }
     var listBounds by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     if (found != null && !landed) LaunchedEffect(find, targetRow) {
@@ -365,7 +367,10 @@ fun SettingsPageScaffold(
             items(entries.size, key = { "entry:" + entries[it].key }) { i ->
                 val e = entries[i]
                 Box(Modifier.padding(bottom = 18.dp)) {
-                    if (e.isGroup) SettingsGroup(e.title, info = e.info, highlight = mayGlow && found == i, content = e.content) else e.content()
+                    // The found group's rows see the whole [find], so the row whose sheet it names opens it.
+                    CompositionLocalProvider(com.prism.music.ui.screens.LocalSettingsFind provides find.takeIf { found == i }) {
+                        if (e.isGroup) SettingsGroup(e.title, info = e.info, highlight = mayGlow && found == i, content = e.content) else e.content()
+                    }
                 }
             }
         }

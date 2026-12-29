@@ -11,18 +11,28 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
-import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.navigation.compose.rememberNavController
 import com.prism.music.data.model.ArtistRef
@@ -33,13 +43,18 @@ import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Navigator
 import com.prism.music.ui.player.MiniPlayerCard
 import com.prism.music.ui.screens.BlendScanScreen
-import com.prism.music.ui.screens.LocalSettingsFind
+import com.prism.music.ui.screens.SettingsScreen
+import com.prism.music.ui.screens.StoredSettings
 import com.prism.music.ui.screens.WelcomeScreen
-import com.prism.music.ui.screens.settings.SheetRow
+import com.prism.music.ui.screens.settings.SettingsPageContent
+import com.prism.music.ui.screens.settings.SettingsPageId
+import com.prism.music.ui.screens.settings.SettingsTags
 import com.prism.music.ui.screens.settings.playerIndex
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
+import com.prism.music.ui.theme.LocalWindowLayout
 import com.prism.music.ui.theme.PrismTheme
+import com.prism.music.ui.theme.WindowLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -139,24 +154,68 @@ class Fix192PhoneTest {
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, shadowOf(compose.activity).nextStartedActivity?.action)
     }
 
-    /** "warm" is a setting inside the Canvas sheet: its search result opens that sheet, not just the Cover group. */
-    @Test fun aSearchResultInsideTheCanvasSheetOpensIt() {
-        val canvas = text(R.string.canvas)
+    /** The find a tap on "warm" (a setting inside the Canvas sheet) really opens Player with. */
+    private fun warmFind(): String {
         val entry = playerIndex.first { it.title == text(R.string.canvas_moves_warm) }
-        val opens = Uri.decode(entry.opens)
-        assertTrue(opens, opens.endsWith("\u001f$canvas"))
-        var find by mutableStateOf<String?>(null)
-        compose.setContent {
+        val find = Uri.parse(entry.opens).getQueryParameter("find")!!
+        assertTrue(find, find.endsWith("\u001f" + text(R.string.canvas)))
+        return find
+    }
+
+    private fun sheets() = compose.onAllNodes(hasTestTag(SettingsTags.SHEET)).fetchSemanticsNodes().size
+
+    private fun closeSheet() {
+        compose.onNodeWithTag(SettingsTags.SHEET).performTouchInput { swipeDown() }
+        compose.waitUntil(10_000) { sheets() == 0 }
+    }
+
+    /** The real page with the real find: at Cover, its Canvas sheet open, and only the first time. */
+    @Test fun aSearchResultInsideTheCanvasSheetOpensIt() {
+        val find = warmFind()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            val nav = Navigator(rememberNavController(), openPlayer = {})
             PrismTheme(AppSettings(), artworkColor = null) {
-                CompositionLocalProvider(LocalContainer provides c, LocalSettingsFind provides find) {
-                    SheetRow(canvas, "On") { Text("inside the sheet") }
+                CompositionLocalProvider(LocalContainer provides c, LocalNavigator provides nav) {
+                    StoredSettings { SettingsPageContent(SettingsPageId.PLAYER, 0.dp, find) }
                 }
             }
         }
+        compose.waitUntil(10_000) { sheets() == 1 }
+        compose.onNodeWithText(text(R.string.canvas_loops_from_videos)).assertExists()
+        closeSheet()
+        compose.onNode(hasText(text(R.string.cover)) and isHeading()).assertIsDisplayed()
+        // The page built again from its saved state: the phone turned, or gone elsewhere and back.
+        restoration.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
-        compose.onNodeWithText("inside the sheet").assertDoesNotExist()
-        find = entry.group + "\u001f" + canvas
+        compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
-        compose.onNodeWithText("inside the sheet").assertExists()
+        assertEquals(0, sheets())
+    }
+
+    /** Beside the list on a wide window, narrowed and widened again: the page is new, the sheet stays closed. */
+    @Test @Config(qualifiers = "w900dp-h915dp-xhdpi") fun turningAWideWindowDoesNotOpenTheSheetAgain() {
+        val title = text(R.string.canvas_moves_warm)
+        var window by mutableStateOf(WindowLayout(900, 915, false))
+        compose.setContent {
+            val nav = Navigator(rememberNavController(), openPlayer = {})
+            PrismTheme(AppSettings(), artworkColor = null) {
+                CompositionLocalProvider(LocalContainer provides c, LocalNavigator provides nav, LocalWindowLayout provides window) {
+                    SettingsScreen(0.dp)
+                }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput(title)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(title) and hasSetTextAction().not()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(title) and hasSetTextAction().not()).performClick()
+        compose.waitUntil(10_000) { sheets() == 1 }
+        closeSheet()
+        window = WindowLayout(400, 915, false)
+        compose.waitForIdle()
+        window = WindowLayout(900, 915, false)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertEquals(0, sheets())
     }
 }

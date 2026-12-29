@@ -321,6 +321,13 @@ internal suspend fun orSaved(c: com.prism.music.AppContainer, id: String, load: 
     }
 }
 
+/** Every song of [live] once its loading ends, for a saved file. Throws when it stopped partway: that isn't the list. */
+internal suspend fun wholeList(live: LiveCollection, name: String): List<Song> {
+    live.loadingMore.first { !it }
+    if (live.stalled.value || live.cutShort) error(tr(R.string.couldn_t_load, name))
+    return live.songs.value
+}
+
 /** A collection whose songs keep arriving (continuation pages load in the background). */
 class LiveCollection(
     val page: CollectionPage,
@@ -1054,10 +1061,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     var description by remember(page.id) { mutableStateOf(page.description) }
     var pageMenu by remember { mutableStateOf(false) }
     // The whole list, whatever is filtered on the page, once its last page of songs is in.
-    val saveAsFile = com.prism.music.ui.components.rememberSaveAsFile(title) {
-        live.loadingMore.first { !it }
-        live.songs.value
-    }
+    val saveAsFile = com.prism.music.ui.components.rememberSaveAsFile(title) { wholeList(live, title) }
     fun shareTarget(): ShareTarget = when (type) {
         CollectionType.ALBUM -> ShareTarget(title, page.artists.joinToString(", ") { it.name }.ifBlank { page.subtitle }, page.releaseKind ?: tr(R.string.album), art, ShareLinks.album(page.id))
         CollectionType.PLAYLIST -> ShareTarget(

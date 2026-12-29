@@ -141,7 +141,9 @@ import kotlin.math.roundToInt
 @Composable
 internal fun LivePlayerScreen(live: LiveScreens, mainUp: () -> Boolean, onPlaysHere: () -> Unit) {
     val away = live.away ?: return
-    CompositionLocalProvider(LocalAwayPlayer provides away) { LivePlayerContent(live, away, mainUp, onPlaysHere) }
+    com.prism.music.ui.player.LyricCardHost {
+        CompositionLocalProvider(LocalAwayPlayer provides away) { LivePlayerContent(live, away, mainUp, onPlaysHere) }
+    }
 }
 
 /** How far the player is pulled down, and its way out: the normal player's. */

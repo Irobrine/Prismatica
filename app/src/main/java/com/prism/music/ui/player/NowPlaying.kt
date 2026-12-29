@@ -378,7 +378,11 @@ internal fun shownSongKey(currentId: String?, blendToId: String?): String? = ble
  * the queue live inside the player; the sleeve collapses into a header for them.
  */
 @Composable
-fun NowPlayingScreen(onCollapse: () -> Unit) {
+internal fun NowPlayingScreen(cardEncoder: () -> LyricVideoEncoder = ::CodecLyricVideoEncoder, onCollapse: () -> Unit) =
+    LyricCardHost(cardEncoder) { NowPlayingScreenContent(onCollapse) }
+
+@Composable
+private fun NowPlayingScreenContent(onCollapse: () -> Unit) {
     val c = LocalContainer.current
     val pc = c.player
     val nav = LocalNavigator.current
