@@ -331,7 +331,83 @@ class AccountSyncKeepsTest {
         assertEquals(setOf("PLnew", "PLone", "PLtwo"), c.library.playlists.value.map { it.id }.toSet())
     }
 
+    // ---- "Not for me" on a liked song (1.9.2)
+
+    /** Signed in, with song 1 liked; [told] gets the ratings in the order YouTube takes them. */
+    private suspend fun likedAndTold(told: MutableList<String>, unlike: () -> Int) {
+        net.answer = { endpoint, _, _ ->
+            if (!endpoint.startsWith("like/")) null else {
+                val code = if (endpoint == "like/removelike") unlike() else 200
+                told += endpoint
+                code to "{}"
+            }
+        }
+        signIn()
+        c.db.songs().upsertAll(listOf(liked(song(1), 1_000)))
+        until("liked") { c.library.isLiked(song(1)) }
+    }
+
+    /** The two were sent side by side: a "removelike" arriving second took the "Not for me" back on YouTube. */
+    @Test fun notForMeOnALikedSongUnlikesFirst() = runBlocking {
+        val told = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val held = FakeAccountNet.Held()
+        likedAndTold(told) { held.here(); 200 }
+        c.library.setDisliked(Song(song(1), "Song"), true)
+        until("unliking") { held.reached.count == 0L }
+        delay(300)
+        held.go.countDown()
+        until("both told") { told.size == 2 }
+        assertEquals(listOf("like/removelike", "like/dislike"), told.toList())
+        until("unliked here") { !c.library.isLiked(song(1)) }
+    }
+
+    @Test fun theDislikeGoesWhenTheUnlikeFails() = runBlocking {
+        val told = java.util.Collections.synchronizedList(mutableListOf<String>())
+        likedAndTold(told) { 500 }
+        c.library.setDisliked(Song(song(1), "Song"), true)
+        until("disliked") { "like/dislike" in told }
+        assertEquals("like/removelike", told.first())
+    }
+
     // ---- F9: Recently deleted
+
+    /** The delete's answer is lost with the connection: the copy stays, and a playlist still there isn't made twice. */
+    @Test fun aLostConnectionKeepsTheCopyAndMakesNoDouble() = runBlocking {
+        var lost = true
+        account(2) { endpoint, body ->
+            when {
+                lost && (endpoint == "playlist/delete" || endpoint == "like/removelike") -> throw java.io.IOException("made-up: connection lost")
+                endpoint == "browse" && FakeAccountNet.PLAYLISTS in body -> 200 to FakeAccountNet.playlists("PLone")
+                else -> null
+            }
+        }
+        signIn()
+        c.library.playlists.value = listOf(playlist("PLone"))
+        assertTrue(c.library.deletePlaylist(playlist("PLone")).isFailure)
+        assertEquals(listOf(song(1), song(2)), keptSongs())
+        lost = false
+        assertTrue(c.library.restoreDeleted("PLone").isSuccess)
+        assertEquals("still on YouTube: none made", 0, net.bodies("playlist/create").size)
+        assertEquals(null, keptSongs())
+        until("once in Library") { c.library.playlists.value.map { it.id } == listOf("PLone") }
+    }
+
+    /** ...and one that did go is made again from the copy. */
+    @Test fun aLostAnswerAfterADeleteCanBeRestored() = runBlocking {
+        var lost = true
+        account(2) { endpoint, body ->
+            when {
+                lost && (endpoint == "playlist/delete" || endpoint == "like/removelike") -> throw java.io.IOException("made-up: connection lost")
+                endpoint == "browse" && FakeAccountNet.PLAYLISTS in body -> 200 to FakeAccountNet.playlists("PLother")
+                else -> null
+            }
+        }
+        signIn()
+        c.library.deletePlaylist(playlist("PLone"))
+        lost = false
+        assertTrue(c.library.restoreDeleted("PLone").isSuccess)
+        assertEquals(1, net.bodies("playlist/create").size)
+    }
 
     /** A playlist "PLone" of [n] songs that can be deleted and made again; [other] answers first. */
     private fun account(n: Int, other: (String, String) -> Pair<Int, String>? = { _, _ -> null }) {

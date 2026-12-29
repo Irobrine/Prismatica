@@ -783,9 +783,17 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     /** True when this song is only here as a lossless file on the phone (not downloaded by Prism). */
     fun isLosslessOnly(id: String) = id in _lossless.value && id !in _media.value
 
-    fun download(song: Song, asIs: Boolean = false) {
+    /** [smart]: not the listener asking (Smart Downloads' own pick, a backup's list): whose it is stays as it was. */
+    fun download(song: Song, asIs: Boolean = false, smart: Boolean = false) {
         // A file on the phone is already offline.
         if (song.isLocal) return
+        // Asked for by the listener while Smart Downloads had it: theirs from now on, so switching that off keeps it.
+        if (!smart) c.scope.launch(Dispatchers.IO) {
+            val picks = setOf(song.id, keptAs(song.id)).filter { c.db.songs().get(it)?.smartDownload == true }
+            if (picks.isEmpty()) return@launch
+            picks.forEach { c.db.songs().setSmart(it, false) }
+            refreshSmartIds()
+        }
         c.keptPlaylists.forgive(setOf(song.id, keptAs(song.id)) + rowsKeptAs().filterValues { it == song.id }.keys)
         // A lossless file that was taken out of Downloads just comes back.
         if (c.losslessSync.unhide(song.id)) return
@@ -800,7 +808,7 @@ class DownloadRepository(private val context: Context, private val c: AppContain
                     com.prism.music.playback.AudioDiagnostics.log("download", "${song.id} is a music video: downloading its song ${audio.id} instead")
                     standIn(song.id, audio.id)
                 }
-                download(audio ?: song, asIs = true)
+                download(audio ?: song, asIs = true, smart = smart)
             }
             return
         }
@@ -847,7 +855,8 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     fun downloadAll(songs: List<Song>, rule: String? = null) {
         val wanted = PlaylistDownloads.wanted(songs, c.downloadSkips.ids.value, rowsKeptAs())
         rule?.let { noteAutomatic(it, wanted) }
-        wanted.forEach(::download)
+        // A restored backup asks again for Smart Downloads' picks too.
+        wanted.forEach { download(it, smart = rule == AUTO_RESTORED_BACKUP) }
     }
 
     /**

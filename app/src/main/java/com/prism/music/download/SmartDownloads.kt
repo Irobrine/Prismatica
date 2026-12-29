@@ -177,7 +177,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         c.downloads.noteAutomatic("smart downloads", toAdd)
         toAdd.forEach { song ->
             c.db.songs().put(song) { it.copy(smartDownload = true) }
-            c.downloads.download(song)
+            c.downloads.download(song, smart = true)
         }
         if (toAdd.isNotEmpty()) prefs.edit().putLong("last_added", now).apply()
         c.downloads.refreshSmartIds()

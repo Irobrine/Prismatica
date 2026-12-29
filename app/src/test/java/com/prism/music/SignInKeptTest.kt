@@ -1,6 +1,8 @@
 package com.prism.music
 
 import com.prism.music.data.model.AlbumItem
+import com.prism.music.data.model.PlaylistItem
+import com.prism.music.data.prefs.HomeSections
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,13 +54,33 @@ class SignInKeptTest {
         net.answer = { endpoint, _, _ -> if (endpoint == "browse") 200 to SIGNED_OUT else null }
         signIn()
         c.library.albums.value = listOf(AlbumItem("MPREb_1", "Made-up", "Someone", null))
+        c.library.playlists.value = listOf(PlaylistItem("PLone", "Made-up", "Someone", null))
+        c.offline.saveLibrary(c.library.playlists.value, c.library.albums.value, emptyList())
         c.library.sync()
+        assertEquals(listOf("PLone"), c.library.playlists.value.map { it.id })
+        assertEquals("kept for offline too", listOf("PLone"), c.offline.library()!!.playlists.map { it.id })
         assertEquals(false, c.innerTube.seen.value?.of(c.settings.current)?.signedIn)
         assertEquals(listOf("MPREb_1"), c.library.albums.value.map { it.id })
         // Taken as the account, an emptied library is one.
         net.answer = { endpoint, _, _ -> if (endpoint == "browse") 200 to SIGNED_OUT.replace("true", "false") else null }
         c.library.sync()
         assertEquals(emptyList<String>(), c.library.albums.value.map { it.id })
+        assertEquals(emptyList<String>(), c.library.playlists.value.map { it.id })
+    }
+
+    /** A 1.9.1 backup restored: Home is the same in that session as after the next start (no Continue or Radios row). */
+    @Test fun anOlderBackupsHomeIsTheSameAtOnce() = runBlocking {
+        fun rows() = c.settings.current.home.layout.map { it.key }
+        // This start's own look at Home, on the store from before the restore.
+        c.settings.addNewHomeSections()
+        File(app.filesDir, "restore_settings.json").writeText("""{"parts":["SETTINGS"],"values":{"onboarded":"b:true"}}""")
+        c.backup.applyRestoredSettings()
+        until("the old Home") { c.settings.current.onboarded && HomeSections.CONTINUE !in rows() && HomeSections.RADIOS !in rows() }
+        val first = rows()
+        // The next start.
+        c.settings.addNewHomeSections()
+        c.settings.editNow { }
+        assertEquals(first, rows())
     }
 
     /** Google refusing the connection (403 and its "Sorry..." page, no JSON) isn't a sign-out: all stays, and Home says nothing. */

@@ -97,6 +97,8 @@ data class DeletedPlaylist(
     val folder: String? = null,
     val thumbnail: String? = null,
     val short: Boolean = false,
+    /** The connection was lost while YouTube was asked to delete it: the playlist may still be there. */
+    val unsure: Boolean = false,
 ) {
     /** Whole days left before it goes for good (1 on the last day); 0 once it's due. */
     fun daysLeft(now: Long): Int = ((deletedAt + KEEP_MS - now + DAY_MS - 1) / DAY_MS).coerceAtLeast(0).toInt()
@@ -321,7 +323,8 @@ class PrismLibrary(private val dir: File) {
     fun deleteForever(id: String) {
         val copy = deletedCopy(id) ?: return
         dropDeleted(copy.id)
-        onDeleted(copy.id)
+        // One that may still be on YouTube keeps what is kept by its id.
+        if (!copy.unsure) onDeleted(copy.id)
     }
 
     /** Copies kept for 30 days go for good. */

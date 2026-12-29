@@ -38,9 +38,17 @@ private class RecordingLibraryRemote : LibraryRemote {
 
     override suspend fun likedSongs() = account
 
+    /** Likes and dislikes in the order the account takes them. */
+    val ratings = mutableListOf<String>()
+
+    override suspend fun dislike(videoId: String, disliked: Boolean) {
+        ratings += if (disliked) "dislike" else "undislike"
+    }
+
     override suspend fun like(videoId: String, liked: Boolean) {
         likes += videoId to liked
         onLike(videoId, liked)
+        ratings += if (liked) "like" else "unlike"
     }
 
     override suspend fun addToPlaylist(playlistId: String, videoId: String): Boolean {
@@ -88,6 +96,28 @@ class LibraryActionsTest {
     }
 
     private suspend fun YouTubeLibraryActions.likedSoon(want: (Set<String>) -> Boolean) = withTimeout(5_000) { likedIds.first(want) }
+
+    /** "Not for me" on a liked song: an unlike arriving after the dislike took it back on YouTube. */
+    @Test
+    fun notForMeUnlikesFirstAndDislikesEvenWhenTheUnlikeFails() = withDb { db, scope ->
+        val remote = RecordingLibraryRemote()
+        val a = actions(remote, db, scope = scope)
+        for (fails in listOf(false, true)) {
+            a.setLiked(song1, true)
+            a.likedSoon { song1.id in it }
+            remote.ratings.clear()
+            remote.onLike = { _, _ -> kotlinx.coroutines.delay(200); if (fails) { remote.ratings += "unlike failed"; throw IOException("made-up") } }
+            a.tellNotForMe(song1, true) { true }
+            assertEquals(listOf(if (fails) "unlike failed" else "unlike", "dislike"), remote.ratings)
+            remote.onLike = { _, _ -> }
+        }
+        // Taken back while the unlike was on its way: no dislike after all.
+        a.setLiked(song1, true)
+        a.likedSoon { song1.id in it }
+        remote.ratings.clear()
+        a.tellNotForMe(song1, true) { false }
+        assertEquals(listOf("unlike"), remote.ratings)
+    }
 
     @Test
     fun aLikeIsKeptAtOnceBeforeYouTubeAnswers() = withDb { db, scope ->

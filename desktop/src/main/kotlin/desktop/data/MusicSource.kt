@@ -255,18 +255,22 @@ class YouTubeMusicSource(
     private inline fun <reified T : Any> Result<List<T>>.orLast(last: List<T>?): List<T> =
         getOrElse { e -> last ?: (e as? YouTubeMusic.LibraryCutShort)?.read.orEmpty().filterIsInstance<T>() }
 
+    /** 1.9.2 (I430): nothing, from a YouTube that no longer takes the sign-in, is a failed read, not an empty list. */
+    private fun <T> List<T>.notFromSignedOut(): List<T> =
+        if (isEmpty() && ytm.answeredSignedOut) throw java.io.IOException("answered as signed out") else this
+
     override suspend fun library(): LibraryData = coroutineScope {
         // An account without an id can't be told from the next one: nothing of it is remembered.
         val account = ytm.accountDataSyncId?.takeIf { it.isNotBlank() }
         val last = lastRead.takeIf { account != null && it.account == account } ?: LastRead(account).also { lastRead = it }
         val playlistsJob = async {
-            runCatching { ytm.libraryPlaylists().filterIsInstance<PlaylistItem>() }
+            runCatching { ytm.libraryPlaylists().filterIsInstance<PlaylistItem>().notFromSignedOut() }
         }
         val albumsJob = async {
-            runCatching { ytm.libraryAlbums().filterIsInstance<AlbumItem>() }
+            runCatching { ytm.libraryAlbums().filterIsInstance<AlbumItem>().notFromSignedOut() }
         }
         val artistsJob = async {
-            runCatching { ytm.libraryArtists().filterIsInstance<ArtistItem>() }
+            runCatching { ytm.libraryArtists().filterIsInstance<ArtistItem>().notFromSignedOut() }
         }
         val likedJob = async {
             runCatching { ytm.likedSongs(limit = 500).songs }

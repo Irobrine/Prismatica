@@ -1594,6 +1594,8 @@ class YouTubeMusic(
 
     /** The account this client's calls go to (its data sync id), or null signed out. */
     val accountDataSyncId: String? get() = api.accountDataSyncId
+    /** [InnerTube.answeredSignedOut]. */
+    val answeredSignedOut: Boolean get() = api.answeredSignedOut
 
     /**
      * Sync 1b: every playlist in the library, read to the end, or an exception: a page that fails, or more pages than

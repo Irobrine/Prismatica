@@ -81,6 +81,25 @@ class DownloadsAfterRestartTest {
     private fun was(id: String, state: Int, data: String = json(Song(id, "Title"))) = index.putDownload(download(id, state, data))
     private fun state(id: String): Int? = index.getDownload(id)?.state
 
+    /** Smart Downloads switched off took a waiting song along that the listener had asked for too. */
+    @Test fun aPickTheListenerAskedForStaysWhenSmartDownloadsGoesOff() {
+        was("asked", Download.STATE_QUEUED)
+        was("pick", Download.STATE_QUEUED)
+        fun smart() = runBlocking { container.db.songs().smartDownloads().map { it.id }.toSet() }
+        runBlocking {
+            for (id in listOf("asked", "pick")) container.db.songs().put(Song(id, "Title")) { it.copy(smartDownload = true) }
+            container.downloads.awaitLoaded()
+        }
+        // The listener's album, and the worker's own call for its pick.
+        container.downloads.download(Song("asked", "Title"))
+        container.downloads.download(Song("pick", "Title"), smart = true)
+        until("theirs") { "asked" !in smart() }
+        assertEquals(setOf("pick"), smart())
+        container.downloads.dropWaitingSmart()
+        until("the pick dropped") { state("pick").let { it == null || it == Download.STATE_REMOVING } }
+        assertTrue(state("asked").let { it != null && it != Download.STATE_REMOVING })
+    }
+
     /** Smart Downloads' worker, started by itself, saw an empty list and fetched songs that were there. */
     @Test fun theListCanBeWaitedFor() {
         was("song", Download.STATE_COMPLETED)

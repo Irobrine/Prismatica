@@ -103,6 +103,8 @@ class InnerTube(
 
     /** Requests go out as the signed-in account. */
     val signedIn: Boolean get() = current.isLoggedIn
+    /** YouTube's last answer didn't take the sign-in: an empty list from it says nothing about the account. */
+    val answeredSignedOut: Boolean get() = seen.value?.of(current)?.signedIn == false
     /** The data sync id of the account these calls go to, or null signed out (sync 1b keys its links by it). */
     val accountDataSyncId: String? get() = current.takeIf { it.isLoggedIn }?.dataSyncId
 

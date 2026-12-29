@@ -261,13 +261,16 @@ class LibraryRepository(private val c: AppContainer) {
         dislikedIds.value = next
         dislikePrefs.edit().putStringSet("ids", next).apply()
         com.prism.music.sync.SyncSignal.changed()
-        if (disliked && isLiked(song.id)) setLiked(song, false)
+        val unlike = disliked && isLiked(song.id) && !song.isRss
+        if (unlike) c.sessionTaste.unliked(song)
         c.scope.launch(Dispatchers.IO) {
             if (disliked && c.downloads.downloads.value.containsKey(song.id) && songs.get(song.id)?.smartDownload == true) {
                 c.downloads.remove(song.id, byListener = false)
             }
-            // Tells YouTube Music too, so its recommendations learn from it.
-            if (c.settings.current.isLoggedIn) runCatching { c.ytm.dislike(song.id, disliked) }
+            // The unlike first, then the dislike: a "removelike" that arrives second takes the dislike back.
+            if (unlike) runCatching { likeNow(song, false) }
+            // Tells YouTube Music too, so its recommendations learn from it (unless it was taken back meanwhile).
+            if (c.settings.current.isLoggedIn && isDisliked(song.id) == disliked) runCatching { c.ytm.dislike(song.id, disliked) }
         }
     }
 
@@ -611,8 +614,15 @@ class LibraryRepository(private val c: AppContainer) {
                 // The copy kept for offline still had it: it was back at the next start without a connection.
                 persist(run, taken = true)
             }
-            .onFailure {
-                c.prismLibrary.dropDeleted(item.id)
+            .onFailure { e ->
+                val refused = owned.exceptionOrNull() is com.prism.music.data.innertube.InnerTubeException
+                if (refused && e is com.prism.music.data.innertube.InnerTubeException) c.prismLibrary.dropDeleted(item.id)
+                // A lost connection doesn't say whether YouTube deleted it: the copy stays, checked before a restore.
+                else {
+                    // Refused as not theirs to delete: a saved one is kept as saved.
+                    if (refused && songs != null && (item as? PlaylistItem)?.owned != true) keepCopy(item, false, songs, folder)
+                    c.prismLibrary.deletedCopy(item.id)?.let { c.prismLibrary.keepDeleted(it.copy(unsure = true)) }
+                }
                 // Only this one goes back: the list may have changed meanwhile.
                 val at = before.indexOfFirst { it.id == item.id }
                 ifStill(run) {
@@ -677,7 +687,11 @@ class LibraryRepository(private val c: AppContainer) {
         return runCatching {
             var say: String? = null
             var whole = true
-            val new = if (copy.saved != null) {
+            // Its delete's answer was lost and YouTube still has it: no second one.
+            val new = if (copy.unsure && fetchPlaylists().any { PrismLibrary.samePlaylist(it.id, copy.id) }) {
+                refreshCollections()
+                copy.id
+            } else if (copy.saved != null) {
                 c.ytm.setLibrarySaved(copy.id.removePrefix("VL"), true)
                 refreshCollections()
                 copy.id
@@ -912,7 +926,13 @@ class LibraryRepository(private val c: AppContainer) {
     internal suspend fun reloadPlaylists(run: Job = reads) {
         // Sync 1b: this phone's mirrors of Prism's playlists show as the Prism playlists they are, not twice.
         runCatching {
-            val fresh = c.playlistMirror.withoutMirrors(withPending(fetchPlaylists()))
+            val read = fetchPlaylists()
+            // 1.9.2 (I430), as [readInto] does: nothing, from a YouTube that no longer takes the sign-in, isn't an empty library.
+            if (read.isEmpty() && c.innerTube.seen.value?.of(c.settings.current)?.signedIn == false) {
+                com.prism.music.playback.AudioDiagnostics.log("library", "the account's playlists came back empty, answered as signed out: kept the last list")
+                return
+            }
+            val fresh = c.playlistMirror.withoutMirrors(withPending(read))
             ifStill(run) { playlists.value = fresh; noteRead(AccountList.PLAYLISTS) }
         }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it

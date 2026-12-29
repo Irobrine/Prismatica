@@ -39,6 +39,9 @@ class LibraryLastReadTest {
     /** The part of a request whose answer fails. */
     @Volatile private var fails = "nothing"
 
+    /** YouTube answers the playlists as an empty list, and says whether it took the sign-in. */
+    @Volatile private var emptyAs: Boolean? = null
+
     private fun page(type: String, ids: List<String>, next: String? = null): String {
         val cards = ids.joinToString(",") {
             """{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Made-up $it"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"$it",
@@ -56,6 +59,8 @@ class LibraryLastReadTest {
             val (code, text) = when {
                 endpoint.isEmpty() -> 200 to "<html></html>"
                 fails in body -> 500 to "{}"
+                emptyAs != null && "FEmusic_liked_playlists" in body ->
+                    200 to """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":${emptyAs == false}}},"contents":{"gridRenderer":{"items":[]}}}"""
                 "FEmusic_liked_playlists" in body -> 200 to page("MUSIC_PAGE_TYPE_PLAYLIST", listOf("VLPLone"))
                 "FEmusic_liked_albums" in body -> 200 to page("MUSIC_PAGE_TYPE_ALBUM", listOf("MPREb_1"), next = "albums2")
                 "\"albums2\"" in body -> 200 to page("MUSIC_PAGE_TYPE_ALBUM", listOf("MPREb_2"))
@@ -78,6 +83,19 @@ class LibraryLastReadTest {
             assertEquals(part, listOf("MPREb_1", "MPREb_2"), again.albumIds())
             assertTrue("known, so whole", again.whole)
         }
+    }
+
+    /** 1.9.2 (I430): nothing from a YouTube that no longer takes the sign-in isn't an empty library. */
+    @Test fun anEmptyListAnsweredAsSignedOutIsNotTheAccounts() = runBlocking {
+        val kept = OfflineLibrary(android.content.Context(tmp.root))
+        val offline = OfflineMusicSource(source, kept, { emptyList() }, { true }, { emptyList() })
+        offline.library()
+        emptyAs = false
+        assertEquals(listOf("PLone"), offline.library().playlists.map { it.id })
+        assertEquals(listOf("PLone"), kept.library()!!.playlists.map { it.id })
+        // Taken as the account, an empty list is one.
+        emptyAs = true
+        assertEquals(emptyList<String>(), offline.library().playlists.map { it.id })
     }
 
     @Test fun anotherAccountNeverGetsIt() = runBlocking {
