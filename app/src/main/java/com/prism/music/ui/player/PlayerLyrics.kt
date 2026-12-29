@@ -1406,6 +1406,36 @@ internal fun displayedLyricLine(
 /** The lines on the lyric card being shared, as they are shown, with their word times: the phone's sheet makes its video from them. */
 internal val LocalCardLines = androidx.compose.runtime.staticCompositionLocalOf<List<LyricLine>> { emptyList() }
 
+/** The lyric card open before it is shared: what it says, its lines, and the shape and style picked. */
+internal class OpenLyricCard(context: android.content.Context) {
+    val choice = LyricCardChoice(context)
+    var content by mutableStateOf<LyricCardContent?>(null)
+    var lines by mutableStateOf(emptyList<LyricLine>())
+    var onShared: () -> Unit = {}
+
+    @Composable
+    fun Sheet(encoder: () -> LyricVideoEncoder = ::CodecLyricVideoEncoder) {
+        val shown = content ?: return
+        CompositionLocalProvider(LocalCardLines provides lines) {
+            LyricCardSheet(shown, choice, onDismiss = { content = null }, onShared = { onShared() }, encoder = encoder)
+        }
+    }
+}
+
+private val LocalOpenLyricCard = androidx.compose.runtime.staticCompositionLocalOf<OpenLyricCard?> { null }
+
+/**
+ * Holds the lyric card above [player]: turning the phone, or a split screen resized, builds another lyrics panel, and
+ * the card, its lines and a video being made must outlast that.
+ */
+@Composable
+internal fun LyricCardHost(encoder: () -> LyricVideoEncoder = ::CodecLyricVideoEncoder, player: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val open = remember { OpenLyricCard(context) }
+    CompositionLocalProvider(LocalOpenLyricCard provides open, content = player)
+    open.Sheet(encoder)
+}
+
 /**
  * Resolves every line in [lines] through [displayedLyricLine] and [LyricsLook.shown] (#816: shared by the
  * one-line strip and Immersive mode so "Show only the translation" behaves the same as [LyricsPanel]).
@@ -1586,10 +1616,8 @@ fun LyricsPanel(
         picking(hasPicks)
         onDispose { if (hasPicks) picking(false) }
     }
-    val card = remember { LyricCardChoice(context) }
-    // The card on screen before it is shared. Not tied to the song: one that changes underneath leaves the card up.
-    var preview by remember { mutableStateOf<LyricCardContent?>(null) }
-    var cardLines by remember { mutableStateOf(emptyList<LyricLine>()) }
+    val above = LocalOpenLyricCard.current
+    val open = above ?: remember { OpenLyricCard(context) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val pickLine: (Int) -> Unit = { i ->
         if (lines.getOrNull(i)?.let { LyricShare.canPick(it, synced) } == true) {
@@ -1602,11 +1630,7 @@ fun LyricsPanel(
         }
     }
 
-    preview?.let {
-        CompositionLocalProvider(LocalCardLines provides cardLines) {
-            LyricCardSheet(it, card, onDismiss = { preview = null }, onShared = { picked = emptyList() })
-        }
-    }
+    if (above == null) open.Sheet()
 
     if (lines.isEmpty()) {
         Box(modifier.pointerInput(Unit) { detectTapGestures { onRevealControls() } }, contentAlignment = Alignment.Center) {
@@ -1841,16 +1865,17 @@ fun LyricsPanel(
     // Over that strip, or with the controls hidden its first tap only brought them back.
     BackToSungLine(if (picked.isEmpty()) strayed else 0, settings.performanceMode, Modifier.align(Alignment.BottomEnd).padding(bottom = 24.dp)) { browsing = false }
     if (picked.isNotEmpty()) LyricShareBar(
-        count = picked.size, card = card,
+        count = picked.size, card = open.choice,
         onShare = {
             // What the page shows: the translation with "Show only the translation", the romanized line with "Instead".
-            cardLines = picked.sorted().mapNotNull { i ->
+            open.lines = picked.sorted().mapNotNull { i ->
                 lines.getOrNull(i)?.let { l ->
                     displayedLyricLine(l, roman?.getOrNull(i), romanInstead, translatedLine(translation, i, l.text), translateOnly).line.takeIf { it.text.isNotBlank() }
                 }
             }
             val song = state.song
-            preview = LyricCardContent(cardLines.map { it.text.trim() }, song.title, song.artistText, com.prism.music.data.PlaylistCovers.artOf(song))
+            open.onShared = { picked = emptyList() }
+            open.content = LyricCardContent(open.lines.map { it.text.trim() }, song.title, song.artistText, com.prism.music.data.PlaylistCovers.artOf(song))
         },
         onCancel = { picked = emptyList() },
         modifier = Modifier.align(Alignment.BottomCenter),
