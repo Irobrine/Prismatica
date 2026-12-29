@@ -97,7 +97,12 @@ class RadioBuilder(
         job?.cancel()
         // The radio playing now has all it will get from its picks: autoplay carries it on should the new one never start.
         run?.filling = false
-        job = c.scope.launch(Dispatchers.Main.immediate) { build(recipe, name ?: tr(R.string.radio, com.prism.music.data.SavedRadios.defaultName(recipe)), "$ORIGIN${savedId ?: System.nanoTime()}") }
+        val origin = "$ORIGIN${savedId ?: System.nanoTime()}"
+        job = c.scope.launch(Dispatchers.Main.immediate) {
+            // Left part way (something else put on): no longer filling, so autoplay carries it on if it's brought back.
+            try { build(recipe, name ?: tr(R.string.radio, com.prism.music.data.SavedRadios.defaultName(recipe)), origin) }
+            finally { run?.takeIf { it.source.originId == origin }?.filling = false }
+        }
         return true
     }
 
