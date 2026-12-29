@@ -210,6 +210,10 @@ class Fix192PhoneTest {
         compose.onNode(hasText(title) and hasSetTextAction().not()).performClick()
         compose.waitUntil(10_000) { sheets() == 1 }
         closeSheet()
+        // The same result once more: the sheet opens again.
+        compose.onNode(hasText(title) and hasSetTextAction().not()).performClick()
+        compose.waitUntil(10_000) { sheets() == 1 }
+        closeSheet()
         window = WindowLayout(400, 915, false)
         compose.waitForIdle()
         window = WindowLayout(900, 915, false)

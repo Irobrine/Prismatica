@@ -321,10 +321,13 @@ internal suspend fun orSaved(c: com.prism.music.AppContainer, id: String, load: 
     }
 }
 
-/** Every song of [live] once its loading ends, for a saved file. Throws when it stopped partway: that isn't the list. */
+/** The most songs a page loads. */
+private const val MOST_SONGS = 5_000
+
+/** Every song of [live] once its loading ends (at most [MOST_SONGS]), for a saved file. Throws when it stopped partway: that isn't the list. */
 internal suspend fun wholeList(live: LiveCollection, name: String): List<Song> {
     live.loadingMore.first { !it }
-    if (live.stalled.value || live.cutShort) error(tr(R.string.couldn_t_load, name))
+    if (live.stalled.value || live.cutShort && live.songs.value.size < MOST_SONGS) error(tr(R.string.couldn_t_load, name))
     return live.songs.value
 }
 
@@ -389,7 +392,7 @@ class LiveCollection(
             var failed = false
             while (true) {
                 val at = token ?: break
-                if (at in seenTokens || songs.value.size >= 5_000) break
+                if (at in seenTokens || songs.value.size >= MOST_SONGS) break
                 val chunk = fetch(at)
                 if (chunk == null) {
                     failed = true

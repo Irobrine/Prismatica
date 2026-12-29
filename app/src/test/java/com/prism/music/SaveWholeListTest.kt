@@ -33,6 +33,18 @@ class SaveWholeListTest {
         }
     }
 
+    /** A page loads 5,000 songs at most: those are saved, as before. */
+    @Test fun aListAtTheMostAPageLoadsIsSaved() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val many = (1..5_000).map { Song("song%07d".format(it), "Song $it") }
+            val live = LiveCollection(first.copy(songs = many), scope, { throw IOException("not asked") }, retryDelayMs = 0L)
+            assertEquals(5_000, wholeList(live, "Long").size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun aWholeListIsSaved() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {

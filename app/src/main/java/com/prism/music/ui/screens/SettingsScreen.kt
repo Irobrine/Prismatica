@@ -169,6 +169,8 @@ private fun SettingsHost(bottomPadding: Dp, target: SettingsTarget?) {
     val window = com.prism.music.ui.theme.LocalWindowLayout.current
     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsPageId.entries.first().key) }
     var openFind by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    // The same searched sheet picked once more: the page is built again, so it opens again.
+    var sheetPicks by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
     // #895: a Layout picked on the page beside the list that leaves no room for two keeps that page, on its own.
     var lastChoice by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(window.choice) }
     var wasBeside by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(window.listDetail) }
@@ -190,10 +192,13 @@ private fun SettingsHost(bottomPadding: Dp, target: SettingsTarget?) {
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.width(if (window.width == com.prism.music.ui.theme.WidthClass.EXPANDED) 400.dp else 300.dp).fillMaxHeight()) {
-            SettingsRoot(bottomPadding, showBack, selected = SettingsPageId.of(open), searchFocus = searchFocus) { page, group -> open = page.key; openFind = group }
+            SettingsRoot(bottomPadding, showBack, selected = SettingsPageId.of(open), searchFocus = searchFocus) { page, group ->
+                open = page.key; openFind = group
+                if (group?.contains(SETTINGS_SHEET_MARK) == true) sheetPicks++
+            }
         }
         Box(Modifier.weight(1f).fillMaxHeight()) {
-            androidx.compose.runtime.key(open, openFind) {
+            androidx.compose.runtime.key(open, openFind, sheetPicks) {
                 SettingsDestination(
                     bottomPadding, SettingsTarget(SettingsPageId.of(open) ?: SettingsPageId.entries.first(), openFind), showBack = false,
                     // The search is the root's, right beside the page.
