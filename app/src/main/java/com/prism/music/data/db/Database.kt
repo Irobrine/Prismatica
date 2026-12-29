@@ -327,6 +327,10 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<SongEntity>
 
+    /** A song's length as kept, and again when it's learned (I547); null while there's no row. */
+    @Query("SELECT durationSec FROM songs WHERE id = :id")
+    fun lengthFlow(id: String): Flow<Int?>
+
     @Upsert
     suspend fun upsert(song: SongEntity)
 

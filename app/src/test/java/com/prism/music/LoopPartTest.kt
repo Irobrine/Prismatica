@@ -11,7 +11,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -349,6 +351,27 @@ class LoopPartTest {
     @Test fun theTagShowsTheLoopAndOneTapEndsIt() {
         shots("")
         compose.onNodeWithText(app.getString(R.string.loop_chip, "0:04", "0:12")).assertExists()
+        compose.onNodeWithContentDescription(app.getString(R.string.loop_end)).performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertFalse(loop.on)
+        assertEquals(0, tags())
+    }
+
+    /** 1.9.2's round on the A16: nothing in immersive mode said a part was looping. A tap brings the tag up with the song's name. */
+    @Test fun immersiveModeShowsItToo() {
+        c.settings.setImmersivePlayer(true)
+        until("immersive mode is on") { c.settings.current.immersivePlayer }
+        play(from = 5_000)
+        assertTrue(loop.set(4_000, 12_000))
+        compose.mainClock.autoAdvance = false
+        content { NowPlayingScreen(onCollapse = {}) }
+        compose.mainClock.advanceTimeBy(1_500)
+        if (tags() == 0) {
+            compose.onAllNodes(isRoot())[0].performTouchInput { click(center) }
+            compose.mainClock.advanceTimeBy(1_500)
+        }
+        picture("loop-immersive")
+        assertEquals(1, tags())
         compose.onNodeWithContentDescription(app.getString(R.string.loop_end)).performClick()
         compose.mainClock.advanceTimeBy(500)
         assertFalse(loop.on)

@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.times
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.BrowseItem
@@ -918,6 +919,27 @@ private fun HeaderPicture(header: com.prism.music.data.prefs.HomeHeader, picture
 @Composable
 internal fun HomeDate(today: String) = com.prism.music.ui.components.Eyebrow(today, maxLines = 2)
 
+/**
+ * The greeting on one row where a slightly smaller size (down to [GREETING_LEAST]) gets it there: beside three round
+ * buttons "Good morning" stood on two rows on a 384 dp phone. Longer ones keep their size and take two rows.
+ */
+@Composable
+internal fun GreetingText(greeting: String) {
+    val style = com.prism.music.ui.components.pageTitleStyle()
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    BoxWithConstraints {
+        val fitted = remember(greeting, style, constraints.maxWidth) {
+            fun rows(s: androidx.compose.ui.text.TextStyle) = measurer.measure(greeting, s, constraints = androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth)).lineCount
+            if (rows(style) == 1) style
+            else generateSequence(0.96f) { it - 0.04f }.takeWhile { it >= GREETING_LEAST }
+                .map { style.copy(fontSize = style.fontSize * it, lineHeight = if (style.lineHeight.isSpecified) style.lineHeight * it else style.lineHeight) }.firstOrNull { rows(it) == 1 } ?: style
+        }
+        Text(greeting, style = fitted, maxLines = 2)
+    }
+}
+
+private const val GREETING_LEAST = 0.79f
+
 /** The greeting (unless [showGreeting] is off: just the buttons) and Home's round buttons. */
 @Composable
 private fun HomeTopRow(greeting: String, today: String, showGreeting: Boolean) {
@@ -930,7 +952,7 @@ private fun HomeTopRow(greeting: String, today: String, showGreeting: Boolean) {
     ) {
         if (showGreeting) Column(Modifier.weight(1f)) {
             HomeDate(today)
-            Text(greeting, style = com.prism.music.ui.components.pageTitleStyle(), maxLines = 2)
+            GreetingText(greeting)
             val profile by LocalContainer.current.account.profile.collectAsState()
             val name = profile?.name ?: settings.accountName
             if (settings.greetingShowName && name.isNotBlank()) Text(
@@ -1092,6 +1114,7 @@ private fun GreetingSection(cfg: HomeSectionConfig, recent: List<Song>) {
     /** [playable]: what holding the tile offers to play (null for pages like Replay or Search). */
     data class Tile(val title: String, val icon: ImageVector?, val image: String?, val playable: Playable?, val onClick: () -> Unit)
     val prismLists by c.prismLibrary.lists.collectAsState()
+    val youtubeLists by c.library.playlists.collectAsState()
     val tiles = buildList {
         settings.home.shortcuts.forEach { sc ->
             val (icon, route) = when (sc) {
@@ -1111,12 +1134,7 @@ private fun GreetingSection(cfg: HomeSectionConfig, recent: List<Song>) {
             }
             add(Tile(sc.label, icon, null, playable) { nav.go(route) })
         }
-        settings.home.playlists.forEach { pin ->
-            val prism = pin.id.startsWith(com.prism.music.data.PrismLibrary.PREFIX)
-            // A deleted Prism playlist's pin has nothing to open.
-            if (prism && prismLists.none { it.id == pin.id }) return@forEach
-            // A Prism playlist shows its current name and cover (it changes on the phone; the pin keeps a copy).
-            val pl = prismLists.firstOrNull { it.id == pin.id }?.item()?.let { pin.copy(title = it.title, thumbnail = it.thumbnail ?: pin.thumbnail) } ?: pin
+        com.prism.music.data.currentHomePins(settings.home.playlists, youtubeLists, prismLists).forEach { pl ->
             val art = c.covers.art(pl.id, pl.thumbnail)
             add(Tile(pl.title, null, art, Playable.Of(PlaylistItem(pl.id, pl.title, tr(R.string.playlist), art))) { nav.go(Routes.playlist(pl.id)) })
         }

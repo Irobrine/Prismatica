@@ -284,6 +284,16 @@ class CoverTapActionTest {
             assertFalse(fullBleedShowsIn(l, wide = true))
         }
     }
+    /** A16 in Arabic: a tap on the right went ahead, and its label came up on the left. */
+    @Test fun theSeekLabelIsOnTheTappedSideRightToLeftToo() {
+        val room = androidx.compose.ui.unit.IntSize(100, 40)
+        val label = androidx.compose.ui.unit.IntSize(20, 10)
+        for (way in androidx.compose.ui.unit.LayoutDirection.entries) {
+            assertEquals(80, com.prism.music.ui.player.SeekFlash(true, 1, 0L).side.align(label, room, way).x)
+            assertEquals(0, com.prism.music.ui.player.SeekFlash(false, 1, 0L).side.align(label, room, way).x)
+        }
+    }
+
     /** A16 check: the third tap lands a double tap's wait after its press, so the label must outlast the chain by that. */
     @Test fun theSeekLabelOutlastsTheChainByADoubleTapsWait() {
         assertTrue(com.prism.music.ui.player.SEEK_LABEL_MS >= com.prism.music.ui.player.SEEK_CHAIN_MS + 300)

@@ -101,6 +101,25 @@ internal fun broughtMessage(stats: HistoryImporter.Stats?, songsKnown: Boolean =
 }
 
 /**
+ * I500: the history an import brought, when Replay and Rewind don't count it yet; null when there's nothing to say
+ * (nothing of it came or was here, or it's counted already).
+ */
+internal fun uncounted(stats: HistoryImporter.Stats?, source: ImportSource, counted: Set<ImportSource>): ImportSource? =
+    source.takeIf { stats != null && (stats.stored > 0 || stats.alreadyThere > 0) && it !in counted }
+
+/**
+ * I500: said right after an import: Replay and Rewind count it only once "Count history from" is set, with the switch
+ * for it here. Off until the listener turns it on, as it was.
+ */
+@Composable
+internal fun CountThisHistory(source: ImportSource, counted: Boolean, onChange: (Boolean) -> Unit) {
+    Group(tr(R.string.imp_history)) {
+        Note(tr(R.string.imp_count_history_info))
+        Toggle(tr(R.string.imp_count_history_from), source.label, counted, onChange = onChange)
+    }
+}
+
+/**
  * What Bring your history says when a picked file is looked at, or null to show what's in it. A Takeout history that
  * was read but had no YouTube Music plays says so, with how many entries it read, rather than "nothing Prism can bring".
  */
@@ -146,6 +165,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
     val scope = rememberCoroutineScope()
     val imports = c.imports
     val summaries by imports.summaries.collectAsState(emptyList())
+    val counted by imports.counted.collectAsState()
     val statuses by imports.statuses.collectAsState(emptyList())
     val reading by imports.reading.collectAsState()
     val mobile by imports.matchOnMobile.collectAsState()
@@ -161,6 +181,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
     var preview by remember { mutableStateOf<ImportPreview?>(null) }
     var looking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var toCount by rememberSaveable { mutableStateOf<ImportSource?>(null) }
     var removing by remember { mutableStateOf<ImportSource?>(null) }
     var client by remember { mutableStateOf<Pair<ClientBackup.Data, ClientImport.News>?>(null) }
     var lastFmPeek by remember { mutableStateOf<com.prism.music.data.imports.LastFmPeek.Peek?>(null) }
@@ -173,7 +194,10 @@ fun BringHistoryScreen(bottomPadding: Dp) {
     var skipPlaylists by remember(preview) { mutableStateOf(emptySet<Int>()) }
     var choosingPlaylists by remember { mutableStateOf(false) }
 
-    fun done(stats: HistoryImporter.Stats?, songsKnown: Boolean = false) { message = broughtMessage(stats, songsKnown) }
+    fun done(stats: HistoryImporter.Stats?, source: ImportSource, songsKnown: Boolean = false) {
+        message = broughtMessage(stats, songsKnown)
+        toCount = uncounted(stats, source, imports.counted.value)
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
         val s = source ?: return@rememberLauncherForActivityResult
@@ -186,7 +210,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
         val (s, picked) = pickedNow ?: return@LaunchedEffect
         // Taken off at once; the look goes on in the page's scope (clearing it restarts this effect).
         imports.picked.value = null
-        uris = picked; preview = null; client = null; lastFmPeek = null; message = null; looking = true
+        uris = picked; preview = null; client = null; lastFmPeek = null; message = null; toCount = null; looking = true
         scope.launch {
             if (s == ImportSource.CLIENT) {
                 val read = runCatching { imports.previewClient(picked.first()) }
@@ -280,7 +304,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
                         }
                         // 1.8.1: a look first (how many scrobbles, from when to when), then Bring them.
                         else if (reading == null && !looking) {
-                            message = null; preview = null; lastFmPeek = null; looking = true
+                            message = null; toCount = null; preview = null; lastFmPeek = null; looking = true
                             scope.launch {
                                 val result = imports.previewLastFm()
                                 val peek = result.peek
@@ -311,6 +335,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
         }
         if (looking) item(key = "looking") { com.prism.music.ui.components.LoadingState() }
         message?.let { m -> item(key = "message") { Text(m, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp)) } }
+        toCount?.let { s -> item(key = "count") { CountThisHistory(s, s in counted) { imports.setCounted(s, it) } } }
         lastFmPeek?.let { p ->
             item(key = "lastfm") {
                 Group(tr(R.string.imp_whats_in_it)) {
@@ -332,7 +357,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
                                         message = HistoryImports.lastFmPreviewError(e)
                                         return@launch
                                     }
-                                    done(stats)
+                                    done(stats, ImportSource.LASTFM)
                                 }
                             },
                             enabled = reading == null,
@@ -368,7 +393,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
                             onClick = {
                                 val choice = ClientImport.Choice(history && news.plays > 0, liked && news.liked > 0, playlists)
                                 client = null
-                                c.scope.launch { done(runCatching { imports.bringClient(data, choice) }.getOrNull(), songsKnown = true) }
+                                c.scope.launch { done(runCatching { imports.bringClient(data, choice) }.getOrNull(), ImportSource.CLIENT, songsKnown = true) }
                             },
                             enabled = reading == null && !news.isEmpty && ((history && news.plays > 0) || (liked && news.liked > 0) || (playlists && news.playlists + news.playlistSongs > 0)),
                         ) { Text(tr(R.string.imp_bring_them)) }
@@ -430,7 +455,7 @@ fun BringHistoryScreen(bottomPadding: Dp) {
                                 val s = p.source
                                 val picked = uris
                                 preview = null
-                                c.scope.launch { done(runCatching { imports.bring(s, picked, choice, p) }.getOrNull()) }
+                                c.scope.launch { done(runCatching { imports.bring(s, picked, choice, p) }.getOrNull(), s) }
                             },
                             enabled = reading == null && (history || liked || playlists || albums || artists),
                         ) { Text(tr(R.string.imp_bring_them)) }
@@ -509,12 +534,18 @@ private fun YouTubeLiveGroup() {
     val on by live.on.collectAsState()
     val last by live.lastCheck.collectAsState()
     val guard by live.guard.state.collectAsState()
+    val lastWhy by live.guard.why.collectAsState()
+    val online by c.network.online.collectAsState()
+    // "You're offline" only while that's so, not until the next read.
+    val why = lastWhy.takeUnless { online && it == com.prism.music.data.imports.LiveGuard.Why.OFFLINE }
     Group(tr(R.string.ytlive_group)) {
         if (!signedIn) {
             Item(tr(R.string.ytlive_title), tr(R.string.ytlive_sign_in), onClick = {}, icon = PrismIcons.History, info = tr(R.string.ytlive_info))
         } else {
             val detail = when {
                 !on -> tr(R.string.ytlive_sub_off)
+                why == com.prism.music.data.imports.LiveGuard.Why.REFUSED -> tr(R.string.youtube_is_refusing_connection)
+                why == com.prism.music.data.imports.LiveGuard.Why.OFFLINE -> tr(R.string.you_re_offline)
                 guard == com.prism.music.data.imports.LiveGuard.State.PAUSED -> tr(R.string.ytlive_sub_paused)
                 guard == com.prism.music.data.imports.LiveGuard.State.NOT_ANSWERING -> tr(R.string.ytlive_sub_retry)
                 last == null -> tr(R.string.ytlive_sub_first)

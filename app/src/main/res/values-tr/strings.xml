@@ -1370,7 +1370,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">tema ön ayar kâğıt gece yarısı neon yumuşak stüdyo yerleşik hazır</string>
     <string name="saved_theme_preset_save_rename_duplicate">kaydedilmiş tema ön ayar kaydet yeniden adlandır çoğalt sil paylaş qr kod</string>
     <string name="gallery_github_themes_shared_download_others">galeri github temalar paylaşılan indir diğerleri topluluk</string>
-    <string name="gallery_offline">galeri çevrimdışı</string>
     <string name="gallery_github_themes">galeri github temalar</string>
     <string name="gallery_github_pull_request_contribute_share">galeri github pull request katkı paylaş tema</string>
     <string name="camera_theme_share_friend">kamera tema paylaş arkadaş</string>
@@ -2203,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">Herhangi bir şarkının ⋯ menüsünden şarkı ekle: şarkılar %1$s kişisinin sırasına gider.</string>
     <string name="leave">Ayrıl</string>
     <string name="nothing_playing_yet">Henüz çalan bir şey yok</string>
-    <string name="everyone_needs_prism_on_the_same">• Herkesin aynı Wi-Fi\'da ya da bir telefonun hotspot\'unda Prism Music\'i olmalı.</string>
+    <string name="everyone_needs_prism_on_the_same">• Bir oturum için herkesin aynı Wi-Fi\'da ya da bir telefonun hotspot\'unda Prism Music\'i olmalı. Başka yerdeki arkadaşlarına parti bağlantısı gönder.</string>
     <string name="each_phone_streams_the_music_itself">• Her telefon müziği kendisi akışla çalar, bu yüzden konuklar kendi verilerini ya da Wi-Fi\'larını kullanır.</string>
     <string name="phones_talk_to_each_other_directly">• Telefonlar birbirleriyle doğrudan konuşur. Prism Music sunucusu yoktur ve oturum bitince hiçbir şey paylaşılmaz.</string>
     <string name="some_public_and_work_wi_fi">• Bazı halka açık ve iş Wi-Fi ağları telefonları birbirinden ayırır; orada bir hotspot işe yarar.</string>
@@ -2472,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">Çalma listeleri oluştur ve albümleri kaydet: hesap olmadan bu telefonda saklanırlar</string>
     <string name="a_prism_account_settings_at_the">Prism Hesabı (Ayarlar\'ın en üstünde) adın ve resmindir (bir fotoğraf ya da Prism Music\'inkilerden biri), hepsi bu telefonda; YouTube Music kitaplığının bir kopyasını saklayabilir</string>
     <string name="blend_makes_a_playlist_of_two">Blend, bir arkadaşınla iki zevkten bir çalma listesi yapar: birbirinizin kodunu tarayın, iki telefon da alsın</string>
-    <string name="listen_together_plays_in_step_with">Birlikte Dinle, aynı Wi-Fi\'daki arkadaşlarla senkronize çalar</string>
+    <string name="listen_together_plays_in_step_with">Birlikte Dinle, aynı Wi-Fi\'daki arkadaşlarla, parti bağlantısıyla da her yerdekilerle senkronize çalar</string>
     <string name="your_listening_recapped_on_your_phone">Dinlediklerinin özeti, telefonunda.</string>
     <string name="replay_your_top_songs_artists_and">Replay: herhangi bir dönem için en çok dinlediğin şarkılar, sanatçılar ve türler</string>
     <string name="rewind_your_year_in_music_as">Rewind: her Aralık, müzikle geçen yılın bir hikâye olarak</string>
@@ -2793,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">Ya da YouTube Music kitaplığını eşitlemek için oturum aç</string>
     <string name="your_listening_recap">Dinleme özetin</string>
     <string name="shows_and_episodes">Programlar ve bölümler</string>
-    <string name="with_friends_on_the_same_wi">Aynı Wi-Fi\'daki arkadaşlarla</string>
+    <string name="with_friends_on_the_same_wi">Yakın ya da uzak arkadaşlarla</string>
     <string name="a_playlist_of_two_tastes">İki zevkten bir çalma listesi</string>
     <string name="songs_found_by_listening">Dinlenerek bulunan şarkılar</string>
     <string name="make_one_on_youtube_music">YouTube Music\'te bir tane oluştur</string>
@@ -3226,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube şu an istekleri sınırlıyor. Birkaç dakika sonra tekrar dene.</string>
     <string name="youtube_is_refusing_connection">YouTube şu an internet bağlantından gelen istekleri reddediyor. Daha sonra ya da başka bir bağlantıyla tekrar dene.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music şu an sorun yaşıyor. Biraz sonra tekrar dene.</string>
+    <string name="playlist_came_empty">YouTube Music bu çalma listesi için hiçbir şey göndermedi. Liste gizli olabilir veya silinmiş olabilir.</string>
     <string name="pairing_codes_when_another_device_wants">Başka bir cihaz burada çalmak istediğinde eşleme kodları</string>
     <string name="new_releases">Yeni çıkanlar</string>
     <string name="new_music_from_artists_you_follow">Takip ettiğin sanatçılardan yeni müzikler</string>
@@ -3652,6 +3652,7 @@
     <string name="playing_here">Burada çalıyor</string>
     <string name="didn_t_accept_the_pairing_try">%1$s eşlemeyi kabul etmedi. Tekrar dene.</string>
     <string name="couldn_t_reach_is_prism_open">%1$s cihazına ulaşılamadı. Orada Prism Music açık ve aynı Wi-Fi\'da mı?</string>
+    <string name="pair_pc_firewall">Bilgisayarda: Windows, Prism Music\'in ağını kullanıp kullanamayacağını sorabilir. İzin ver\'i seç. Evdeki Wi-Fi\'ın Windows ayarlarında Özel ağ olarak ayarlanmış olmalı. Misafir Wi-Fi ağı cihazları birbirinden ayrı tutabilir.</string>
     <string name="both_devices_need_the_latest_prism">İki cihazda da Prism Music\'in en son sürümü olmalı</string>
     <string name="another_device">Başka bir cihaz</string>
     <string name="isn_t_paired_with_any_more">%1$s artık %2$s ile eşli değil</string>
@@ -5786,6 +5787,10 @@
         <item quantity="one">%d çalma listesine ekle</item>
         <item quantity="other">%d çalma listesine ekle</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d şarkı %2$s listesine eklenemedi</item>
+        <item quantity="other">%1$d şarkı %2$s listesine eklenemedi</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">%d çalma listesine eklendi</item>
         <item quantity="other">%d çalma listesine eklendi</item>
@@ -6500,4 +6505,5 @@
     <string name="tour_192_lyrics_point_3">Kelime kelime sözlerde %1$s en fazla 15 saniyelik sessiz bir video yapar</string>
     <string name="tour_192_lyrics_point_4">Prism Music seçtiğin stili ve şekli hatırlar</string>
     <string name="tour_192_lyrics_coach">Sözleri aç, bir satıra basılı tut, sonra %1$s düğmesine dokun.</string>
+    <string name="update_webview_to_play">Bu şarkıyı çalmak için Android System WebView\'u güncelle</string>
 </resources>

@@ -1372,7 +1372,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">motiv předvolba papír půlnoc neon jemný studio vestavěné</string>
     <string name="saved_theme_preset_save_rename_duplicate">uložený motiv předvolba uložit přejmenovat duplikovat smazat sdílet qr kód</string>
     <string name="gallery_github_themes_shared_download_others">galerie github motivy sdílené stáhnout ostatní komunita</string>
-    <string name="gallery_offline">galerie offline</string>
     <string name="gallery_github_themes">galerie github motivy</string>
     <string name="gallery_github_pull_request_contribute_share">galerie github pull request přispět sdílet motiv</string>
     <string name="camera_theme_share_friend">fotoaparát motiv sdílet kamarád</string>
@@ -2205,7 +2204,7 @@
     <string name="add_songs_from_any_song_s_2">Přidávej skladby z nabídky ⋯ kterékoli skladby: půjdou do fronty %1$s.</string>
     <string name="leave">Odejít</string>
     <string name="nothing_playing_yet">Zatím nic nehraje</string>
-    <string name="everyone_needs_prism_on_the_same">• Všichni potřebují Prism Music na stejné Wi-Fi nebo na hotspotu jednoho telefonu.</string>
+    <string name="everyone_needs_prism_on_the_same">• Na společný poslech potřebují všichni Prism Music na stejné Wi-Fi nebo na hotspotu jednoho telefonu. Kamarádům jinde pošlete odkaz na párty.</string>
     <string name="each_phone_streams_the_music_itself">• Každý telefon streamuje hudbu sám, takže hosté používají vlastní data nebo Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Telefony spolu mluví napřímo. Neexistuje žádný server Prism Music a po skončení relace se nic nesdílí.</string>
     <string name="some_public_and_work_wi_fi">• Některé veřejné a pracovní Wi-Fi telefony od sebe oddělují; tam funguje hotspot.</string>
@@ -2478,7 +2477,7 @@
     <string name="make_playlists_and_save_albums_without">Vytvářej playlisty a ukládej alba: bez účtu se uchovávají v tomto telefonu</string>
     <string name="a_prism_account_settings_at_the">Prism Account (Nastavení, nahoře) je tvoje jméno a obrázek (fotka nebo jeden z Prism Music), vše v tomto telefonu; může uchovávat kopii tvé knihovny YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend vytvoří s kamarádem playlist dvou vkusů: naskenujte si navzájem kódy a dostanou ho oba telefony</string>
-    <string name="listen_together_plays_in_step_with">Poslech společně hraje synchronně s kamarády na stejné Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Poslech společně hraje synchronně s kamarády na stejné Wi-Fi, nebo kdekoli jinde přes odkaz na párty</string>
     <string name="your_listening_recapped_on_your_phone">Tvůj poslech, shrnutý v tvém telefonu.</string>
     <string name="replay_your_top_songs_artists_and">Replay: tvoje top skladby, interpreti a žánry za libovolné období</string>
     <string name="rewind_your_year_in_music_as">Rewind: tvůj rok v hudbě jako příběh, každý prosinec</string>
@@ -2799,7 +2798,7 @@
     <string name="or_sign_in_to_sync_your">Nebo se přihlas a synchronizuj knihovnu YouTube Music</string>
     <string name="your_listening_recap">Shrnutí tvého poslechu</string>
     <string name="shows_and_episodes">Pořady a epizody</string>
-    <string name="with_friends_on_the_same_wi">S kamarády na stejné Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">S kamarády blízko i daleko</string>
     <string name="a_playlist_of_two_tastes">Playlist dvou vkusů</string>
     <string name="songs_found_by_listening">Skladby nalezené poslechem</string>
     <string name="make_one_on_youtube_music">Vytvoř ho v YouTube Music</string>
@@ -3232,6 +3231,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube teď omezuje požadavky. Zkus to znovu za pár minut.</string>
     <string name="youtube_is_refusing_connection">YouTube teď odmítá požadavky z tvého internetového připojení. Zkus to znovu později nebo přes jiné připojení.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music má teď potíže. Zkus to znovu za chvíli.</string>
+    <string name="playlist_came_empty">YouTube Music k tomuto playlistu nic neposlal. Možná je soukromý nebo smazaný.</string>
     <string name="pairing_codes_when_another_device_wants">Párovací kódy, když tu chce hrát jiné zařízení</string>
     <string name="new_releases">Novinky</string>
     <string name="new_music_from_artists_you_follow">Nová hudba od interpretů, které sleduješ</string>
@@ -3756,6 +3756,7 @@
     <string name="playing_here">Hraje tady</string>
     <string name="didn_t_accept_the_pairing_try">%1$s nepřijalo spárování. Zkus to znovu.</string>
     <string name="couldn_t_reach_is_prism_open">Nepodařilo se spojit s %1$s. Je tam Prism Music otevřený, na stejné Wi-Fi?</string>
+    <string name="pair_pc_firewall">Na počítači: Windows se může zeptat, zda Prism Music smí používat vaši síť. Zvolte Povolit. Vaše domácí Wi-Fi by měla být v nastavení Windows nastavena jako Soukromá síť. Wi-Fi pro hosty může zařízením bránit, aby se spojila.</string>
     <string name="both_devices_need_the_latest_prism">Obě zařízení potřebují nejnovější Prism Music</string>
     <string name="another_device">Jiné zařízení</string>
     <string name="isn_t_paired_with_any_more">%1$s už není spárované s %2$s</string>
@@ -5976,6 +5977,12 @@
         <item quantity="many">Přidat do %d playlistu</item>
         <item quantity="other">Přidat do %d playlistů</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d skladbu se nepodařilo přidat do %2$s</item>
+        <item quantity="few">%1$d skladby se nepodařilo přidat do %2$s</item>
+        <item quantity="many">%1$d skladby se nepodařilo přidat do %2$s</item>
+        <item quantity="other">%1$d skladeb se nepodařilo přidat do %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Přidáno do %d playlistu</item>
         <item quantity="few">Přidáno do %d playlistů</item>
@@ -6708,4 +6715,5 @@
     <string name="tour_192_lyrics_point_3">U textu po jednotlivých slovech vytvoří %1$s video bez zvuku o délce až 15 sekund</string>
     <string name="tour_192_lyrics_point_4">Prism Music si pamatuje styl a tvar, který sis vybral</string>
     <string name="tour_192_lyrics_coach">Otevři text, podrž řádek a pak klepni na %1$s.</string>
+    <string name="update_webview_to_play">Tuto skladbu přehraješ po aktualizaci Android System WebView</string>
 </resources>

@@ -1370,7 +1370,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">θέμα προρύθμιση χαρτί μεσάνυχτα νέον απαλό στούντιο ενσωματωμένα</string>
     <string name="saved_theme_preset_save_rename_duplicate">αποθηκευμένο θέμα προρύθμιση αποθήκευση μετονομασία αντίγραφο διαγραφή κοινοποίηση κωδικός qr</string>
     <string name="gallery_github_themes_shared_download_others">συλλογή github θέματα κοινόχρηστα λήψη άλλων κοινότητα</string>
-    <string name="gallery_offline">συλλογή εκτός σύνδεσης</string>
     <string name="gallery_github_themes">συλλογή github θέματα</string>
     <string name="gallery_github_pull_request_contribute_share">συλλογή github pull request συνεισφορά κοινοποίηση θέμα</string>
     <string name="camera_theme_share_friend">κάμερα θέμα κοινοποίηση φίλος</string>
@@ -2203,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">Πρόσθεσε τραγούδια από το μενού ⋯ οποιουδήποτε τραγουδιού: πηγαίνουν στην ουρά του χρήστη %1$s.</string>
     <string name="leave">Αποχώρηση</string>
     <string name="nothing_playing_yet">Δεν παίζει τίποτα ακόμα</string>
-    <string name="everyone_needs_prism_on_the_same">• Όλοι χρειάζονται το Prism Music στο ίδιο Wi-Fi ή στο hotspot ενός τηλεφώνου.</string>
+    <string name="everyone_needs_prism_on_the_same">• Για μια συνεδρία όλοι χρειάζονται το Prism Music στο ίδιο Wi-Fi ή στο hotspot ενός τηλεφώνου. Σε φίλους που είναι αλλού, στείλε σύνδεσμο πάρτι.</string>
     <string name="each_phone_streams_the_music_itself">• Κάθε τηλέφωνο κάνει μόνο του ροή της μουσικής, οπότε οι καλεσμένοι χρησιμοποιούν τα δικά τους δεδομένα ή Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Τα τηλέφωνα επικοινωνούν απευθείας μεταξύ τους. Δεν υπάρχει διακομιστής Prism Music και τίποτα δεν μοιράζεται όταν τελειώσει η συνεδρία.</string>
     <string name="some_public_and_work_wi_fi">• Μερικά δημόσια και εταιρικά Wi-Fi κρατούν τα τηλέφωνα χωριστά· εκεί λειτουργεί ένα hotspot.</string>
@@ -2472,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">Φτιάξε playlist και αποθήκευσε άλμπουμ: χωρίς λογαριασμό κρατιούνται σε αυτό το τηλέφωνο</string>
     <string name="a_prism_account_settings_at_the">Ένας Prism Account (Ρυθμίσεις, στην κορυφή) είναι το όνομα και η εικόνα σου (μια φωτογραφία ή μία του Prism Music), όλα σε αυτό το τηλέφωνο· μπορεί να κρατά αντίγραφο της βιβλιοθήκης σου στο YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Το Blend φτιάχνει μια playlist από δύο γούστα με έναν φίλο: σαρώστε ο ένας τον κωδικό του άλλου και την παίρνουν και τα δύο τηλέφωνα</string>
-    <string name="listen_together_plays_in_step_with">Το Ακούμε μαζί παίζει συγχρονισμένα με φίλους στο ίδιο Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Το Ακούμε μαζί παίζει συγχρονισμένα με φίλους στο ίδιο Wi-Fi, ή οπουδήποτε αλλού με σύνδεσμο πάρτι</string>
     <string name="your_listening_recapped_on_your_phone">Ό,τι άκουσες, σε ανασκόπηση στο τηλέφωνό σου.</string>
     <string name="replay_your_top_songs_artists_and">Replay: τα κορυφαία σου τραγούδια, καλλιτέχνες και είδη για οποιοδήποτε διάστημα</string>
     <string name="rewind_your_year_in_music_as">Rewind: η μουσική σου χρονιά, σαν ιστορία, κάθε Δεκέμβριο</string>
@@ -2793,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">Ή συνδέσου για να συγχρονίσεις τη βιβλιοθήκη σου στο YouTube Music</string>
     <string name="your_listening_recap">Η ανασκόπηση όσων άκουσες</string>
     <string name="shows_and_episodes">Εκπομπές και επεισόδια</string>
-    <string name="with_friends_on_the_same_wi">Με φίλους στο ίδιο Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Με φίλους, κοντά ή μακριά</string>
     <string name="a_playlist_of_two_tastes">Μια playlist από δύο γούστα</string>
     <string name="songs_found_by_listening">Τραγούδια που βρέθηκαν ακούγοντας</string>
     <string name="make_one_on_youtube_music">Φτιάξε μία στο YouTube Music</string>
@@ -3226,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">Το YouTube περιορίζει τα αιτήματα αυτή τη στιγμή. Δοκίμασε ξανά σε λίγα λεπτά.</string>
     <string name="youtube_is_refusing_connection">Το YouTube απορρίπτει αυτή τη στιγμή τα αιτήματα από τη σύνδεσή σου στο διαδίκτυο. Δοκίμασε ξανά αργότερα ή με άλλη σύνδεση.</string>
     <string name="prism_music_is_having_trouble_right">Το YouTube Music έχει πρόβλημα αυτή τη στιγμή. Δοκίμασε ξανά σε λίγο.</string>
+    <string name="playlist_came_empty">Το YouTube Music δεν έστειλε τίποτα για αυτή την playlist. Ίσως είναι ιδιωτική ή έχει διαγραφεί.</string>
     <string name="pairing_codes_when_another_device_wants">Κωδικοί σύζευξης όταν άλλη συσκευή θέλει να παίξει εδώ</string>
     <string name="new_releases">Νέες κυκλοφορίες</string>
     <string name="new_music_from_artists_you_follow">Νέα μουσική από καλλιτέχνες που ακολουθείς</string>
@@ -3652,6 +3652,7 @@
     <string name="playing_here">Παίζει εδώ</string>
     <string name="didn_t_accept_the_pairing_try">Η συσκευή %1$s δεν δέχτηκε τη σύζευξη. Δοκίμασε ξανά.</string>
     <string name="couldn_t_reach_is_prism_open">Δεν ήταν δυνατή η σύνδεση με %1$s. Είναι ανοιχτό εκεί το Prism Music, στο ίδιο Wi-Fi;</string>
+    <string name="pair_pc_firewall">Στον υπολογιστή: Τα Windows ίσως ρωτήσουν αν το Prism Music μπορεί να χρησιμοποιεί το δίκτυό σας. Επιλέξτε Να επιτρέπεται η πρόσβαση. Το Wi-Fi του σπιτιού σας πρέπει να είναι Ιδιωτικό δίκτυο στις ρυθμίσεις των Windows. Ένα Wi-Fi επισκεπτών μπορεί να κρατά τις συσκευές απομονωμένες.</string>
     <string name="both_devices_need_the_latest_prism">Και οι δύο συσκευές χρειάζονται την πιο πρόσφατη έκδοση του Prism Music</string>
     <string name="another_device">Άλλη συσκευή</string>
     <string name="isn_t_paired_with_any_more">Η συσκευή %1$s δεν είναι πια συζευγμένη με %2$s</string>
@@ -5786,6 +5787,10 @@
         <item quantity="one">Προσθήκη σε %d playlist</item>
         <item quantity="other">Προσθήκη σε %d playlist</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d τραγούδι δεν προστέθηκε στη λίστα %2$s</item>
+        <item quantity="other">%1$d τραγούδια δεν προστέθηκαν στη λίστα %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Προστέθηκε σε %d playlist</item>
         <item quantity="other">Προστέθηκε σε %d playlist</item>
@@ -6500,4 +6505,5 @@
     <string name="tour_192_lyrics_point_3">Με στίχους λέξη προς λέξη, το %1$s φτιάχνει ένα βίντεο χωρίς ήχο έως 15 δευτερόλεπτα</string>
     <string name="tour_192_lyrics_point_4">Το Prism Music θυμάται το στυλ και το σχήμα που διάλεξες</string>
     <string name="tour_192_lyrics_coach">Άνοιξε τους στίχους, κράτα πατημένη μια γραμμή και πάτα %1$s.</string>
+    <string name="update_webview_to_play">Ενημέρωσε το Android System WebView για να παίξει αυτό το τραγούδι</string>
 </resources>

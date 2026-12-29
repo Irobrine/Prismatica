@@ -82,7 +82,7 @@ class YouTubeRefusedTest {
         assertTrue(e is YouTubeRefusedException)
         assertEquals(403, e.code)
         assertEquals(
-            "YouTube is refusing requests from your internet connection right now. Try again later, or on another connection.",
+            com.prism.music.core.CoreText.YOUTUBE_IS_REFUSING_CONNECTION.english,
             e.message,
         )
         assertNotNull(api.refusal("search"))

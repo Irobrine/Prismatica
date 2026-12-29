@@ -76,8 +76,8 @@ class TvSecondCheckTest {
     @Test fun aFileThatCannotBeOpenedSaysSoInPlainWords() {
         val file = Song(Song.LOCAL_PREFIX + "content://media/external/audio/media/42", "A file")
         val refused = RuntimeException("Source error", IOException("open", SecurityException("com.prism.music has no access to content://media/42")))
-        assertEquals("Its file can't be opened any more", localFileFailure(file, refused))
-        assertEquals("Its file can't be opened any more", localFileFailure(file, IOException(FileNotFoundException("/x"))))
+        assertEquals("This file can't be opened anymore", localFileFailure(file, refused))
+        assertEquals("This file can't be opened anymore", localFileFailure(file, IOException(FileNotFoundException("/x"))))
         assertNull("a file that opens but won't play keeps its own reason", localFileFailure(file, IOException("bad data")))
         assertNull("a song from YouTube Music", localFileFailure(Song("abc", "A song"), refused))
         assertNull(localFileFailure(null, refused))

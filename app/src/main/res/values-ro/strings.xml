@@ -1371,7 +1371,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">temă presetare hârtie miezul nopții neon delicat studio integrat</string>
     <string name="saved_theme_preset_save_rename_duplicate">salvate temă presetare salvează redenumește duplică șterge distribuie cod qr</string>
     <string name="gallery_github_themes_shared_download_others">galerie github teme distribuite descarcă alții comunitate</string>
-    <string name="gallery_offline">galerie offline</string>
     <string name="gallery_github_themes">galerie github teme</string>
     <string name="gallery_github_pull_request_contribute_share">galerie github pull request contribuie distribuie temă</string>
     <string name="camera_theme_share_friend">cameră temă distribuie prieten</string>
@@ -2204,7 +2203,7 @@
     <string name="add_songs_from_any_song_s_2">Adaugă melodii din meniul ⋯ al oricărei melodii: ajung în coada lui %1$s.</string>
     <string name="leave">Ieși</string>
     <string name="nothing_playing_yet">Încă nu se redă nimic</string>
-    <string name="everyone_needs_prism_on_the_same">• Toată lumea are nevoie de Prism Music pe același Wi-Fi sau pe hotspotul unui telefon.</string>
+    <string name="everyone_needs_prism_on_the_same">• Pentru o sesiune, toată lumea are nevoie de Prism Music pe același Wi-Fi sau pe hotspotul unui telefon. Prietenilor aflați în altă parte trimite-le un link de petrecere.</string>
     <string name="each_phone_streams_the_music_itself">• Fiecare telefon redă muzica singur în streaming, așa că invitații își folosesc propriile date sau Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Telefoanele comunică direct între ele. Nu există un server Prism Music și nimic nu se mai distribuie după ce se încheie sesiunea.</string>
     <string name="some_public_and_work_wi_fi">• Unele rețele Wi-Fi publice și de serviciu țin telefoanele separate; acolo merge un hotspot.</string>
@@ -2475,7 +2474,7 @@
     <string name="make_playlists_and_save_albums_without">Creează playlisturi și salvează albume: fără cont sunt păstrate pe acest telefon</string>
     <string name="a_prism_account_settings_at_the">Un Prism Account (Setări, sus) înseamnă numele și imaginea ta (o fotografie sau una de la Prism Music), totul pe acest telefon; poate păstra o copie a bibliotecii tale YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend face un playlist cu gusturile tale și ale unui prieten: scanați-vă codurile și îl primesc ambele telefoane</string>
-    <string name="listen_together_plays_in_step_with">Ascultați împreună redă sincronizat cu prietenii din același Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Ascultați împreună redă sincronizat cu prietenii din același Wi-Fi, sau de oriunde cu un link de petrecere</string>
     <string name="your_listening_recapped_on_your_phone">Ce asculți, recapitulat pe telefonul tău.</string>
     <string name="replay_your_top_songs_artists_and">Replay: melodiile, artiștii și genurile tale de top pentru orice perioadă</string>
     <string name="rewind_your_year_in_music_as">Rewind: anul tău în muzică, ca o poveste, în fiecare decembrie</string>
@@ -2796,7 +2795,7 @@
     <string name="or_sign_in_to_sync_your">Sau conectează-te ca să-ți sincronizezi biblioteca YouTube Music</string>
     <string name="your_listening_recap">Recapitularea a ce asculți</string>
     <string name="shows_and_episodes">Emisiuni și episoade</string>
-    <string name="with_friends_on_the_same_wi">Cu prietenii din același Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Cu prietenii, aproape sau departe</string>
     <string name="a_playlist_of_two_tastes">Un playlist cu două gusturi</string>
     <string name="songs_found_by_listening">Melodii găsite ascultând</string>
     <string name="make_one_on_youtube_music">Creează unul în YouTube Music</string>
@@ -3229,6 +3228,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube limitează cererile acum. Încearcă din nou peste câteva minute.</string>
     <string name="youtube_is_refusing_connection">YouTube refuză acum cererile de la conexiunea ta la internet. Încearcă din nou mai târziu sau cu altă conexiune.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music are probleme acum. Încearcă din nou puțin mai târziu.</string>
+    <string name="playlist_came_empty">YouTube Music nu a trimis nimic pentru acest playlist. Poate fi privat sau șters.</string>
     <string name="pairing_codes_when_another_device_wants">Coduri de asociere când alt dispozitiv vrea să redea aici</string>
     <string name="new_releases">Lansări noi</string>
     <string name="new_music_from_artists_you_follow">Muzică nouă de la artiștii pe care îi urmărești</string>
@@ -3704,6 +3704,7 @@
     <string name="playing_here">Se redă aici</string>
     <string name="didn_t_accept_the_pairing_try">%1$s nu a acceptat asocierea. Încearcă din nou.</string>
     <string name="couldn_t_reach_is_prism_open">%1$s nu a putut fi accesat. E Prism Music deschis acolo, pe același Wi-Fi?</string>
+    <string name="pair_pc_firewall">Pe computer: Windows te poate întreba dacă Prism Music poate folosi rețeaua ta. Alege Se permite. Wi-Fi-ul de acasă ar trebui setat ca Privată în setările Windows. O rețea Wi-Fi pentru oaspeți poate izola dispozitivele între ele.</string>
     <string name="both_devices_need_the_latest_prism">Ambele dispozitive au nevoie de cel mai nou Prism Music</string>
     <string name="another_device">Alt dispozitiv</string>
     <string name="isn_t_paired_with_any_more">%1$s nu mai e asociat cu %2$s</string>
@@ -5881,6 +5882,11 @@
         <item quantity="few">Adaugă în %d playlisturi</item>
         <item quantity="other">Adaugă în %d de playlisturi</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d melodie nu a putut fi adăugată în %2$s</item>
+        <item quantity="few">%1$d melodii nu au putut fi adăugate în %2$s</item>
+        <item quantity="other">%1$d de melodii nu au putut fi adăugate în %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Adăugat în %d playlist</item>
         <item quantity="few">Adăugat în %d playlisturi</item>
@@ -6604,4 +6610,5 @@
     <string name="tour_192_lyrics_point_3">Cu versuri cuvânt cu cuvânt, %1$s face un videoclip fără sunet de cel mult 15 secunde</string>
     <string name="tour_192_lyrics_point_4">Prism Music ține minte stilul și forma alese</string>
     <string name="tour_192_lyrics_coach">Deschide versurile, ține apăsat un vers, apoi atinge %1$s.</string>
+    <string name="update_webview_to_play">Actualizează Android System WebView pentru a reda această melodie</string>
 </resources>

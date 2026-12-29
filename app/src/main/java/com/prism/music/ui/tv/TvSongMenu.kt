@@ -46,6 +46,9 @@ class TvSongMenu(internal val hint: (() -> Unit)? = null) {
     /** Where focus goes once the panel is gone. */
     internal var returning by mutableStateOf<(() -> Boolean)?>(null)
 
+    /** From its opening until focus is back on its item: focus landing anywhere else meanwhile isn't the listener's move. */
+    internal val busy get() = open != null || returning != null
+
     fun show(title: String, back: () -> Boolean, actions: (close: () -> Unit) -> List<TvAction>) {
         open = Open(title, actions, back)
     }

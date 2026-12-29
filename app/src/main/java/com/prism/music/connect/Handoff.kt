@@ -411,6 +411,14 @@ class Handoff(private val app: Application, private val c: AppContainer) : Hando
 
     private val pairingLink = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /**
+     * #940: the computer whose QR code (or typed address) was answered, but no connection got there: Windows' firewall
+     * or a Wi-Fi that keeps devices apart. Said in a dialog with what to do there; a toast is cut after two lines.
+     */
+    private val _computerUnreached = MutableStateFlow<String?>(null)
+    val computerUnreached: StateFlow<String?> = _computerUnreached.asStateFlow()
+    fun dismissComputerUnreached() { _computerUnreached.value = null }
+
     /** Pairs with [ask]; [connected] once its connection is there, or isn't coming. */
     private suspend fun pairWith(ask: LinkPair, connected: () -> Unit = {}) {
         // Sync's account check needs this phone's data sync id: fetched first when a sign-in came without it.
@@ -449,8 +457,13 @@ class Handoff(private val app: Application, private val c: AppContainer) : Hando
                     }
                 }
                 is HandoffResult.Failed -> _events.tryEmit(r.reason)
-                // No connection at all, and no Wi-Fi to reach it over: say that (I450).
-                else -> _events.tryEmit(tr(if (socket == null && onMobileData(listOfNotNull(ask.address.hostAddress))) R.string.link_mobile_data else R.string.couldn_t_reach_is_prism_open, ask.name))
+                // No connection at all, and no Wi-Fi to reach it over: say that (I450). A computer (its links always
+                // carry `y=1`) that wasn't reached over Wi-Fi: what may stand in the way there (#940).
+                else -> when {
+                    socket == null && onMobileData(listOfNotNull(ask.address.hostAddress)) -> _events.tryEmit(tr(R.string.link_mobile_data, ask.name))
+                    socket == null && ask.sync -> _computerUnreached.value = ask.name
+                    else -> _events.tryEmit(tr(R.string.couldn_t_reach_is_prism_open, ask.name))
+                }
             }
         }
     }

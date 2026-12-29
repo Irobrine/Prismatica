@@ -56,6 +56,7 @@ import com.prism.music.tr
 import com.prism.music.trp
 import desktop.ui.components.loadResult
 import desktop.data.LibraryData
+import desktop.data.LibraryPart
 import desktop.data.ListeningData
 import desktop.data.MusicSource
 import desktop.data.mergeLikedVideos
@@ -294,7 +295,21 @@ fun LibraryScreen(
                     LibraryTab.TAGS -> tagSummaries.isEmpty()
                     LibraryTab.HISTORY -> history.isEmpty()
                 }
-                if (empty && selectedTab == LibraryTab.PLAYLISTS) {
+                val part = when (selectedTab) {
+                    LibraryTab.PLAYLISTS -> LibraryPart.PLAYLISTS
+                    LibraryTab.SONGS -> LibraryPart.LIKES
+                    LibraryTab.ALBUMS -> LibraryPart.ALBUMS
+                    LibraryTab.ARTISTS -> LibraryPart.ARTISTS
+                    LibraryTab.TAGS, LibraryTab.HISTORY -> null
+                }
+                if (empty && isLoggedIn && part in state.data.failed) {
+                    // Couldn't be read, which isn't an empty library (I493).
+                    val generic = tr(R.string.d_library_error)
+                    ScreenErrorState(
+                        title = generic, message = state.data.failedBy?.let { desktop.offline.offlineErrorMessage(it, generic) }.orEmpty().takeIf { it != generic }.orEmpty(),
+                        onRetry = { retryTick++ }, tag = "library_error", retryTag = "library_retry", modifier = Modifier.weight(1f),
+                    )
+                } else if (empty && selectedTab == LibraryTab.PLAYLISTS) {
                     ScreenEmptyState(
                         title = tr(R.string.d_library_empty_title), subtitle = tr(R.string.d_library_empty_subtitle),
                         tag = "library_empty", modifier = Modifier.weight(1f),

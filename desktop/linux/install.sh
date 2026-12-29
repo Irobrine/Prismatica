@@ -39,10 +39,10 @@ def quote(s):
     s = str(s).replace('\\','\\\\').replace('"','\\"').replace('$','\\$').replace('`','\\`').replace('%','%%')
     return '"' + s + '"'
 (apps/'prism-desktop-preview.desktop').write_text(
-    '[Desktop Entry]\nType=Application\nName=Prism (Linux preview)\n'
+    '[Desktop Entry]\nType=Application\nName=Prism Music (Linux preview)\n'
     'GenericName=Music player\nExec='+quote(dest/'bin/Prism')+' %U\n'
     'Icon='+str(dest/'prism.png')+'\nTerminal=false\nCategories=AudioVideo;Audio;Player;\nStartupNotify=true\n'
 )
 PY
-echo "Installed Prism (Linux preview) to $dest. Launch from the desktop application menu."
+echo "Installed Prism Music (Linux preview) to $dest. Launch from the desktop application menu."
 echo "Your music library and settings remain in ${XDG_DATA_HOME:-$HOME/.local/share}/prism."

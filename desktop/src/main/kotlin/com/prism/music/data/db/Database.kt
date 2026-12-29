@@ -628,7 +628,7 @@ interface PlayEventDao {
     suspend fun clockSongsRaw(q: androidx.room.RoomRawQuery): List<SongPlays>
 }
 
-/** Romanized lyric lines, kept (the shared LibrarySearch names the type; the desktop romanizes with its own dictionary). */
+/** Romanized lyric lines, kept (the shared Romanizer's). */
 @Dao
 interface RomanizedDao {
     @Query("SELECT * FROM romanized WHERE `key` = :key")

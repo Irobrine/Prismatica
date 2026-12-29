@@ -55,6 +55,8 @@ class Romanizer(
     private val songPrefs: android.content.SharedPreferences? = null,
     /** The Japanese reader to use without the downloaded dictionary (tests read from Kuromoji's own). */
     private val japaneseForTests: Japanese? = null,
+    /** The computer's app carries the dictionary with it (#941): read from there when first needed, nothing to download. */
+    private val bundledJapanese: (() -> Japanese)? = null,
 ) {
     private val _overrides = MutableStateFlow(
         songPrefs?.all?.filterKeys { !it.startsWith(READ_AS_PREFIX) }?.mapNotNull { (k, v) -> (v as? Boolean)?.let { k to it } }?.toMap().orEmpty()
@@ -105,7 +107,7 @@ class Romanizer(
     }
 
     /** Whether kanji can be read on the phone (the Japanese dictionary is downloaded). */
-    val japaneseReady: Boolean get() = japaneseForTests != null || models.ready(ModelStore.Model.JAPANESE)
+    val japaneseReady: Boolean get() = japaneseForTests != null || bundledJapanese != null || models.ready(ModelStore.Model.JAPANESE)
 
     @Serializable
     private data class Stored(val t: String, val w: List<String>? = null, val b: String? = null, val bw: List<String>? = null)
@@ -126,9 +128,9 @@ class Romanizer(
 
     private suspend fun japaneseReader(): Japanese? {
         japaneseForTests?.let { return it }
-        if (!models.ready(ModelStore.Model.JAPANESE)) return null
+        if (!japaneseReady) return null
         val reader = jaLock.withLock {
-            japanese ?: runCatching { withContext(Dispatchers.Default) { Japanese.load(models.dir(ModelStore.Model.JAPANESE)) } }
+            japanese ?: runCatching { withContext(Dispatchers.Default) { bundledJapanese?.invoke() ?: Japanese.load(models.dir(ModelStore.Model.JAPANESE)) } }
                 .onFailure { android.util.Log.w("PrismRoman", "Couldn't load the Japanese dictionary: $it") }
                 .getOrNull()?.also { japanese = it }
         }
@@ -150,7 +152,7 @@ class Romanizer(
     ): List<LyricLine?> =
         withContext(Dispatchers.Default) {
             val japaneseSong = isJapanese(songId, lines, title, artist, album)
-            val jaReady = japaneseForTests != null || models.ready(ModelStore.Model.JAPANESE)
+            val jaReady = japaneseReady
             val key = "$songId|$VERSION|${if (jaReady) "ja" else "-"}|${if (japaneseSong) "j" else ""}|${skip.sorted().joinToString(",")}|" +
                 lines.joinToString("\n") { it.text + "|" + it.backgroundLine?.text.orEmpty() }.hashCode()
             synchronized(memory) { memory[key] }?.let { return@withContext it }

@@ -195,7 +195,7 @@ fun CollectionScreen(type: CollectionType, id: String, initialGenre: String?, bo
     val remote = when (type) {
         CollectionType.ALBUM -> rememberLoad("album:$id") { orSaved(c, id) { LiveCollection(c.ytm.album(id), c.scope, null) } }
         // The first page shows straight away; the rest of a long playlist streams in behind it.
-        CollectionType.PLAYLIST -> rememberLoad("playlist:$id") { orSaved(c, id) { LiveCollection(c.ytm.playlist(id), c.scope, c.ytm::playlistPage) } }
+        CollectionType.PLAYLIST -> rememberLoad("playlist:$id") { orSaved(c, id) { LiveCollection(c.ytm.playlist(id), c.scope, c.ytm::playlistPage, online = { c.network.isOnline() }) } }
         // Prism's own mixes (Daily Mix, the time-of-day mix, Release Radar): kept on the phone.
         CollectionType.MIX -> rememberLoad("mix:$id") {
             // A holiday mix (1.8.0): kept for the season, else made now; its cover is Prism's own drawing.
@@ -324,20 +324,21 @@ internal suspend fun orSaved(c: com.prism.music.AppContainer, id: String, load: 
 /** A collection whose songs keep arriving (continuation pages load in the background). */
 class LiveCollection(
     val page: CollectionPage,
-    scope: kotlinx.coroutines.CoroutineScope,
-    loadMore: (suspend (String) -> YouTubeMusic.PlaylistChunk)?,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val loadMore: (suspend (String) -> YouTubeMusic.PlaylistChunk)?,
     /** The copy kept on the phone, shown without a network. */
     val offline: Boolean = false,
     /** Not a kept copy: made from the album's songs on the phone. */
     val fromPhone: Boolean = false,
     /** A smart playlist's songs its Sound rules can't see yet (1.8.3). */
     val unmeasured: Int = 0,
-    retryDelayMs: Long = 400L,
+    retryDelayMs: Long = 1_000L,
     /**
      * I79 (1.8.9): online, the page didn't load and this is the copy kept on the phone, from then (ms since 1970); null
      * when it loaded, or when the phone is offline (the offline line says so then).
      */
     val keptAt: Long? = null,
+    private val online: () -> Boolean = { true },
 ) {
     val songs = kotlinx.coroutines.flow.MutableStateFlow(page.songs.distinctBy { it.id })
     /** Each song's slot in an owned playlist, for taking it out again. */
@@ -350,28 +351,44 @@ class LiveCollection(
     var changedHere = false
     var slotsJob: kotlinx.coroutines.Job? = null
 
+    /** I544 (#976): a page failed every try, so the list stops there until [tryAgain]; the page says so. */
+    val stalled = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** False once the page showing this list is left: a page that fails then isn't asked for again. */
+    @Volatile var onScreen = true
+    /** Play or Shuffle waits for the later pages ([restAfter]), so they're still wanted with the page left. */
+    @Volatile private var queueWaits = false
+    /** A page that fails is asked for again after these waits: 1, 3 and 8 s. No more: YouTube refuses who asks too often. */
+    private val retryWaits = listOf(retryDelayMs, retryDelayMs * 3, retryDelayMs * 8)
+    /** Where the loading is, so [tryAgain] goes on from there. */
+    private var token = page.continuation
+    private val seenTokens = HashSet<String>()
+    private var emptyPages = 0
+
     init {
-        if (loadMore != null && page.continuation != null) scope.launch {
-            var token = page.continuation
-            val seenTokens = HashSet<String>()
-            var emptyPages = 0
+        if (loadMore != null && token != null) load()
+    }
+
+    /** Goes on from the page that failed; the songs loaded stay. Nothing while it's already loading. */
+    fun tryAgain() {
+        if (!stalled.value || loadingMore.value) return
+        loadingMore.value = true
+        stalled.value = false
+        load()
+    }
+
+    private fun load() {
+        scope.launch {
             var ended = false
-            while (token != null && seenTokens.add(token) && songs.value.size < 5_000) {
-                var chunk: YouTubeMusic.PlaylistChunk? = null
-                for (attempt in 0 until 2) {
-                    try {
-                        chunk = loadMore(token)
-                        break
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        if (attempt == 0 && retryDelayMs > 0L) kotlinx.coroutines.delay(retryDelayMs)
-                    }
-                }
+            var failed = false
+            while (true) {
+                val at = token ?: break
+                if (at in seenTokens || songs.value.size >= 5_000) break
+                val chunk = fetch(at)
                 if (chunk == null) {
-                    cutShort = true
+                    failed = true
                     break
                 }
+                seenTokens.add(at)
                 if (chunk.songs.isEmpty()) {
                     if (chunk.next == null || ++emptyPages >= 3) { ended = chunk.next == null; break }
                 } else {
@@ -382,7 +399,25 @@ class LiveCollection(
                 token = chunk.next
             }
             cutShort = token != null && !ended
+            stalled.value = failed
             loadingMore.value = false
+        }
+    }
+
+    private suspend fun fetch(at: String): YouTubeMusic.PlaylistChunk? {
+        var tries = 0
+        while (true) {
+            try {
+                return loadMore!!(at)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+            // Offline, one quick second try and no more: there's nobody to wait for.
+            val wait = (if (online()) retryWaits.getOrNull(tries) else minOf(retryWaits[0], 400L).takeIf { tries == 0 }) ?: return null
+            tries++
+            if (wait > 0L) kotlinx.coroutines.delay(wait)
+            if (!onScreen && !queueWaits) return null
         }
     }
 
@@ -394,6 +429,7 @@ class LiveCollection(
      */
     fun restAfter(queued: List<Song>, keep: (List<Song>) -> List<Song> = { it }): (suspend () -> List<Song>?)? {
         if (!loadingMore.value) return null
+        queueWaits = true
         val seen = (songs.value + queued).mapTo(HashSet()) { it.id }
         return {
             var batch: List<Song>? = null
@@ -497,6 +533,11 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
         com.prism.music.data.GoneSongs.withPicks(if (hideDisliked && disliked.isNotEmpty()) rawSongs.filterNot { it.id in disliked } else rawSongs, versions.keys)
     }
     val loadingMore by live.loadingMore.collectAsState()
+    val stalled by live.stalled.collectAsState()
+    androidx.compose.runtime.DisposableEffect(live) {
+        live.onScreen = true
+        onDispose { live.onScreen = false }
+    }
     val page = live.page.copy(songs = songs)
     // Plain maps + a version counter: results land in batches, so the list re-sorts a handful
     // of times rather than once per song. #823: kept after the page is left, so opening it again shows them at once.
@@ -596,8 +637,8 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     }
     // #216: "Hide them" leaves explicit songs out of the list (they're never played either way).
     val explicit = settings.behavior.explicitContent
-    val visible = remember(songs, genreFilter, sort, query, explicit, downloadKind, savedVideos, songsOnly, playData, if (genreFilter != null || sort == SortMode.GENRE || groupByGenre) genreVersion else 0) {
-        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val songsFor: (String) -> List<Song> = { typed ->
+        val words = typed.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val filtered = filterPlaylistSongs(page.songs, songsOnly).filter { s ->
             com.prism.music.data.ExplicitFilter.shows(explicit, s) &&
             downloadKind.shows(s, videoSaved(s)) &&
@@ -616,6 +657,9 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
             SortMode.NOT_PLAYED_LATELY -> playData?.let { d -> PlaySorts.notPlayedLately(filtered, Song::id, d) } ?: filtered
             SortMode.OLDEST -> filtered.asReversed()
         }
+    }
+    val visible = remember(songs, genreFilter, sort, query, explicit, downloadKind, savedVideos, songsOnly, playData, if (genreFilter != null || sort == SortMode.GENRE || groupByGenre) genreVersion else 0) {
+        songsFor(query)
     }
     // The page's own id goes with the queue: exclusions ("leave this playlist out of my taste") and Smart Shuffle's
     // "Add to this playlist" know which playlist is playing.
@@ -641,6 +685,7 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     val online by c.network.online.collectAsState()
     val ready = remember(songs, downloads, online) { if (online) null else songs.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
     val playable = remember(visible, ready) { playableCollectionSongs(visible, ready) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val playFrom: (List<Song>, Song, QueueSource) -> Unit = { list, s, src ->
         when {
             ready != null && s.id !in ready -> Toast.makeText(context, tr(R.string.you_re_offline_and_this_song), Toast.LENGTH_SHORT).show()
@@ -1064,12 +1109,12 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
     ArtworkAccent(palette) {
         Box(Modifier.fillMaxSize().onSizeChanged { with(density) { pageHeight = it.height.toDp(); pageWidth = it.width.toDp() } }) {
             FrostedBackdrop(frost, palette, heroHeight, heroScroll, parallax = if (hero) 0.5f else 0.35f, bleed = true)
-            val headerPlayableCount = remember(loadingMore, songs, songsOnly) {
-                if (!loadingMore && songs.isNotEmpty()) playableCollectionSongs(filterPlaylistSongs(songs, songsOnly), ready = null).size else null
+            val headerPlayableCount = remember(loadingMore, stalled, songs, songsOnly) {
+                if (!loadingMore && !stalled && songs.isNotEmpty()) playableCollectionSongs(filterPlaylistSongs(songs, songsOnly), ready = null).size else null
             }
             // With "Songs only" hiding some, the header's length is of the songs shown too (YouTube's is the whole list's).
-            val headerShownSec = remember(loadingMore, songs, songsOnly) {
-                if (!songsOnly || loadingMore) null
+            val headerShownSec = remember(loadingMore, stalled, songs, songsOnly) {
+                if (!songsOnly || loadingMore || stalled) null
                 else filterPlaylistSongs(songs, true).takeIf { it.size < songs.size }?.let { shown -> playableCollectionSongs(shown, ready = null).sumOf { it.durationSec } }
             }
             val header: @Composable () -> Unit = {
@@ -1167,6 +1212,21 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
                             modifier = Modifier.weight(1f),
                         )
                         PrismTextButton(onClick = reload) { Text(tr(R.string.try_again)) }
+                    }
+                }
+                // I544 (#976): a later page didn't load: how far the list got, and a way to go on from there.
+                if (stalled && !loadingMore && ready == null) item("cutShort") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 2.dp, bottom = 2.dp).testTag("cutShort"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val total = playlistTotal(live.page.secondSubtitle)?.takeIf { it > rawSongs.size }
+                        Text(
+                            if (total != null) tr(R.string.imp_matching_n_of_n, rawSongs.size, total) else tr(R.string.couldn_t_load, title),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PrismTextButton(onClick = live::tryAgain) { Text(tr(R.string.try_again)) }
                     }
                 }
                 if (!sideBySide && !emptyDownloads) item("play") { playRow() }
@@ -1331,7 +1391,12 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
                                 extraActions = removeAction(s) + skipAction(s) + transitionAction(i),
                                 showAlbum = showAlbums,
                                 position = i,
-                            ) { playFrom(visible, s, source) }
+                            ) {
+                                // I517 (#952): a search only finds the song; what plays after it is what follows it in the list.
+                                // The search is over: the keyboard goes, or it stays up over the player.
+                                if (query.isNotEmpty()) focus.clearFocus()
+                                playFrom(if (query.isBlank()) visible else songsFor(""), s, source)
+                            }
                         }
                         // 1.8.8: this song runs into the next by the listener's own transition.
                         if (transitionPairs.isNotEmpty()) transitionPairAt(i)?.takeIf { (it.from.id to it.to.id) in transitionPairs }?.let { p ->
@@ -1598,6 +1663,16 @@ private fun endsWithLength(parts: List<String>): Boolean {
     val last = parts.last()
     return Regex("""\b(?:days?|hours?|minutes?|seconds?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(last) ||
         parts.size >= 3 || Regex("""\d+(?:[.,\s]\d+)*""").findAll(last).count() >= 2
+}
+
+/**
+ * How many songs a playlist header's `secondSubtitle` says it has, in any language: the part with one number that comes
+ * before the length (I544). Null when it can't be told.
+ */
+internal fun playlistTotal(secondSubtitle: String): Int? {
+    val parts = secondSubtitle.replace(" • ", " · ").split(" · ")
+    val count = (if (endsWithLength(parts)) parts.dropLast(1) else parts).lastOrNull() ?: return null
+    return Regex("""\d+(?:[.,\s\u00a0\u202f]\d{3})*""").findAll(count).singleOrNull()?.value?.filter { it.isDigit() }?.toIntOrNull()
 }
 
 /**
@@ -1923,17 +1998,20 @@ private fun DownloadedCollections(visible: List<Song>, sort: SortMode, query: St
     val done = remember(all) { all.filterValues { it.state == Download.STATE_COMPLETED }.keys }
     val skipped by c.downloadSkips.ids.collectAsState()
     val standIns by c.downloadStandIns.collectAsState()
+    val deleted by c.prismLibrary.deleted.collectAsState()
+    val library by c.library.playlists.collectAsState()
+    val account = if (c.settings.current.isLoggedIn) library else emptyList()
     val kept by produceState<List<Pair<String, CollectionPage>>?>(null) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.offline.pages() }
     }
-    val (albums, playlists) = remember(kept, done, visible, sort, query, filtered, skipped, standIns) {
+    val (albums, playlists) = remember(kept, done, visible, sort, query, filtered, skipped, standIns, deleted, account) {
         val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         fun matches(p: CollectionPage) = words.isEmpty() ||
             "${p.title} ${p.artists.joinToString(" ") { it.name }}".lowercase().let { hay -> words.all { it in hay } }
         // A single's page is one song: that's already in the list below.
         val (keptAlbums, keptPlaylists) = kept.orEmpty()
             // Songs marked to skip don't keep a list out of here (#221).
-            .filter { (_, p) -> p.songs.size >= 2 && com.prism.music.download.PlaylistDownloads.allDownloaded(p.songs.filter { !it.unavailable }.ifEmpty { p.songs }, skipped, standIns) { it in done || standIns[it] in done } && matches(p) }
+            .filter { (id, p) -> stillKept(id, p, deleted.map { it.id }, account.map { it.id }) && p.songs.size >= 2 && com.prism.music.download.PlaylistDownloads.allDownloaded(p.songs.filter { !it.unavailable }.ifEmpty { p.songs }, skipped, standIns) { it in done || standIns[it] in done } && matches(p) }
             .distinctBy { it.second.id }
             .partition { it.second.kind == CollectionKind.ALBUM }
         // One card per album name and artist: YouTube lists some albums twice (two editions, two ids), and the songs
@@ -1971,6 +2049,21 @@ private fun DownloadedCollections(visible: List<Song>, sort: SortMode, query: St
         }
         SectionHeader(tr(R.string.songs))
     }
+}
+
+/**
+ * I497 (#935): whether a kept page still has a card under Downloads. A deleted playlist's songs stay on the phone, but
+ * its page opens empty: not while it is in "Recently deleted" ([deleted]), and not one of the listener's own that the
+ * account's [library] no longer lists (deleted before that was kept, or elsewhere). An empty [library] (signed out, not
+ * read yet) says nothing.
+ */
+internal fun stillKept(id: String, page: CollectionPage, deleted: List<String>, library: List<String>): Boolean {
+    if (page.kind == CollectionKind.ALBUM) return true
+    fun among(list: List<String>) = list.any { com.prism.music.data.PrismLibrary.samePlaylist(it, id) }
+    if (among(deleted)) return false
+    // Liked songs, Episodes for later and Prism's own playlists are not in the account's list.
+    if (!page.owned || library.isEmpty() || com.prism.music.data.PrismLibrary.isPrismList(id.removePrefix("VL")) || id.removePrefix("VL") in setOf("LM", "SE")) return true
+    return among(library)
 }
 
 /** "More by …": the artist's other albums and singles, fetched once this part of the page is reached. */

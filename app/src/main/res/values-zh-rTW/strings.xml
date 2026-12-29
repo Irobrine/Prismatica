@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">主題 預設 紙張 午夜 霓虹 柔和 錄音室 黑膠 內建 paper midnight neon soft studio</string>
     <string name="saved_theme_preset_save_rename_duplicate">已儲存 主題 預設 儲存 重新命名 建立副本 刪除 分享 QR 圖碼</string>
     <string name="gallery_github_themes_shared_download_others">風格庫 github 主題 分享 下載 其他人 社群</string>
-    <string name="gallery_offline">風格庫 離線</string>
     <string name="gallery_github_themes">風格庫 github 主題</string>
     <string name="gallery_github_pull_request_contribute_share">風格庫 github pull request 貢獻 分享 主題</string>
     <string name="camera_theme_share_friend">相機 主題 分享 朋友</string>
@@ -2202,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">從任何歌曲的 ⋯ 選單新增歌曲：會加入 %1$s 的待播清單。</string>
     <string name="leave">離開</string>
     <string name="nothing_playing_yet">目前還沒有播放內容</string>
-    <string name="everyone_needs_prism_on_the_same">• 每個人都需要在同一個 Wi-Fi（或同一支手機的熱點）下使用 Prism Music。</string>
+    <string name="everyone_needs_prism_on_the_same">• 工作階段中，每個人都需要在同一個 Wi-Fi（或同一支手機的熱點）下使用 Prism Music。身在別處的朋友，傳派對連結給他們。</string>
     <string name="each_phone_streams_the_music_itself">• 每支手機會自行串流音樂，因此來賓會使用自己的數據或 Wi-Fi。</string>
     <string name="phones_talk_to_each_other_directly">• 手機之間會直接通訊。沒有 Prism Music 伺服器，工作階段結束後就不會再分享任何內容。</string>
     <string name="some_public_and_work_wi_fi">• 部分公共和公司 Wi-Fi 會將手機彼此隔離；這時可以改用熱點。</string>
@@ -2469,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">建立播放清單和儲存專輯：沒有帳戶時會保存在這支手機上</string>
     <string name="a_prism_account_settings_at_the">Prism Account（位於「設定」頂端）包含你的名稱和照片（相片或 Prism Music 提供的圖案），全都保存在這支手機上；它也可以保留你 YouTube Music 音樂庫的副本</string>
     <string name="blend_makes_a_playlist_of_two">Blend 會與朋友一起建立融合兩人喜好的播放清單：互相掃描代碼，兩支手機都會取得</string>
-    <string name="listen_together_plays_in_step_with">一起聽可與同一個 Wi-Fi 下的朋友同步播放</string>
+    <string name="listen_together_plays_in_step_with">一起聽可與同一個 Wi-Fi 下的朋友同步播放，身在別處的朋友也能用派對連結加入</string>
     <string name="your_listening_recapped_on_your_phone">你的聆聽回顧，在手機上產生。</string>
     <string name="replay_your_top_songs_artists_and">Replay：任何期間內你的最愛歌曲、藝人和類型</string>
     <string name="rewind_your_year_in_music_as">Rewind：每年 12 月，以故事呈現你的年度音樂回顧</string>
@@ -2790,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">或登入以同步你的 YouTube Music 音樂庫</string>
     <string name="your_listening_recap">你的聆聽回顧</string>
     <string name="shows_and_episodes">節目和單集</string>
-    <string name="with_friends_on_the_same_wi">與同一個 Wi-Fi 下的朋友</string>
+    <string name="with_friends_on_the_same_wi">與遠近的朋友一起</string>
     <string name="a_playlist_of_two_tastes">融合兩人喜好的播放清單</string>
     <string name="songs_found_by_listening">透過聆聽找到的歌曲</string>
     <string name="make_one_on_youtube_music">在 YouTube Music 上建立</string>
@@ -3223,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube 目前正在限制要求次數。請過幾分鐘後再試。</string>
     <string name="youtube_is_refusing_connection">YouTube 目前拒絕來自你網際網路連線的要求。請稍後再試，或改用其他連線。</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music 目前發生問題。請稍後再試。</string>
+    <string name="playlist_came_empty">YouTube Music 沒有傳回這個播放清單的內容。它可能是私人的，或已被刪除。</string>
     <string name="pairing_codes_when_another_device_wants">其他裝置想在這裡播放時顯示的配對代碼</string>
     <string name="new_releases">最新發行</string>
     <string name="new_music_from_artists_you_follow">你追蹤的藝人推出的新音樂</string>
@@ -3600,6 +3600,7 @@
     <string name="playing_here">正在這裡播放</string>
     <string name="didn_t_accept_the_pairing_try">%1$s 沒有接受配對。請再試一次。</string>
     <string name="couldn_t_reach_is_prism_open">無法連線到 %1$s。該裝置上的 Prism Music 是否已開啟，並連到同一個 Wi-Fi？</string>
+    <string name="pair_pc_firewall">在電腦上：Windows 可能會詢問 Prism Music 能否使用你的網路。請選擇「允許」。你家裡的 Wi-Fi 應在 Windows 設定中設為「私人網路」。訪客 Wi-Fi 可能會讓裝置彼此無法連線。</string>
     <string name="both_devices_need_the_latest_prism">兩部裝置都需要最新版的 Prism Music</string>
     <string name="another_device">另一部裝置</string>
     <string name="isn_t_paired_with_any_more">%1$s 已不再與 %2$s 配對</string>
@@ -5691,6 +5692,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">加入 %d 個播放清單</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">有 %1$d 首歌曲無法新增到%2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">已加入 %d 個播放清單</item>
     </plurals>
@@ -6396,4 +6400,5 @@
     <string name="tour_192_lyrics_point_3">有逐字歌詞時，「%1$s」會製作一段最長 15 秒的無聲影片</string>
     <string name="tour_192_lyrics_point_4">Prism Music 會記住你選的樣式和形狀</string>
     <string name="tour_192_lyrics_coach">開啟歌詞，長按一行，然後輕觸「%1$s」。</string>
+    <string name="update_webview_to_play">請更新 Android System WebView 以播放這首歌</string>
 </resources>

@@ -1539,6 +1539,16 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         c.queue.userQueued.value = emptySet()
     }
 
+    /** Takes a link that led to no video ([id], alone in the queue) out of the player. Not kept with the earlier queues. */
+    fun dropDeadLink(id: String) = withPlayer { p ->
+        if (p.mediaItemCount != 1 || p.currentMediaItem?.mediaId != id) return@withPlayer
+        ++playToken
+        stopFill()
+        c.queue.newQueue()
+        p.stop()
+        p.clearMediaItems()
+    }
+
     /** [loadingCounts]: pressed where it shows that the song is loading (or the next one, after one that won't play): that's stopped then. */
     fun togglePlay(loadingCounts: Boolean = false) = withPlayer { p ->
         if (loadingCounts && !p.isPlaying && p.playWhenReady && _buffering.value) { p.pause(); service?.listenerPaused(); return@withPlayer }

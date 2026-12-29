@@ -61,6 +61,9 @@ class YouTubeMusic(
 ) {
     companion object {
         private const val SUGGEST = "music/get_search_suggestions"
+        /** How long an answer to a search is used again ([answers]), and how many are. */
+        internal const val KEPT_ANSWER_MS = 10 * 60_000L
+        private const val KEPT_ANSWERS = 48
         /** How long an empty search for artists waits before it is asked once more. */
         private const val ARTISTS_AGAIN_MS = 400L
         /** I305: the most releases (or other grid items) one "See all" page follows its continuations to. */
@@ -715,18 +718,45 @@ class YouTubeMusic(
         // Typing asks by itself, at every letter: nothing while searches are refused, by Google's page or a plain 403
         // (13 refused requests for one typed name kept it going, 1.9.1 check).
         if (refusal("search") != null || api.stands(SUGGEST) || api.stands("search")) return emptyList<String>() to emptyList()
-        val res = api.postAnonymous(SUGGEST, buildJsonObject { put("input", query) })
-        val texts = res.findAll("searchSuggestionRenderer").mapNotNull { it.obj("suggestion").text() }.distinct()
-        val items = res.findAll("musicResponsiveListItemRenderer").mapNotNull { Parser.responsive(it) }.distinctBy { it.id }
-        return texts to items
+        // Letters taken back bring the same suggestions.
+        return kept("suggest", query, { it.first.isEmpty() && it.second.isEmpty() }) {
+            val res = api.postAnonymous(SUGGEST, buildJsonObject { put("input", query) })
+            val texts = res.findAll("searchSuggestionRenderer").mapNotNull { it.obj("suggestion").text() }.distinct()
+            val items = res.findAll("musicResponsiveListItemRenderer").mapNotNull { Parser.responsive(it) }.distinctBy { it.id }
+            texts to items
+        }
+    }
+
+    /**
+     * Answers of the last few minutes (I346): YouTube counts an internet connection's searches and refuses them after a
+     * number, and coming back to Search, a kind's own tab after Top results, or a song's video looked for twice asked
+     * for the very same again. In memory only; for the account and language they were asked in. Never an empty answer
+     * (YouTube gives those by mistake too), except that nobody is live, which is usual.
+     */
+    private val answers = object : LinkedHashMap<String, Pair<Long, Any>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, Any>>?) = size > KEPT_ANSWERS
+    }
+
+    private inline fun <T : Any> kept(what: String, query: String, empty: (T) -> Boolean, ask: () -> T): T {
+        val key = listOf(what, query.trim(), api.pageLanguage, api.accountDataSyncId, api.signedIn).joinToString("\n")
+        val now = api.clock()
+        @Suppress("UNCHECKED_CAST")
+        synchronized(answers) { answers[key] }?.let { (at, answer) -> if (now - at in 0 until KEPT_ANSWER_MS) return answer as T }
+        return ask().also { if (!empty(it)) synchronized(answers) { answers[key] = now to it } }
     }
 
     /**
      * Songs, albums, artists, playlists and videos at once, ranked by how well they match and how
-     * well they fit the listener's [taste] ([SearchRank]).
+     * well they fit the listener's [taste] ([SearchRank]). One search each: [live] off where streams on air aren't shown.
      */
-    suspend fun searchTop(query: String, taste: SearchRank.Taste = SearchRank.Taste.NONE): TopSearch = kotlinx.coroutines.coroutineScope {
-        val kinds = listOf(SearchFilter.SONGS, SearchFilter.ALBUMS, SearchFilter.ARTISTS, SearchFilter.PLAYLISTS, SearchFilter.VIDEOS, SearchFilter.LIVE)
+    suspend fun searchTop(query: String, taste: SearchRank.Taste = SearchRank.Taste.NONE, live: Boolean = true): TopSearch = kotlinx.coroutines.coroutineScope {
+        val kinds = listOf(SearchFilter.SONGS, SearchFilter.ALBUMS, SearchFilter.ARTISTS, SearchFilter.PLAYLISTS, SearchFilter.VIDEOS) +
+            listOfNotNull(SearchFilter.LIVE.takeIf { live })
+        // Refused the last time (I346): one goes first, and the others only once that one is answered. Its answer is kept
+        // for the ask below.
+        if (api.refusedLast("search")) try { youtubeTop(query) } catch (e: YouTubeRefusedException) { throw e } catch (e: java.io.IOException) {
+            if ((e as? InnerTubeException)?.refused != false) throw java.io.IOException("Search failed", e)
+        }
         // YouTube's own "Top result" card, from its unfiltered search: it reads abbreviations and typos well.
         val top = async { runCatching { youtubeTop(query) }.getOrNull() }
         val attempts = kinds.map { f -> async { f to runCatching { search(query, f).items } } }.awaitAll()
@@ -762,7 +792,9 @@ class YouTubeMusic(
             val songs = res.findAll("musicResponsiveListItemRenderer").mapNotNull { Parser.responsive(it) as? SongItem }.filter { !it.song.isVideo }
             return card to songs
         }
-        return searchAsked(query, SearchFilter.TOP, buildJsonObject { put("query", query) }, ::read) { it.first == null && it.second.isEmpty() }
+        return kept("top", query, { it.first == null && it.second.isEmpty() }) {
+            searchAsked(query, SearchFilter.TOP, buildJsonObject { put("query", query) }, ::read) { it.first == null && it.second.isEmpty() }
+        }
     }
 
     /** #396: searches go with the account for the rest of the session ([SearchAccount]). */
@@ -800,7 +832,10 @@ class YouTubeMusic(
         return try { searchOnce(query, filter, null, others) } catch (e: YouTubeRefusedException) { throw e } catch (e: java.io.IOException) { found }
     }
 
-    private suspend fun searchOnce(query: String, filter: SearchFilter, continuation: String? = null, others: Boolean = false): SearchResult {
+    private suspend fun searchOnce(query: String, filter: SearchFilter, continuation: String? = null, others: Boolean = false): SearchResult =
+        kept("${filter.name}\n$others\n${continuation.orEmpty()}", query, { it.items.isEmpty() && filter != SearchFilter.LIVE }) { searchAnew(query, filter, continuation, others) }
+
+    private suspend fun searchAnew(query: String, filter: SearchFilter, continuation: String?, others: Boolean): SearchResult {
         if (filter == SearchFilter.LIVE) return searchLive(query, continuation)
         val body = if (continuation != null) buildJsonObject { put("continuation", continuation) } else buildJsonObject {
             put("query", query)
@@ -1018,6 +1053,11 @@ class YouTubeMusic(
         // I326: temporary queues (TLGG…) and radio/mix lists (RD… except featured RDCLAK…) return an empty browse page
         // and carry their songs on `next` instead.
         if (songs.isEmpty() && queueOnly) return queueAsPlaylist(playlistId, base)
+        // I551 (#976): neither a name nor a song is no answer, not an empty playlist (a really empty one has its header).
+        // As a failure the kept copy is shown, or Try again; as a page it was "Playlist, 0 songs" and took the copy's place.
+        if (header == null && songs.isEmpty() && itemToken(res) == null && !isEpisodesForLater(playlistId) && playlistId.removePrefix("VL") != "LM") {
+            throw java.io.IOException(CoreStrings.text(CoreText.PLAYLIST_CAME_EMPTY))
+        }
         val canEditSlots = base.owned || (isEpisodesForLater(playlistId) && api.signedIn)
         return base.copy(
             songs = songs,
@@ -1372,13 +1412,15 @@ class YouTubeMusic(
     /**
      * Finds the official music video for an audio track. Uses the pairing from
      * the watch queue when YouTube provides it, otherwise a filtered video search.
+     * [byItself]: nobody tapped for it (a Canvas, the next song's video), so nothing is searched while YouTube refuses.
      */
-    suspend fun findMusicVideo(song: Song): String? {
+    suspend fun findMusicVideo(song: Song, byItself: Boolean = false): String? {
         pairing(song.id)?.counterparts?.get(song.id)?.let { log("video for ${song.id} \"${song.title}\": YouTube's own pairing $it"); return it }
         if (song.artists.isEmpty() || song.title.isBlank()) {
             log("video for ${song.id} \"${song.title}\": no artist or title to search with")
             return null
         }
+        if (byItself) refusal("search")?.let { throw it }
         var videos = search("${song.title} ${song.primaryArtist}", SearchFilter.VIDEOS).items
             .filterIsInstance<SongItem>().map { it.song }
         var picked = MusicVideoMatch.pick(song, videos)
@@ -1403,7 +1445,7 @@ class YouTubeMusic(
      */
     suspend fun otherMusicVideos(song: Song, not: Set<String>, refused: (String) -> Boolean): List<String> {
         if (song.artists.isEmpty() || song.title.isBlank()) return emptyList()
-        val found = search("${song.title} ${song.primaryArtist} official video", SearchFilter.VIDEOS).items
+        val found = searchByItself("${song.title} ${song.primaryArtist} official video", SearchFilter.VIDEOS).items
             .filterIsInstance<SongItem>().map { it.song }.filter { it.id !in not && !refused(it.title) }
         val picked = MusicVideoMatch.pick(song, found)
         log("another video for ${song.id} \"${song.title}\": " + (picked ?: "none of") + " " + found.take(6).joinToString("; ") { "\"${it.title}\" ${it.id}" })
@@ -1952,17 +1994,41 @@ class YouTubeMusic(
                 "${if (api.brandChannel) "for the brand channel" else "for the account"}: ${if (id != null) "YouTube gave it an id" else "no id in the answer (${res.keys.sorted().joinToString()})"}",
         )
         if (id == null) return null
-        var songsIn = minOf(ids.size, 50)
-        // The playlist is made, so a failure from here on isn't "couldn't save": what went in stays.
-        if (ids.size > 50) try {
-            addSongsToPlaylist(id, ids.drop(50)).let { songsIn += it.added + it.alreadyThere }
+        onIn(minOf(ids.size, 50) + if (ids.size > 50) addRest(id, ids.drop(50)) else 0)
+        return id
+    }
+
+    /**
+     * Puts [rest] into the playlist just made, and says how many of them are in it. YouTube sometimes turns this step
+     * down right after making the playlist (I496, #935: 59 songs, 50 in the copy), so what isn't in yet is asked again
+     * after a short wait, twice. The playlist is made, so a failure here isn't "couldn't save": what went in stays.
+     */
+    private suspend fun addRest(playlistId: String, rest: List<String>): Int {
+        // Only what was added counts: the playlist is new, so a song YouTube skips as "there already" on the first
+        // try isn't in it. A later try skips the ones an earlier try put in.
+        var added = 0
+        for (wait in listOf(0L, 1_500L, 4_000L)) {
+            kotlinx.coroutines.delay(wait)
+            try {
+                added += addSongsToPlaylist(playlistId, rest).added
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CoreLog.w("playlists", "made, but the songs after the first 50 weren't added", e)
+            }
+            if (added >= rest.size) return rest.size
+        }
+        // A request whose answer was lost may have gone in all the same: the playlist itself says.
+        val inIt = try {
+            playlistSlots(playlistId).keys
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            CoreLog.w("playlists", "made, but the songs after the first 50 weren't added", e)
+            emptySet()
         }
-        onIn(songsIn)
-        return id
+        val count = maxOf(added, rest.count { it in inIt })
+        CoreLog.diag("playlists", "${rest.size - count} of the songs after the first 50 aren't in it")
+        return count
     }
 
     /** Renames an owned playlist, rewrites its description and/or changes who can open it ("PRIVATE", "UNLISTED", "PUBLIC"). */

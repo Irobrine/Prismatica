@@ -33,6 +33,8 @@ data class LibraryData(
     val whole: Boolean = true,
     /** The parts that couldn't be read just now: empty here, which doesn't mean the account has none. */
     val failed: Set<LibraryPart> = emptySet(),
+    /** Why, for the first of [failed]. */
+    val failedBy: Throwable? = null,
 ) {
     val isEmpty: Boolean
         get() = playlists.isEmpty() && albums.isEmpty() && artists.isEmpty() && likedSongs.isEmpty()
@@ -300,6 +302,7 @@ class YouTubeMusicSource(
                 LibraryPart.ARTISTS.takeIf { artistsRes.isFailure && last.artists == null },
                 LibraryPart.LIKES.takeIf { likedRes.isFailure && last.liked == null },
             ),
+            failedBy = listOf(playlistsRes, albumsRes, artistsRes, likedRes).firstNotNullOfOrNull { it.exceptionOrNull() },
         )
     }
 }

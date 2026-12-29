@@ -139,6 +139,18 @@ import com.prism.music.ui.reloadWhenBackOnline
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * An artist's Play (I506, #935): the whole top songs list when it's in ([full]); else [quick], the few the page shows,
+ * at once, and [load]'s list joins the queue when it arrives, as long as that queue is still the one playing.
+ */
+internal fun playArtistTop(
+    player: com.prism.music.playback.PlayerConnection, source: QueueSource, quick: List<Song>, full: List<Song>?, load: (suspend () -> List<Song>)?,
+) {
+    if (full != null && full.isNotEmpty() && full.size >= quick.size) return player.playQueue(full, 0, source)
+    var asked = false
+    player.playQueue(quick, 0, source, rest = load?.let { l -> suspend { if (asked) null else { asked = true; l() } } })
+}
+
 @Composable
 fun ArtistScreen(id: String, bottomPadding: Dp) {
     val c = LocalContainer.current
@@ -429,17 +441,15 @@ internal fun ArtistContent(
         if (ok) extras.streamsKey = streamsKey
     }
     val streams = extras.streams
-    // Play: their top songs in order (the whole list behind "See all" when it loads quickly).
+    // Play: their top songs in order, the whole list behind "See all".
     val playTop: () -> Unit = {
         val shelf = sections.topSongs
         if (ownPool != null) playOwn(ownPool, false)
-        else scope.launch {
-            val full = fullTop ?: shelf?.moreBrowseId?.takeIf { it.startsWith("VL") }?.let { id ->
-                withTimeoutOrNull(3_000) { runCatching { c.ytm.playlist(id).songs }.getOrNull() }
-            }
-            val songs = full?.takeIf { it.size >= quickTop.size } ?: quickTop
-            if (songs.isNotEmpty()) c.player.playQueue(songs, 0, QueueSource(QueueKind.PLAYLIST, tr(R.string.top_songs, page.name)))
-            else shuffle()
+        else if (quickTop.isEmpty() && fullTop.isNullOrEmpty()) shuffle()
+        else {
+            val id = shelf?.moreBrowseId?.takeIf { it.startsWith("VL") }
+            playArtistTop(c.player, QueueSource(QueueKind.PLAYLIST, tr(R.string.top_songs, page.name)), quickTop, fullTop,
+                id?.let { { c.ytm.playlist(it).songs.filter { s -> !s.isVideo } } })
         }
     }
     fun more(shelf: Shelf): (() -> Unit)? = shelfMoreRoute(shelf)?.takeIf { !offline }?.let { route ->

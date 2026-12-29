@@ -3,6 +3,7 @@ package com.prism.music
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.prism.music.data.AccountList
 import com.prism.music.data.SyncState
 import com.prism.music.data.db.SongEntity
 import com.prism.music.data.model.AlbumItem
@@ -207,6 +208,31 @@ class AccountSyncKeepsTest {
         assertEquals("and stay the only ones", listOf(song(9)), c.db.songs().likeTimes().map { it.id })
     }
 
+    /** I543: "no liked songs" is only said once this account's likes were read to their end. */
+    @Test fun noLikesIsOnlySaidOnceTheAccountsWereRead() = runBlocking {
+        val held = FakeAccountNet.Held()
+        library { _, body, who ->
+            when {
+                "\"VLLM\"" !in body -> null
+                who == "1" -> { held.here(); 200 to FakeAccountNet.songs(emptyList()) }
+                else -> 200 to FakeAccountNet.songs(emptyList())
+            }
+        }
+        fun empty() = com.prism.music.family.DoorLists.item(c, "action:likes")!!.let { it.getBoolean("found") to it.get("empty") }
+        assertEquals("signed out, the phone knows", true to true, empty())
+        signIn()
+        assertEquals("not read yet", true to null, empty())
+        c.library.sync()
+        assertEquals("read, and none", true to true, empty())
+        c.library.switchAccount(YtAccount("Made-up channel", null, null, null, 1, "other||user"))
+        until("reading the next one's") { held.reached.count == 0L }
+        assertEquals("another channel's aren't known", true to null, empty())
+        held.go.countDown()
+        until("read") { empty() == true to true }
+        c.library.forgetAccount()
+        assertEquals("nor after signing out", false, c.library.likesRead)
+    }
+
     // ---- dataAa B7, streama B1 B2
 
     /** A list whose next page failed was taken as the whole list: the rest left Library, and the offline copy with it. */
@@ -223,12 +249,46 @@ class AccountSyncKeepsTest {
         assertEquals(3, c.offline.library()!!.albums.size)
     }
 
+    /** I508 (#935): a single in Library whose card names no playlist couldn't be removed. */
+    @Test fun anAlbumWhoseCardNamesNoPlaylistCanStillBeRemoved() = runBlocking {
+        var removed = false
+        net.answer = { endpoint, body, _ ->
+            when {
+                endpoint == "like/removelike" -> { removed = "OLAK5uy_toma" in body; 200 to "{}" }
+                endpoint != "browse" -> null
+                FakeAccountNet.ALBUMS in body -> 200 to if (removed) FakeAccountNet.albums() else FakeAccountNet.albums("MPREb_toma")
+                "MPREb_toma" in body -> 200 to """{"microformat":{"microformatDataRenderer":{"urlCanonical":"https://music.youtube.com/playlist?list=OLAK5uy_toma"}},
+                    "contents":{"x":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Toma"}]}}}}}"""
+                else -> null
+            }
+        }
+        signIn()
+        c.library.albums.value = listOf(album("MPREb_toma"))
+        assertTrue(c.library.removeAlbum("MPREb_toma", null))
+        assertEquals(emptyList<String>(), c.library.albums.value.map { it.id })
+    }
+
     /** With nothing here yet, the part that did come is shown rather than an empty page. */
     @Test fun thePartThatCameShowsWhenThereWasNothing() = runBlocking {
         library { _, body, _ -> if ("\"albums2\"" in body) 500 to "{}" else null }
         signIn()
         c.library.sync()
         assertEquals(listOf("MPREb_1"), c.library.albums.value.map { it.id })
+    }
+
+    /** I493: a list that couldn't be read looked like one with nothing in it: why is kept with it, until it is read. */
+    @Test fun aListThatCouldntBeReadSaysWhy() = runBlocking {
+        library { _, body, _ -> if (FakeAccountNet.ALBUMS in body || FakeAccountNet.PLAYLISTS in body) 500 to "{}" else null }
+        signIn()
+        c.library.sync()
+        assertEquals("the sync itself went through", SyncState.DONE, c.library.syncState.value)
+        assertEquals(setOf(AccountList.ALBUMS, AccountList.PLAYLISTS), c.library.unread.value.keys)
+        library { _, body, _ -> if ("\"VLLM\"" in body) 500 to "{}" else null }
+        c.library.sync()
+        assertEquals("without the likes nothing is read", AccountList.entries.toSet(), c.library.unread.value.keys)
+        library()
+        c.library.sync()
+        assertEquals(emptyMap<AccountList, String>(), c.library.unread.value)
     }
 
     // ---- dataAa B1 C1

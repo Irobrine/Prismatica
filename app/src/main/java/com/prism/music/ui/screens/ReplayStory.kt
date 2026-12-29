@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -552,13 +553,33 @@ internal fun StoryDialog(onDismiss: () -> Unit, content: @Composable () -> Unit)
             view.keepScreenOn = true
             onDispose { view.keepScreenOn = false }
         }
+        com.prism.music.ui.HoldUpright()
         // A story is a phone-shaped thing: on a wide window it stays 9:16 in the middle, on black.
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             val width = minOf(maxWidth, maxHeight * 9f / 16f)
-            Box(Modifier.width(width).fillMaxHeight()) { content() }
+            // A flat window leaves a column too small for the slides: they're drawn smaller, all in proportion.
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val small = storyScale(maxWidth.value, maxHeight.value)
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density * small, density.fontScale),
+            ) {
+                // The width in this smaller measure: the same pixels as before.
+                Box(Modifier.width(width / small).fillMaxHeight()) { content() }
+            }
         }
     }
 }
+
+/**
+ * 1.9.2 (the A16's check): how much smaller a story is drawn in a [width] by [height] dp window. The slides are made for an
+ * upright phone, about 760 dp high. A phone is held upright while a story is open ([com.prism.music.ui.HoldUpright]); where
+ * that can't be (a flat split screen, a car, a small tablet on its side) the whole story shrinks in proportion instead of
+ * cutting names and its lowest lines. A window that is itself upright and narrow keeps its size.
+ */
+internal fun storyScale(width: Float, height: Float): Float =
+    if (height * 9f / 16f >= width || height >= STORY_HEIGHT) 1f else (height / STORY_HEIGHT).coerceAtLeast(0.3f)
+
+private const val STORY_HEIGHT = 760f
 
 @Composable
 private fun StoryContent(story: ReplayStory, onDismiss: () -> Unit) {
@@ -825,7 +846,7 @@ internal fun FitText(text: String, givenStyle: TextStyle, modifier: Modifier = M
         val scale = size / style.fontSize.value
         val words = remember(text) { text.split(Regex("\\s+")).count { it.isNotEmpty() }.coerceAtLeast(1) }
         Text(
-            text, style = style.copy(fontSize = size.sp, lineHeight = style.lineHeight * scale),
+            text, style = style.copy(fontSize = size.sp, lineHeight = if (style.lineHeight == androidx.compose.ui.unit.TextUnit.Unspecified) style.lineHeight else style.lineHeight * scale),
             maxLines = if (oneLine) 1 else Int.MAX_VALUE, softWrap = !oneLine,
             // Overflowing, or (wrapping) more lines than words: a word broke inside itself.
             onTextLayout = { if ((it.didOverflowWidth || (!oneLine && it.lineCount > words)) && steps < 12 && size > FIT_MIN_SP) steps++ },
@@ -1475,15 +1496,32 @@ private fun HabitsSlide(h: Habits, modifier: Modifier) {
 }
 
 @Composable
-private fun Fact(label: String, value: String, delayMs: Int) {
-    Row(
+internal fun Fact(label: String, value: String, delayMs: Int) {
+    androidx.compose.foundation.layout.BoxWithConstraints(
         Modifier.fillMaxWidth().reveal(delayMs).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label.uppercase(), style = kicker(11.sp).copy(color = Color.White.copy(alpha = 0.75f)), modifier = Modifier.weight(1f))
-        Text(value, style = body.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold))
+        val title = kicker(11.sp).copy(color = Color.White.copy(alpha = 0.75f))
+        val bold = body.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val room = constraints.maxWidth
+        val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.roundToPx() }
+        // Side by side only where both fit on one line; else the value under its label ("TOP-KÜNSTLER" broke inside itself).
+        val together = remember(label, value, title, bold, room, gap) {
+            fun wide(t: String, style: TextStyle) = measurer.measure(t, style, maxLines = 1, softWrap = false).size.width
+            wide(label.uppercase(), title) + wide(value, bold) + gap <= room
+        }
+        if (together) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label.uppercase(), style = title, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(value, style = bold, maxLines = 1)
+        } else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label.uppercase(), style = title)
+            Text(value, style = bold)
+        }
     }
 }
+
+/** How wide each of [count] circles is, each 14 dp over the one before: 62 dp, or less where they wouldn't all fit in [room] dp. */
+internal fun overlappingSide(count: Int, room: Float): Float = minOf(62f, (room + 14f * (count - 1)) / count.coerceAtLeast(1))
 
 @Composable
 private fun Discovery(s: ReplayStory, modifier: Modifier) {
@@ -1496,12 +1534,17 @@ private fun Discovery(s: ReplayStory, modifier: Modifier) {
         FitText(trp(R.plurals.new_artists_title, found.size), display(44.sp, ArtistTypography.extended), Modifier.reveal(450), oneLine = false)
         Text(tr(R.string.found_their_way_into_your_rotation), style = body, modifier = Modifier.reveal(700).padding(top = 8.dp))
         Spacer(Modifier.height(26.dp))
-        Row(Modifier.reveal(1_000)) {
-            found.take(6).forEachIndexed { i, a ->
-                AsyncImage(
-                    hiRes(lib.artistPhoto(thumbs, a.artistId, a.artistName), 226), null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.offset(x = (-14 * i).dp).size(62.dp).clip(CircleShape).border(3.dp, Color(0xFF04201F), CircleShape),
-                )
+        // Overlapping, and all of them whole: on a narrow phone they're a little smaller.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.reveal(1_000)) {
+            val shown = found.take(6)
+            val side = overlappingSide(shown.size, maxWidth.value).dp
+            Row(horizontalArrangement = Arrangement.spacedBy((-14).dp)) {
+                shown.forEach { a ->
+                    AsyncImage(
+                        hiRes(lib.artistPhoto(thumbs, a.artistId, a.artistName), 226), null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(side).clip(CircleShape).border(3.dp, Color(0xFF04201F), CircleShape),
+                    )
+                }
             }
         }
         found.firstOrNull()?.let { a ->
@@ -1689,23 +1732,32 @@ internal fun storyTapGoesBack(x: Float, width: Int, rtl: Boolean): Boolean = if 
 internal fun comparableBefore(totalMs: Long, previousMs: Long): Long? =
     previousMs.takeIf { it > 60_000 && it * 10 >= totalMs }
 
+/**
+ * "[from] → [to]", from the year before to this one. In a right-to-left language it reads from the right, so the arrow points
+ * left; the marks around it keep the two in that order when both are numbers or Latin names.
+ */
+internal fun fromTo(from: String, to: String, rtl: Boolean): String =
+    if (rtl) "\u200F$from \u200F\u2190\u200F $to" else "$from \u2192 $to"
+
 /** This year against last. */
 @Composable
 private fun YearCompare(s: ReplayStory, modifier: Modifier) {
     val prev = s.previousMs ?: return
     val year = s.title.toIntOrNull()
     val change = ((s.totalMs - prev) * 100.0 / prev).toInt()
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     Column(modifier, verticalArrangement = Arrangement.Center) {
-        Text("${year?.minus(1) ?: "LAST YEAR"} → ${s.title}", style = kicker(), modifier = Modifier.reveal(100))
-        FitText((if (change >= 0) "+%d%%" else "%d%%").format(change), display(130.sp), Modifier.reveal(300))
+        Text(fromTo("${year?.minus(1) ?: "LAST YEAR"}", s.title, rtl), style = kicker(), modifier = Modifier.reveal(100))
+        // Set apart as left to right, so the sign stays before the number in a right-to-left language too, with its own digits as well.
+        FitText((if (change >= 0) "+%d%%" else "%d%%").format(change).let { if (rtl) "\u2066$it\u2069" else it }, display(130.sp), Modifier.reveal(300))
         FitText(if (change >= 0) tr(R.string.more_music) else tr(R.string.less_music), display(44.sp, ArtistTypography.extended), Modifier.reveal(500), oneLine = false)
         Spacer(Modifier.height(26.dp))
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Fact(tr(R.string.listening), "${listenTime(prev)} → ${listenTime(s.totalMs)}", 900)
-            s.previousSongCount?.let { Fact(tr(R.string.different_songs), "${fmt(it.toLong())} → ${fmt(s.songCount.toLong())}", 1_150) }
+            Fact(tr(R.string.listening), fromTo(listenTime(prev), listenTime(s.totalMs), rtl), 900)
+            s.previousSongCount?.let { Fact(tr(R.string.different_songs), fromTo(fmt(it.toLong()), fmt(s.songCount.toLong()), rtl), 1_150) }
             val now = s.artists.firstOrNull()?.artistName
             if (s.previousTopArtist != null && now != null) {
-                Fact(tr(R.string.top_artist), if (s.previousTopArtist == now) tr(R.string.again_2, now) else "${s.previousTopArtist} → $now", 1_400)
+                Fact(tr(R.string.top_artist), if (s.previousTopArtist == now) tr(R.string.again_2, now) else fromTo(s.previousTopArtist, now, rtl), 1_400)
             }
         }
     }

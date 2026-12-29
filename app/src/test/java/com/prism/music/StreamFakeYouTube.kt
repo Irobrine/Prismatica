@@ -33,6 +33,9 @@ internal class StreamFakeYouTube(private val context: Context, account: Boolean,
     /** How long each answer's links last, in seconds (YouTube's `expiresInSeconds`; 600 or less: run out at once). */
     @Volatile var expiresIn = 21600
 
+    /** The sound's `loudnessDb` in each answer, as the visionOS app gets it (null: none). */
+    @Volatile var loudnessDb: Float? = null
+
     /** Called on the asking thread before each player request is answered (a test may hold it there). */
     @Volatile var onAsk: ((client: String, id: String) -> Unit)? = null
 
@@ -153,9 +156,9 @@ internal class StreamFakeYouTube(private val context: Context, account: Boolean,
     private fun playable(id: String, client: String, n: Int, vis: String?): String {
         fun url(itag: Int) = "https://rr1---sn-test.googlevideo.com/videoplayback?id=o-$id&ei=answer$n&itag=$itag&expire=9999999999&clen=1000&c=$client${vis?.let { v -> "&vis=$v" } ?: ""}"
         return """{"playabilityStatus":{"status":"OK"},"streamingData":{"expiresInSeconds":"$expiresIn","adaptiveFormats":[""" +
-            """{"itag":251,"mimeType":"audio/webm; codecs=\"opus\"","url":"${url(251)}","averageBitrate":"130000","contentLength":"1000","approxDurationMs":"200000"},""" +
+            """{"itag":251,"mimeType":"audio/webm; codecs=\"opus\"","url":"${url(251)}","averageBitrate":"130000","contentLength":"1000","approxDurationMs":"200000"${loudnessDb?.let { ""","loudnessDb":$it""" } ?: ""}},""" +
             """{"itag":137,"mimeType":"video/mp4; codecs=\"avc1.640028\"","url":"${url(137)}","bitrate":"4000000","contentLength":"1000","height":1080,"width":1920,"fps":24}""" +
-            """]},"videoDetails":{"lengthSeconds":"200"}}"""
+            """]},"videoDetails":{"videoId":"$id","lengthSeconds":"200"}}"""
     }
 
     companion object {

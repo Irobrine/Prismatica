@@ -1370,7 +1370,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">تم پیش‌تنظیم کاغذ نیمه‌شب نئون ملایم استودیو داخلی paper midnight neon soft studio</string>
     <string name="saved_theme_preset_save_rename_duplicate">تم ذخیره‌شده پیش‌تنظیم ذخیره تغییر نام تکثیر حذف اشتراک کد QR</string>
     <string name="gallery_github_themes_shared_download_others">گالری گیت‌هاب تم‌ها اشتراکی دانلود دیگران جامعه gallery github themes community</string>
-    <string name="gallery_offline">گالری آفلاین gallery</string>
     <string name="gallery_github_themes">گالری گیت‌هاب تم‌ها gallery github</string>
     <string name="gallery_github_pull_request_contribute_share">گالری گیت‌هاب pull request مشارکت اشتراک تم</string>
     <string name="camera_theme_share_friend">دوربین تم اشتراک دوست camera</string>
@@ -2203,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">از منوی ⋯ هر آهنگ، آهنگ اضافه کنید: به صف %1$s می‌روند.</string>
     <string name="leave">ترک کردن</string>
     <string name="nothing_playing_yet">هنوز چیزی پخش نمی‌شود</string>
-    <string name="everyone_needs_prism_on_the_same">• همه باید Prism Music را روی یک Wi-Fi، یا روی هات‌اسپات یک گوشی داشته باشند.</string>
+    <string name="everyone_needs_prism_on_the_same">• برای یک نشست، همه باید Prism Music را روی یک Wi-Fi، یا روی هات‌اسپات یک گوشی داشته باشند. برای دوستانی که جای دیگری هستند، پیوند مهمانی بفرستید.</string>
     <string name="each_phone_streams_the_music_itself">• هر گوشی خودش موسیقی را آنلاین پخش می‌کند، پس مهمان‌ها از داده یا Wi-Fi خودشان استفاده می‌کنند.</string>
     <string name="phones_talk_to_each_other_directly">• گوشی‌ها مستقیم با هم ارتباط دارند. سرور Prism Music وجود ندارد و بعد از پایان جلسه چیزی به اشتراک گذاشته نمی‌شود.</string>
     <string name="some_public_and_work_wi_fi">• بعضی Wi-Fiهای عمومی و محل کار گوشی‌ها را از هم جدا نگه می‌دارند؛ آنجا هات‌اسپات جواب می‌دهد.</string>
@@ -2472,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">فهرست پخش بسازید و آلبوم ذخیره کنید: بدون حساب روی همین گوشی نگه داشته می‌شوند</string>
     <string name="a_prism_account_settings_at_the">Prism Account (در بالای تنظیمات) نام و تصویر شماست (یک عکس یا یکی از تصویرهای Prism Music)، همه روی همین گوشی؛ می‌تواند یک نسخه از کتابخانه YouTube Music شما را نگه دارد</string>
     <string name="blend_makes_a_playlist_of_two">Blend با یک دوست فهرست پخشی از دو سلیقه می‌سازد: کد همدیگر را اسکن کنید و هر دو گوشی آن را می‌گیرند</string>
-    <string name="listen_together_plays_in_step_with">«گوش دادن با هم» هم‌زمان با دوستانی روی همان Wi-Fi پخش می‌کند</string>
+    <string name="listen_together_plays_in_step_with">«گوش دادن با هم» هم‌زمان با دوستانی روی همان Wi-Fi، یا با پیوند مهمانی در هر جای دیگر، پخش می‌کند</string>
     <string name="your_listening_recapped_on_your_phone">مرور شنیده‌های شما، روی گوشی خودتان.</string>
     <string name="replay_your_top_songs_artists_and">Replay: آهنگ‌ها، هنرمندان و ژانرهای برتر شما در هر بازه زمانی</string>
     <string name="rewind_your_year_in_music_as">Rewind: سال موسیقی شما، به‌صورت داستان، هر دسامبر</string>
@@ -2793,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">یا وارد شوید تا کتابخانه YouTube Music خود را همگام کنید</string>
     <string name="your_listening_recap">مرور شنیده‌های شما</string>
     <string name="shows_and_episodes">برنامه‌ها و قسمت‌ها</string>
-    <string name="with_friends_on_the_same_wi">با دوستانی روی همان Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">با دوستان، دور یا نزدیک</string>
     <string name="a_playlist_of_two_tastes">فهرست پخشی از دو سلیقه</string>
     <string name="songs_found_by_listening">آهنگ‌هایی که با گوش دادن پیدا شدند</string>
     <string name="make_one_on_youtube_music">یکی در YouTube Music بسازید</string>
@@ -3226,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube الان درخواست‌ها را محدود می‌کند. چند دقیقه دیگر دوباره امتحان کنید.</string>
     <string name="youtube_is_refusing_connection">YouTube الان درخواست‌های اتصال اینترنت شما را رد می‌کند. بعداً دوباره امتحان کنید، یا با اتصال دیگری.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music الان مشکل دارد. کمی بعد دوباره امتحان کنید.</string>
+    <string name="playlist_came_empty">YouTube Music برای این فهرست پخش چیزی نفرستاد. شاید خصوصی باشد یا حذف شده باشد.</string>
     <string name="pairing_codes_when_another_device_wants">کدهای جفت‌سازی وقتی دستگاه دیگری می‌خواهد اینجا پخش کند</string>
     <string name="new_releases">انتشارهای جدید</string>
     <string name="new_music_from_artists_you_follow">موسیقی جدید از هنرمندانی که دنبال می‌کنید</string>
@@ -3652,6 +3652,7 @@
     <string name="playing_here">در حال پخش در اینجا</string>
     <string name="didn_t_accept_the_pairing_try">%1$s جفت‌سازی را نپذیرفت. دوباره امتحان کنید.</string>
     <string name="couldn_t_reach_is_prism_open">اتصال به %1$s ممکن نشد. آیا Prism Music آنجا باز است و روی همان Wi-Fi است؟</string>
+    <string name="pair_pc_firewall">در رایانه: ممکن است Windows بپرسد که آیا Prism Music می‌تواند از شبکهٔ شما استفاده کند. «اجازه دادن» را انتخاب کنید. Wi-Fi خانهٔ شما باید در تنظیمات Windows روی «خصوصی» باشد. Wi-Fi مهمان ممکن است دستگاه‌ها را از هم جدا نگه دارد.</string>
     <string name="both_devices_need_the_latest_prism">هر دو دستگاه به آخرین نسخه Prism Music نیاز دارند</string>
     <string name="another_device">دستگاهی دیگر</string>
     <string name="isn_t_paired_with_any_more">%1$s دیگر با %2$s جفت نیست</string>
@@ -5786,6 +5787,10 @@
         <item quantity="one">افزودن به %d فهرست پخش</item>
         <item quantity="other">افزودن به %d فهرست پخش</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d آهنگ به %2$s افزوده نشد</item>
+        <item quantity="other">%1$d آهنگ به %2$s افزوده نشد</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">به %d فهرست پخش افزوده شد</item>
         <item quantity="other">به %d فهرست پخش افزوده شد</item>
@@ -6500,4 +6505,5 @@
     <string name="tour_192_lyrics_point_3">با متن کلمه‌به‌کلمه، %1$s ویدیویی بی‌صدا و حداکثر ۱۵ ثانیه‌ای می‌سازد</string>
     <string name="tour_192_lyrics_point_4">Prism Music سبک و شکلی را که انتخاب کرده‌اید به یاد می‌سپارد</string>
     <string name="tour_192_lyrics_coach">متن ترانه را باز کنید، روی یک سطر نگه دارید، سپس روی %1$s بزنید.</string>
+    <string name="update_webview_to_play">برای پخش این آهنگ، Android System WebView را به‌روز کنید</string>
 </resources>

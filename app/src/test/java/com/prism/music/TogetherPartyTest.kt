@@ -337,7 +337,7 @@ class TogetherPartyTest {
         soon("connected") { conns.isNotEmpty() }
         conns[0].link.close()
         soon("the end") { together.state.value == TogetherState.Idle }
-        assertTrue("$said", said.contains(tr(R.string.lost_the_connection_to, "Sam")))
+        soon("the message, sent right after the end") { said.contains(tr(R.string.lost_the_connection_to, "Sam")) }
         assertFalse(c.queue.followingHost)
     }
 

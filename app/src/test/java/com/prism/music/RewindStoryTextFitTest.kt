@@ -53,14 +53,14 @@ class RewindStoryTextFitTest {
     @Before fun freshLanguage() { Strings.resources = null }
     @org.junit.After fun forgetLanguage() { Strings.resources = null }
 
-    private fun story(totalMs: Long, artistMs: Long, plays: Int) = ReplayStory(
-        period = Period.year(2026), title = "2026", totalMs = totalMs, previousMs = null, previousLabel = null, plays = plays,
-        activeDays = 300, songCount = 3_000, artistCount = 400,
+    private fun story(totalMs: Long, artistMs: Long, plays: Int, before: Long? = null) = ReplayStory(
+        period = Period.year(2026), title = "2026", totalMs = totalMs, previousMs = before, previousLabel = null, plays = plays,
+        activeDays = 300, songCount = if (before != null) 28 else 3_000, artistCount = 400,
         songs = listOf(SongPlays("a", 9, 900_000, "A song", "Artist", null, null, 200, null, "Artist"), SongPlays("b", 9, 900_000, "B song", "Artist", null, null, 200, null, "Artist"), SongPlays("c", 9, 900_000, "C song", "Artist", null, null, 200, null, "Artist")),
         artists = listOf(ArtistPlays("Artist", plays, artistMs, null, null)),
         genres = emptyList(), genreSongs = emptyMap(), habits = Habits(LongArray(24), LongArray(7), 3, null, 0),
         newArtists = null, personality = Personality("", ""), topArtistImage = null, topArtistType = com.prism.music.ui.theme.ArtistTypography.standard,
-        rewind = true,
+        rewind = true, previousSongCount = before?.let { 12 }, previousTopArtist = before?.let { "The Weeknd" },
     )
 
     private val hours123 = (123 * 60 + 59) * 60_000L
@@ -160,4 +160,66 @@ class RewindStoryTextFitTest {
     @Test fun statsEnglish360() = topArtist("en360", 360)
     @Test @Config(qualifiers = "de-w1000dp-h900dp-xhdpi") fun statsGerman360() = topArtist("de360", 360)
     @Test @Config(qualifiers = "de-w1000dp-h900dp-xhdpi") fun statsGerman411() = topArtist("de411", 411)
+
+    /** 1.9.2's check on the A16: "TOP-KÜNSTLER" broke inside itself beside a long value, on last year against this one. */
+    private fun yearAgainstYear(name: String, w: Int): List<Pair<String, TextLayoutResult>> {
+        val last = story(54 * 3_600_000L + 16 * 60_000L, 9_000_000L, 1_182, before = 15 * 3_600_000L + 35 * 60_000L)
+        val texts = check(StoryPart.YEAR_COMPARE, w, last)
+        assertTrue("$name: the slide's rows are there: ${texts.map { it.first }}", texts.size >= 9)
+        // Widths, not edges: a text set to the end (or right to left) reports its edges in the room it was measured in.
+        for ((t, l) in texts) for (i in 0 until l.lineCount) assertTrue("$name: \"$t\" is wider than its box", l.getLineRight(i) - l.getLineLeft(i) <= l.size.width + 1f)
+        noBrokenWords(name, texts)
+        return texts
+    }
+
+    @Test fun yearsEnglish360() { assertTrue(yearAgainstYear("en360", 360).any { it.first == "2025 → 2026" }) }
+    @Test @Config(qualifiers = "de-w1000dp-h900dp-xhdpi") fun yearsGerman360() { yearAgainstYear("de360", 360) }
+    @Test @Config(qualifiers = "de-w1000dp-h900dp-xhdpi") fun yearsGerman384() { yearAgainstYear("de384", 384) }
+
+    /** In Arabic the year before stands on the right, so the arrow points left, to this year; the sign stays before the number. */
+    @Test @Config(qualifiers = "ar-ldrtl-w1000dp-h900dp-xhdpi") fun yearsArabic360() {
+        val texts = yearAgainstYear("ar360", 360)
+        assertTrue(texts.none { '→' in it.first })
+        // The heading, the time, the songs and the top artist, in whatever digits the language uses.
+        val pairs = texts.filter { '←' in it.first }
+        assertEquals("${texts.map { it.first }}", 4, pairs.size)
+        for ((text, l) in pairs) {
+            if (l.lineCount > 1) continue
+            val from = l.getBoundingBox(1).center.x
+            val arrow = l.getBoundingBox(text.indexOf('←')).center.x
+            val to = l.getBoundingBox(text.length - 1).center.x
+            assertTrue("\"$text\" reads from the right: $from, $arrow, $to", from > arrow && arrow > to)
+        }
+        val (sign, l) = texts.first { '%' in it.first }
+        assertTrue("\"$sign\": the plus first", l.getBoundingBox(sign.indexOf('+')).center.x < l.getBoundingBox(sign.indexOfFirst { it.isDigit() }).center.x)
+        assertTrue("\"$sign\": the percent last", l.getBoundingBox(sign.indexOf('%')).center.x > l.getBoundingBox(sign.indexOfLast { it.isDigit() }).center.x)
+    }
+
+    /** A phone held sideways: the whole story is drawn smaller, as wide in its own measure as upright. */
+    @Test fun aStorySidewaysIsDrawnSmaller() {
+        assertEquals("upright", 1f, com.prism.music.ui.screens.storyScale(384f, 832f), 0f)
+        assertEquals("a small phone upright", 1f, com.prism.music.ui.screens.storyScale(320f, 640f), 0f)
+        assertEquals("a tablet", 1f, com.prism.music.ui.screens.storyScale(1280f, 800f), 0f)
+        assertEquals("sideways", 0.5f, com.prism.music.ui.screens.storyScale(832f, 380f), 0.001f)
+        assertTrue("half a split screen", com.prism.music.ui.screens.storyScale(384f, 400f) < 0.6f)
+    }
+
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun theStorySidewaysHasAPhonesSize() {
+        var width = 0f
+        var height = 0f
+        compose.setContent {
+            com.prism.music.ui.screens.StoryDialog({}) {
+                androidx.compose.foundation.layout.BoxWithConstraints { width = maxWidth.value; height = maxHeight.value }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue("$width x $height", width >= 360f && height >= 740f)
+    }
+
+    /** "10 new artists": the sixth face was cut to a sliver. All six fit, on the narrowest phones too. */
+    @Test fun allSixNewArtistsFit() {
+        assertEquals(62f, com.prism.music.ui.screens.overlappingSide(6, 332f), 0f)
+        assertEquals(62f, com.prism.music.ui.screens.overlappingSide(1, 268f), 0f)
+        for (room in listOf(268f, 308f, 332f)) { val side = com.prism.music.ui.screens.overlappingSide(6, room); assertTrue(6 * side - 5 * 14f <= room + 0.01f) }
+    }
 }

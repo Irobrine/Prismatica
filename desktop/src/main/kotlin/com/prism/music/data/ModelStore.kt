@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Desktop stand-in for the phone's ModelStore as far as the lyrics page reads it (the Japanese reading data's state).
- * The desktop romanizes with its own dictionary (desktop.ui.lyrics.DesktopRomanizer), so nothing is downloaded here:
+ * The desktop carries the Japanese dictionary with it (Romanizer's bundledJapanese), so nothing is downloaded here:
  * every model reads as missing and the lyrics page never offers the download ([AppContainer.Romanizing.needsJapanese]
  * stays false).
  */
@@ -20,6 +20,11 @@ class ModelStore {
     }
 
     val states: StateFlow<Map<Model, State>> = MutableStateFlow(Model.entries.associateWith { State.Missing })
+
+    @Suppress("UNUSED_PARAMETER")
+    fun ready(m: Model): Boolean = false
+
+    fun dir(m: Model): java.io.File = error("no downloaded models here: $m")
 
     @Suppress("UNUSED_PARAMETER", "RedundantSuspendModifier")
     suspend fun download(m: Model): Boolean = false

@@ -341,11 +341,16 @@ class DownloadRepository(private val context: Context, private val c: AppContain
     /** Waits until [downloads] and [videos] hold what was here before Prism started. */
     suspend fun awaitLoaded() = loaded.await()
 
+    /** Whether [downloads] and [videos] hold that now. */
+    val isLoaded: Boolean get() = loaded.isCompleted
+
     /** The first read of what's downloaded: until it's done, [downloads] is empty whatever the phone holds. */
     internal val firstRead: kotlinx.coroutines.Job
 
     init {
         ensureDownloadChannel(context)
+        // I550: one left by a run that ended before its service could take it down (the service itself comes up after this).
+        clearDownloadNotification(context)
         firstRead = scope.launch(Dispatchers.IO) {
             val map = mutableMapOf<String, DownloadInfo>()
             val parts = mutableMapOf<String, Download>()
@@ -963,6 +968,23 @@ class DownloadRepository(private val context: Context, private val c: AppContain
         c.scope.launch(Dispatchers.IO) { ids.forEach { c.db.songs().setSmart(it, false) }; refreshSmartIds() }
     }
 
+    /**
+     * Smart Downloads was switched off: its picks that aren't here yet don't come any more (1.9.2: a slice of up to 1.5 GB
+     * went on downloading). The finished ones stay, as does everything the listener downloaded.
+     */
+    fun dropWaitingSmart() {
+        c.scope.launch(Dispatchers.IO) {
+            awaitLoaded()
+            // From the table, not [smartIds]: a run that was adding its picks this moment hasn't told that one yet.
+            val waiting = runCatching { c.db.songs().smartDownloads().map { it.id } }.getOrDefault(emptyList())
+                .filter { id -> _media.value[id].let { it != null && it.state != Download.STATE_COMPLETED } }
+            if (waiting.isEmpty()) return@launch
+            waiting.forEach { c.db.songs().setSmart(it, false) }
+            withContext(Dispatchers.Main) { waiting.forEach { manager.removeDownload(it) } }
+            refreshSmartIds()
+        }
+    }
+
     /** Smart Downloads' picks and the song cache, emptied (the songs you downloaded yourself stay). */
     fun clearSmartDownloads() {
         removeMany(_smartIds.value.filter { id -> _media.value[id] != null })
@@ -1056,6 +1078,9 @@ class DownloadRepository(private val context: Context, private val c: AppContain
  */
 internal const val DOWNLOAD_NOTIFICATION_ID = 1157
 
+/** Takes down a downloads notification that nothing holds any more (Android keeps the one of a service that's running). */
+internal fun clearDownloadNotification(context: Context) = NotificationManagerCompat.from(context).cancel(DOWNLOAD_NOTIFICATION_ID)
+
 @OptIn(UnstableApi::class)
 class PrismDownloadService : DownloadService(
     DOWNLOAD_NOTIFICATION_ID, DEFAULT_FOREGROUND_NOTIFICATION_UPDATE_INTERVAL, null, 0, 0,
@@ -1077,6 +1102,15 @@ class PrismDownloadService : DownloadService(
         }
         super.onStartCommand(intent, flags, startId)
         return START_NOT_STICKY
+    }
+
+    /**
+     * I550: between being stopped and gone, Media3 can post the notification once more (a removal that ends just then).
+     * It belonged to nothing by that time and stayed: "Removing 20 downloads", hours after Smart Downloads had tidied up.
+     */
+    override fun onDestroy() {
+        super.onDestroy()
+        clearDownloadNotification(this)
     }
 
     override fun getDownloadManager(): DownloadManager = container.downloads.manager

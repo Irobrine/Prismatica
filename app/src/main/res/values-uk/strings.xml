@@ -1372,7 +1372,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">тема пресет папір північ неон м\'який студія вбудовані</string>
     <string name="saved_theme_preset_save_rename_duplicate">збережені тема пресет зберегти перейменувати дублювати видалити поділитися qr код</string>
     <string name="gallery_github_themes_shared_download_others">галерея github теми поширені завантажити інші спільнота</string>
-    <string name="gallery_offline">галерея офлайн</string>
     <string name="gallery_github_themes">галерея github теми</string>
     <string name="gallery_github_pull_request_contribute_share">галерея github pull request зробити внесок поділитися тема</string>
     <string name="camera_theme_share_friend">камера тема поділитися друг</string>
@@ -2205,7 +2204,7 @@
     <string name="add_songs_from_any_song_s_2">Додавай пісні з меню ⋯ будь-якої пісні: вони потраплять у чергу %1$s.</string>
     <string name="leave">Вийти</string>
     <string name="nothing_playing_yet">Поки нічого не грає</string>
-    <string name="everyone_needs_prism_on_the_same">• Усім потрібен Prism Music в одній мережі Wi-Fi або на точці доступу одного з телефонів.</string>
+    <string name="everyone_needs_prism_on_the_same">• Для сеансу всім потрібен Prism Music в одній мережі Wi-Fi або на точці доступу одного з телефонів. Друзям деінде надішліть посилання на вечірку.</string>
     <string name="each_phone_streams_the_music_itself">• Кожен телефон сам транслює музику, тож гості використовують власний трафік чи Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Телефони спілкуються напряму. Сервера Prism Music немає, і після завершення сеансу нічого не передається.</string>
     <string name="some_public_and_work_wi_fi">• Деякі публічні й робочі мережі Wi-Fi ізолюють телефони; там працює точка доступу.</string>
@@ -2478,7 +2477,7 @@
     <string name="make_playlists_and_save_albums_without">Створюй плейлисти й зберігай альбоми: без акаунта вони зберігаються на цьому телефоні</string>
     <string name="a_prism_account_settings_at_the">Prism Account (Налаштування, угорі) — це твоє ім\'я й зображення (фото або одне з Prism Music), усе на цьому телефоні; він може зберігати копію твоєї бібліотеки YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend створює плейлист двох смаків із другом: відскануйте коди одне одного — і плейлист буде на обох телефонах</string>
-    <string name="listen_together_plays_in_step_with">«Слухати разом» грає синхронно з друзями в одній мережі Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">«Слухати разом» грає синхронно з друзями в одній мережі Wi-Fi, а за посиланням на вечірку — і будь-де</string>
     <string name="your_listening_recapped_on_your_phone">Підсумки твого слухання, просто на телефоні.</string>
     <string name="replay_your_top_songs_artists_and">Replay: твої топ-пісні, виконавці й жанри за будь-який період</string>
     <string name="rewind_your_year_in_music_as">Rewind: твій рік у музиці у вигляді історії, щогрудня</string>
@@ -2799,7 +2798,7 @@
     <string name="or_sign_in_to_sync_your">Або увійди, щоб синхронізувати бібліотеку YouTube Music</string>
     <string name="your_listening_recap">Підсумки твого слухання</string>
     <string name="shows_and_episodes">Шоу й епізоди</string>
-    <string name="with_friends_on_the_same_wi">З друзями в одній мережі Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">З друзями, поруч і далеко</string>
     <string name="a_playlist_of_two_tastes">Плейлист двох смаків</string>
     <string name="songs_found_by_listening">Пісні, знайдені на слух</string>
     <string name="make_one_on_youtube_music">Створи його в YouTube Music</string>
@@ -3232,6 +3231,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube зараз обмежує запити. Спробуй ще раз за кілька хвилин.</string>
     <string name="youtube_is_refusing_connection">YouTube зараз відхиляє запити з твого інтернет-з’єднання. Спробуй пізніше або через інше з’єднання.</string>
     <string name="prism_music_is_having_trouble_right">У YouTube Music зараз проблеми. Спробуй трохи згодом.</string>
+    <string name="playlist_came_empty">YouTube Music нічого не надіслав для цього плейлиста. Можливо, він приватний або видалений.</string>
     <string name="pairing_codes_when_another_device_wants">Коди підключення, коли інший пристрій хоче відтворювати тут</string>
     <string name="new_releases">Новинки</string>
     <string name="new_music_from_artists_you_follow">Нова музика від виконавців, за якими ти стежиш</string>
@@ -3756,6 +3756,7 @@
     <string name="playing_here">Грає тут</string>
     <string name="didn_t_accept_the_pairing_try">%1$s не прийняв підключення. Спробуй ще раз.</string>
     <string name="couldn_t_reach_is_prism_open">Не вдалося з\'єднатися з %1$s. Prism Music там відкритий і в тій самій мережі Wi-Fi?</string>
+    <string name="pair_pc_firewall">На комп\'ютері: Windows може запитати, чи може Prism Music користуватися вашою мережею. Виберіть «Дозволити». Ваша домашня мережа Wi-Fi має мати тип «Приватна мережа» в налаштуваннях Windows. Гостьова мережа Wi-Fi може ізолювати пристрої один від одного.</string>
     <string name="both_devices_need_the_latest_prism">На обох пристроях потрібна остання версія Prism Music</string>
     <string name="another_device">Інший пристрій</string>
     <string name="isn_t_paired_with_any_more">%1$s більше не підключено до %2$s</string>
@@ -5976,6 +5977,12 @@
         <item quantity="many">Додати до %d плейлистів</item>
         <item quantity="other">Додати до %d плейлиста</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">Не вдалося додати %1$d пісню в %2$s</item>
+        <item quantity="few">Не вдалося додати %1$d пісні в %2$s</item>
+        <item quantity="many">Не вдалося додати %1$d пісень в %2$s</item>
+        <item quantity="other">Не вдалося додати %1$d пісні в %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Додано до %d плейлиста</item>
         <item quantity="few">Додано до %d плейлистів</item>
@@ -6708,4 +6715,5 @@
     <string name="tour_192_lyrics_point_3">Якщо текст розмічено за словами, «%1$s» зробить відео без звуку тривалістю до 15 секунд</string>
     <string name="tour_192_lyrics_point_4">Prism Music запам’ятовує вибрані стиль і форму</string>
     <string name="tour_192_lyrics_coach">Відкрий текст, утримуй рядок і натисни «%1$s».</string>
+    <string name="update_webview_to_play">Онови Android System WebView, щоб відтворити цю пісню</string>
 </resources>

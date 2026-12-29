@@ -252,6 +252,16 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             container.prismOpened.collect { runCatching { container.library.pullOnReturn() } }
         }
+        // I514: YouTube Music (live) is read when Prism is opened if its job is late. Its preferences are looked at
+        // first, so nothing is built for the many who never turn it on; offline mode asks nothing.
+        container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            container.prismOpened.collect {
+                runCatching {
+                    val on = com.prism.music.data.imports.YouTubeLive.isOn(getSharedPreferences(com.prism.music.data.imports.YouTubeLive.PREFS, android.content.Context.MODE_PRIVATE))
+                    if (on && !container.network.isOfflineMode()) container.imports.catchUpYouTubeLive()
+                }
+            }
+        }
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             container.settings.flow.map { it.isLoggedIn }.distinctUntilChanged().collect { signedIn ->
                 runCatching {
@@ -565,7 +575,7 @@ class AppContainer(val app: Application) {
     val versions = com.prism.music.data.SongVersions(app.getSharedPreferences("song_versions", android.content.Context.MODE_PRIVATE))
     /** 1.8.7 §3.2: what plays for each row, one answer for playback, downloads, covers, history and lyrics. */
     val plays = com.prism.music.data.meta.PlaysAs(com.prism.music.data.meta.PlaysAs.fileIn(app.filesDir), scope, pickOf = { versions.picks.value[it] })
-    val streams by lazy { StreamResolver(app, http, settings, innerTube).apply { versionOf = versions::streamedOf; resolverMade = this } }
+    val streams by lazy { StreamResolver(app, http, settings, innerTube).apply { versionOf = versions::streamedOf; heardLoudness = ::noteLoudness; resolverMade = this } }
     val translator = com.prism.music.data.lyrics.LyricsTranslator(http.countedAs(DataKind.LYRICS), File(app.filesDir, "translations"))
     /** Artist pages' Wikipedia bios (1.8.2), kept with the artist pages. Asks nothing unless that switch is on. */
     val artistBios by lazy {
@@ -705,6 +715,13 @@ class AppContainer(val app: Application) {
     /** Per-song lyric timing nudges, in ms (positive = lyrics earlier). Keyed by song id, plus ":video" in video mode. */
     /** YouTube's loudness figure per song (dB from its reference level), kept for offline normalization. */
     val loudness: android.content.SharedPreferences = app.getSharedPreferences("loudness", android.content.Context.MODE_PRIVATE)
+    /** A song whose [loudness] figure just came with its links, before its sound: the playing one takes it at once (#904). */
+    val loudnessHeard = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, Float>>(extraBufferCapacity = 16)
+    fun noteLoudness(id: String, db: Float) {
+        if (loudness.getFloat(id, Float.NaN) == db) return
+        loudness.edit().putFloat(id, db).apply()
+        loudnessHeard.tryEmit(id to db)
+    }
     val lyricOffsets: android.content.SharedPreferences = app.getSharedPreferences("lyric_offsets", android.content.Context.MODE_PRIVATE)
 
     init {
@@ -796,7 +813,7 @@ class AppContainer(val app: Application) {
     /** Playlists and saved albums kept on the phone (no account needed). */
     val prismLibrary = com.prism.music.data.PrismLibrary(java.io.File(app.filesDir, "library")).also { lib ->
         lib.addDeleteListener { library.playlistDeleted(it) }
-        lib.onDeleted = { id -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { transitions.forgetPlaylist(id) } } }
+        lib.onDeleted = { id -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { offline.dropPage(id); transitions.forgetPlaylist(id) } } }
     }
     /**
      * Sync 1b: Prism's playlists kept in the YouTube account (off as Prism comes). Follows Prism's playlists and the

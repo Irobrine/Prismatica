@@ -1448,7 +1448,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                             }
                         }
                         seekFlash?.takeIf { !collapsePastHalf }?.let { f ->
-                            SeekLabel(f, Modifier.align(if (f.ahead) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 18.dp))
+                            SeekLabel(f, Modifier.align(f.side).padding(horizontal = 18.dp))
                         }
                         playFlash?.let { flash ->
                             LaunchedEffect(flash) { delay(700); playFlash = null }
@@ -2062,7 +2062,10 @@ private fun FullscreenVideo(song: Song, forceLandscape: Boolean, pip: Boolean = 
 
 /** The last double-tap seek on the cover (#79): which way, how many taps in a row, and when (to time the label out). */
 /** A seek shown over the cover: [steps] in a row of [step] seconds each, back or [ahead]. */
-internal data class SeekFlash(val ahead: Boolean, val steps: Int, val at: Long, val step: Int = 10)
+internal data class SeekFlash(val ahead: Boolean, val steps: Int, val at: Long, val step: Int = 10) {
+    /** The side that was tapped: right is ahead in every language, so the label's place doesn't mirror (A16 in Arabic). */
+    val side: Alignment get() = if (ahead) androidx.compose.ui.AbsoluteAlignment.CenterRight else androidx.compose.ui.AbsoluteAlignment.CenterLeft
+}
 
 /** "−10 s" / "+10 s" over the cover's side while double-taps seek. */
 @Composable

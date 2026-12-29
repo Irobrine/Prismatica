@@ -1,0 +1,1 @@
+Made with ffmpeg 9 from `testsrc2` (96x96, 25 a second, 2.4 s, H.264 with B-frames, a key frame every 20, no sound): `plain.mp4` as it comes, `fragmented.mp4` with `-movflags frag_keyframe+empty_moov+default_base_moof`, `hls-joined.mp4` from `-f hls -hls_segment_type fmp4 -hls_time 0.8`, its init piece and segments put one after another.

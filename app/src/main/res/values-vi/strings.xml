@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">chủ đề cài đặt sẵn paper midnight neon soft studio có sẵn</string>
     <string name="saved_theme_preset_save_rename_duplicate">đã lưu chủ đề cài đặt sẵn lưu đổi tên nhân bản xóa chia sẻ mã qr</string>
     <string name="gallery_github_themes_shared_download_others">thư viện github chủ đề chia sẻ tải xuống người khác cộng đồng</string>
-    <string name="gallery_offline">thư viện ngoại tuyến</string>
     <string name="gallery_github_themes">thư viện github chủ đề</string>
     <string name="gallery_github_pull_request_contribute_share">thư viện github pull request đóng góp chia sẻ chủ đề</string>
     <string name="camera_theme_share_friend">máy ảnh chủ đề chia sẻ bạn bè</string>
@@ -2202,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">Thêm bài từ trình đơn ⋯ của bất kỳ bài nào: chúng sẽ vào danh sách chờ của %1$s.</string>
     <string name="leave">Rời đi</string>
     <string name="nothing_playing_yet">Chưa có gì đang phát</string>
-    <string name="everyone_needs_prism_on_the_same">• Mọi người cần có Prism Music trên cùng Wi-Fi, hoặc trên điểm phát sóng của một điện thoại.</string>
+    <string name="everyone_needs_prism_on_the_same">• Trong một phiên, mọi người cần có Prism Music trên cùng Wi-Fi, hoặc trên điểm phát sóng của một điện thoại. Với bạn bè ở nơi khác, hãy gửi liên kết tiệc.</string>
     <string name="each_phone_streams_the_music_itself">• Mỗi điện thoại tự phát trực tuyến nhạc, nên khách dùng dữ liệu hoặc Wi-Fi của riêng họ.</string>
     <string name="phones_talk_to_each_other_directly">• Các điện thoại kết nối trực tiếp với nhau. Không có máy chủ Prism Music, và không gì được chia sẻ khi phiên kết thúc.</string>
     <string name="some_public_and_work_wi_fi">• Một số Wi-Fi công cộng và Wi-Fi công ty ngăn các điện thoại thấy nhau; điểm phát sóng thì hoạt động được.</string>
@@ -2469,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">Tạo danh sách phát và lưu album: không có tài khoản thì chúng được lưu trên điện thoại này</string>
     <string name="a_prism_account_settings_at_the">Prism Account (Cài đặt, ở trên cùng) là tên và ảnh của bạn (ảnh chụp hoặc ảnh của Prism Music), tất cả trên điện thoại này; nó có thể giữ bản sao thư viện YouTube Music của bạn</string>
     <string name="blend_makes_a_playlist_of_two">Blend tạo danh sách phát từ gu nhạc của bạn và một người bạn: quét mã của nhau và cả hai điện thoại đều có</string>
-    <string name="listen_together_plays_in_step_with">Nghe cùng nhau phát đồng bộ với bạn bè trên cùng Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Nghe cùng nhau phát đồng bộ với bạn bè trên cùng Wi-Fi, hoặc ở bất cứ đâu bằng liên kết tiệc</string>
     <string name="your_listening_recapped_on_your_phone">Tổng kết thói quen nghe nhạc, ngay trên điện thoại.</string>
     <string name="replay_your_top_songs_artists_and">Replay: bài hát, nghệ sĩ và thể loại hàng đầu của bạn cho bất kỳ khoảng thời gian nào</string>
     <string name="rewind_your_year_in_music_as">Rewind: một năm âm nhạc của bạn, dưới dạng câu chuyện, mỗi tháng 12</string>
@@ -2790,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">Hoặc đăng nhập để đồng bộ thư viện YouTube Music</string>
     <string name="your_listening_recap">Tổng kết nghe nhạc của bạn</string>
     <string name="shows_and_episodes">Chương trình và tập</string>
-    <string name="with_friends_on_the_same_wi">Với bạn bè trên cùng Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Với bạn bè, gần hay xa</string>
     <string name="a_playlist_of_two_tastes">Danh sách phát từ hai gu nhạc</string>
     <string name="songs_found_by_listening">Bài hát tìm được bằng cách nghe</string>
     <string name="make_one_on_youtube_music">Tạo trên YouTube Music</string>
@@ -3223,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube đang giới hạn yêu cầu. Hãy thử lại sau vài phút.</string>
     <string name="youtube_is_refusing_connection">YouTube đang từ chối yêu cầu từ kết nối Internet của bạn. Hãy thử lại sau hoặc dùng kết nối khác.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music đang gặp sự cố. Hãy thử lại sau ít phút.</string>
+    <string name="playlist_came_empty">YouTube Music không gửi gì cho danh sách phát này. Có thể danh sách ở chế độ riêng tư hoặc đã bị xóa.</string>
     <string name="pairing_codes_when_another_device_wants">Mã ghép nối khi thiết bị khác muốn phát nhạc ở đây</string>
     <string name="new_releases">Bản phát hành mới</string>
     <string name="new_music_from_artists_you_follow">Nhạc mới từ các nghệ sĩ bạn theo dõi</string>
@@ -3600,6 +3600,7 @@
     <string name="playing_here">Đang phát ở đây</string>
     <string name="didn_t_accept_the_pairing_try">%1$s không chấp nhận ghép nối. Hãy thử lại.</string>
     <string name="couldn_t_reach_is_prism_open">Không kết nối được %1$s. Prism Music có đang mở ở đó, trên cùng Wi-Fi không?</string>
+    <string name="pair_pc_firewall">Trên máy tính: Windows có thể hỏi liệu Prism Music có được dùng mạng của bạn không. Hãy chọn Cho phép. Wi-Fi ở nhà của bạn nên được đặt là Riêng tư trong cài đặt Windows. Wi-Fi dành cho khách có thể ngăn các thiết bị kết nối với nhau.</string>
     <string name="both_devices_need_the_latest_prism">Cả hai thiết bị cần Prism Music mới nhất</string>
     <string name="another_device">Thiết bị khác</string>
     <string name="isn_t_paired_with_any_more">%1$s không còn ghép nối với %2$s</string>
@@ -5691,6 +5692,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">Thêm vào %d danh sách phát</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">Không thể thêm %1$d bài hát vào %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">Đã thêm vào %d danh sách phát</item>
     </plurals>
@@ -6396,4 +6400,5 @@
     <string name="tour_192_lyrics_point_3">Với lời theo từng từ, %1$s tạo video không tiếng dài tối đa 15 giây</string>
     <string name="tour_192_lyrics_point_4">Prism Music ghi nhớ kiểu và hình dạng bạn đã chọn</string>
     <string name="tour_192_lyrics_coach">Mở lời bài hát, nhấn giữ một dòng, rồi nhấn %1$s.</string>
+    <string name="update_webview_to_play">Cập nhật Android System WebView để phát bài hát này</string>
 </resources>

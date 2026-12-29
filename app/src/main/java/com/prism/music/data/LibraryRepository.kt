@@ -10,6 +10,7 @@ import com.prism.music.data.model.ArtistItem
 import com.prism.music.data.model.BrowseItem
 import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.Song
+import com.prism.music.data.prefs.PinnedPlaylist
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -33,6 +35,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class SyncState { IDLE, SYNCING, DONE, ERROR }
+
+/** The lists an account sync reads. */
+enum class AccountList { LIKES, PLAYLISTS, ALBUMS, ARTISTS }
 
 /**
  * A list read from the database that can't take Prism down (#103): on a phone short of memory, reading ~1,250 liked
@@ -88,6 +93,10 @@ class LibraryRepository(private val c: AppContainer) {
     val artists = MutableStateFlow<List<BrowseItem>>(emptyList())
     val syncState = MutableStateFlow(SyncState.IDLE)
     val lastError = MutableStateFlow<String?>(null)
+    /** Which of the account's lists couldn't be read the last time, and why in plain words: an empty one says so (I493). */
+    val unread = MutableStateFlow<Map<AccountList, String>>(emptyMap())
+    private fun noteRead(list: AccountList, failed: Exception? = null) =
+        unread.update { if (failed == null) it - list else it + (list to failed.friendlyMessage()) }
 
     private val keptLoad: kotlinx.coroutines.Job
 
@@ -99,6 +108,12 @@ class LibraryRepository(private val c: AppContainer) {
     private fun newReads(): Job = SupervisorJob(c.scope.coroutineContext[Job])
 
     private fun endReads(): Job = synchronized(this) { reads.also { it.cancel(); reads = newReads() } }
+
+    /** The [reads] in which the account's likes were read to their end. */
+    @Volatile private var likesReadIn: Job? = null
+
+    /** The likes of the account signed in now were all read since this start: none on the phone then means there are none. */
+    val likesRead: Boolean get() = likesReadIn.let { it != null && it === reads }
 
     /** [change] a list with what [run] read, unless the account it was read from is gone by now. */
     private inline fun ifStill(run: Job, change: () -> Unit) = synchronized(this) { if (run.isActive) change() }
@@ -145,6 +160,7 @@ class LibraryRepository(private val c: AppContainer) {
         // Likes waiting to land were the last account's: never sent to, or kept against, the next one.
         changeWaiting { emptyMap() }
         playlists.value = emptyList(); albums.value = emptyList(); artists.value = emptyList()
+        unread.value = emptyMap()
         c.scope.launch(Dispatchers.IO) { c.offline.clear(); c.homeCache.clear() }
     }
 
@@ -383,8 +399,9 @@ class LibraryRepository(private val c: AppContainer) {
 
     /** Reads one of the account's lists ([what]; it holds what [isOne] says) into [list]. A read that fails leaves it as it was (I79). */
     private suspend fun readInto(
-        list: MutableStateFlow<List<BrowseItem>>, run: Job, what: String, isOne: (BrowseItem) -> Boolean, read: suspend () -> List<BrowseItem>,
+        list: MutableStateFlow<List<BrowseItem>>, run: Job, which: AccountList, isOne: (BrowseItem) -> Boolean, read: suspend () -> List<BrowseItem>,
     ) {
+        val what = which.name.lowercase()
         try {
             val fresh = read()
             // 1.9.2 (I430): nothing, from a YouTube that no longer takes the sign-in, isn't an empty library.
@@ -392,17 +409,17 @@ class LibraryRepository(private val c: AppContainer) {
                 com.prism.music.playback.AudioDiagnostics.log("library", "the account's $what came back empty, answered as signed out: kept the last list")
                 return
             }
-            ifStill(run) { list.value = fresh }
+            ifStill(run) { list.value = fresh; noteRead(which) }
         } catch (e: Exception) {
             run.ensureActive()
             com.prism.music.playback.AudioDiagnostics.log("library", "couldn't read the account's $what (${e.javaClass.simpleName}): kept the last list")
             // Nothing here yet: the part that did come is better than an empty page.
             val part = (e as? com.prism.music.data.innertube.YouTubeMusic.LibraryCutShort)?.read.orEmpty().filter(isOne)
-            ifStill(run) { if (list.value.isEmpty() && part.isNotEmpty()) list.value = part }
+            ifStill(run) { if (list.value.isEmpty() && part.isNotEmpty()) list.value = part; noteRead(which, e) }
         }
     }
 
-    private suspend fun readAlbums(run: Job) = readInto(albums, run, "albums", { it is AlbumItem }) { c.ytm.libraryAlbums() }
+    private suspend fun readAlbums(run: Job) = readInto(albums, run, AccountList.ALBUMS, { it is AlbumItem }) { c.ytm.libraryAlbums() }
 
     private suspend fun syncNow(run: Job) {
         if (!c.settings.current.isLoggedIn) return
@@ -413,11 +430,14 @@ class LibraryRepository(private val c: AppContainer) {
             // The kept lists first: a read that fails then leaves them there, and [persist] doesn't write over them.
             keptLoad.join()
             val read = c.ytm.likedSongs()
+            noteRead(AccountList.LIKES)
             val fetched = read.songs
             val before = likedIds.value
             val (settled, remote) = takeLikes(fetched, read.complete, before)
             // On the account: the listener's own, not only another device's.
             com.prism.music.sync.PhoneSync.noteReceivedLikes(receivedLikesPrefs, remove = remote.map { it.id })
+            // (No likes, from a YouTube that no longer takes the sign-in, says nothing about them.)
+            if (read.complete && c.innerTube.seen.value?.of(c.settings.current)?.signedIn != false) likesReadIn = run
             if (!read.complete) com.prism.music.playback.AudioDiagnostics.log("likes", "read ${fetched.size} likes, not all of them: none taken away")
             if (settled.resend.isNotEmpty()) com.prism.music.playback.AudioDiagnostics.log("likes", "${settled.resend.size} not on the account yet: sent again")
             settled.resend.forEach { (id, liked) -> run.ensureActive(); runCatching { c.ytm.like(id, liked) } }
@@ -426,7 +446,7 @@ class LibraryRepository(private val c: AppContainer) {
             newLikes.forEach { c.downloads.download(it) }
             reloadPlaylists(run)
             readAlbums(run)
-            readInto(artists, run, "artists", { it is ArtistItem }) { c.ytm.libraryArtists() }
+            readInto(artists, run, AccountList.ARTISTS, { it is ArtistItem }) { c.ytm.libraryArtists() }
             runCatching {
                 c.ytm.accountInfo()?.let { c.settings.saveAccountInfo(it.name, it.email, it.avatar) }
             }
@@ -450,6 +470,8 @@ class LibraryRepository(private val c: AppContainer) {
             // The account went (signed out, another channel): nothing failed.
             if (!run.isActive) { syncState.value = SyncState.IDLE; return }
             lastError.value = e.friendlyMessage()
+            // The likes are read first: without them, none of the lists were.
+            unread.value = AccountList.entries.associateWith { e.friendlyMessage() }
             syncState.value = SyncState.ERROR
         } finally {
             // I79 (1.8.9): never left "syncing" (an Error isn't an Exception), or no sync would start again this run.
@@ -667,6 +689,7 @@ class LibraryRepository(private val c: AppContainer) {
                 whole = went >= ids.size
                 say = tr(R.string.restored_as_a_new_playlist) + if (whole) "" else " · " + tr(R.string.imp_matching_n_of_n, went, ids.size)
                 runCatching { c.transitions.move(copy.id, made) }
+                c.offline.copyPage(copy.id, made)
                 made
             }
             copy.folder?.takeIf { f -> c.prismLibrary.folders.value.any { it.id == f } }?.let { c.prismLibrary.moveToFolder(new, it) }
@@ -845,7 +868,8 @@ class LibraryRepository(private val c: AppContainer) {
         val run = reads
         keptLoad.join()
         val entry = albums.value.filterIsInstance<AlbumItem>().firstOrNull { it.id == albumId }
-        val ids = listOfNotNull(pagePlaylistId, entry?.playlistId).distinct()
+        // I508 (#935): a library card without a play button brings no playlist id. Then by its page's ([setLibrarySaved]).
+        val ids = listOfNotNull(pagePlaylistId, entry?.playlistId).distinct().ifEmpty { listOfNotNull(entry?.id) }
         if (ids.isEmpty()) return@withContext false
         val ok = ids.map { runCatching { c.ytm.setLibrarySaved(it, false) }.isSuccess }.any { it }
         if (!ok) return@withContext false
@@ -889,9 +913,10 @@ class LibraryRepository(private val c: AppContainer) {
         // Sync 1b: this phone's mirrors of Prism's playlists show as the Prism playlists they are, not twice.
         runCatching {
             val fresh = c.playlistMirror.withoutMirrors(withPending(fetchPlaylists()))
-            ifStill(run) { playlists.value = fresh }
+            ifStill(run) { playlists.value = fresh; noteRead(AccountList.PLAYLISTS) }
         }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
+            ifStill(run) { noteRead(AccountList.PLAYLISTS, it as? Exception ?: Exception(it)) }
             // I79 (1.8.9): the list stays as it was, but why is in the diagnostics now (it failed without a word).
             com.prism.music.playback.AudioDiagnostics.log("library", "couldn't read the account's playlists (${it.javaClass.simpleName}): kept the last list")
         }
@@ -1074,6 +1099,19 @@ class LibraryRepository(private val c: AppContainer) {
             .map { it.first }
     }
 }
+
+/**
+ * Home's pinned playlists as they are now (I559, #976): their name and cover from the library, as Speed dial's below. The
+ * pin's own copy is from the day it was pinned, and YouTube's address for a cover stops working after a while.
+ */
+internal fun currentHomePins(pins: List<PinnedPlaylist>, youtube: List<BrowseItem>, prism: List<PrismList>): List<PinnedPlaylist> =
+    pins.mapNotNull { pin ->
+        val now: BrowseItem? = if (pin.id.startsWith(PrismLibrary.PREFIX)) {
+            // A deleted Prism playlist's pin has nothing to open.
+            (prism.firstOrNull { it.id == pin.id } ?: return@mapNotNull null).item()
+        } else youtube.firstOrNull { PrismLibrary.samePlaylist(it.id, pin.id) }
+        if (now == null) pin else pin.copy(title = now.title, thumbnail = now.thumbnail ?: pin.thumbnail)
+    }
 
 /**
  * [pins] as they are now: a playlist of the listener's shows its current name and cover (the pin keeps a copy for when

@@ -16,6 +16,8 @@ class MusicDoor : FamilyDoorProvider() {
         return DoorReady.answer(method, { app.containerOrNull }, { FamilyDoor.changed(app, method) }) { c -> answer(c, method, arg) }
     }
 
+    override fun loop(context: Context, name: String): java.io.File? = DoorLoop.file(name)
+
     private fun answer(c: AppContainer, method: String, arg: String?): Bundle? {
         DoorLists.tell(c)
         return when (method) {

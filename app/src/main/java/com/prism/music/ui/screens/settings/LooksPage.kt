@@ -367,7 +367,7 @@ val looksIndex: List<SettingEntry> by lazy {
         SettingEntry(page, tr(R.string.your_looks), tr(R.string.your_looks), tr(R.string.saved_theme_preset_save_rename_duplicate)),
         SettingEntry(page, tr(R.string.from_the_community), tr(R.string.community_looks), tr(R.string.gallery_github_themes_shared_download_others) + " " + tr(R.string.browse_community_looks)),
         // These two are on the Community Looks screen: the index has no lines for a screen, so they lead to its row.
-        SettingEntry(page, tr(R.string.from_the_community), tr(R.string.couldn_t_load_the_gallery), tr(R.string.gallery_offline)),
+        SettingEntry(page, tr(R.string.from_the_community), tr(R.string.couldn_t_load_the_gallery), tr(R.string.gallery_github_themes)),
         SettingEntry(page, tr(R.string.from_the_community), tr(R.string.refresh_the_list), tr(R.string.gallery_github_themes)),
         SettingEntry(page, tr(R.string.from_the_community), tr(R.string.add_your_look), tr(R.string.gallery_github_pull_request_contribute_share)),
         SettingEntry(page, tr(R.string.get_a_look), tr(R.string.scan_a_look_s_qr_code), tr(R.string.camera_theme_share_friend)),

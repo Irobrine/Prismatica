@@ -31,14 +31,26 @@ object Variety {
     /**
      * [n] of [items] drawn without putting back, each in proportion to [weight] (Efraimidis–Spirakis: the n largest
      * u^(1/w)). [seed] makes a day's draw the same all day; [sharpness] above 1 favours the heavy ones more.
+     * With [keyOf], each one's chance is its own, whatever is before it in [items]: a list in another order, or with one
+     * more in it, doesn't draw everything anew (#972).
      */
-    fun <T> sample(items: List<T>, n: Int, seed: Long, sharpness: Double = 1.0, weight: (T) -> Double): List<T> {
+    fun <T> sample(
+        items: List<T>, n: Int, seed: Long, sharpness: Double = 1.0, keyOf: ((T) -> String)? = null, weight: (T) -> Double,
+    ): List<T> {
         if (n <= 0 || items.isEmpty()) return emptyList()
         val rnd = java.util.Random(seed)
         return items.mapNotNull { item ->
             val w = weight(item).coerceAtLeast(0.0).pow(sharpness)
-            if (w <= 0.0) null else item to ln(rnd.nextDouble().coerceAtLeast(1e-12)) / w
+            if (w <= 0.0) null else item to ln((if (keyOf == null) rnd.nextDouble() else chance(seed, keyOf(item))).coerceAtLeast(1e-12)) / w
         }.sortedByDescending { it.second }.take(n).map { it.first }
+    }
+
+    /** [key]'s own number for [seed], 0 to 1. Stirred well (SplitMix64's last steps): ids that look alike get numbers that don't. */
+    private fun chance(seed: Long, key: String): Double {
+        var h = seed xor (key.hashCode() * -0x61c8864680b583ebL)
+        h = (h xor (h ushr 30)) * -0x40a7b892e31b1a47L
+        h = (h xor (h ushr 27)) * -0x6b2fb644ecceee15L
+        return ((h xor (h ushr 31)) ushr 11) * (1.0 / (1L shl 53))
     }
 
     /**

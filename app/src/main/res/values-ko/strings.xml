@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">테마 프리셋 페이퍼 미드나잇 네온 소프트 스튜디오 기본 제공</string>
     <string name="saved_theme_preset_save_rename_duplicate">저장된 테마 프리셋 저장 이름 바꾸기 복제 삭제 공유 QR 코드</string>
     <string name="gallery_github_themes_shared_download_others">갤러리 깃허브 테마 공유 다운로드 커뮤니티 github</string>
-    <string name="gallery_offline">갤러리 오프라인</string>
     <string name="gallery_github_themes">갤러리 깃허브 테마 github</string>
     <string name="gallery_github_pull_request_contribute_share">갤러리 깃허브 풀 리퀘스트 기여 공유 테마 github</string>
     <string name="camera_theme_share_friend">카메라 테마 공유 친구</string>
@@ -2202,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">곡의 ⋯ 메뉴에서 곡을 추가하면 %1$s님의 대기열에 들어가요.</string>
     <string name="leave">나가기</string>
     <string name="nothing_playing_yet">아직 재생 중인 곡이 없어요</string>
-    <string name="everyone_needs_prism_on_the_same">• 모두 같은 Wi-Fi나 한 휴대전화의 핫스팟에서 Prism Music을 사용해야 해요.</string>
+    <string name="everyone_needs_prism_on_the_same">• 세션에서는 모두 같은 Wi-Fi나 한 휴대전화의 핫스팟에서 Prism Music을 사용해야 해요. 다른 곳에 있는 친구에게는 파티 링크를 보내세요.</string>
     <string name="each_phone_streams_the_music_itself">• 각 휴대전화가 직접 음악을 스트리밍하므로 게스트는 자기 데이터나 Wi-Fi를 써요.</string>
     <string name="phones_talk_to_each_other_directly">• 휴대전화끼리 직접 연결돼요. Prism Music 서버가 없고, 세션이 끝나면 아무것도 공유되지 않아요.</string>
     <string name="some_public_and_work_wi_fi">• 일부 공용 Wi-Fi나 회사 Wi-Fi는 휴대전화끼리 연결되지 않게 막아요. 그럴 때는 핫스팟을 쓰세요.</string>
@@ -2469,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">재생목록을 만들고 앨범을 저장하세요. 계정이 없으면 이 휴대전화에 저장돼요</string>
     <string name="a_prism_account_settings_at_the">Prism Account(설정 맨 위)는 내 이름과 사진(내 사진이나 Prism Music 사진)으로, 모두 이 휴대전화에 저장돼요. YouTube Music 보관함의 사본을 보관할 수도 있어요</string>
     <string name="blend_makes_a_playlist_of_two">Blend는 친구와 두 사람의 취향을 담은 재생목록을 만들어요. 서로의 코드를 스캔하면 두 휴대전화 모두에 생겨요</string>
-    <string name="listen_together_plays_in_step_with">함께 듣기로 같은 Wi-Fi의 친구와 맞춰서 들어요</string>
+    <string name="listen_together_plays_in_step_with">함께 듣기로 같은 Wi-Fi의 친구, 또는 파티 링크로 어디에 있는 친구와도 맞춰서 들어요</string>
     <string name="your_listening_recapped_on_your_phone">휴대전화에서 정리한 나의 감상 기록.</string>
     <string name="replay_your_top_songs_artists_and">Replay: 원하는 기간의 최애곡, 아티스트, 장르</string>
     <string name="rewind_your_year_in_music_as">Rewind: 매년 12월, 한 해의 음악을 스토리로</string>
@@ -2790,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">또는 로그인해서 YouTube Music 보관함 동기화</string>
     <string name="your_listening_recap">나의 감상 기록 요약</string>
     <string name="shows_and_episodes">프로그램 및 에피소드</string>
-    <string name="with_friends_on_the_same_wi">같은 Wi-Fi의 친구와 함께</string>
+    <string name="with_friends_on_the_same_wi">가까이든 멀리든 친구와 함께</string>
     <string name="a_playlist_of_two_tastes">두 사람의 취향을 담은 재생목록</string>
     <string name="songs_found_by_listening">듣고 찾은 노래</string>
     <string name="make_one_on_youtube_music">YouTube Music에서 만들기</string>
@@ -3223,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">지금 YouTube가 요청을 제한하고 있어요. 몇 분 후 다시 시도하세요.</string>
     <string name="youtube_is_refusing_connection">지금 YouTube가 사용 중인 인터넷 연결의 요청을 거부하고 있어요. 나중에 다시 시도하거나 다른 연결을 사용하세요.</string>
     <string name="prism_music_is_having_trouble_right">지금 YouTube Music에 문제가 있어요. 잠시 후 다시 시도하세요.</string>
+    <string name="playlist_came_empty">YouTube Music이 이 재생목록에 대해 아무것도 보내지 않았어요. 비공개이거나 삭제되었을 수 있어요.</string>
     <string name="pairing_codes_when_another_device_wants">다른 기기가 여기서 재생하려고 할 때의 페어링 코드</string>
     <string name="new_releases">최신 음악</string>
     <string name="new_music_from_artists_you_follow">팔로우하는 아티스트의 새 음악</string>
@@ -3600,6 +3600,7 @@
     <string name="playing_here">여기서 재생 중</string>
     <string name="didn_t_accept_the_pairing_try">%1$s에서 페어링을 수락하지 않았어요. 다시 시도하세요.</string>
     <string name="couldn_t_reach_is_prism_open">%1$s에 연결할 수 없어요. 그곳에서 같은 Wi-Fi로 Prism Music이 열려 있나요?</string>
+    <string name="pair_pc_firewall">컴퓨터에서: Windows에서 Prism Music이 네트워크를 사용해도 되는지 물을 수 있습니다. 허용을 선택하세요. 집 Wi-Fi는 Windows 설정에서 개인 네트워크로 지정해야 합니다. 게스트 Wi-Fi는 기기끼리 연결하지 못하게 할 수 있습니다.</string>
     <string name="both_devices_need_the_latest_prism">두 기기 모두 최신 Prism Music이 필요해요</string>
     <string name="another_device">다른 기기</string>
     <string name="isn_t_paired_with_any_more">%1$s이(가) 더 이상 %2$s과(와) 페어링되어 있지 않아요</string>
@@ -5691,6 +5692,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">재생목록 %d개에 추가</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">%1$d곡을 %2$s에 추가하지 못했어요</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">재생목록 %d개에 추가했어요</item>
     </plurals>
@@ -6396,4 +6400,5 @@
     <string name="tour_192_lyrics_point_3">단어별 가사가 있으면 %1$s 버튼으로 소리 없는 15초 이내 동영상을 만들어요</string>
     <string name="tour_192_lyrics_point_4">Prism Music이 고른 스타일과 모양을 기억해요</string>
     <string name="tour_192_lyrics_coach">가사를 열고 한 줄을 길게 누른 다음 %1$s 버튼을 누르세요.</string>
+    <string name="update_webview_to_play">이 노래를 재생하려면 Android System WebView를 업데이트해 주세요</string>
 </resources>

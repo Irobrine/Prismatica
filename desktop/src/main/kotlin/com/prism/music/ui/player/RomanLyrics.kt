@@ -11,13 +11,10 @@ import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.prefs.RomanizeMode
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-// Desktop stand-in for the phone's RomanLyrics.kt (its romanizer asks Google and a downloaded dictionary): the same two
-// functions, with the same rules for when lyrics are romanized (Settings → Lyrics, or the listener's pick for this song),
-// done by the desktop's own romanizer (desktop.ui.lyrics.DesktopRomanizer). For `:core-ui`: a Romanizer interface the
-// phone and the desktop each supply would let the phone's file be shared as is.
+// Desktop stand-in for the phone's RomanLyrics.kt: the same two functions, with the same rules for when lyrics are
+// romanized (Settings → Lyrics, or the listener's pick for this song), done by the phone's own Romanizer (#941). Without
+// the phone's waits for the reading data and the network: the dictionary is packed and a computer is taken as online.
 
 /** How the playing song's lyrics are romanized: Settings → Lyrics, or the listener's pick for this song (the phone's rule). */
 @Composable
@@ -48,14 +45,19 @@ fun rememberRomanized(state: LyricsState): List<LyricLine?>? {
         value = null
         if (mode == RomanizeMode.OFF || lines.isEmpty()) return@produceState
         if (lines.none { (Script.foreignIn(it.text) - skip).isNotEmpty() }) return@produceState
-        value = withContext(Dispatchers.Default) {
-            runCatching {
-                lines.map { l -> if ((Script.foreignIn(l.text) - skip).isEmpty()) null else desktop.ui.lyrics.DesktopRomanizer.romanizeLine(l) }
-            }.getOrNull()
-        }?.takeIf { r -> r.any { it != null } }
+        try {
+            value = c.romanizer.engine.romanize(
+                state.song.id, lines, skip, title = state.song.title,
+                artist = state.song.artists.joinToString(" ") { it.name }, album = state.song.album?.title.orEmpty(),
+            ).takeIf { r -> r.any { it != null } }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("PrismRoman", "Couldn't romanize the lyrics: $e")
+        }
     }
     return roman
 }
 
-/** Whether [state]'s lyrics have any line the desktop can romanize. */
+/** Whether [state]'s lyrics have any line in a script other than Latin letters (the phone's rule). */
 fun hasForeignScript(state: LyricsState): Boolean = desktop.ui.lyrics.DesktopRomanizer.canRomanize(state.lines)

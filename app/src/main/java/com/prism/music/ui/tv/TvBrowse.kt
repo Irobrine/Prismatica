@@ -105,6 +105,8 @@ fun TvSearchScreen(
     current: Boolean = true,
     /** Why there's nothing to show: the search failed, or found nothing. */
     message: String? = null,
+    /** Asks again, when it failed: Try again under [message]. */
+    onRetry: (() -> Unit)? = null,
     /** A held OK on a song row, and on a card (the top result and the rows below). */
     holdSong: (TvSong) -> TvHold? = { null },
     holdItem: (TvItem) -> TvHold? = { null },
@@ -176,7 +178,8 @@ fun TvSearchScreen(
                         Text(tr(R.string.top_result), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = scheme.primary, modifier = Modifier.padding(bottom = 12.dp))
                         TvCard(top.art, top.title, top.subtitle, { onItem(top) }, Modifier.focusRequester(firstResult).tvItem("$TAG_SEARCH/top").tvHold(holdItem(top)), round = top.kind == TvItem.Kind.ARTIST, width = 200.dp)
                     }
-                    if (message != null) Text(message, style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
+                    if (message != null && onRetry != null) TvLoadFailed(message, onRetry, "$TAG_SEARCH/retry", Modifier)
+                    else if (message != null) Text(message, style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
                     else if (songs.isNotEmpty()) Column(Modifier.weight(1f)) {
                         TvRowTitle(tr(R.string.songs))
                         Column(Modifier.rememberedFocus(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -244,6 +247,8 @@ fun TvLibraryScreen(
     empty: (@Composable () -> Unit)? = null,
     hold: (TvItem) -> TvHold? = { null },
 ) {
+    // As a song's menu goes, focus passes over the tabs on its way back to the song (1.9.2): that picks no tab.
+    val menu = LocalTvSongMenu.current
     Column(modifier.fillMaxSize().padding(start = 48.dp, top = 27.dp).testTag(TAG_LIBRARY)) {
         val light = tvLight()
         TabRow(
@@ -261,7 +266,7 @@ fun TvLibraryScreen(
             tabs.forEachIndexed { i, t ->
                 // Light on the dark page, the tab shown brightest (the split light under it); focused, white on the pill.
                 Tab(
-                    selected = i == tab, onFocus = { onTab(i) }, onClick = { onTab(i) }, modifier = Modifier.tvItem("$TAG_LIBRARY/tab/$i", entry = i == tab),
+                    selected = i == tab, onFocus = { if (menu?.busy != true) onTab(i) }, onClick = { onTab(i) }, modifier = Modifier.tvItem("$TAG_LIBRARY/tab/$i", entry = i == tab),
                     colors = androidx.tv.material3.TabDefaults.underlinedIndicatorTabColors(
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant, selectedContentColor = MaterialTheme.colorScheme.onSurface,
                         focusedContentColor = MaterialTheme.colorScheme.onSurface, focusedSelectedContentColor = MaterialTheme.colorScheme.onSurface,
@@ -477,22 +482,24 @@ private fun rememberTvRetry(failed: String?): TvRetry {
 
 /**
  * An empty Library tab: signed out, why it's empty and "Sign in with your phone" ([onSignIn]); signed in, that it's
- * still loading, why it couldn't load ([error]), or that there's nothing here yet.
+ * still loading, why it couldn't load ([error], with Try again: [onRetry]), or that there's nothing here yet.
  */
 @Composable
-fun TvLibraryEmpty(signedIn: Boolean, sync: SyncState = SyncState.IDLE, error: String? = null, onSignIn: () -> Unit) {
+fun TvLibraryEmpty(signedIn: Boolean, sync: SyncState = SyncState.IDLE, error: String? = null, onRetry: () -> Unit = {}, onSignIn: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.padding(top = 24.dp).width(640.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
             when {
                 !signedIn -> tr(R.string.tv_library_signed_out)
                 sync == SyncState.SYNCING -> tr(R.string.loading_2)
-                sync == SyncState.ERROR && error != null -> error
+                error != null -> error
                 else -> tr(R.string.nothing_here_yet)
             },
             style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant,
         )
         if (!signedIn) TvButton(tr(R.string.tv_sign_in_with_phone), onSignIn, Modifier.tvItem("$TAG_LIBRARY/signin"), icon = PrismIcons.Phone, primary = true)
+        // It stays while the list is read again, so focus isn't lost.
+        else if (error != null) TvButton(tr(R.string.try_again), onRetry, Modifier.tvItem("$TAG_LIBRARY/retry"), icon = PrismIcons.Refresh)
     }
 }
 

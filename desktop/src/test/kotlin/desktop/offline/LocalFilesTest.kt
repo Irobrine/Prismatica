@@ -281,7 +281,7 @@ class LocalFilesTest {
             override fun open(song: com.prism.music.data.model.Song, startMs: Long, key: Long): desktop.player.Track = error("asked YouTube for ${song.id}")
         })
         val e = runCatching { opener.open(songs[1], 0, 1) }.exceptionOrNull()
-        assertEquals("Its file isn't on this computer", e?.message)
+        assertEquals("This file isn't on this computer", e?.message)
     }
 
     @Test fun theAppsOpenFilesPlaysThemOrSaysItCant() {

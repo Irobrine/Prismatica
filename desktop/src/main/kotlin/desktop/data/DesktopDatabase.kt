@@ -12,6 +12,8 @@ import com.prism.music.data.db.LyricsDao
 import com.prism.music.data.db.LyricsEntity
 import com.prism.music.data.db.PrismDatabase
 import com.prism.music.data.db.RecognitionDao
+import com.prism.music.data.db.RomanizedDao
+import com.prism.music.data.db.RomanizedEntity
 import com.prism.music.data.db.RecognitionEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -88,6 +90,12 @@ class DesktopDatabase private constructor(val file: File, @Volatile private var 
         override suspend fun get(songId: String, source: String) = withContext(Dispatchers.IO) { read { it.lyrics().get(songId, source) } }
         override suspend fun allFor(songId: String) = withContext(Dispatchers.IO) { read { it.lyrics().allFor(songId) } }
         override suspend fun put(e: LyricsEntity) = withContext(Dispatchers.IO) { write { it.lyrics().put(e) } }
+    }
+
+    /** Romanized lyric lines (the `romanized` table), kept as on the phone. */
+    val romanized: RomanizedDao = object : RomanizedDao {
+        override suspend fun get(key: String) = withContext(Dispatchers.IO) { read { it.romanized().get(key) } }
+        override suspend fun put(e: RomanizedEntity) = withContext(Dispatchers.IO) { write { it.romanized().put(e) } }
     }
 
     /**

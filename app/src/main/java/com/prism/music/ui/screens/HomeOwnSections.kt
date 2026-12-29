@@ -138,6 +138,13 @@ object OwnSections {
         else -> null
     }
 
+    /**
+     * I519 (#954): the first [n] of [songs] in an order that changes once a day, so a long list of downloads doesn't show
+     * the same songs for weeks. The same all day, also once one of them has been played.
+     */
+    internal fun ofToday(songs: List<Song>, day: Long = java.time.LocalDate.now().toEpochDay(), n: Int = 40): List<Song> =
+        songs.sortedBy { kotlin.random.Random(day * 31 + it.id.hashCode()).nextInt() }.take(n)
+
     /** The rule sections Customize Home can add (years with plays in them, newest first). */
     suspend fun rules(c: AppContainer): List<HomeSectionConfig> = withContext(Dispatchers.IO) {
         listOf(
@@ -158,7 +165,7 @@ object OwnSections {
                 key == HomeSections.UNPLAYED_DOWNLOADS -> {
                     val songs = c.downloads.completedSongs()
                     val played = songs.map { it.id }.chunked(500).flatMap { c.db.plays().playedOf(it) }.toSet()
-                    songs.filter { it.id !in played }.take(40)
+                    ofToday(songs.filter { it.id !in played })
                 }
                 key.startsWith(HomeSections.YEAR_PREFIX) -> {
                     val year = key.removePrefix(HomeSections.YEAR_PREFIX).toInt()

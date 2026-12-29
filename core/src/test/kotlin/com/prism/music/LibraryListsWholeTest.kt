@@ -140,6 +140,20 @@ class LibraryListsWholeTest {
 
     // ---- playlists
 
+    /** I551 (#976): an answer with neither a name nor a song showed as "Playlist, 0 songs", in place of the kept copy. */
+    @Test fun anEmptyAnswerForAPlaylistIsAFailureAndAnEmptyPlaylistIsNot() = runBlocking {
+        val nothing = ytm { _, _ -> 200 to """{"responseContext":{}}""" }
+        // Its words are for the listener: the page shows them over Try again.
+        assertEquals(com.prism.music.core.CoreText.PLAYLIST_CAME_EMPTY.english, thrownBy<IOException> { nothing.playlist("PLmadeup") }.message)
+        thrownBy<IOException> { nothing.playlistAll("VLPLmadeup") }
+        // Liked music's own header is not known to come with an empty list: it opens as before.
+        assertEquals(0, nothing.playlist("LM").songs.size)
+        val new = ytm { _, _ -> 200 to """{"contents":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Brand new"}]}}}}""" }
+        val page = new.playlist("PLmadeup")
+        assertEquals("Brand new", page.title)
+        assertEquals(0, page.songs.size)
+    }
+
     private fun row(id: String, episode: Boolean = false): String {
         val type = if (episode) "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" else "MUSIC_VIDEO_TYPE_ATV"
         val by = if (episode) """{"text":"Made-up Show","navigationEndpoint":{"browseEndpoint":{"browseId":"MPSPmadeup",

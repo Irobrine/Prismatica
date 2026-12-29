@@ -1176,13 +1176,7 @@ fun PlaylistPicker(songs: List<Song>, what: String, onDismiss: () -> Unit) {
                 // A long list (Liked songs, a big playlist) goes in 50 at a time after the first: one request with
                 // thousands of songs could be refused.
                 val made = makeYouTubePlaylist(c.ytm, name, ids, privacy)
-                toast(
-                    when {
-                        made == null -> tr(R.string.couldn_t_make_the_playlist)
-                        made.second < com.prism.music.data.innertube.YouTubeMusic.videoIdsFor(ids).size -> tr(R.string.added_to_2, com.prism.music.data.model.songCount(made.second), name)
-                        else -> tr(R.string.added_to, name)
-                    },
-                )
+                toast(newPlaylistMessage(name, made?.second, com.prism.music.data.innertube.YouTubeMusic.videoIdsFor(ids).size))
                 if (made != null) c.library.created(made.first, name, made.second)
             }
         }
@@ -1465,6 +1459,14 @@ internal fun addedMessage(result: com.prism.music.data.innertube.YouTubeMusic.Pl
     result.added == 0 -> tr(R.string.already_in, title)
     many || result.added > 1 -> tr(R.string.added_to_2, com.prism.music.data.model.songCount(result.added), title)
     else -> tr(R.string.added_to, title)
+}
+
+/** What making the playlist [name] of [asked] songs says: [songsIn] of them went in, null if it wasn't made. */
+internal fun newPlaylistMessage(name: String, songsIn: Int?, asked: Int): String = when {
+    songsIn == null -> tr(R.string.couldn_t_make_the_playlist)
+    // I496 (#935): said as what's missing, "50 songs added" read as if that was all of them.
+    songsIn < asked -> com.prism.music.trp(R.plurals.n_songs_not_added_to, asked - songsIn, asked - songsIn, name)
+    else -> tr(R.string.added_to, name)
 }
 
 /** Whether this phone has a computer paired for home sync (its Prism playlists go there too). */

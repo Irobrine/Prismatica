@@ -1370,7 +1370,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">téma készlet papír éjfél neon lágy stúdió beépített</string>
     <string name="saved_theme_preset_save_rename_duplicate">mentett téma készlet mentés átnevezés másolat törlés megosztás qr kód</string>
     <string name="gallery_github_themes_shared_download_others">galéria github témák megosztott letöltés mások közösség</string>
-    <string name="gallery_offline">galéria offline</string>
     <string name="gallery_github_themes">galéria github témák</string>
     <string name="gallery_github_pull_request_contribute_share">galéria github pull request hozzájárulás megosztás téma</string>
     <string name="camera_theme_share_friend">kamera téma megosztás barát</string>
@@ -2203,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">Adj hozzá dalokat bármely dal ⋯ menüjéből: %1$s lejátszási sorába kerülnek.</string>
     <string name="leave">Kilépés</string>
     <string name="nothing_playing_yet">Még semmi nem szól</string>
-    <string name="everyone_needs_prism_on_the_same">• Mindenkinek Prism Music kell ugyanazon a Wi-Fi-n, vagy egy telefon hotspotján.</string>
+    <string name="everyone_needs_prism_on_the_same">• Egy munkamenethez mindenkinek Prism Music kell ugyanazon a Wi-Fi-n, vagy egy telefon hotspotján. A máshol lévő barátaidnak küldj bulilinket.</string>
     <string name="each_phone_streams_the_music_itself">• Minden telefon maga streameli a zenét, így a vendégek a saját adatukat vagy Wi-Fi-jüket használják.</string>
     <string name="phones_talk_to_each_other_directly">• A telefonok közvetlenül beszélnek egymással. Nincs Prism Music-szerver, és a munkamenet végén semmi nem marad megosztva.</string>
     <string name="some_public_and_work_wi_fi">• Egyes nyilvános és munkahelyi Wi-Fi-k elszigetelik a telefonokat; ott egy hotspot működik.</string>
@@ -2472,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">Készíts lejátszási listákat és ments albumokat: fiók nélkül ezen a telefonon maradnak</string>
     <string name="a_prism_account_settings_at_the">A Prism Account (Beállítások, felül) a neved és a képed (egy fotó vagy a Prism Music egyik képe), mind ezen a telefonon; másolatot tarthat a YouTube Music-könyvtáradról</string>
     <string name="blend_makes_a_playlist_of_two">A Blend két ízlés lejátszási listáját készíti el egy barátoddal: olvassátok be egymás kódját, és mindkét telefon megkapja</string>
-    <string name="listen_together_plays_in_step_with">A Közös hallgatás szinkronban szól az ugyanazon a Wi-Fi-n lévő barátaiddal</string>
+    <string name="listen_together_plays_in_step_with">A Közös hallgatás szinkronban szól az ugyanazon a Wi-Fi-n lévő barátaiddal, vagy bulilinkkel bárhol</string>
     <string name="your_listening_recapped_on_your_phone">A zenehallgatásod összefoglalója, a telefonodon.</string>
     <string name="replay_your_top_songs_artists_and">Replay: a legjobb dalaid, előadóid és műfajaid bármilyen időszakra</string>
     <string name="rewind_your_year_in_music_as">Rewind: az éved zenében, történetként, minden decemberben</string>
@@ -2793,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">Vagy jelentkezz be a YouTube Music-könyvtárad szinkronizálásához</string>
     <string name="your_listening_recap">Zenehallgatásod összefoglalója</string>
     <string name="shows_and_episodes">Műsorok és epizódok</string>
-    <string name="with_friends_on_the_same_wi">Barátokkal ugyanazon a Wi-Fi-n</string>
+    <string name="with_friends_on_the_same_wi">Barátokkal, közel vagy távol</string>
     <string name="a_playlist_of_two_tastes">Két ízlés egy lejátszási listában</string>
     <string name="songs_found_by_listening">Figyeléssel talált dalok</string>
     <string name="make_one_on_youtube_music">Készíts egyet a YouTube Musicban</string>
@@ -3226,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">A YouTube most korlátozza a kéréseket. Próbáld újra néhány perc múlva.</string>
     <string name="youtube_is_refusing_connection">A YouTube most elutasítja az internetkapcsolatodról érkező kéréseket. Próbáld újra később, vagy egy másik kapcsolaton.</string>
     <string name="prism_music_is_having_trouble_right">A YouTube Musicnak most gondjai vannak. Próbáld újra kicsit később.</string>
+    <string name="playlist_came_empty">A YouTube Music semmit sem küldött ehhez a lejátszási listához. Lehet, hogy privát, vagy törölték.</string>
     <string name="pairing_codes_when_another_device_wants">Párosítókódok, amikor egy másik eszköz itt szeretne lejátszani</string>
     <string name="new_releases">Új megjelenések</string>
     <string name="new_music_from_artists_you_follow">Új zene a követett előadóidtól</string>
@@ -3652,6 +3652,7 @@
     <string name="playing_here">Itt szól</string>
     <string name="didn_t_accept_the_pairing_try">%1$s nem fogadta el a párosítást. Próbáld újra.</string>
     <string name="couldn_t_reach_is_prism_open">Nem sikerült elérni: %1$s. Nyitva van ott a Prism Music, ugyanazon a Wi-Fi-n?</string>
+    <string name="pair_pc_firewall">A számítógépen: A Windows megkérdezheti, használhatja-e a Prism Music a hálózatodat. Válaszd az Engedélyezés lehetőséget. Az otthoni Wi-Fi-t a Windows beállításaiban Magánhálózatra kell állítani. A vendég Wi-Fi elszigetelheti egymástól az eszközöket.</string>
     <string name="both_devices_need_the_latest_prism">Mindkét eszközön a legújabb Prism Music kell</string>
     <string name="another_device">Egy másik eszköz</string>
     <string name="isn_t_paired_with_any_more">%1$s már nincs párosítva ezzel: %2$s</string>
@@ -5786,6 +5787,10 @@
         <item quantity="one">Hozzáadás %d lejátszási listához</item>
         <item quantity="other">Hozzáadás %d lejátszási listához</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d dalt nem sikerült hozzáadni ide: %2$s</item>
+        <item quantity="other">%1$d dalt nem sikerült hozzáadni ide: %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Hozzáadva %d lejátszási listához</item>
         <item quantity="other">Hozzáadva %d lejátszási listához</item>
@@ -6500,4 +6505,5 @@
     <string name="tour_192_lyrics_point_3">Szavankénti dalszövegnél a(z) %1$s legfeljebb 15 másodperces, hang nélküli videót készít</string>
     <string name="tour_192_lyrics_point_4">A Prism Music megjegyzi a választott stílust és formát</string>
     <string name="tour_192_lyrics_coach">Nyisd meg a dalszöveget, tartsd nyomva egy sorát, majd koppints: %1$s.</string>
+    <string name="update_webview_to_play">A dal lejátszásához frissítsd az Android System WebView-t</string>
 </resources>

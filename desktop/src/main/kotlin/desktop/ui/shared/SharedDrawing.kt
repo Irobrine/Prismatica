@@ -28,6 +28,8 @@ class SharedParts(
     val translator: (() -> LyricsTranslator)? = null,
     /** The lyric tools (sync it yourself, LRCLIB, share cards); null hides them (tests and previews). */
     val lyricTools: desktop.lyrics.LyricTools? = null,
+    /** The phone's romanizer on this computer's connection and database (#941). */
+    val romanizer: (() -> com.prism.music.data.lyrics.Romanizer)? = null,
 )
 
 val LocalSharedParts = staticCompositionLocalOf { SharedParts() }
@@ -50,7 +52,7 @@ fun SharedDrawing(
     content: @Composable () -> Unit,
 ) {
     val parts = LocalSharedParts.current
-    val container = remember(parts) { AppContainer(lyrics = parts.lyrics, translator = parts.translator) }
+    val container = remember(parts) { AppContainer(lyrics = parts.lyrics, translator = parts.translator, romanizer = parts.romanizer) }
     val settings = LocalAppSettings.current
     val seek by rememberUpdatedState(onSeek)
     val now by rememberUpdatedState(positionNow)

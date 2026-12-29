@@ -3,6 +3,7 @@ package com.prism.music.data.imports
 import android.content.Context
 import android.content.SharedPreferences
 import com.prism.music.data.db.PrismDatabase
+import com.prism.music.data.innertube.RefusalStop
 import com.prism.music.data.model.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -213,10 +214,10 @@ class YouTubeLive(
     }
 
     /** One run, if on, signed in and not paused; its guard hears how it went. Returns the plays stored (null: not run). */
-    suspend fun run(): Int? {
+    suspend fun run(onlyIfLate: Boolean = false): Int? {
         if (!_on.value || who() == null || !guard.mayRun()) return null
         return try {
-            sync().also { guard.succeeded() }
+            (sync(onlyIfLate) ?: return null).also { guard.succeeded() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -225,8 +226,32 @@ class YouTubeLive(
         }
     }
 
+    /**
+     * I514: the app was opened and the job is late (a phone holding background work back left the last read days old):
+     * one read now. Not within [LATE_MS] of the last read or try, not while paused, and never right after YouTube
+     * refused: its own refusal keeps it away for [RefusalStop.REST_MS], and [refusedNow] says Google refused anything
+     * just now. Returns the plays stored (null: not read).
+     */
+    suspend fun runIfLate(refusedNow: Boolean = false): Int? {
+        if (!_on.value || who() == null || refusedNow || !late()) return null
+        return run(onlyIfLate = true)
+    }
+
+    private fun late(): Boolean {
+        val t = now()
+        if (guard.why.value == LiveGuard.Why.REFUSED && t - guard.failedAt in 0 until RefusalStop.REST_MS) return false
+        // A try without internet never reached YouTube: it doesn't put the next one off.
+        val tried = if (guard.why.value == LiveGuard.Why.OFFLINE) 0 else guard.failedAt
+        val last = maxOf(snapshot()?.at ?: 0, tried)
+        return t - last >= LATE_MS
+    }
+
     /** Reads the History page once and stores what's new on it (see the class); returns how many plays were stored. */
-    suspend fun sync(): Int = lock.withLock {
+    suspend fun sync(): Int = sync(onlyIfLate = false)!!
+
+    /** [onlyIfLate]: asked again once the lock is had, as the job's own read may just have come in (null then). */
+    private suspend fun sync(onlyIfLate: Boolean): Int? = lock.withLock {
+        if (onlyIfLate && !late()) return@withLock null
         val began = synchronized(this) { era }
         val who = who() ?: return@withLock 0
         val page = forTest?.history?.invoke() ?: read()
@@ -303,6 +328,8 @@ class YouTubeLive(
         private const val SENT = "sent"
         /** How much of the page is kept to compare with (its newest entries). */
         const val KEEP = 300
+        /** Older than this when the app opens, the job is late (it reads every [YouTubeLiveWorker.HOURS]). */
+        const val LATE_MS = YouTubeLiveWorker.HOURS * 3_600_000L
         /** Longer than this since the last read (the phone was off, or the job couldn't run): a new starting point. */
         const val MAX_GAP_MS = 7 * 86_400_000L
         /**

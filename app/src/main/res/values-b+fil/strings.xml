@@ -1370,7 +1370,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">theme preset paper midnight neon soft studio built in kasama na</string>
     <string name="saved_theme_preset_save_rename_duplicate">naka-save theme preset i-save palitan ang pangalan kopya burahin i-share qr code</string>
     <string name="gallery_github_themes_shared_download_others">gallery github themes ibinahagi i-download iba komunidad community</string>
-    <string name="gallery_offline">gallery offline</string>
     <string name="gallery_github_themes">gallery github themes</string>
     <string name="gallery_github_pull_request_contribute_share">gallery github pull request mag-ambag i-share theme</string>
     <string name="camera_theme_share_friend">camera theme i-share kaibigan</string>
@@ -2203,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">Magdagdag ng kanta mula sa ⋯ menu ng kahit anong kanta: mapupunta sila sa queue ni %1$s.</string>
     <string name="leave">Umalis</string>
     <string name="nothing_playing_yet">Wala pang nagpe-play</string>
-    <string name="everyone_needs_prism_on_the_same">• Kailangan ng lahat ang Prism Music sa iisang Wi-Fi, o sa hotspot ng isang phone.</string>
+    <string name="everyone_needs_prism_on_the_same">• Sa isang session, kailangan ng lahat ang Prism Music sa iisang Wi-Fi, o sa hotspot ng isang phone. Para sa mga kaibigang nasa ibang lugar, magpadala ng party link.</string>
     <string name="each_phone_streams_the_music_itself">• Ang bawat phone ang nag-i-stream ng musika, kaya sariling data o Wi-Fi ang gamit ng mga guest.</string>
     <string name="phones_talk_to_each_other_directly">• Direktang nag-uusap ang mga phone. Walang Prism Music server, at walang naibabahagi kapag natapos na ang session.</string>
     <string name="some_public_and_work_wi_fi">• Pinaghihiwalay ng ilang pampubliko at pantrabahong Wi-Fi ang mga phone; gumagana roon ang hotspot.</string>
@@ -2472,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">Gumawa ng mga playlist at mag-save ng mga album: kung walang account, nakatago sila sa phone na ito</string>
     <string name="a_prism_account_settings_at_the">Ang Prism Account (Mga Setting, sa itaas) ay ang pangalan at larawan mo (isang litrato o isa sa mga ng Prism Music), lahat sa phone na ito; kaya nitong magtago ng kopya ng YouTube Music library mo</string>
     <string name="blend_makes_a_playlist_of_two">Gumagawa ang Blend ng playlist ng dalawang panlasa kasama ang isang kaibigan: i-scan ang code ng isa\'t isa at pareho ninyong makukuha ito</string>
-    <string name="listen_together_plays_in_step_with">Nagpe-play nang sabay ang Sabay na Makinig kasama ng mga kaibigan sa iisang Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Nagpe-play nang sabay ang Sabay na Makinig kasama ng mga kaibigan sa iisang Wi-Fi, o saanman gamit ang party link</string>
     <string name="your_listening_recapped_on_your_phone">Ang pakikinig mo, binuod sa phone mo.</string>
     <string name="replay_your_top_songs_artists_and">Replay: ang mga top song, artist at genre mo sa anumang haba ng panahon</string>
     <string name="rewind_your_year_in_music_as">Rewind: ang taon mo sa musika, bilang kuwento, tuwing Disyembre</string>
@@ -2793,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">O mag-sign in para i-sync ang YouTube Music library mo</string>
     <string name="your_listening_recap">Buod ng pakikinig mo</string>
     <string name="shows_and_episodes">Mga show at episode</string>
-    <string name="with_friends_on_the_same_wi">Kasama ang mga kaibigan sa iisang Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Kasama ang mga kaibigan, malapit man o malayo</string>
     <string name="a_playlist_of_two_tastes">Playlist ng dalawang panlasa</string>
     <string name="songs_found_by_listening">Mga kantang nahanap sa pakikinig</string>
     <string name="make_one_on_youtube_music">Gumawa ng isa sa YouTube Music</string>
@@ -3226,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">Nililimitahan ng YouTube ang mga request ngayon. Subukan ulit pagkalipas ng ilang minuto.</string>
     <string name="youtube_is_refusing_connection">Tinatanggihan ng YouTube ang mga request mula sa koneksyon mo sa internet ngayon. Subukan ulit mamaya, o sa ibang koneksyon.</string>
     <string name="prism_music_is_having_trouble_right">May problema ang YouTube Music ngayon. Subukan ulit mamaya.</string>
+    <string name="playlist_came_empty">Walang ipinadala ang YouTube Music para sa playlist na ito. Baka pribado ito o na-delete na.</string>
     <string name="pairing_codes_when_another_device_wants">Mga pairing code kapag gustong mag-play dito ng ibang device</string>
     <string name="new_releases">Mga bagong release</string>
     <string name="new_music_from_artists_you_follow">Bagong musika mula sa mga artist na fina-follow mo</string>
@@ -3652,6 +3652,7 @@
     <string name="playing_here">Nagpe-play dito</string>
     <string name="didn_t_accept_the_pairing_try">Hindi tinanggap ng %1$s ang pairing. Subukan ulit.</string>
     <string name="couldn_t_reach_is_prism_open">Hindi maabot ang %1$s. Bukas ba roon ang Prism Music, sa iisang Wi-Fi?</string>
+    <string name="pair_pc_firewall">Sa computer: Maaaring itanong ng Windows kung puwedeng gamitin ng Prism Music ang network mo. Piliin ang Payagan. Dapat nakatakda sa Pribado ang Wi-Fi mo sa bahay sa mga setting ng Windows. Maaaring paghiwalayin ng guest Wi-Fi ang mga device.</string>
     <string name="both_devices_need_the_latest_prism">Kailangan ng dalawang device ang pinakabagong Prism Music</string>
     <string name="another_device">Ibang device</string>
     <string name="isn_t_paired_with_any_more">Hindi na naka-pair ang %1$s sa %2$s</string>
@@ -5786,6 +5787,10 @@
         <item quantity="one">Idagdag sa %d playlist</item>
         <item quantity="other">Idagdag sa %d playlist</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d kanta ang hindi naidagdag sa %2$s</item>
+        <item quantity="other">%1$d na kanta ang hindi naidagdag sa %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Idinagdag sa %d playlist</item>
         <item quantity="other">Idinagdag sa %d playlist</item>
@@ -6500,4 +6505,5 @@
     <string name="tour_192_lyrics_point_3">Sa lyrics na salita-por-salita, gumagawa ang %1$s ng video na walang tunog at hanggang 15 segundo</string>
     <string name="tour_192_lyrics_point_4">Natatandaan ng Prism Music ang estilo at hugis na pinili mo</string>
     <string name="tour_192_lyrics_coach">Buksan ang lyrics, pindutin nang matagal ang isang linya, saka i-tap ang %1$s.</string>
+    <string name="update_webview_to_play">I-update ang Android System WebView para i-play ang kantang ito</string>
 </resources>

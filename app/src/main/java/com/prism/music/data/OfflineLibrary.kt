@@ -112,6 +112,19 @@ class OfflineLibrary(context: Context) {
         trimPages()
     }
 
+    /** A playlist that is back under a new id ("Recently deleted"): its kept copy is found under that one too. */
+    fun copyPage(from: String, to: String) {
+        val p = page(from) ?: page("VL${from.removePrefix("VL")}") ?: return
+        savePage(to, p.copy(id = to, playlistId = to.removePrefix("VL")))
+    }
+
+    /** Forgets the kept copy of a playlist that is gone for good. */
+    fun dropPage(id: String) {
+        val bare = id.removePrefix("VL")
+        pageFile(bare).delete()
+        pageFile("VL$bare").delete()
+    }
+
     /** The saved copy of the playlist or album opened as [id], if there is one. */
     fun page(id: String): CollectionPage? = runCatching {
         val p = InnerTube.json.decodeFromString(Page.serializer(), pageFile(id).readText())

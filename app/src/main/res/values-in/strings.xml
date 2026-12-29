@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">tema preset paper midnight neon soft studio bawaan</string>
     <string name="saved_theme_preset_save_rename_duplicate">tersimpan tema preset simpan ganti nama duplikat hapus bagikan kode qr</string>
     <string name="gallery_github_themes_shared_download_others">galeri github tema dibagikan download orang lain komunitas</string>
-    <string name="gallery_offline">galeri offline</string>
     <string name="gallery_github_themes">galeri github tema</string>
     <string name="gallery_github_pull_request_contribute_share">galeri github pull request kontribusi bagikan tema</string>
     <string name="camera_theme_share_friend">kamera tema bagikan teman</string>
@@ -2202,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">Tambahkan lagu dari menu ⋯ lagu mana pun: lagunya masuk ke antrean %1$s.</string>
     <string name="leave">Keluar</string>
     <string name="nothing_playing_yet">Belum ada yang diputar</string>
-    <string name="everyone_needs_prism_on_the_same">• Semua orang butuh Prism Music di Wi-Fi yang sama, atau di hotspot salah satu ponsel.</string>
+    <string name="everyone_needs_prism_on_the_same">• Untuk satu sesi, semua orang butuh Prism Music di Wi-Fi yang sama, atau di hotspot salah satu ponsel. Untuk teman di tempat lain, kirim tautan pesta.</string>
     <string name="each_phone_streams_the_music_itself">• Setiap ponsel streaming musiknya sendiri, jadi tamu memakai data atau Wi-Fi mereka sendiri.</string>
     <string name="phones_talk_to_each_other_directly">• Ponsel berkomunikasi langsung satu sama lain. Tidak ada server Prism Music, dan tidak ada yang dibagikan setelah sesi berakhir.</string>
     <string name="some_public_and_work_wi_fi">• Beberapa Wi-Fi publik dan kantor memisahkan ponsel; hotspot bisa dipakai di sana.</string>
@@ -2469,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">Buat playlist dan simpan album: tanpa akun, semuanya disimpan di ponsel ini</string>
     <string name="a_prism_account_settings_at_the">Prism Account (Setelan, di bagian atas) adalah nama dan gambarmu (foto atau salah satu milik Prism Music), semuanya di ponsel ini; bisa menyimpan salinan koleksi YouTube Music kamu</string>
     <string name="blend_makes_a_playlist_of_two">Blend membuat playlist dari dua selera bersama teman: pindai kode masing-masing dan kedua ponsel mendapatkannya</string>
-    <string name="listen_together_plays_in_step_with">Dengar Bersama memutar musik selaras dengan teman di Wi-Fi yang sama</string>
+    <string name="listen_together_plays_in_step_with">Dengar Bersama memutar musik selaras dengan teman di Wi-Fi yang sama, atau di mana saja lewat tautan pesta</string>
     <string name="your_listening_recapped_on_your_phone">Rangkuman dengaranmu, di ponselmu.</string>
     <string name="replay_your_top_songs_artists_and">Replay: lagu, artis, dan genre teratasmu untuk rentang waktu apa pun</string>
     <string name="rewind_your_year_in_music_as">Rewind: tahunmu dalam musik, sebagai cerita, setiap Desember</string>
@@ -2790,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">Atau login untuk menyinkronkan koleksi YouTube Music kamu</string>
     <string name="your_listening_recap">Rangkuman dengaranmu</string>
     <string name="shows_and_episodes">Acara dan episode</string>
-    <string name="with_friends_on_the_same_wi">Bersama teman di Wi-Fi yang sama</string>
+    <string name="with_friends_on_the_same_wi">Bersama teman, dekat atau jauh</string>
     <string name="a_playlist_of_two_tastes">Playlist dari dua selera</string>
     <string name="songs_found_by_listening">Lagu yang ditemukan dengan mendengarkan</string>
     <string name="make_one_on_youtube_music">Buat di YouTube Music</string>
@@ -3223,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube sedang membatasi permintaan. Coba lagi dalam beberapa menit.</string>
     <string name="youtube_is_refusing_connection">YouTube sedang menolak permintaan dari koneksi internet kamu. Coba lagi nanti, atau dengan koneksi lain.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music sedang bermasalah. Coba lagi sebentar lagi.</string>
+    <string name="playlist_came_empty">YouTube Music tidak mengirim apa pun untuk playlist ini. Mungkin playlist ini pribadi atau sudah dihapus.</string>
     <string name="pairing_codes_when_another_device_wants">Kode penyambungan saat perangkat lain ingin memutar di sini</string>
     <string name="new_releases">Rilisan baru</string>
     <string name="new_music_from_artists_you_follow">Musik baru dari artis yang kamu ikuti</string>
@@ -3600,6 +3600,7 @@
     <string name="playing_here">Diputar di sini</string>
     <string name="didn_t_accept_the_pairing_try">%1$s tidak menerima penyambungan. Coba lagi.</string>
     <string name="couldn_t_reach_is_prism_open">Tidak dapat terhubung ke %1$s. Apakah Prism Music terbuka di sana, di Wi-Fi yang sama?</string>
+    <string name="pair_pc_firewall">Di komputer: Windows mungkin menanyakan apakah Prism Music boleh menggunakan jaringan Anda. Pilih Izinkan akses. Wi-Fi rumah Anda sebaiknya diatur ke Jaringan pribadi di pengaturan Windows. Wi-Fi tamu bisa memisahkan perangkat satu sama lain.</string>
     <string name="both_devices_need_the_latest_prism">Kedua perangkat butuh Prism Music versi terbaru</string>
     <string name="another_device">Perangkat lain</string>
     <string name="isn_t_paired_with_any_more">%1$s sudah tidak tersambung dengan %2$s</string>
@@ -5691,6 +5692,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">Tambahkan ke %d playlist</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">%1$d lagu tidak bisa ditambahkan ke %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">Ditambahkan ke %d playlist</item>
     </plurals>
@@ -6396,4 +6400,5 @@
     <string name="tour_192_lyrics_point_3">Dengan lirik kata per kata, %1$s membuat video tanpa suara maksimal 15 detik</string>
     <string name="tour_192_lyrics_point_4">Prism Music mengingat gaya dan bentuk pilihanmu</string>
     <string name="tour_192_lyrics_coach">Buka lirik, tahan satu baris, lalu ketuk %1$s.</string>
+    <string name="update_webview_to_play">Perbarui Android System WebView untuk memutar lagu ini</string>
 </resources>

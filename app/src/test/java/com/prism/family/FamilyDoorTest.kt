@@ -39,7 +39,13 @@ class FamilyDoorTest {
             if (method == "crash") error("no")
             return if (method == FamilyDoor.HELLO) Bundle() else null
         }
+
+        override fun loop(context: Context, name: String): File? {
+            asked += "loop:$name"
+            return loopFile.takeIf { name == "abc" }
+        }
     }
+    private val loopFile = File.createTempFile("loop", ".mp4").apply { writeText("a loop"); deleteOnExit() }
 
     @Before fun set() {
         FamilyCard.forget()
@@ -118,6 +124,58 @@ class FamilyDoorTest {
         assertNull(door.openFile(uri, "r"))
     }
 
+    private fun loopAt(name: String, pkg: String = app.packageName) = Uri.parse("content://${FamilyDoor.authority(pkg)}/${FamilyDoor.LOOP}/$name")
+
+    /** Every way Android has of opening an address. */
+    private fun ways(uri: Uri, mode: String = "r"): List<Any?> = listOf(
+        door.openFile(uri, mode), door.openFile(uri, mode, null), door.openAssetFile(uri, mode), door.openAssetFile(uri, mode, null),
+    ) + if (mode == "r") listOf(door.openTypedAssetFile(uri, "video/*", null), door.openTypedAssetFile(uri, "*/*", null, null)) else emptyList()
+
+    @Test fun aLoopOpensForFamilyOnlyAndOnlyToRead() {
+        install(DEV, DEV_CARD, DEBUG_CERT)
+        install("com.example.copied", DEV_CARD, DEBUG_CERT)
+        knock(DEV)
+        asked.clear()
+        assertEquals("a loop", android.os.ParcelFileDescriptor.AutoCloseInputStream(door.openFile(loopAt("abc"), "r")!!).use { it.readBytes().decodeToString() })
+        ways(loopAt("abc")).forEachIndexed { i, opened -> assertNotNull("way $i", opened); (opened as java.io.Closeable).close() }
+        for (mode in listOf("w", "rw", "rwt", "wa", "")) assertEquals(mode, listOf(null, null, null, null), ways(loopAt("abc"), mode))
+        assertTrue(ways(loopAt("old")).all { it == null })
+        asked.clear()
+        // Not a loop's address: the app isn't even asked.
+        for (path in listOf("loop", "loop/abc/more", "now/abc", "loop/..%2Fabc/x", "")) assertTrue(path, ways(Uri.parse("content://${FamilyDoor.authority(app.packageName)}/$path")).all { it == null })
+        knock("com.example.copied")
+        assertTrue(ways(loopAt("abc")).all { it == null })
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test fun openingAsksOnlyThatAppsOwnDoor() {
+        otherDoor(0) { loopFile }
+        assertEquals("a loop", android.os.ParcelFileDescriptor.AutoCloseInputStream(FamilyCaller.open(app, DEV, loopAt("x", DEV).toString())!!).use { it.readBytes().decodeToString() })
+        // Another app's address, a file, something that isn't an address, an app that isn't family.
+        for (address in listOf(loopAt("x").toString(), "content://com.example.music.family/loop/x", "file://${loopFile.path}", "https://example.com/x", "", "x")) assertNull(address, FamilyCaller.open(app, DEV, address))
+        assertNull(FamilyCaller.open(app, "com.example.music", "content://com.example.music.family/loop/x"))
+    }
+
+    @Test fun aFileThatTakesLongIsClosedAndHoldsUpNoQuestion() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        otherDoor(0) { gate.await(); loopFile }
+        val opened = java.util.concurrent.Executors.newSingleThreadExecutor().submit<Any?> { FamilyCaller.open(app, DEV, loopAt("x", DEV).toString()) }
+        Thread.sleep(700)
+        assertEquals(FamilyDoor.NEWS, FamilyCaller.ask(app, DEV, FamilyDoor.NEWS)?.getString(FamilyDoor.TITLE))
+        assertNull(opened.get(10, java.util.concurrent.TimeUnit.SECONDS))
+        gate.countDown()
+    }
+
+    @Test fun aQuestionToNowIsWholeWords() {
+        val line = FamilyDoor.ARG_LINE
+        for (arg in listOf("line", "line loop", "loop  line", "new line old")) assertTrue(arg, FamilyDoor.asks(arg, line))
+        for (arg in listOf(null, "", " ", "lines", "LINE", "outline")) assertFalse("$arg", FamilyDoor.asks(arg, line))
+        assertTrue(FamilyDoor.asks("line lines", FamilyDoor.ARG_LINES))
+        assertFalse(FamilyDoor.asks("line", FamilyDoor.ARG_LINES))
+        assertTrue(FamilyDoor.asks("line loop", FamilyDoor.ARG_LOOP))
+        assertTrue(FamilyDoor.LOOP_SINCE <= FamilyDoor.VERSION)
+    }
+
     @Test fun aFaultInsideIsNoAnswerAndLongWordsAreCut() {
         install(DEV, DEV_CARD, DEBUG_CERT)
         assertNull(knock(DEV, "crash"))
@@ -136,10 +194,11 @@ class FamilyDoorTest {
     }
 
     /** Another family app whose door takes [ms] to answer. */
-    private fun otherDoor(ms: Long) {
+    private fun otherDoor(ms: Long, loop: () -> File? = { null }) {
         install(DEV, DEV_CARD, DEBUG_CERT)
         val slow = object : FamilyDoorProvider() {
             override fun answer(context: Context, method: String, arg: String?): Bundle { Thread.sleep(ms); return Bundle().apply { putString(FamilyDoor.TITLE, method) } }
+            override fun loop(context: Context, name: String): File? = loop()
         }
         slow.attachInfo(app, ProviderInfo().apply { authority = FamilyDoor.authority(DEV); packageName = DEV })
         org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(FamilyDoor.authority(DEV), slow)

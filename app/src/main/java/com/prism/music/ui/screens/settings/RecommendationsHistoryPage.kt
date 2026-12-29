@@ -263,11 +263,15 @@ private fun RhCountHistoryFrom(sources: List<CountSources.Row>, value: String, c
         val liveOn by live.on.collectAsState()
         val liveLast by live.lastCheck.collectAsState()
         val liveGuard by live.guard.state.collectAsState()
+        val lastWhy by live.guard.why.collectAsState()
+        val online by c.network.online.collectAsState()
+        // "You're offline" only while that's so, not until the next read.
+        val liveWhy = lastWhy.takeUnless { online && it == LiveGuard.Why.OFFLINE }
         sources.forEach { row ->
             val source = row.source
             if (row.state == CountSources.State.COUNTABLE) SwitchRow(
                 source.label, row.counted,
-                value = if (source == ImportSource.YOUTUBE_LIVE) youTubeLiveRowValue(row.plays, liveOn, liveGuard, liveLast, System.currentTimeMillis())
+                value = if (source == ImportSource.YOUTUBE_LIVE) youTubeLiveRowValue(row.plays, liveOn, liveGuard, liveLast, System.currentTimeMillis(), liveWhy)
                 else if (row.plays > 0) tr(R.string.imp_n_plays, count.format(row.plays)) else tr(R.string.imp_live_no_plays),
                 info = if (source == ImportSource.YOUTUBE_LIVE) tr(R.string.imp_live_count_info) else null,
             ) { c.imports.setCounted(source, it) }
@@ -285,11 +289,13 @@ private fun RhCountHistoryFrom(sources: List<CountSources.Row>, value: String, c
  * it's paused, retrying or only just started. It only ever brings plays from elsewhere made since it was turned on, so
  * "No plays yet" alone left a listener who plays only in Prism wondering whether it worked.
  */
-internal fun youTubeLiveRowValue(plays: Int, on: Boolean, guard: LiveGuard.State, last: Long?, now: Long): String {
+internal fun youTubeLiveRowValue(plays: Int, on: Boolean, guard: LiveGuard.State, last: Long?, now: Long, why: LiveGuard.Why? = null): String {
     val n = java.text.NumberFormat.getIntegerInstance().format(plays)
     val ago = last?.let { android.text.format.DateUtils.getRelativeTimeSpanString(it, now, android.text.format.DateUtils.MINUTE_IN_MILLIS).toString() }
     return when {
         !on -> if (plays > 0) tr(R.string.imp_n_plays, n) else tr(R.string.off)
+        why == LiveGuard.Why.REFUSED -> tr(R.string.youtube_is_refusing_connection)
+        why == LiveGuard.Why.OFFLINE -> tr(R.string.you_re_offline)
         guard == LiveGuard.State.PAUSED -> tr(R.string.ytlive_sub_paused)
         guard == LiveGuard.State.NOT_ANSWERING -> tr(R.string.ytlive_sub_retry)
         ago == null -> tr(R.string.ytlive_sub_first)

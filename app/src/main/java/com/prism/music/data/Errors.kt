@@ -60,6 +60,9 @@ fun Throwable.friendlyMessage(fallback: String = tr(R.string.something_went_wron
     }
 }
 
+/** The video itself can't be played (gone, private, not in this country…), rather than the connection or YouTube being busy. */
+internal fun Throwable.videoUnplayable(): Boolean = unplayableVideo(generateSequence(this) { it.cause }.take(8).toList()) != null
+
 /**
  * Why YouTube won't play a video, in Prism's own words (1.9.2): the lookup passes on NewPipe's or YouTube's ("Got error
  * UNPLAYABLE: …"). Read from their English and NewPipe's own kinds; null leaves the message as it is (Prism's own, a

@@ -243,7 +243,7 @@
     <string name="added_to_your_library">Added to your library</string>
     <string name="copying">Copying \"%1$s\"…</string>
     <string name="loading_list">Loading \"%1$s\"…</string>
-    <string name="list_cut_at">Not all of \"%1$s\" was read: only %2$s.</string>
+    <string name="list_cut_at">Only %2$s of \"%1$s\" could be read.</string>
     <string name="has_no_songs_to_copy">\"%1$s\" has no songs to copy</string>
     <string name="saved_as_a_prism_playlist">Saved \"%1$s\" as a Prism Music playlist (%2$s)</string>
     <string name="no_mix">No mix</string>
@@ -511,7 +511,7 @@
     <string name="quick_picks_from">Quick picks from</string>
     <string name="quick_picks_from_prism">Prism Music</string>
     <string name="quick_picks_from_youtube">YouTube Music</string>
-    <string name="quick_picks_from_info">Prism Music makes yours around the artists you play, with some of YouTube Music\'s in between. YouTube Music\'s are the ones it sends for your account, as they come.</string>
+    <string name="quick_picks_from_info">Prism Music picks songs from the artists you play, with some of YouTube Music\'s in between. YouTube Music\'s are the ones it picks for your account.</string>
     <string name="quick_picks_from_keywords">quick picks source youtube music own recommendations prism</string>
     <string name="without_the_albums_and_songs_prism">Without the albums and songs Prism Music adds from your plays</string>
     <string name="speed_dial_starts_with_youtube_music">Speed dial starts with YouTube Music\'s own tiles and fills up with what you play most on this phone. On, it keeps to YouTube Music\'s. When YouTube Music has none (signed out, or offline), yours still show.</string>
@@ -794,8 +794,8 @@
     <string name="what_prism_leaves_out_of_your">What Prism Music leaves out of your recommendations</string>
     <string name="bring_back">Bring back</string>
     <string name="not_now_30_days">Not now (30 days)</string>
-    <string name="not_now_left_out">Left out for 30 days</string>
-    <string name="not_now_note">Left out of Prism Music’s picks for 30 days. Your taste stays as it is.</string>
+    <string name="not_now_left_out">Not suggested for 30 days</string>
+    <string name="not_now_note">Prism Music won\'t suggest this for 30 days. Your taste doesn\'t change.</string>
     <string name="recommend_again">Recommend again</string>
     <plurals name="n_days_left">
         <item quantity="one">%d day left</item>
@@ -1251,7 +1251,7 @@
     <string name="opml_added">Added: %1$d</string>
     <string name="opml_already">Already here: %1$d</string>
     <string name="opml_failed">Couldn\'t be added: %1$d</string>
-    <string name="opml_full">Prism Music keeps at most %1$d shows. Left out: %2$d</string>
+    <string name="opml_full">Prism Music can keep up to %1$d shows. Not added: %2$d</string>
     <string name="opml_too_big">That file is too big. Prism Music reads podcast lists up to 2 MB.</string>
     <string name="opml_not_a_list">Prism Music couldn\'t read that file. Pick the OPML file your podcast app saved.</string>
     <string name="opml_no_feeds">That file has no podcast feeds in it.</string>
@@ -1338,19 +1338,19 @@
     <string name="top_artists">Top artists</string>
     <string name="top_genres">Top genres</string>
     <string name="taste_title">Your taste</string>
-    <string name="taste_intro">What Prism Music leans on when it picks for you</string>
-    <string name="taste_artists_note">In the order your Daily Mixes weigh them</string>
-    <string name="taste_genres_note">In the order your genre mixes go by</string>
-    <string name="taste_turned_down">Turned down now</string>
+    <string name="taste_intro">What Prism Music uses to pick music for you</string>
+    <string name="taste_artists_note">The ones your Daily Mixes use most come first</string>
+    <string name="taste_genres_note">The ones your genre mixes use most come first</string>
+    <string name="taste_turned_down">Suggested less right now</string>
     <string name="taste_empty">Play a few songs and your taste will show up here.</string>
-    <string name="taste_skipped">Skipped lately</string>
+    <string name="taste_skipped">Recently skipped</string>
     <string name="taste_skipped_artist">Often skipped</string>
     <string name="taste_start_fresh">Start fresh</string>
     <string name="taste_start_fresh_ask">Start fresh?</string>
     <string name="taste_start_fresh_text">Prism Music forgets which suggestions you skipped or played through, and what it already suggested. Your likes, history, playlists, Replay numbers and the things you turned off stay.</string>
     <string name="taste_keywords">taste artists genres turned down skipped reset start fresh</string>
     <string name="why_title">Why this song?</string>
-    <string name="why_found">Found by starting from “%1$s”, a song you know.</string>
+    <string name="why_found">Similar to “%1$s”, a song you know.</string>
     <string name="why_around">From your music: this mix is built around %1$s.</string>
     <string name="why_time">You’ve played this one at this time of day.</string>
     <string name="top_songs_3">Top songs</string>
@@ -1507,7 +1507,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">theme preset paper midnight neon soft studio built in</string>
     <string name="saved_theme_preset_save_rename_duplicate">saved theme preset save rename duplicate delete share qr code</string>
     <string name="gallery_github_themes_shared_download_others">gallery github themes shared download others community</string>
-    <string name="gallery_offline">gallery offline</string>
     <string name="gallery_github_themes">gallery github themes</string>
     <string name="gallery_github_pull_request_contribute_share">gallery github pull request contribute share theme</string>
     <string name="camera_theme_share_friend">camera theme share friend</string>
@@ -1895,9 +1894,9 @@
     <string name="spatial_audio_width">spatial audio width</string>
     <string name="prism_spatial_intensity">Prism Spatial intensity</string>
     <string name="turn_on_prism_spatial_first">Turn on Prism Spatial first</string>
-    <string name="mono_sound">Mono sound</string>
-    <string name="mono_sound_info">Both ears hear everything</string>
-    <string name="off_while_mono_sound_is_on">Off while Mono sound is on</string>
+    <string name="mono_sound">Mono audio</string>
+    <string name="mono_sound_info">Plays the same sound in both ears</string>
+    <string name="off_while_mono_sound_is_on">Off while Mono audio is on</string>
     <string name="eq_bass_boost_treble_loudness_headphone">eq bass boost treble loudness headphone correction autoeq harman target</string>
     <string name="spectrum_line_underline_sung_lyric">spectrum line underline sung lyric</string>
     <string name="language">Language</string>
@@ -1977,7 +1976,7 @@
     <string name="share_link_youtube_youtu_be_youtube">share link youtube youtu.be youtube music url send copy</string>
     <string name="share_spotify_title">Share songs as Spotify links</string>
     <string name="share_spotify_needs">Connect Spotify above to use this</string>
-    <string name="share_spotify_info">For friends who use Spotify: sharing a song looks it up with your Spotify connection and sends Spotify’s link. With no sure match, no internet or a slow answer, you get the usual link.</string>
+    <string name="share_spotify_info">For friends who use Spotify. When you share a song, Prism Music finds it on Spotify and shares that link. If it can\'t find the song, or there\'s no internet, you get the usual link.</string>
     <string name="share_spotify_looking">Looking for it on Spotify…</string>
     <string name="share_spotify_none">Not found on Spotify, so this is the usual link</string>
     <string name="name_on_cards_title">Prism Music name on shared cards</string>
@@ -2209,9 +2208,9 @@
     <string name="tv_log_same_wifi">Your phone and this TV must be on the same Wi-Fi.</string>
     <string name="tv_log_making">Getting the file ready…</string>
     <string name="tv_log_used">Your phone has the file. That link no longer works.</string>
-    <string name="tv_log_ran_out">That link has run out.</string>
+    <string name="tv_log_ran_out">That link has expired.</string>
     <string name="tv_log_no_network">This TV isn\'t on a home network. Connect it to Wi-Fi, then make a new link.</string>
-    <string name="tv_log_failed">The file couldn\'t be made. Free some room on this TV, then try again.</string>
+    <string name="tv_log_failed">The file couldn\'t be made. Free up some space on this TV, then try again.</string>
     <string name="tv_log_new">Make a new link</string>
     <string name="asking_github">Asking GitHub…</string>
     <string name="prism_also_checks_on_its_own">Prism Music also checks on its own</string>
@@ -2495,7 +2494,7 @@
     <string name="add_songs_from_any_song_s_2">Add songs from any song\'s ⋯ menu: they go to %1$s\'s queue.</string>
     <string name="leave">Leave</string>
     <string name="nothing_playing_yet">Nothing playing yet</string>
-    <string name="everyone_needs_prism_on_the_same">• Everyone needs Prism Music on the same Wi-Fi, or on one phone\'s hotspot.</string>
+    <string name="everyone_needs_prism_on_the_same">• Everyone needs Prism Music and the same Wi-Fi, or one phone\'s hotspot. For friends somewhere else, send a party link.</string>
     <string name="each_phone_streams_the_music_itself">• Each phone streams the music itself, so guests use their own data or Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Phones talk to each other directly. There\'s no Prism Music server, and nothing is shared once the session ends.</string>
     <string name="some_public_and_work_wi_fi">• Some public and work Wi-Fi keeps phones apart; a hotspot works there.</string>
@@ -2534,13 +2533,13 @@
     <string name="loop_end_here">End here</string>
     <string name="loop_turn_on">Start loop</string>
     <string name="loop_end">End loop</string>
-    <string name="loop_change">Change the loop</string>
+    <string name="loop_change">Edit loop</string>
     <string name="loop_chip">Loop %1$s to %2$s</string>
     <string name="loop_start_earlier">Start %1$s, one second earlier</string>
     <string name="loop_start_later">Start %1$s, one second later</string>
     <string name="loop_end_earlier">End %1$s, one second earlier</string>
     <string name="loop_end_later">End %1$s, one second later</string>
-    <string name="loop_sleep_off">Sleep timer turned off: a looped song does not end.</string>
+    <string name="loop_sleep_off">Sleep timer turned off, because a looped song doesn\'t end.</string>
     <string name="shuffle_off">Shuffle off</string>
     <string name="repeat_all">Repeat all</string>
     <string name="repeat_one">Repeat one</string>
@@ -2580,7 +2579,7 @@
     <string name="no_lyrics_for_this_track">No lyrics for this track</string>
     <string name="change_lyrics_source">Change lyrics source</string>
     <string name="lyrics_from">Lyrics from %1$s</string>
-    <string name="back_to_the_sung_line">Back to the line being sung</string>
+    <string name="back_to_the_sung_line">Back to the current line</string>
     <string name="karaoke">" · Karaoke"</string>
     <string name="downloading_japanese_kanji_readings">Downloading Japanese kanji readings… %1$s%%</string>
     <string name="couldn_t_download_the_japanese_kanji">Couldn\'t download the Japanese kanji readings. Tap to try again</string>
@@ -2766,7 +2765,7 @@
     <string name="make_playlists_and_save_albums_without">Make playlists and save albums: without an account they\'re kept on this phone</string>
     <string name="a_prism_account_settings_at_the">A Prism Account (Settings, at the top) is your name and picture (a photo or one of the app\'s), all on this phone; it can keep a copy of your YouTube Music library</string>
     <string name="blend_makes_a_playlist_of_two">Blend makes a playlist of two tastes with a friend: scan each other\'s code and both phones get it</string>
-    <string name="listen_together_plays_in_step_with">Listen together plays in step with friends on the same Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Listen together plays in step with friends on the same Wi-Fi, or anywhere else with a party link</string>
     <string name="your_listening_recapped_on_your_phone">Your listening, recapped on your phone.</string>
     <string name="replay_your_top_songs_artists_and">Replay: your top songs, artists and genres for any stretch of time</string>
     <string name="rewind_your_year_in_music_as">Rewind: your year in music, as a story, each December</string>
@@ -2933,8 +2932,8 @@
     <string name="build_radio_search">Search songs, artists or genres</string>
     <string name="build_radio_feel">Set the mood</string>
     <string name="build_radio_new">New to me</string>
-    <string name="build_radio_scanned">Calm and Energetic work on scanned songs.</string>
-    <string name="build_radio_full">That\'s five, the most one radio takes.</string>
+    <string name="build_radio_scanned">Calm and Energetic only work for scanned songs.</string>
+    <string name="build_radio_full">You can pick up to five.</string>
     <string name="build_radio_remove">Remove %1$s</string>
     <string name="build_radio_save">Save this radio</string>
     <string name="build_radio_saved">Saved to Home and Library</string>
@@ -3107,7 +3106,7 @@
     <string name="or_sign_in_to_sync_your">Or sign in to sync your YouTube Music library</string>
     <string name="your_listening_recap">Your listening recap</string>
     <string name="shows_and_episodes">Shows and episodes</string>
-    <string name="with_friends_on_the_same_wi">With friends on the same Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">With friends, near or far</string>
     <string name="a_playlist_of_two_tastes">A playlist of two tastes</string>
     <string name="songs_found_by_listening">Songs found by listening</string>
     <string name="make_one_on_youtube_music">Make one on YouTube Music</string>
@@ -3174,7 +3173,7 @@
     <string name="moving_on_after_refusal">“%1$s”: %2$s. On to the next song.</string>
     <string name="stopped_after_refusal">“%1$s”: %2$s. There\'s nothing after it in the queue.</string>
     <!-- Why a song won't play, said after its name: a music file opened from another app, moved, deleted or no longer shared with Prism Music -->
-    <string name="song_file_wont_open">Its file can\'t be opened any more</string>
+    <string name="song_file_wont_open">This file can\'t be opened anymore</string>
     <string name="stopped_after_many_refusals">Song after song wouldn\'t play, so Prism Music stopped here. Press play to try again.</string>
     <string name="the_live_video_didn_t_load">The live video didn\'t load, so it\'s playing as audio. Tap the video button to try again.</string>
     <string name="the_music_video_didn_t_load">The music video didn\'t load, so the song is playing. Tap the video button to try again.</string>
@@ -3421,7 +3420,7 @@
     <string name="the_gallery_needs_a_newer_prism">The gallery needs a newer Prism Music</string>
     <string name="by_2">by %1$s</string>
     <string name="a_look">A Look</string>
-    <string name="how_prism_comes_outfit_the_split">As it comes: Prism Music\'s own font, spectrum colors, soft corners</string>
+    <string name="how_prism_comes_outfit_the_split">The original: own font, spectrum colors, soft corners</string>
     <string name="paper">Paper</string>
     <string name="light_serif_type_ink_instead_of">Light, serif type, ink instead of color, warm paper</string>
     <string name="midnight">Midnight</string>
@@ -3553,8 +3552,9 @@
     <string name="prism_music_took_too_long_to">YouTube Music took too long to answer. Try again.</string>
     <string name="couldn_t_connect_securely_on_public">Couldn\'t connect securely. On public Wi-Fi or a VPN? Try another network.</string>
     <string name="youtube_is_limiting_requests_right_now">YouTube is limiting requests right now. Try again in a few minutes.</string>
-    <string name="youtube_is_refusing_connection">YouTube is refusing requests from your internet connection right now. Try again later, or on another connection.</string>
+    <string name="youtube_is_refusing_connection">YouTube isn\'t accepting requests from your internet connection right now. Try again later or use another connection.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music is having trouble right now. Try again in a bit.</string>
+    <string name="playlist_came_empty">YouTube Music sent nothing for this playlist. It may be private or deleted.</string>
     <string name="pairing_codes_when_another_device_wants">Pairing codes when another device wants to play here</string>
     <string name="new_releases">New releases</string>
     <string name="new_music_from_artists_you_follow">New music from artists you follow</string>
@@ -3884,6 +3884,10 @@
         <item quantity="one">Add to %d playlist</item>
         <item quantity="other">Add to %d playlists</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d song couldn\'t be added to %2$s</item>
+        <item quantity="other">%1$d songs couldn\'t be added to %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Added to %d playlist</item>
         <item quantity="other">Added to %d playlists</item>
@@ -4164,6 +4168,7 @@
     <string name="playing_here">Playing here</string>
     <string name="didn_t_accept_the_pairing_try">%1$s didn\'t accept the pairing. Try again.</string>
     <string name="couldn_t_reach_is_prism_open">Couldn\'t reach %1$s. Is Prism Music open there, on the same Wi-Fi?</string>
+    <string name="pair_pc_firewall">On the computer: Windows may ask whether Prism Music can use your network. Choose Allow. Your home Wi-Fi should be set to Private network in Windows settings. A guest Wi-Fi can keep devices apart.</string>
     <string name="both_devices_need_the_latest_prism">Both devices need the latest Prism Music</string>
     <string name="another_device">Another device</string>
     <string name="isn_t_paired_with_any_more">%1$s isn\'t paired with %2$s any more</string>
@@ -4564,7 +4569,7 @@
     <string name="tabs_on_a_tablet_info">On a tablet or a wide window. Phones always have the tabs at the bottom.</string>
     <string name="layout_phone">Phone</string>
     <string name="layout_tablet">Tablet</string>
-    <string name="screen_layout_info">Phone: tabs at the bottom and pages in one column, also on a wide screen. Tablet: tabs down the side and pages side by side, where there is room.</string>
+    <string name="screen_layout_info">Phone: tabs at the bottom and one column, even on a wide screen. Tablet: tabs on the side and pages side by side when there\'s room.</string>
     <string name="screen_layout_too_small">This screen is too small for the tablet layout</string>
     <!-- The glass style: see-through (an adjective), not the verb "clear" ("Clear history"). -->
     <string name="glass_clear">Clear</string>
@@ -4839,9 +4844,9 @@
     <string name="imp_lastfm_connect">Connect Last.fm first</string>
     <string name="imp_client_source">Another app</string>
     <string name="imp_client_detail">Backup from InnerTune, Metrolist, ArchiveTune, ViVi or Echo</string>
-    <string name="imp_client_info">Another app: make a backup in InnerTune, Metrolist, ArchiveTune, ViVi or Echo and pick that file. Only its song database is read, never its settings. ViVi’s CSV export works too, for liked songs.</string>
-    <string name="imp_client_totals_only">This file has only each song’s total listening time, not when you played it, so plays can’t be brought.</string>
-    <string name="imp_client_cant_read">Prism Music can’t read this one yet.</string>
+    <string name="imp_client_info">Another app: make a backup in InnerTune, Metrolist, ArchiveTune, ViVi or Echo, then pick that file. Prism Music only reads its song database, never its settings. ViVi’s CSV export works too, for liked songs.</string>
+    <string name="imp_client_totals_only">This file only has each song’s total listening time, not when you played it, so your plays can’t be added.</string>
+    <string name="imp_client_cant_read">Prism Music can’t read this file yet.</string>
     <string name="imp_client_too_big">This file is too large to be a music library.</string>
     <plurals name="imp_client_left_out">
         <item quantity="one">%s play left out: no song, or a time that can’t be right</item>
@@ -4933,7 +4938,7 @@
     <string name="tv_backdrop">Background darkness</string>
     <string name="tv_backdrop_info">How dark the background is behind the player and the lyrics. Lighter lets a music video show through more under its lyrics.</string>
     <string name="tv_backdrop_lighter">Lighter</string>
-    <string name="tv_backdrop_as_it_comes">As it comes</string>
+    <string name="tv_backdrop_as_it_comes">Default</string>
     <string name="tv_backdrop_darker">Darker</string>
     <string name="tv_backdrop_much_darker">Much darker</string>
     <string name="tv_backdrop_darkest">Nearly black</string>
@@ -5214,12 +5219,12 @@
     <string name="section_deep_cuts">Deep cuts</string>
     <string name="section_on_this_day">On this day</string>
     <string name="section_continue">Continue</string>
-    <string name="section_for_now">For now</string>
-    <string name="for_now_strapline">Your usual at this hour</string>
+    <string name="section_for_now">For right now</string>
+    <string name="for_now_strapline">What you usually play around this time</string>
     <string name="continue_song_of">Song %1$d of %2$d</string>
     <string name="continue_min_left">%1$d min left</string>
     <string name="continue_remove">Remove from Continue</string>
-    <string name="continue_offer_body">Albums, playlists and podcasts you stopped halfway, in a row on Home.</string>
+    <string name="continue_offer_body">A row on Home with the albums, playlists and podcasts you didn\'t finish.</string>
     <string name="new_to_you_line">Songs you\'ve never played, new every Monday</string>
     <string name="deep_cuts_line">Never played, by artists you love</string>
     <string name="on_this_day_line">What you played on %1$s</string>
@@ -5228,12 +5233,12 @@
     <string name="no_repeats_info">Every song that started counts, even one you skipped. A session ends after 6 hours with nothing playing. When a radio has nothing new left, Prism Music moves on to the radio of another song you played, then your own music. Only if that runs out too do the songs you heard longest ago come round again, and Prism Music tells you.</string>
     <string name="no_repeats_ran_out">No new songs left to play: some are coming round again</string>
     <string name="adapt_radio_title">Adapt as I listen</string>
-    <string name="adapt_radio_detail">Radios and Autoplay follow what you skip and like</string>
-    <string name="adapt_radio_info">Skip two songs by one artist right away and their songs go to the back in radios and Autoplay, further with each skip. Hear one through and they\'re back. Like a song and some of the next ones are close to it. Only songs Prism Music picked move, never yours, and it\'s all forgotten when the session ends.</string>
-    <string name="adapt_radio_language_info">When most of the last few songs share a language, songs clearly in another one go to the back too. Prism Music goes by the letters in titles, lyrics already on your phone and genres it knows, so it can\'t always tell.</string>
+    <string name="adapt_radio_detail">Radios and Autoplay adjust to what you skip and like</string>
+    <string name="adapt_radio_info">Skip two songs by the same artist right away, and radios and Autoplay save that artist for later. Each extra skip moves them back further. Listen to one of their songs to the end and they\'re back. Like a song, and some of the next ones will be similar. This only moves songs Prism Music picked, never yours, and it starts over with each session.</string>
+    <string name="adapt_radio_language_info">If most of your last few songs are in one language, songs in other languages play later too. Prism Music goes by the letters in titles, the lyrics on your phone and the genres it knows, so it isn\'t always right.</string>
     <string name="tune_radios">Tune your radios</string>
-    <string name="tune_radios_info">For every radio and for autoplay. In the middle, a radio plays as it comes. Each slider only goes by what your phone really knows about a song, and a song it knows nothing about isn\'t moved.</string>
-    <string name="tune_as_it_comes">As it comes</string>
+    <string name="tune_radios_info">For every radio and for Autoplay. In the middle, radios play as usual. Each slider only goes by what your phone really knows about a song, and a song it knows nothing about isn\'t moved.</string>
+    <string name="tune_as_it_comes">Default</string>
     <string name="tune_familiar_new">Familiar or new</string>
     <string name="tune_familiar">Familiar</string>
     <string name="tune_new">New</string>
@@ -5265,7 +5270,7 @@
     <string name="youtube_no_longer_takes_this_sign_in">YouTube no longer takes this sign-in. Sign out and in again.</string>
     <string name="sign_in_ended_title">You\'re signed out of YouTube Music</string>
     <string name="sign_in_ended_youtube">YouTube ended your sign-in. Until you sign in again, some songs may not play and your likes and playlists won\'t update.</string>
-    <string name="sign_in_ended_restored">Your sign-in doesn\'t move along when Prism Music is restored or copied from another phone. Sign in again to see your likes and playlists.</string>
+    <string name="sign_in_ended_restored">Your sign-in isn\'t included when Prism Music is restored or copied from another phone. Sign in again to see your likes and playlists.</string>
     <string name="youtube_isnt_sending_256_kbps">YouTube isn\'t sending this account 256 kbps right now, so songs play at the usual quality</string>
     <string name="glass_on_more_of_the_screen_detail">Cards, chips, round buttons and the Undo bar</string>
     <string name="glass_on_more_of_the_screen_info">Cards and settings panels get a light falling on them and a brighter edge, chips and round buttons a brighter edge, and Frost reaches them all. They use no live blur, so they cost next to nothing, and they show on pages with a background behind them. The Undo bar is real glass while it\'s up. Performance mode turns this off. More places may follow.</string>
@@ -5338,11 +5343,11 @@
         <item quantity="other">%d old songs are still there, next to their new ones</item>
     </plurals>
     <string name="measuring_n_of_n">Measuring %1$d of %2$d…</string>
-    <string name="gone_own_hint">Each song you pick takes the old one\'s place. Nothing changes until you confirm.</string>
-    <string name="gone_other_hint">Each song you pick plays in the old one\'s place. The list itself isn\'t changed.</string>
+    <string name="gone_own_hint">Each song you pick replaces the old one. Nothing changes until you confirm.</string>
+    <string name="gone_other_hint">Each song you pick plays instead of the old one. The playlist itself doesn\'t change.</string>
     <string name="gone_searching">Searching %1$d of %2$d…</string>
     <string name="gone_no_match">No match found</string>
-    <string name="gone_unread">The new songs were added, but the playlist couldn\'t be read, so nothing was taken out</string>
+    <string name="gone_unread">The new songs were added, but the playlist couldn\'t be read, so the old ones weren\'t removed</string>
     <string name="smooth_order">Smooth order</string>
     <string name="smooth_order_name">%1$s (smooth)</string>
     <string name="smooth_order_saved">Saved as %1$s</string>
@@ -5375,7 +5380,7 @@
     <string name="rule_added">Added to your library</string>
     <string name="rule_never_played">Never played</string>
     <string name="rule_artist_last_played">Artist last played</string>
-    <string name="rule_newer">Rule from a newer Prism Music</string>
+    <string name="rule_newer">Rule from a newer version of Prism Music</string>
     <string name="smart_info_title">Songs whose title has the words you type anywhere in it. Example: \"remix\" finds remixes.</string>
     <string name="smart_info_year">Songs released in these years. Either end can stay empty. Example: from 1990 to 1999 for the nineties.</string>
     <string name="smart_year_unknown">Songs without a known year are left out.</string>
@@ -5636,9 +5641,9 @@
     <string name="tap_song_info">Plays the list from that song: the list replaces your queue. Plays it now, keeps your queue: the song plays straight away and everything you had coming up still follows it.</string>
     <string name="tap_song_keywords">tap click song list album playlist replace queue keep</string>
     <string name="playback_shuffle_button_info">Shuffle and Smart Shuffle: each tap goes from off to Shuffle to Smart Shuffle and back to off. Shuffle only: the button just turns Shuffle on and off.</string>
-    <string name="shuffle_order_any">Any order</string>
-    <string name="shuffle_order_fresh">Fresh first</string>
-    <string name="shuffle_order_info">Fresh first moves songs you heard in the last few days toward the end. Nothing is left out. Short lists, and shuffles while history is paused, stay in any order.</string>
+    <string name="shuffle_order_any">Random</string>
+    <string name="shuffle_order_fresh">Fewer repeats</string>
+    <string name="shuffle_order_info">Fewer repeats moves songs you heard in the last few days toward the end. Nothing is left out. Short lists are always random, and so is everything while history is paused.</string>
     <string name="playback_keep_shuffle">Keep shuffle on for the next list</string>
     <string name="playback_keep_shuffle_info">When the last queue was shuffled, a song you tap in a list plays first and the rest of that list is shuffled. Radios, single songs and videos are left alone.</string>
     <string name="playback_face_down_pause">Pause when face down</string>
@@ -6055,16 +6060,16 @@
     <string name="car_needs_marked">Mark your car first</string>
     <!-- 1.9.2: picked devices whose connecting plays on (Settings, Car). -->
     <string name="resume_connect">Play when a device connects</string>
-    <string name="resume_connect_info">Pick your car or headphones once. When they connect, Prism Music plays on from where it stopped. It doesn\'t start during a call or an alarm, over another app\'s sound, or after the sleep timer. If you paused before they went off, it waits an hour. Whether it works depends on your phone and your car.</string>
+    <string name="resume_connect_info">Pick your car or headphones once. When they connect, Prism Music starts playing where you left off. It won\'t start during a call or an alarm, over another app\'s sound, or after the sleep timer. If you paused before they disconnected, it won\'t start for an hour. Whether it works depends on your phone and your car.</string>
     <string name="resume_connect_add">Add a device</string>
     <string name="resume_connect_remove">Tap to remove</string>
     <string name="resume_connect_pick">Tap to add</string>
     <string name="resume_connect_none">No paired headphones, speakers or cars found. Turn on Bluetooth and pair yours in Android\'s settings first.</string>
     <string name="resume_connect_permission">Prism Music needs Android\'s Nearby devices permission to see your paired devices.</string>
     <string name="resume_connect_refused">Android didn\'t add this device</string>
-    <string name="resume_connect_offers">This phone doesn\'t let Prism Music start by itself, so you get a notification to tap instead.</string>
+    <string name="resume_connect_offers">This phone doesn\'t let Prism Music start on its own, so you\'ll get a notification to tap instead.</string>
     <string name="resume_connect_ready">%1$s connected</string>
-    <string name="resume_connect_tap">Tap to play on from where you stopped</string>
+    <string name="resume_connect_tap">Tap to pick up where you left off</string>
     <string name="resume_connect_keywords">autoplay auto resume start music headphones car bluetooth connect</string>
     <!-- #407: a playlist's ⋯ menu; the icon it pins starts the playlist playing. -->
     <string name="add_to_home_screen">Add to Home screen</string>
@@ -6239,7 +6244,7 @@
     <string name="playback_other_sounds_lower">Lower the volume</string>
     <string name="playback_other_sounds_pause">Pause</string>
     <string name="playback_other_sounds_keep">Keep playing</string>
-    <string name="playback_other_sounds_info">A sound here is a notification, a navigation voice or a voice assistant. Lower the volume: the music gets quieter meanwhile. Pause: the music pauses and resumes after. Keep playing: the music goes on at full volume. Calls, and apps that take over the sound, still pause the music. Applies in Android Auto and on the phone.</string>
+    <string name="playback_other_sounds_info">A sound here is a notification, a navigation voice or a voice assistant. Lower the volume: the music gets quieter until it\'s over. Pause: the music pauses, then resumes. Keep playing: the music stays at full volume. Calls, and apps that play their own audio, still pause the music. Applies in Android Auto and on the phone.</string>
     <string name="playback_pause_on_duck_keywords">navigation maps waze android auto voice ducking lower volume pause resume notification sound another app keep playing full volume</string>
     <!-- 1.8.9.5 (I37, #624): Single tap on the player's cover -->
     <string name="gb_cover_tap">Tap</string>
@@ -6269,7 +6274,7 @@
     <string name="floating_lyrics_size">Floating lyrics size</string>
     <string name="floating_lyrics_size_info">How big the text is in the floating lyrics bubble.</string>
     <string name="playlist_length_format">Playlist length</string>
-    <string name="playlist_length_format_info">For playlists longer than a day: Days and hours counts whole days, Hours and minutes counts it all in hours.</string>
+    <string name="playlist_length_format_info">For playlists longer than a day. Days and hours counts whole days. Hours and minutes shows it all in hours.</string>
     <string name="playlist_length_format_keywords">playlist duration hours days length time</string>
     <string name="playlist_length_days_hours">Days and hours</string>
     <string name="playlist_length_hours_minutes">Hours and minutes</string>
@@ -6347,7 +6352,7 @@
     <!-- Phone/desktop sync: why a sync didn't finish (after "Couldn't sync: ") -->
     <string name="sync_failed_unreachable">Your other device didn\'t answer. Check that both are on the same Wi-Fi with Prism Music open.</string>
     <string name="sync_failed_not_paired">Your other device doesn\'t know this one anymore. Pair them again with the QR code.</string>
-    <string name="sync_failed_forgotten">%1$s no longer knows this device. Pair them again.</string>
+    <string name="sync_failed_forgotten">%1$s doesn\'t recognize this device anymore. Pair them again.</string>
     <string name="sync_failed_newer">Your other device has a newer Prism Music. Update the app here to keep them in sync.</string>
     <string name="sync_failed_older">Update Prism Music on your other device to keep syncing.</string>
     <string name="sync_failed_data">Prism Music couldn\'t read its sync data on this device.</string>
@@ -6378,10 +6383,10 @@
     <string name="feed_setting_info">Adds a card to Explore that opens a feed of songs new to you. Each one plays its best part for about 25 seconds. Swipe up for the next song and down to go back. Your music pauses while the feed plays. With Data saver on mobile data, only the song on screen loads.</string>
     <string name="feed_keywords">swipe feed discover new songs best part snippets preview</string>
     <string name="playlist_suggestions_title">Suggested songs under playlists</string>
-    <string name="playlist_suggestions_info">At the end of a playlist you can change, a few songs that fit it, each added with one tap. Nothing is looked up until you scroll near the end.</string>
+    <string name="playlist_suggestions_info">Shows a few songs that fit at the end of playlists you can edit. Tap one to add it. Nothing is looked up until you scroll near the end.</string>
     <string name="playlist_suggestions_keywords">suggested songs suggestions playlist add more similar recommendations</string>
     <string name="suggested_songs">Suggested songs</string>
-    <string name="suggested_songs_refresh">Other suggestions</string>
+    <string name="suggested_songs_refresh">Show other songs</string>
     <string name="feed_play_whole">Play the whole song</string>
     <string name="feed_empty">Nothing new to show right now. Like a few songs, then try again.</string>
     <string name="feed_failed">This song couldn\'t play. Swipe for the next one.</string>
@@ -6470,7 +6475,7 @@
     <string name="home_video_cards">Music videos on Home</string>
     <string name="video_cards_wide">Wide</string>
     <string name="video_cards_square">Square</string>
-    <string name="home_video_cards_info">Wide shows a music video\'s picture as it comes. Square crops it to its middle, so it takes the same room as a song.</string>
+    <string name="home_video_cards_info">Wide shows a music video\'s whole picture. Square crops it to its middle, so it takes the same room as a song.</string>
     <string name="home_video_cards_keywords">thumbnails rectangle square cards video covers home</string>
     <string name="canvas_moves_warm">Keep moving when the phone is warm</string>
     <string name="canvas_moves_warm_info">Off, Canvas and animated covers hold still when the phone gets hot. On, they keep moving, which uses more battery and makes more heat. When Android says the heat is critical, they always hold still.</string>
@@ -6571,11 +6576,11 @@
     <string name="tour_191_also_dial">%1$s: put songs, albums, artists and playlists on Home</string>
     <string name="tour_191_also_data">Low quality with the screen off uses less than half the data it did</string>
     <!-- 1.9.2's What's new (TourSteps.V1_9_2): "Radios that listen back", then "Also new" (lyric cards) -->
-    <string name="tour_192_radios_title">Radios that listen back</string>
-    <string name="tour_192_radios_about">Radios and Autoplay go along with your skips and likes while you listen, then forget them.</string>
-    <string name="tour_192_radios_point_1">Skip two songs by one artist right away and that artist moves back</string>
-    <string name="tour_192_radios_point_2">Hear one through and they\'re back; like a song and some of the next ones are close to it</string>
-    <string name="tour_192_radios_point_3">When most of your last few songs share a language, songs clearly in another one move back too</string>
+    <string name="tour_192_radios_title">Radios that adapt to you</string>
+    <string name="tour_192_radios_about">Radios and Autoplay adjust to what you skip and like while you listen, then start over next time.</string>
+    <string name="tour_192_radios_point_1">Skip two songs by one artist right away and that artist plays later</string>
+    <string name="tour_192_radios_point_2">Listen to one of their songs to the end and they\'re back. Like a song and you\'ll hear similar ones</string>
+    <string name="tour_192_radios_point_3">When most of your last few songs are in one language, songs in other languages play later too</string>
     <string name="tour_192_radios_point_4">%1$s in Settings turns all of it off</string>
     <string name="tour_192_radios_coach">%1$s turns this on and off.</string>
     <string name="tour_192_lyrics_title">Lyric cards, your way</string>
@@ -6584,4 +6589,5 @@
     <string name="tour_192_lyrics_point_3">With word-by-word lyrics, %1$s makes a silent video of up to 15 seconds</string>
     <string name="tour_192_lyrics_point_4">Prism Music remembers the style and shape you picked</string>
     <string name="tour_192_lyrics_coach">Open the lyrics, hold a line, then tap %1$s.</string>
+    <string name="update_webview_to_play">Update Android System WebView to play this song</string>
 </resources>

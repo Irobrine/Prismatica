@@ -40,6 +40,29 @@ class YouTubeRefusedException(code: Int) : InnerTubeException(CoreStrings.text(C
     }
 }
 
+/** Counts requests by kind over the last hour, for a line in the diagnostics (I346). Only times are kept, in memory. */
+internal class RequestTally(private val now: () -> Long) {
+    private val times = HashMap<String, ArrayDeque<Long>>()
+
+    @Synchronized fun add(kind: String) {
+        val list = times.getOrPut(kind) { ArrayDeque() }
+        val at = now()
+        list.addLast(at)
+        while (list.size > MOST || list.first() <= at - HOUR) list.removeFirst()
+    }
+
+    @Synchronized fun count(kind: String, withinMs: Long): Int = now().let { at -> times[kind]?.count { it > at - withinMs } ?: 0 }
+
+    /** "asked in 1 / 10 / 60 min: search 7 / 21 / 40, browse 0 / 3 / 9". */
+    @Synchronized fun line(): String = "asked in 1 / 10 / 60 min: " + times.keys.sortedByDescending { count(it, HOUR) }.take(6)
+        .joinToString { k -> "$k ${count(k, 60_000L)} / ${count(k, 600_000L)} / ${count(k, HOUR)}" }
+
+    private companion object {
+        const val HOUR = 3_600_000L
+        const val MOST = 2_000
+    }
+}
+
 /**
  * For work Prism does by itself that asks for many pages one after the other (a look round the listener's artists): when
  * to stop asking. Google's page and "too many requests" stop it at once; a plain 403 can be about that one page, so it
@@ -90,8 +113,12 @@ class InnerTube(
         private const val REFRESH_GAP_MS = 10_000L
         /** After a 403 that reading the page again didn't help, how long that kind of request is sent only once. */
         internal const val ONCE_MS = 60_000L
-        /** How long what Prism does by itself leaves alone what Google has just refused. */
+        /**
+         * How long what Prism does by itself leaves alone what Google has just refused; twice as long each time it is
+         * refused again after such a wait, up to [REFUSED_WAIT_MAX_MS] (one refusal here lasted 40 minutes, 22 Dec 2026).
+         */
         const val REFUSED_WAIT_MS = 2 * 60_000L
+        internal const val REFUSED_WAIT_MAX_MS = 16 * 60_000L
         private const val CLOCK_OFF_MS = 5 * 60_000L
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -159,10 +186,26 @@ class InnerTube(
     private var trimmed: Pair<ReadFor, Trim>? = null
     private val trimNow: Trim get() = trimmed?.takeIf { (account, _) -> account.still(current) }?.second ?: Trim.NONE
 
-    /** The phone's language as YouTube takes it. */
+    /**
+     * The phone's language as YouTube takes it. Where YouTube tells two kinds of one language apart, the kind goes
+     * along (#939): "zh" alone is answered in Simplified Chinese, "pt" alone in Brazil's Portuguese. The same split as
+     * Prism's own translations.
+     */
     private val hl: String get() = hlFor(trimNow)
-    private fun hlFor(trim: Trim): String =
-        if (trim == Trim.ALL) "en" else locale.language.lowercase().takeIf { it.matches(LANGUAGE_CODE) } ?: "en"
+    private fun hlFor(trim: Trim): String {
+        if (trim == Trim.ALL) return "en"
+        val l = locale
+        return when (val language = l.language.lowercase().takeIf { it.matches(LANGUAGE_CODE) } ?: "en") {
+            // The script says which characters are read, whatever the region; without one the region does.
+            "zh" -> when {
+                l.script == "Hans" || (l.script != "Hant" && l.country !in setOf("TW", "HK", "MO")) -> "zh-CN"
+                l.country == "HK" || l.country == "MO" -> "zh-HK"
+                else -> "zh-TW"
+            }
+            "pt" -> if (l.country.isEmpty() || l.country == "BR") "pt" else "pt-PT"
+            else -> language
+        }
+    }
 
     /**
      * The country picked in Settings (for places YouTube Music isn't offered), else the phone's. Regions that aren't
@@ -302,9 +345,15 @@ class InnerTube(
         }
     }
 
-    /** When Google last refused each kind of request ([kindOf]), with the code; a good answer of that kind clears it. */
-    private val refused = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+    /** A kind of request Google refuses: since when, when last, with which code, and how long to leave it alone. */
+    private class Refusal(val since: Long, val at: Long, val code: Int, val waitMs: Long)
+
+    /** Google's standing refusals, by the kind of request ([kindOf]); a good answer of that kind clears it. */
+    private val refused = java.util.concurrent.ConcurrentHashMap<String, Refusal>()
     internal var clock: () -> Long = System::currentTimeMillis
+
+    /** How many requests went out lately, for the diagnostics: a refusal follows how much was asked. Times only. */
+    private val asked = RequestTally { clock() }
 
     private fun kindOf(req: Request): String =
         req.url.encodedPath.substringAfter("/youtubei/v1/").let { if ("search" in it) "search" else it }
@@ -314,15 +363,44 @@ class InnerTube(
      * does by itself asks: what the listener taps is always tried.
      */
     fun refusal(kind: String = ""): YouTubeRefusedException? = refused.entries
-        .firstOrNull { (k, v) -> (kind.isEmpty() || k == kind) && clock() - v.first < REFUSED_WAIT_MS }
-        ?.let { YouTubeRefusedException(it.value.second) }
+        .firstOrNull { (k, v) -> (kind.isEmpty() || k == kind) && clock() - v.at < v.waitMs }
+        ?.let { YouTubeRefusedException(it.value.code) }
+
+    /** The last [kind] of request was refused, however long ago: one is sent to see before several go out together. */
+    fun refusedLast(kind: String): Boolean = refused.containsKey(kind) || stands(kind)
 
     /** Google's page came instead of an answer: kept, and said once in the log, without the page (it holds the address). */
-    private fun noteRefused(kind: String, code: Int) {
-        val news = refusal() == null
-        refused[kind] = clock() to code
-        if (news) runCatching { CoreLog.diag("network", "Google is refusing this internet connection (HTTP $code, its own page) on $kind") }
+    private fun noteRefused(kind: String, code: Int, req: Request, retryAfter: String?) {
+        val now = clock()
+        var news = false
+        synchronized(refused) {
+            val before = refused[kind]
+            news = before == null || now - before.at >= before.waitMs
+            val wait = when {
+                before == null -> REFUSED_WAIT_MS
+                news -> (before.waitMs * 2).coerceAtMost(REFUSED_WAIT_MAX_MS)
+                else -> before.waitMs
+            }
+            refused[kind] = Refusal(before?.since ?: now, now, code, wait)
+        }
+        if (news) runCatching {
+            CoreLog.diag("network", "Google is refusing this internet connection (HTTP $code, its own page) on $kind; ${sentAs(req)}" +
+                (retryAfter?.take(20)?.let { ", retry after $it" } ?: ""))
+        }
     }
+
+    private fun noteAnswered(kind: String) {
+        val was = refused.remove(kind) ?: return
+        runCatching { CoreLog.diag("network", "$kind answered again, ${(clock() - was.since) / 1000} s after the first refusal; ${asked.line()}") }
+    }
+
+    /**
+     * What a refused request looked like, for a listener's log (I346): where it went, as which app, with or without the
+     * account and a visitor id (never which), and how much was asked before it.
+     */
+    private fun sentAs(req: Request): String = "${req.url.host}, client ${req.header("X-YouTube-Client-Name")} ${req.header("X-YouTube-Client-Version")}, " +
+        (if (req.header("Cookie") != null) "with the account" else "without the account") + ", " +
+        (if (req.header("X-Goog-Visitor-Id") != null) "a visitor id" else "no visitor id") + "; ${asked.line()}"
 
     /** Each endpoint whose 403 stood after [refreshAfterRefusal] too, with the account asking and when. */
     private val stood = java.util.concurrent.ConcurrentHashMap<String, Pair<ReadFor, Long>>()
@@ -347,7 +425,10 @@ class InnerTube(
         try {
             send().also { stood.remove(endpoint) }
         } catch (again: InnerTubeException) {
-            if (again.code == 403) stood[endpoint] = ReadFor(current) to clock()
+            if (again.code == 403) {
+                stood[endpoint] = ReadFor(current) to clock()
+                if (again !is YouTubeRefusedException) CoreLog.diag("network", "YouTube said 403 (its own answer) to $endpoint twice, the second time after reading its page again; ${asked.line()}")
+            }
             throw again
         }
     }
@@ -474,19 +555,33 @@ class InnerTube(
     private fun send(
         req: Request, service: String = "YouTube", itsMessage: Boolean = false, via: OkHttpClient = http, came: (Response) -> Unit = {},
     ): JsonObject =
-        via.newCall(req).execute().use { resp ->
+        via.newCall(req.also { asked.add(tallyOf(it)) }).execute().use { resp ->
             came(resp)
             val text = resp.body.string()
             if (!resp.isSuccessful) {
                 if (YouTubeRefusedException.isPage(resp.code, resp.body.contentType()?.subtype, resp.request.url.encodedPath, text)) {
-                    noteRefused(kindOf(req), resp.code)
+                    noteRefused(kindOf(req), resp.code, req, resp.header("Retry-After"))
                     throw YouTubeRefusedException(resp.code)
                 }
                 val msg = if (itsMessage) runCatching { json.parseToJsonElement(text).str("error", "message") }.getOrNull() else null
                 throw InnerTubeException(msg ?: "$service returned HTTP ${resp.code}", resp.code)
             }
-            json.parseToJsonElement(text).jsonObject.also { refused.remove(kindOf(req)) }
+            json.parseToJsonElement(text).jsonObject.also { noteAnswered(kindOf(req)); if (req.url.toString().startsWith(BASE)) keepVisitor(it) }
         }
+
+    /** As [kindOf], with the typing suggestions counted apart from the searches. */
+    private fun tallyOf(req: Request): String = if ("get_search_suggestions" in req.url.encodedPath) "suggestions" else kindOf(req)
+
+    /**
+     * Without a visitor id (YouTube's page can come without one, such as its cookie question in Europe), the one YouTube
+     * gives with any answer is used from then on, as its own apps do: else every request looks like another new visitor.
+     */
+    private fun keepVisitor(answer: JsonObject) {
+        if (current.isLoggedIn || visitorData.isNotBlank()) return
+        val given = answer.str("responseContext", "visitorData")?.takeIf { it.isNotBlank() } ?: return
+        fetchedVisitor = given
+        runCatching { saveVisitorData(given) }
+    }
 
     private fun postOnce(endpoint: String, body: JsonObject, query: String, anonymous: Boolean = false, trim: Trim = trimNow): JsonObject {
         val payload = buildJsonObject {

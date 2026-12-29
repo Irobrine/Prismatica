@@ -1370,7 +1370,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">tema förinställning papper midnatt neon mjuk studio inbyggd paper midnight soft</string>
     <string name="saved_theme_preset_save_rename_duplicate">sparad tema förinställning spara byt namn duplicera radera dela qr-kod</string>
     <string name="gallery_github_themes_shared_download_others">galleri github teman delade ladda ned andra community</string>
-    <string name="gallery_offline">galleri offline</string>
     <string name="gallery_github_themes">galleri github teman</string>
     <string name="gallery_github_pull_request_contribute_share">galleri github pull request bidra dela tema</string>
     <string name="camera_theme_share_friend">kamera tema dela vän</string>
@@ -2203,7 +2202,7 @@
     <string name="add_songs_from_any_song_s_2">Lägg till låtar från valfri låts ⋯-meny: de hamnar i kön hos %1$s.</string>
     <string name="leave">Lämna</string>
     <string name="nothing_playing_yet">Inget spelas än</string>
-    <string name="everyone_needs_prism_on_the_same">• Alla behöver Prism Music på samma Wi-Fi, eller på en telefons surfzon.</string>
+    <string name="everyone_needs_prism_on_the_same">• För en session behöver alla Prism Music på samma Wi-Fi, eller på en telefons surfzon. Vänner på annat håll får en festlänk.</string>
     <string name="each_phone_streams_the_music_itself">• Varje telefon strömmar musiken själv, så gäster använder sin egen data eller sitt eget Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• Telefonerna pratar direkt med varandra. Det finns ingen Prism Music-server, och inget delas när sessionen har avslutats.</string>
     <string name="some_public_and_work_wi_fi">• Vissa offentliga Wi-Fi och jobbnätverk håller isär telefoner; en surfzon fungerar där.</string>
@@ -2472,7 +2471,7 @@
     <string name="make_playlists_and_save_albums_without">Skapa spellistor och spara album: utan konto sparas de på den här telefonen</string>
     <string name="a_prism_account_settings_at_the">Ett Prism Account (Inställningar, högst upp) är ditt namn och din bild (ett foto eller en av Prism Musics), allt på den här telefonen; det kan spara en kopia av ditt YouTube Music-bibliotek</string>
     <string name="blend_makes_a_playlist_of_two">Blend skapar en spellista av två smaker med en vän: skanna varandras kod så får båda telefonerna den</string>
-    <string name="listen_together_plays_in_step_with">Lyssna tillsammans spelar i takt med vänner på samma Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Lyssna tillsammans spelar i takt med vänner på samma Wi-Fi, eller var som helst med en festlänk</string>
     <string name="your_listening_recapped_on_your_phone">Ditt lyssnande, sammanfattat på din telefon.</string>
     <string name="replay_your_top_songs_artists_and">Replay: dina topplåtar, toppartister och toppgenrer för vilken period som helst</string>
     <string name="rewind_your_year_in_music_as">Rewind: ditt år i musik, som en berättelse, varje december</string>
@@ -2793,7 +2792,7 @@
     <string name="or_sign_in_to_sync_your">Eller logga in för att synka ditt YouTube Music-bibliotek</string>
     <string name="your_listening_recap">Sammanfattning av ditt lyssnande</string>
     <string name="shows_and_episodes">Poddar och avsnitt</string>
-    <string name="with_friends_on_the_same_wi">Med vänner på samma Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Med vänner, nära eller långt borta</string>
     <string name="a_playlist_of_two_tastes">En spellista av två smaker</string>
     <string name="songs_found_by_listening">Låtar som hittats genom att lyssna</string>
     <string name="make_one_on_youtube_music">Skapa en på YouTube Music</string>
@@ -3226,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube begränsar förfrågningar just nu. Försök igen om några minuter.</string>
     <string name="youtube_is_refusing_connection">YouTube nekar just nu förfrågningar från din internetanslutning. Försök igen senare eller med en annan anslutning.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music har problem just nu. Försök igen om en stund.</string>
+    <string name="playlist_came_empty">YouTube Music skickade inget för den här spellistan. Den kan vara privat eller borttagen.</string>
     <string name="pairing_codes_when_another_device_wants">Parkopplingskoder när en annan enhet vill spela här</string>
     <string name="new_releases">Nya releaser</string>
     <string name="new_music_from_artists_you_follow">Ny musik från artister du följer</string>
@@ -3652,6 +3652,7 @@
     <string name="playing_here">Spelas här</string>
     <string name="didn_t_accept_the_pairing_try">%1$s godkände inte parkopplingen. Försök igen.</string>
     <string name="couldn_t_reach_is_prism_open">Det gick inte att nå %1$s. Är Prism Music öppet där, på samma Wi-Fi?</string>
+    <string name="pair_pc_firewall">På datorn: Windows kan fråga om Prism Music får använda ditt nätverk. Välj Tillåt. Ditt wifi hemma bör vara inställt på Privat i Windows-inställningarna. Ett gästnätverk kan hålla enheter åtskilda.</string>
     <string name="both_devices_need_the_latest_prism">Båda enheterna behöver senaste Prism Music</string>
     <string name="another_device">En annan enhet</string>
     <string name="isn_t_paired_with_any_more">%1$s är inte längre parkopplad med %2$s</string>
@@ -5786,6 +5787,10 @@
         <item quantity="one">Lägg till i %d spellista</item>
         <item quantity="other">Lägg till i %d spellistor</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">%1$d låt kunde inte läggas till i %2$s</item>
+        <item quantity="other">%1$d låtar kunde inte läggas till i %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Lades till i %d spellista</item>
         <item quantity="other">Lades till i %d spellistor</item>
@@ -6500,4 +6505,5 @@
     <string name="tour_192_lyrics_point_3">Med låttext ord för ord gör %1$s en video utan ljud på högst 15 sekunder</string>
     <string name="tour_192_lyrics_point_4">Prism Music kommer ihåg stilen och formen du valde</string>
     <string name="tour_192_lyrics_coach">Öppna låttexten, håll på en rad och tryck på %1$s.</string>
+    <string name="update_webview_to_play">Uppdatera Android System WebView för att spela den här låten</string>
 </resources>

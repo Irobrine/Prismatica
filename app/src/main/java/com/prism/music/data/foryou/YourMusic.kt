@@ -147,17 +147,50 @@ class YourMusic(private val c: AppContainer) {
     /** A mix from your music by id (for its page), from the last [sections]. */
     fun mix(id: String): Mix? = lastSections?.mixes?.firstOrNull { it.id == id }
 
-    private fun listener(s: Snapshot, play: (Song) -> Boolean) = LibraryMixes.Listener(
-        day = LocalDate.now().toString(),
-        songs = s.songs.values.filter(play),
-        liking = { s.model.score(it) },
-        rest = { rest(s, it) },
-        resting = { Variety.resting(s.lately[it] ?: 0, s.last[it]?.let { t -> (System.currentTimeMillis() - t) / 3_600_000.0 }, c.recFeedback.servedDaysAgo(it)) },
-        genreOf = { s.genres[it] },
-        artistPlays = s.events.groupingBy { s.songs[it.songId]?.primaryArtist.orEmpty() }.eachCount().filterKeys { it.isNotBlank() },
-        coListen = s.coListen,
-        offline = { c.availableOffline(it) },
-    )
+    /**
+     * The history as the day began. The mixes from your music are the day's own: made from this, each song played no
+     * longer drew them all anew (#972). In the first days, with next to nothing from before today, today counts too.
+     */
+    private class Morning(val key: Any, val at: Long, events: List<PlayEventEntity>, songs: Map<String, Song>, liked: Set<String>) {
+        val lately: Map<String, Int> = events.filter { at - it.timestamp < Variety.LATELY_DAYS * DAY }.groupingBy { it.songId }.eachCount()
+        val last: Map<String, Long> = events.groupingBy { it.songId }.fold(0L) { a, e -> maxOf(a, e.timestamp) }
+        val model = PlayLikelihood(events, songs, liked, at, byHour = false)
+        val coListen = LocalRadio.coListen(events.map { LocalRadio.Play(it.songId, it.timestamp) })
+        val artistPlays = events.groupingBy { songs[it.songId]?.primaryArtist.orEmpty() }.eachCount().filterKeys { it.isNotBlank() }
+
+        fun hoursSince(id: String) = last[id]?.let { (at - it) / 3_600_000.0 }
+    }
+
+    @Volatile private var morning: Morning? = null
+
+    private fun morning(s: Snapshot, day: LocalDate): Morning {
+        val midnight = day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val before = s.events.filter { it.timestamp < midnight }
+        val enough = before.size >= MIN_BEFORE_TODAY
+        val events = if (enough) before else s.events
+        val liked = s.liked.mapTo(HashSet()) { it.id }
+        val key = listOf(day, events.size, liked)
+        morning?.takeIf { it.key == key }?.let { return it }
+        return Morning(key, if (enough) midnight else s.at, events, s.songs, liked).also { morning = it }
+    }
+
+    private fun listener(s: Snapshot, play: (Song) -> Boolean): LibraryMixes.Listener {
+        val day = LocalDate.now()
+        val m = morning(s, day)
+        // Served today is today's mixes themselves (or Home's others, made after them): not a reason to change them.
+        fun served(id: String) = c.recFeedback.servedDaysAgo(id)?.takeIf { it > 0 }
+        return LibraryMixes.Listener(
+            day = day.toString(),
+            songs = s.songs.values.filter(play),
+            liking = { m.model.score(it) },
+            rest = { Variety.rest(m.lately[it] ?: 0, m.hoursSince(it), served(it)) },
+            resting = { Variety.resting(m.lately[it] ?: 0, m.hoursSince(it), served(it)) },
+            genreOf = { s.genres[it] },
+            artistPlays = m.artistPlays,
+            coListen = m.coListen,
+            offline = { c.availableOffline(it) },
+        )
+    }
 
     /** "Your taste": the genres in the order the genre mixes go by, over every song a mix can be made from. */
     suspend fun topGenres(): List<String> = withContext(Dispatchers.Default) {
@@ -299,6 +332,8 @@ class YourMusic(private val c: AppContainer) {
         private const val MIN_LIST = 4
         /** Plays in 90 days before Quick picks are made around the listener's artists. */
         private const val MIN_PICK_HISTORY = 15
+        /** Plays from before today that are enough to make the day's mixes from. */
+        internal const val MIN_BEFORE_TODAY = 50
         private val COLORS = listOf(0xFF2E7D6B, 0xFF6A4C93, 0xFFB5523B, 0xFF1F6FB2, 0xFF8C6D1F, 0xFF9C3D6B).map { it.toInt() }
     }
 }

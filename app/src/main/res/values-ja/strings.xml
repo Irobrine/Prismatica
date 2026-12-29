@@ -1369,7 +1369,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">テーマ プリセット ペーパー ミッドナイト ネオン ソフト スタジオ 内蔵 paper midnight neon soft studio</string>
     <string name="saved_theme_preset_save_rename_duplicate">保存済み テーマ プリセット 保存 名前変更 複製 削除 共有 QR コード</string>
     <string name="gallery_github_themes_shared_download_others">ギャラリー github テーマ 共有 ダウンロード ほかの人 コミュニティ</string>
-    <string name="gallery_offline">ギャラリー オフライン</string>
     <string name="gallery_github_themes">ギャラリー github テーマ</string>
     <string name="gallery_github_pull_request_contribute_share">ギャラリー github プルリクエスト 投稿 共有 テーマ</string>
     <string name="camera_theme_share_friend">カメラ テーマ 共有 友達</string>
@@ -2202,7 +2201,7 @@
     <string name="add_songs_from_any_song_s_2">曲の ⋯ メニューから追加すると、%1$s のキューに入ります。</string>
     <string name="leave">退出</string>
     <string name="nothing_playing_yet">まだ何も再生していません</string>
-    <string name="everyone_needs_prism_on_the_same">• 全員が同じ Wi-Fi、または誰かのスマホのテザリングで Prism Music を使う必要があります。</string>
+    <string name="everyone_needs_prism_on_the_same">• セッションでは、全員が同じ Wi-Fi か誰かのスマホのテザリングで Prism Music を使う必要があります。離れた場所の友達には、パーティーのリンクを送りましょう。</string>
     <string name="each_phone_streams_the_music_itself">• 各スマホがそれぞれ音楽をストリーミングするので、ゲストは自分のデータ通信か Wi-Fi を使います。</string>
     <string name="phones_talk_to_each_other_directly">• スマホ同士が直接通信します。Prism Music のサーバーはなく、セッションが終われば何も共有されません。</string>
     <string name="some_public_and_work_wi_fi">• 公共や職場の Wi-Fi ではスマホ同士がつながらないことがあります。その場合はテザリングを使ってください。</string>
@@ -2469,7 +2468,7 @@
     <string name="make_playlists_and_save_albums_without">プレイリストの作成やアルバムの保存：アカウントがなければこのスマホに保存されます</string>
     <string name="a_prism_account_settings_at_the">Prism Account（設定の一番上）は、あなたの名前と画像（写真または Prism Music の画像）で、すべてこのスマホにあります。YouTube Music のライブラリのコピーも保存できます</string>
     <string name="blend_makes_a_playlist_of_two">Blend は友達とふたりの好みを合わせたプレイリストを作ります。お互いのコードをスキャンすれば、両方のスマホに届きます</string>
-    <string name="listen_together_plays_in_step_with">「一緒に聴く」では、同じ Wi-Fi の友達と同期して再生します</string>
+    <string name="listen_together_plays_in_step_with">「一緒に聴く」では、同じ Wi-Fi の友達と、またはパーティーのリンクで離れた友達とも同期して再生します</string>
     <string name="your_listening_recapped_on_your_phone">あなたのリスニングをスマホ上で振り返り。</string>
     <string name="replay_your_top_songs_artists_and">Replay：好きな期間のトップソング、アーティスト、ジャンル</string>
     <string name="rewind_your_year_in_music_as">Rewind：毎年 12 月に、あなたの 1 年の音楽をストーリーで</string>
@@ -2790,7 +2789,7 @@
     <string name="or_sign_in_to_sync_your">または、ログインして YouTube Music のライブラリを同期</string>
     <string name="your_listening_recap">あなたのリスニングの振り返り</string>
     <string name="shows_and_episodes">番組とエピソード</string>
-    <string name="with_friends_on_the_same_wi">同じ Wi-Fi の友達と</string>
+    <string name="with_friends_on_the_same_wi">近くの友達とも、遠くの友達とも</string>
     <string name="a_playlist_of_two_tastes">ふたりの好みのプレイリスト</string>
     <string name="songs_found_by_listening">聴き取って見つけた曲</string>
     <string name="make_one_on_youtube_music">YouTube Music で作成</string>
@@ -3223,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">現在 YouTube がリクエストを制限しています。数分後にもう一度お試しください。</string>
     <string name="youtube_is_refusing_connection">現在 YouTube はお使いのインターネット接続からのリクエストを拒否しています。しばらくしてから、または別の接続で再試行してください。</string>
     <string name="prism_music_is_having_trouble_right">現在 YouTube Music で問題が発生しています。しばらくしてからもう一度お試しください。</string>
+    <string name="playlist_came_empty">YouTube Music からこのプレイリストの内容が届きませんでした。非公開か、削除された可能性があります。</string>
     <string name="pairing_codes_when_another_device_wants">別のデバイスがここで再生しようとしたときのペア設定コード</string>
     <string name="new_releases">新作</string>
     <string name="new_music_from_artists_you_follow">フォローしているアーティストの新曲</string>
@@ -3600,6 +3600,7 @@
     <string name="playing_here">ここで再生中</string>
     <string name="didn_t_accept_the_pairing_try">%1$s がペア設定を受け入れませんでした。もう一度お試しください。</string>
     <string name="couldn_t_reach_is_prism_open">%1$s に接続できませんでした。そちらで Prism Music が開いていて、同じ Wi-Fi に接続されていますか？</string>
+    <string name="pair_pc_firewall">パソコン側：Prism Music がネットワークを使ってよいか Windows から確認されることがあります。「許可する」を選んでください。自宅の Wi-Fi は Windows の設定で「プライベート ネットワーク」にしておいてください。ゲスト用 Wi-Fi では端末同士がつながらないことがあります。</string>
     <string name="both_devices_need_the_latest_prism">両方のデバイスに最新の Prism Music が必要です</string>
     <string name="another_device">別のデバイス</string>
     <string name="isn_t_paired_with_any_more">%1$s は %2$s とペア設定されていません</string>
@@ -5691,6 +5692,9 @@
     <plurals name="add_to_n_playlists">
         <item quantity="other">%d 件のプレイリストに追加</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="other">%1$d曲を「%2$s」に追加できませんでした</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="other">%d 件のプレイリストに追加しました</item>
     </plurals>
@@ -6396,4 +6400,5 @@
     <string name="tour_192_lyrics_point_3">単語ごとの歌詞がある曲は、「%1$s」で最長 15 秒の音なし動画を作れます</string>
     <string name="tour_192_lyrics_point_4">選んだスタイルと形は Prism Music が覚えています</string>
     <string name="tour_192_lyrics_coach">歌詞を開いて行を長押しし、「%1$s」をタップします。</string>
+    <string name="update_webview_to_play">この曲を再生するには、Android System WebView を更新してください</string>
 </resources>

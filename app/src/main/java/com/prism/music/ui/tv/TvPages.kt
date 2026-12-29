@@ -193,7 +193,11 @@ fun TvHomePlace(nav: TvNav, onSearch: () -> Unit) {
             }
         },
         onSearch = onSearch,
-        hold = { r, i -> menu.holdFor(c, nav, (rows.getOrNull(r)?.items?.getOrNull(i) as? SongItem)?.song) },
+        hold = { r, i ->
+            val item = rows.getOrNull(r)?.items?.getOrNull(i)
+            // Replay's "Your top song" is a list of that one song.
+            menu.holdFor(c, nav, (item as? SongItem)?.song ?: item?.id?.let { plays[it] }?.songs?.singleOrNull())
+        },
         heroAt = arranged.heroAt,
         onCustomize = { nav.go(TvRoute.HomeEditor) },
     )
@@ -414,7 +418,7 @@ internal suspend fun tvCollection(c: AppContainer, item: BrowseItem, ytm: YouTub
             val songs = TvSmartFound.of(l)?.takeIf { c.network.online.value } ?: l.songs
             LiveCollection(CollectionPage(l.id, CollectionKind.PLAYLIST, l.title, "", thumbnail = songs.firstOrNull()?.thumbnail, songs = songs), c.scope, null)
         }
-        else -> LiveCollection(ytm.playlist(item.id), c.scope, ytm::playlistPage)
+        else -> LiveCollection(ytm.playlist(item.id), c.scope, ytm::playlistPage, online = { c.network.isOnline() })
     }
 }
 
@@ -455,6 +459,13 @@ fun TvCollectionPage(item: BrowseItem, nav: TvNav) {
     val live = (load.state as? Load.Ok)?.value
     val none = remember { MutableStateFlow(emptyList<Song>()) }
     val loaded by (live?.songs ?: none).collectAsState()
+    // I544: left, a page that fails isn't asked for again.
+    live?.let { l ->
+        androidx.compose.runtime.DisposableEffect(l) {
+            l.onScreen = true
+            onDispose { l.onScreen = false }
+        }
+    }
     // Kept with all its songs to open offline later, as the phone does.
     live?.takeIf { !it.offline && !PrismLibrary.isPrismList(item.id) }?.let { l ->
         val more by l.loadingMore.collectAsState()

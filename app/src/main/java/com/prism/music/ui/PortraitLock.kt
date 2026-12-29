@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,9 +62,22 @@ internal fun rememberInCar(watch: Boolean): Boolean {
     return carMode || driving
 }
 
-/** The phone activity's orientation for "Lock to portrait" ([portraitLockOrientation]). Not used on the TV. */
+/** How many screens made for an upright phone are open now (Rewind's story). */
+private val upright = mutableIntStateOf(0)
+
+/** While this is shown, a phone is held upright as "Lock to portrait" does it: not a tablet, and not in a car. */
 @Composable
-fun PortraitLockEffect(lockPortrait: Boolean) {
+internal fun HoldUpright() {
+    DisposableEffect(Unit) {
+        upright.intValue++
+        onDispose { upright.intValue-- }
+    }
+}
+
+/** The phone activity's orientation for "Lock to portrait" and [HoldUpright] ([portraitLockOrientation]). Not used on the TV. */
+@Composable
+fun PortraitLockEffect(lock: Boolean) {
+    val lockPortrait = lock || upright.intValue > 0
     val view = LocalView.current
     val config = LocalConfiguration.current
     val tablet = config.smallestScreenWidthDp >= 600

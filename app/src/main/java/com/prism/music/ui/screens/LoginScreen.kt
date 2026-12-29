@@ -292,6 +292,8 @@ fun DiscordLoginScreen(onBack: () -> Unit) {
     var progress by remember { mutableStateOf(0f) }
     /** Why Discord's page didn't load, when it didn't. */
     var failed by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val gate = remember { com.prism.music.playback.DiscordSignInGate { c.discord.accepts(it, web?.settings?.userAgentString) } }
 
     fun finish(token: String) {
         if (done || token.isBlank()) return
@@ -317,7 +319,17 @@ fun DiscordLoginScreen(onBack: () -> Unit) {
                     com.prism.music.data.innertube.InnerTube.json.parseToJsonElement(result)
                         .let { (it as kotlinx.serialization.json.JsonPrimitive).content }.trim('"')
                 }.getOrNull()
-                if (!token.isNullOrBlank()) finish(token)
+                if (!token.isNullOrBlank()) scope.launch {
+                    when (gate.offer(token)) {
+                        com.prism.music.playback.DiscordSignInGate.Verdict.SIGN_IN -> finish(token)
+                        // #974: the old session of an account saved in the page. Without it the page shows its sign-in form.
+                        com.prism.music.playback.DiscordSignInGate.Verdict.REFUSED -> {
+                            com.prism.music.playback.AudioDiagnostics.log("discord", "Discord refused the sign-in the page had kept: asking again")
+                            web?.loadDataWithBaseURL("https://discord.com/", DISCORD_FORGET_PAGE, "text/html", "utf-8", null)
+                        }
+                        com.prism.music.playback.DiscordSignInGate.Verdict.WAIT -> Unit
+                    }
+                }
             }
         }
     }
@@ -420,6 +432,17 @@ fun DiscordLoginScreen(onBack: () -> Unit) {
 }
 
 private const val DISCORD_LOGIN_URL = "https://discord.com/login"
+
+/**
+ * Forgets what discord.com keeps in this WebView, then opens its sign-in again. Loaded as a discord.com page of Prism's
+ * own, so Discord's script is gone and can't write the session back; only that site's storage is touched, never cookies
+ * (YouTube's sign-in is one). The comment keeps it from counting as a page that came back empty.
+ */
+internal val DISCORD_FORGET_PAGE = """<html><body>
+<!-- Prism: the sign-in this page had kept was refused by Discord, so it is forgotten here before Discord's own
+sign-in page opens again. Nothing else in this browser view is touched. -->
+<script>try{localStorage.clear();sessionStorage.clear();}catch(e){}
+location.replace('$DISCORD_LOGIN_URL');</script></body></html>"""
 
 /**
  * The signed-in session from Discord's web app. Discord hides `localStorage` from its own window once it's open, but a

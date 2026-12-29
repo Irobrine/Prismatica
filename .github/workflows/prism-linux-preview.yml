@@ -1,4 +1,4 @@
-name: Prism Linux preview
+name: Prism Music Linux preview
 on:
   workflow_dispatch:
 jobs:

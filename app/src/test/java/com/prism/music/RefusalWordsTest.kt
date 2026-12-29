@@ -2,6 +2,7 @@ package com.prism.music
 
 import com.prism.music.data.friendlyMessage
 import com.prism.music.data.stream.StreamException
+import com.prism.music.data.videoUnplayable
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +45,14 @@ class RefusalWordsTest {
     @Test fun anythingElseThatIsGone() {
         assertEquals("This video isn't available", said(ContentNotAvailableException("Got error UNPLAYABLE: \"Video unavailable\"")))
         assertEquals("This video isn't available", said("Video unavailable"))
+    }
+
+    /** Only the video's own refusals close a dead link's player: a busy YouTube or no internet may play it a moment later. */
+    @Test fun aBusyYouTubeIsNoDeadVideo() {
+        org.junit.Assert.assertTrue(StreamException("This video is unavailable").videoUnplayable())
+        org.junit.Assert.assertTrue(java.io.IOException(StreamException("Video unavailable")).videoUnplayable())
+        org.junit.Assert.assertFalse(StreamException("Sign in to confirm you're not a bot").videoUnplayable())
+        org.junit.Assert.assertFalse(java.net.UnknownHostException("music.youtube.com").videoUnplayable())
     }
 
     @Test fun otherReasonsStandAsTheyAre() {

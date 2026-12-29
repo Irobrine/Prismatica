@@ -1371,7 +1371,6 @@
     <string name="theme_preset_paper_midnight_neon_soft">tema preset paper midnight neon soft studio integrati</string>
     <string name="saved_theme_preset_save_rename_duplicate">salvati tema preset salva rinomina duplica elimina condividi codice qr</string>
     <string name="gallery_github_themes_shared_download_others">galleria github temi condivisi scarica altri community</string>
-    <string name="gallery_offline">galleria offline</string>
     <string name="gallery_github_themes">galleria github temi</string>
     <string name="gallery_github_pull_request_contribute_share">galleria github pull request contribuisci condividi tema</string>
     <string name="camera_theme_share_friend">fotocamera tema condividi amico</string>
@@ -2204,7 +2203,7 @@
     <string name="add_songs_from_any_song_s_2">Aggiungi brani dal menu ⋯ di qualsiasi brano: vanno nella coda di %1$s.</string>
     <string name="leave">Esci</string>
     <string name="nothing_playing_yet">Ancora niente in riproduzione</string>
-    <string name="everyone_needs_prism_on_the_same">• Tutti devono avere Prism Music sullo stesso Wi-Fi, o sull\'hotspot di un telefono.</string>
+    <string name="everyone_needs_prism_on_the_same">• Per una sessione, tutti devono avere Prism Music sullo stesso Wi-Fi, o sull\'hotspot di un telefono. Agli amici che sono altrove, invia un link festa.</string>
     <string name="each_phone_streams_the_music_itself">• Ogni telefono riproduce la musica in streaming da sé, quindi gli ospiti usano i loro dati o il loro Wi-Fi.</string>
     <string name="phones_talk_to_each_other_directly">• I telefoni comunicano direttamente tra loro. Non c\'è nessun server di Prism Music e non resta nulla di condiviso quando la sessione finisce.</string>
     <string name="some_public_and_work_wi_fi">• Alcuni Wi-Fi pubblici e di lavoro tengono separati i telefoni; lì funziona un hotspot.</string>
@@ -2475,7 +2474,7 @@
     <string name="make_playlists_and_save_albums_without">Crea playlist e salva album: senza account restano su questo telefono</string>
     <string name="a_prism_account_settings_at_the">Un Prism Account (Impostazioni, in alto) è il tuo nome e la tua immagine (una foto o una di Prism Music), tutto su questo telefono; può conservare una copia della tua raccolta di YouTube Music</string>
     <string name="blend_makes_a_playlist_of_two">Blend crea una playlist dei gusti tuoi e di un amico: scansionate i codici a vicenda e la ricevono entrambi i telefoni</string>
-    <string name="listen_together_plays_in_step_with">Ascolta insieme riproduce a tempo con gli amici sullo stesso Wi-Fi</string>
+    <string name="listen_together_plays_in_step_with">Ascolta insieme riproduce a tempo con gli amici sullo stesso Wi-Fi, o ovunque con un link festa</string>
     <string name="your_listening_recapped_on_your_phone">I tuoi ascolti, riassunti sul tuo telefono.</string>
     <string name="replay_your_top_songs_artists_and">Replay: i tuoi brani, artisti e generi top per qualsiasi periodo</string>
     <string name="rewind_your_year_in_music_as">Rewind: il tuo anno in musica, come una storia, ogni dicembre</string>
@@ -2796,7 +2795,7 @@
     <string name="or_sign_in_to_sync_your">Oppure accedi per sincronizzare la tua raccolta di YouTube Music</string>
     <string name="your_listening_recap">Il riepilogo dei tuoi ascolti</string>
     <string name="shows_and_episodes">Programmi ed episodi</string>
-    <string name="with_friends_on_the_same_wi">Con gli amici sullo stesso Wi-Fi</string>
+    <string name="with_friends_on_the_same_wi">Con gli amici, vicini o lontani</string>
     <string name="a_playlist_of_two_tastes">Una playlist di due gusti</string>
     <string name="songs_found_by_listening">Brani trovati ascoltando</string>
     <string name="make_one_on_youtube_music">Creane una su YouTube Music</string>
@@ -3229,6 +3228,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube sta limitando le richieste al momento. Riprova tra qualche minuto.</string>
     <string name="youtube_is_refusing_connection">In questo momento YouTube rifiuta le richieste dalla tua connessione internet. Riprova più tardi o con un\'altra connessione.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music ha qualche problema al momento. Riprova tra poco.</string>
+    <string name="playlist_came_empty">YouTube Music non ha inviato nulla per questa playlist. Potrebbe essere privata o eliminata.</string>
     <string name="pairing_codes_when_another_device_wants">Codici di associazione quando un altro dispositivo vuole riprodurre qui</string>
     <string name="new_releases">Nuove uscite</string>
     <string name="new_music_from_artists_you_follow">Nuova musica degli artisti che segui</string>
@@ -3704,6 +3704,7 @@
     <string name="playing_here">In riproduzione qui</string>
     <string name="didn_t_accept_the_pairing_try">%1$s non ha accettato l\'associazione. Riprova.</string>
     <string name="couldn_t_reach_is_prism_open">Impossibile raggiungere %1$s. Prism Music è aperto lì, sullo stesso Wi-Fi?</string>
+    <string name="pair_pc_firewall">Sul computer: Windows potrebbe chiedere se Prism Music può usare la tua rete. Scegli Consenti. La tua Wi-Fi di casa dovrebbe essere impostata su Rete privata nelle impostazioni di Windows. Una rete Wi-Fi ospiti può tenere separati i dispositivi.</string>
     <string name="both_devices_need_the_latest_prism">Entrambi i dispositivi devono avere l\'ultima versione di Prism Music</string>
     <string name="another_device">Un altro dispositivo</string>
     <string name="isn_t_paired_with_any_more">%1$s non è più associato a %2$s</string>
@@ -5881,6 +5882,11 @@
         <item quantity="many">Aggiungi a %d playlist</item>
         <item quantity="other">Aggiungi a %d playlist</item>
     </plurals>
+    <plurals name="n_songs_not_added_to">
+        <item quantity="one">Impossibile aggiungere %1$d brano a %2$s</item>
+        <item quantity="many">Impossibile aggiungere %1$d brani a %2$s</item>
+        <item quantity="other">Impossibile aggiungere %1$d brani a %2$s</item>
+    </plurals>
     <plurals name="added_to_n_playlists">
         <item quantity="one">Aggiunto a %d playlist</item>
         <item quantity="many">Aggiunto a %d playlist</item>
@@ -6604,4 +6610,5 @@
     <string name="tour_192_lyrics_point_3">Con il testo parola per parola, %1$s crea un video muto di massimo 15 secondi</string>
     <string name="tour_192_lyrics_point_4">Prism Music ricorda lo stile e la forma che hai scelto</string>
     <string name="tour_192_lyrics_coach">Apri il testo, tieni premuta una riga, poi tocca %1$s.</string>
+    <string name="update_webview_to_play">Aggiorna Android System WebView per riprodurre questo brano</string>
 </resources>

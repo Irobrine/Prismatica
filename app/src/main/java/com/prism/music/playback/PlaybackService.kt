@@ -2,6 +2,7 @@ package com.prism.music.playback
 
 import com.prism.music.tr
 import com.prism.music.data.friendlyMessage
+import com.prism.music.data.videoUnplayable
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -57,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -156,6 +158,16 @@ internal fun queueTextOf(player: ExoPlayer, q: QueueState): () -> String {
         val songs = songJson.mapIndexed { i, json -> if (i == index) withLength(json, length) else json }
         savedQueueText(songs, index, position, title, shuffle, order, repeat, autoplayStart, marked, queued, smart, smartPicks, placed)
     }
+}
+
+/**
+ * [item]'s song with the length the player read ([durationMs]), when the song came without one; null when there's nothing
+ * to keep. Only for the song's own sound: its video, a picked version or a video's sound ([otherSound]) run their own.
+ */
+internal fun lengthToKeep(item: MediaItem, durationMs: Long, live: Boolean, otherSound: Boolean): Song? {
+    if (durationMs < 1000 || live || otherSound || item.videoModeId != null) return null
+    val song = item.toSong()?.takeIf { it.durationSec <= 0 && !it.isLive && !it.isRss } ?: return null
+    return song.copy(durationSec = (durationMs / 1000).toInt())
 }
 
 /**
@@ -542,6 +554,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         }
         scope.launch { c.settings.flow.map { it.skipSilence to it.sound.skipSilenceEpisodes }.distinctUntilChanged().collect { applySkipSilence() } }
         scope.launch { c.settings.flow.map { it.sound.normalizeTarget to it.sound.normalizeAlbums }.distinctUntilChanged().drop(1).collect { applyNormalization() } }
+        scope.launch { c.loudnessHeard.collect { (id, db) -> if (trackedSong?.id == id && settling()) { songLoudness = db; applyNormalization() } } }
         sessionPlayer.gentle = ::gentle
         // I41: a pause asked while "Pause for navigation voice" holds the music paused cancels the resume.
         sessionPlayer.pauseAsked = { pauseOnDuck?.listenerPaused() }
@@ -551,6 +564,12 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         scope.launch { c.settings.flow.map { it.audioDiagnostics }.distinctUntilChanged().collect { on -> AudioDiagnostics.setEnabled(on) { AudioDiagnostics.about(c) } } }
         // The buttons beside play follow Settings → Player → Buttons as soon as they're changed.
         scope.launch { c.settings.flow.map { it.sessionButtons }.distinctUntilChanged().drop(1).collect { updateButtons() } }
+        // I511: "Songs, not videos" switched on with a queue already there: the next song is looked at again at once, not
+        // only when the songs move on. The one playing, and a video lined up as its video on purpose, stay.
+        scope.launch {
+            c.settings.flow.map { it.radioSongsOnly to it.songsEverywhere }.distinctUntilChanged().drop(1)
+                .collect { (songsOnly, _) -> if (songsOnly) prefetchNext() }
+        }
         sightWatch()
         scope.launch {
             kotlinx.coroutines.flow.combine(c.settings.flow, c.network.metered) { s, metered ->
@@ -1032,11 +1051,25 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             when (intent?.action) {
                 ResumeOnConnect.ACTION_RESUME -> resumeOnConnect(tapped = false)
                 ResumeOnConnect.ACTION_RESUME_TAPPED -> resumeOnConnect(tapped = true)
+                Intent.ACTION_MEDIA_BUTTON -> if (player.mediaItemCount == 0 && savedResumption(this) == null) return nothingToPlay(startId)
             }
             return super.onStartCommand(intent, flags, startId)
         }
         runCatching { standbyForeground() }.onFailure {
             AudioDiagnostics.log("control", "a second playback service could not go to the foreground: ${it.javaClass.simpleName}")
+        }
+        stopSelf(startId)
+        return START_NOT_STICKY
+    }
+
+    /**
+     * I549 (1.9.2): Play on headphones or a watch with Prism closed and no queue saved. Media3 has nothing to play, so it never
+     * goes to the foreground, and Android closed Prism for that half a minute later ([standbyForeground] has the same).
+     */
+    private fun nothingToPlay(startId: Int): Int {
+        AudioDiagnostics.log("control", "Play was pressed with nothing saved to play")
+        runCatching { standbyForeground() }.onFailure {
+            AudioDiagnostics.log("control", "nothing to play, and no way to the foreground: ${it.javaClass.simpleName}")
         }
         stopSelf(startId)
         return START_NOT_STICKY
@@ -1077,13 +1110,13 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /**
      * Android closed Prism mid-play and started this service again by itself: the queue is back, paused, and the service
      * still counts as in the foreground, with its notification (seen for 31 hours). Media3's ten minutes after a pause only
-     * start from something playing, and nothing does here, so they are counted here: left alone that long, the service
-     * leaves the foreground as after any pause. The notification still up is the one from before Android closed Prism (it
+     * start from something playing, and nothing does here, so it is counted here: left alone for [RESTARTED_ALONE_MS], the
+     * service leaves the foreground as after any pause (ten minutes at first; the card said Pause all that time, A16). The notification still up is the one from before Android closed Prism (it
      * says playing, and can't be swiped away): Media3 then draws the paused queue's own over it.
      */
     private fun letGoIfLeftAlone() {
         scope.launch {
-            delay(MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS)
+            delay(RESTARTED_ALONE_MS)
             // Played, got ready for a car, closed, casting or in Listen together since: not left alone.
             if (!restoredIdle || player.playWhenReady || c.castingNow || c.together.state.value != com.prism.music.playback.together.TogetherState.Idle) return@launch
             AudioDiagnostics.log("control", "the queue Android's restart brought back was left alone: out of the foreground")
@@ -1241,6 +1274,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (::mix.isInitialized) mix.wake()
+        // A song loaded ahead may have its length already, and no new "ready" follows a gapless move.
+        keepLength()
         // Song ↔ video and the like swap the item but it's still the same listen: the play time
         // keeps adding up, and nothing that starts a new song (history, lyrics, prefetch) runs again.
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && mediaItem != null &&
@@ -1564,6 +1599,9 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     internal var speedPlays = true
         private set
 
+    /** Held back by a call while a song still loads: nothing else changes then, so nothing else tells the widgets. */
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = pushWidgets()
+
     override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
         if (playbackParameters.speed == 1f) restoreMusicSpeed()
         tellDoor()
@@ -1679,6 +1717,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         // The processors that follow songs across gapless moves count by the timeline as it is now (a queue change
         // doesn't flush them), and learn a song's length once it's known.
         edges.timelineChanged(timeline)
+        keepLength()
         // C3 (#741): this player has held songs, so emptying it later is the listener's and gets saved.
         if (!timeline.isEmpty) heldSongs = true
         vocals.timelineChanged(timeline)
@@ -1719,7 +1758,21 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             android.util.Log.i("PrismStream", "${player.currentMediaItem?.mediaId} stalled ${now - stalledAt} ms at ${player.currentPosition} ms")
             stalledAt = 0
         }
-        if (playbackState == Player.STATE_READY) { carQuietPrepare = false; checkLength() }
+        if (playbackState == Player.STATE_READY) { carQuietPrepare = false; checkLength(); keepLength() }
+    }
+
+    /** The song whose length was last kept ([keepLength]). */
+    private var lengthKept: String? = null
+
+    /** I547 (#972): a song that came without its length keeps the one the player reads, for the queue's "Song lengths". */
+    private fun keepLength() {
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId == lengthKept) return
+        val id = item.mediaId
+        val otherSound = c.versions.of(id) != null || c.soundFrom[id] != null
+        val song = lengthToKeep(item, player.duration, player.isCurrentMediaItemLive, otherSound) ?: return
+        lengthKept = id
+        scope.launch(Dispatchers.IO) { c.db.songs().put(song) }
     }
 
     /** The song whose length was last checked against what's playing ([checkLength]). */
@@ -2177,6 +2230,12 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
             if (!stillThere()) return@launch
             if (!player.hasNextMediaItem()) {
                 c.player.reportError(if (bare) why else tr(R.string.stopped_after_refusal, title, why))
+                // A link to no video: a player that says "Loading…" for good has nothing to show.
+                if (id != null && title == tr(R.string.loading_2) && player.mediaItemCount == 1 && !togetherNow() && cause.videoUnplayable()) {
+                    c.player.dropDeadLink(id)
+                    withTimeoutOrNull(3_000) { c.player.currentSong.first { it == null } }
+                    com.prism.music.linkMissed.tell()
+                }
                 return@launch
             }
             // (Not play(): paused meanwhile, the next song waits paused.)
@@ -2647,8 +2706,9 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /**
      * The song's music video id. Null with [lookupFailed] = true means YouTube
      * couldn't be reached (worth trying again); otherwise there simply isn't one.
+     * [byItself]: nobody asked for it, so it isn't searched for while YouTube refuses searches.
      */
-    suspend fun videoIdFor(song: Song): VideoLookup {
+    suspend fun videoIdFor(song: Song, byItself: Boolean = false): VideoLookup {
         // An episode from a feed has a picture only when its feed publishes a video file for it (I307b): its video is
         // that file, kept under the episode's own id.
         if (song.isRss) return VideoLookup(song.id.takeIf { c.hasRssVideo(song) })
@@ -2661,7 +2721,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         c.downloads.downloadedVideoId(song.id)?.let { return VideoLookup(it) }
         c.queue.counterparts[song.id]?.let { return VideoLookup(it) }
         if (song.id in c.queue.noVideo) return VideoLookup(null)
-        val found = runCatching { withContext(Dispatchers.IO) { c.ytm.findMusicVideo(song) } }
+        val found = runCatching { withContext(Dispatchers.IO) { c.ytm.findMusicVideo(song, byItself) } }
         found.getOrNull()?.let { c.queue.counterparts[song.id] = it; return VideoLookup(it) }
         found.exceptionOrNull()?.let { android.util.Log.w("PrismVideo", "video lookup for ${song.id} failed: $it") }
         if (found.isSuccess) c.queue.noVideo.add(song.id)
@@ -2994,7 +3054,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val song = item.toSong() ?: return
         if (videoOffFor(song)) return
         scope.launch {
-            val vid = if (song.isLive) song.id else videoIdFor(song).id ?: return@launch
+            val vid = if (song.isLive) song.id else videoIdFor(song, byItself = true).id ?: return@launch
             val at = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: return@launch
             val next = player.getMediaItemAt(at)
             if (!keepVideos() || next.mediaId != song.id || next.videoModeId != null || videoOffFor(song)) return@launch
@@ -3658,15 +3718,14 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
     /** The pitch music plays at: Sing's key while Sing is on (−6…+6 semitones), else the song's own. */
     private fun singPitch(): Float = if (c.sing.onNow) Math.pow(2.0, c.sing.semitones.value / 12.0).toFloat() else 1f
 
-    /** A Wear OS watch's companion app (Pixel Watch, Wear OS) is on the phone ([updateButtons]). */
-    private val watchPaired by lazy {
-        WATCH_COMPANIONS.any { p -> runCatching { packageManager.getPackageInfo(p, 0) }.isSuccess }
-    }
-
     /**
      * Buttons beside play/pause/skip, in the listener's order (Settings → Player → Buttons, 1.7.4; like, shuffle, repeat,
      * lyrics, start radio and "not for me" by default). The phone's media controls show the first two; the watch keeps
      * previous/next beside play (see the session extras); Android Auto shows them all.
+     *
+     * Previous and next are never named here (I513): a button of ours in the back or forward slot makes Media3 take the
+     * standard skip actions off the phone's media session, and other apps with music controls could then only jump 10
+     * seconds. Those actions are what the watch shows beside play too.
      */
     private fun updateButtons() {
         if (!::session.isInitialized) return
@@ -3674,7 +3733,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         val liked = id != null && id in c.library.likedIds.value
         fun button(icon: Int, name: String, command: SessionCommand) =
             CommandButton.Builder(icon).setDisplayName(name).setSessionCommand(command).setSlots(CommandButton.SLOT_OVERFLOW).build()
-        val custom = c.settings.current.sessionButtons.map { b ->
+        val buttons = c.settings.current.sessionButtons.map { b ->
             when (b) {
                 SessionButton.LIKE -> button(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED, if (liked) tr(R.string.remove_from_liked) else tr(R.string.widget_like), likeCommand)
                 SessionButton.SHUFFLE -> button(if (player.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF, if (player.shuffleModeEnabled) tr(R.string.shuffle_off) else tr(R.string.shuffle), shuffleCommand)
@@ -3691,16 +3750,6 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 SessionButton.AHEAD_30 -> button(CommandButton.ICON_SKIP_FORWARD_30, tr(R.string.ahead_30_seconds), ahead30Command)
             }
         }
-        // Previous/next named for their slots outright: with only custom buttons, a controller that lays out by slots (the
-        // Pixel Watch's media controls) filled the back/forward places with like and shuffle (1.6.1). But with them
-        // Media3 takes the standard skip actions off the phone's media session, so widgets and "Dynamic Island" apps
-        // that read those couldn't skip (Reddit R4). So they're only named when a watch's companion app is on the phone.
-        val buttons = (if (watchPaired) listOf(
-            CommandButton.Builder(CommandButton.ICON_PREVIOUS).setDisplayName(tr(R.string.widget_previous))
-                .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS).setSlots(CommandButton.SLOT_BACK).build(),
-            CommandButton.Builder(CommandButton.ICON_NEXT).setDisplayName(tr(R.string.widget_next))
-                .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT).setSlots(CommandButton.SLOT_FORWARD).build(),
-        ) else emptyList()) + custom
         session.setMediaButtonPreferences(buttons)
         pushWidgets()
     }
@@ -3723,7 +3772,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
         else {
             widgetsBehind = false
             com.prism.music.widget.Widgets.update(
-                this, song, player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE,
+                this, song, player.showsOn,
                 song != null && song.id in c.library.likedIds.value,
                 player.currentPosition, player.duration.takeIf { it > 0 },
             )
@@ -3734,8 +3783,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     /** The family door's copy of what's playing (it only announces what changed). */
     private fun tellDoor(song: Song? = player.currentMediaItem?.toSong()) = com.prism.music.family.DoorNow.seen(
-        this, player, song,
-        player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE,
+        this, player, song, player.showsOn,
         song != null && song.id in c.library.likedIds.value,
     )
 
@@ -4599,9 +4647,6 @@ internal fun unavailableHere(error: Throwable): Boolean =
             e.message?.let { m -> UNAVAILABLE.any { m.contains(it, ignoreCase = true) } } == true
     }
 
-/** Wear OS watches' companion apps (also in the manifest's `<queries>`): their media controls lay buttons out by slot. */
-private val WATCH_COMPANIONS = listOf("com.google.android.apps.wear.companion", "com.google.android.wearable.app")
-
 /** How a stream refusal reads when only an account (age, Premium) or another network would help, not another recording. */
 private val NEEDS_MORE_THAN_A_VIDEO = listOf("age-restricted", "Premium", "limiting playback", "sign in to confirm")
 
@@ -4649,6 +4694,9 @@ private const val STANDBY_NOTIFICATION_ID = 1569
 /** "Play when a device connects": the plain notification it starts with, and how long the playing one has to take over. */
 private const val RESUME_NOTIFICATION_ID = 1570
 private const val RESUME_NOTE_MS = 5_000L
+
+/** How long a queue that Android's own restart brought back keeps the foreground, untouched. */
+private const val RESTARTED_ALONE_MS = 10_000L
 
 internal fun decoderLost(error: PlaybackException): Boolean =
     (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED || error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) &&

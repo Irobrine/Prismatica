@@ -34,4 +34,32 @@ class HomeDateTest {
         compose.onNodeWithText("THURSDAY, DECEMBER 24").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
         assertFalse(layouts.single().hasVisualOverflow)
     }
+
+    private fun rows(greeting: String): Pair<Int, Float> {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(greeting).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.single().lineCount to layouts.single().layoutInput.style.fontSize.value
+    }
+
+    /** 1.9.2's round on the A16 (384 dp): "Good morning" stood on two rows beside the three round buttons. */
+    @Test fun theGreetingStaysOnOneRow() {
+        compose.setContent {
+            com.prism.music.ui.theme.PrismTheme(com.prism.music.data.prefs.AppSettings(), artworkColor = null) {
+                androidx.compose.foundation.layout.Column {
+                    Box(Modifier.width(200.dp)) { com.prism.music.ui.screens.GreetingText("Good morning") }
+                    Box(Modifier.width(360.dp)) { com.prism.music.ui.screens.GreetingText("Good evening") }
+                    Box(Modifier.width(200.dp)) { com.prism.music.ui.screens.GreetingText("Welcome back to your own music") }
+                }
+            }
+        }
+        val (one, size) = rows("Good morning")
+        val (wide, full) = rows("Good evening")
+        val (long, longSize) = rows("Welcome back to your own music")
+        org.junit.Assert.assertEquals(1, one)
+        org.junit.Assert.assertEquals(1, wide)
+        org.junit.Assert.assertTrue("$size of $full", size in full * 0.78f..full)
+        // One that can't fit keeps its size.
+        org.junit.Assert.assertTrue(long > 1)
+        org.junit.Assert.assertEquals(full, longSize)
+    }
 }

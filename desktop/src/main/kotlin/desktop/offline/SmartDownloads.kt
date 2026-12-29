@@ -199,12 +199,19 @@ class DesktopSmartDownloads(
         val budget = SmartPlan.budget(s.offlineGb, free, downloads.smartBytes())
         val canAdd = force || t - prefs.getLong(LAST_ADDED, 0) > 10 * 3_600_000L
         val plan = SmartPlan.plan(ranked, sizeOf, budget, downloads::stateOf, downloads.smartIds(), disliked(), canAdd)
+        // Switched off while this run was asking YouTube for its recommendations.
+        if (!settings().smartDownloads) return null
         downloads.removeQuietly(plan.toRemove)
         downloads.downloadMany(plan.toAdd, smart = true)
         val edit = prefs.edit().putLong(LAST_RUN, t)
         if (plan.toAdd.isNotEmpty()) edit.putLong(LAST_ADDED, t)
         edit.apply()
         plan
+    }
+
+    /** Switched off: the picks that aren't here yet don't come any more; the finished ones stay (as on the phone). */
+    suspend fun dropWaiting() = lock.withLock {
+        downloads.removeQuietly(downloads.smartIds().filter { downloads.stateOf(it) != DownloadState.DONE })
     }
 
     fun close() { loop?.cancel() }

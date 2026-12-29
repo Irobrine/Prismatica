@@ -44,7 +44,7 @@ class SungLineButtonTest {
 
     @After fun close() { made.closeAfterTest() }
 
-    private val back = "Back to the line being sung"
+    private val back = "Back to the current line"
 
     @Test fun scrolledAwayWhilePausedTheButtonBringsTheLineBack() = back(controlsOpen = true)
 

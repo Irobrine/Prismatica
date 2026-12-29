@@ -296,6 +296,27 @@ class DoorListsTest {
         assertNull(DoorLists.item(c, "what:ever"))
     }
 
+    private fun empty(id: String): Boolean? =
+        DoorLists.item(c, id)!!.let { assertTrue(it.getBoolean(FamilyDoor.ITEM_FOUND)); if (it.containsKey(FamilyDoor.EMPTY)) it.getBoolean(FamilyDoor.EMPTY) else null }
+
+    /** I543: they're there with nothing in them too; that's said beside it. */
+    @Test fun likedSongsAndDownloadsSayWhenTheyHoldNothing() {
+        assertEquals(true, empty("action:likes"))
+        keep(song("liked000001", "Loved"), liked = true)
+        assertEquals(false, empty("action:likes"))
+        // Offline, with nothing of it on the phone, it still isn't empty.
+        c.network.setOfflineMode(true)
+        assertEquals(false, empty("action:likes"))
+        c.network.setOfflineMode(false)
+        runBlocking { withTimeout(10_000) { c.downloads.awaitLoaded() } }
+        assertEquals(true, empty("action:downloads"))
+        downloaded(song("down0000001"))
+        assertEquals(false, empty("action:downloads"))
+        assertNull("nothing to be empty", empty("action:name_song"))
+        // Only for the one that was asked for: the list isn't told of again when a like is set.
+        assertTrue(DoorLists.actions(c)!!.list(FamilyDoor.ITEMS).none { it.containsKey(FamilyDoor.EMPTY) })
+    }
+
     /** Pinned in another Prism app, deleted by mistake and brought back: the pin works again, though the list has a new id. */
     @Test fun aPlaylistBroughtBackIsFoundUnderItsOldId() {
         val list = c.prismLibrary.create("Brought back", listOf(song("a0000000001")))

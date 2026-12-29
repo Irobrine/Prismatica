@@ -75,7 +75,7 @@ class MixLengthTest {
         fun j(id: String) = 0.85 + 0.3 * (((id + l.day).hashCode().toLong() and 0xffff) / 65535.0)
         val score = l.songs.associate { it.id to l.liking(it) * j(it.id) }
         val known = l.songs.sortedByDescending { score[it.id] ?: 0.0 }.distinctBy { LocalRadio.sameSong(it) }
-        fun draw(songs: List<Song>, salt: String) = Variety.sample(songs, 40, Variety.daySeed(l.day, salt), sharpness = 1.5) { (score[it.id] ?: 0.0) * l.rest(it.id) }
+        fun draw(songs: List<Song>, salt: String) = Variety.sample(songs, 40, Variety.daySeed(l.day, salt), sharpness = 1.5, keyOf = Song::id) { (score[it.id] ?: 0.0) * l.rest(it.id) }
         fun spread(list: List<Song>) = MadeForYou.interleave(list, emptyList(), list.size) { it.primaryArtist.lowercase() }
         val out = ArrayList<Pair<String, List<Song>>>()
         known.groupBy { l.genreOf(it.id) }.filterKeys { it != null }.entries.sortedByDescending { (_, s) -> s.sumOf { score[it.id] ?: 0.0 } }.take(3).forEach { (genre, songs) ->
