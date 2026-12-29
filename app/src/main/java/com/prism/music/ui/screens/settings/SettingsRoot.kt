@@ -194,7 +194,7 @@ internal fun SettingsRootContent(
                         // A page outside Settings' own (Customize Home) opens as itself, beside the root or not.
                         e.route != null -> onRoute(e.route)
                         e.page == null -> { query = ""; foundHere = e.group }
-                        else -> onOpen(e.page, e.group.ifBlank { null })
+                        else -> onOpen(e.page, e.find)
                     }
                 }
             }
