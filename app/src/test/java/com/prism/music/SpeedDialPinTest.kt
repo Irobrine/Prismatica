@@ -3,6 +3,7 @@ package com.prism.music
 import android.app.Application
 import com.prism.music.data.LibraryRepository
 import com.prism.music.data.SpeedDialPin
+import com.prism.music.data.currentHomePins
 import com.prism.music.data.currentSpeedDialPins
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.ArtistItem
@@ -11,6 +12,7 @@ import com.prism.music.data.model.BrowseItem
 import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.SongItem
+import com.prism.music.data.prefs.PinnedPlaylist
 import com.prism.music.ui.screens.speedDialMaxTiles
 import com.prism.music.ui.screens.speedDialTiles
 import org.junit.Assert.assertEquals
@@ -124,6 +126,27 @@ class SpeedDialPinTest {
         assertTrue("out of its folder too", c.prismLibrary.folders.value.single().playlists.isEmpty())
         assertEquals(listOf("VLPL2"), LibraryRepository(c).speedDialPinned.value.map { it.id })
         assertTrue(c.library.speedDialRemoved.value.isEmpty())
+    }
+
+    /** I559 (#976): a playlist pinned to Home kept the cover's address of the day it was pinned, which stops working. */
+    @Test fun aPlaylistPinnedToHomeShowsItsCoverOfNow() {
+        val old = "https://example.invalid/old.jpg"
+        val pins = listOf("PL1", "VLPL2", "PLother", "PLbare").map { PinnedPlaylist(it, "Old name", old) }
+        val youtube = listOf(
+            PlaylistItem("VLPL1", "New name", "Playlist", "https://example.invalid/1.jpg"),
+            PlaylistItem("PL2", "Second", "Playlist", "https://example.invalid/2.jpg"),
+            PlaylistItem("PLbare", "Bare", "Playlist", null),
+        )
+        val shown = currentHomePins(pins, youtube, emptyList())
+        assertEquals(pins.map { it.id }, shown.map { it.id })
+        assertEquals(listOf("New name", "Second", "Old name", "Bare"), shown.map { it.title })
+        assertEquals(listOf("https://example.invalid/1.jpg", "https://example.invalid/2.jpg", old, old), shown.map { it.thumbnail })
+
+        // One of Prism's own shows its name of now, and once deleted it has no tile.
+        val id = c.prismLibrary.create("Summer")
+        val mine = listOf(PinnedPlaylist(id, "Was this", old))
+        assertEquals(listOf("Summer"), currentHomePins(mine, youtube, c.prismLibrary.lists.value).map { it.title })
+        assertEquals(emptyList<PinnedPlaylist>(), currentHomePins(mine, youtube, emptyList()))
     }
 
     @Test fun respectsMaxTilesLimit() {

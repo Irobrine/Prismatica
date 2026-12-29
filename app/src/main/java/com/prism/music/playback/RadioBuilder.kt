@@ -273,7 +273,8 @@ class RadioBuilder(
         /** A genre: YouTube Music's own playlist for it, else songs found under its name. */
         private suspend fun genre(name: String): Answer? {
             val playlist = c.ytm.search(name, SearchFilter.FEATURED_PLAYLISTS).items.filterIsInstance<PlaylistItem>().firstOrNull()
-            val songs = playlist?.let { c.ytm.playlist(it.id, resolveAlbum = false).songs }?.takeIf { it.isNotEmpty() }
+            val listed = try { playlist?.let { c.ytm.playlist(it.id, resolveAlbum = false).songs } } catch (_: java.io.IOException) { null }
+            val songs = listed?.takeIf { it.isNotEmpty() }
                 ?: c.ytm.search(name, SearchFilter.SONGS).items.filterIsInstance<SongItem>().map { it.song }
             if (songs.isEmpty()) return null
             val shuffled = songs.shuffled()

@@ -87,6 +87,8 @@ The new things below are in the Android app; a line says so when it is on Window
 - **A link to a video that doesn't exist** says so, and a song that was playing goes on, instead of a player that stays on "Loading…".
 - **Copying a long playlist** tries again when YouTube refuses a part, and says if songs are missing.
 - **Deleted playlists** leave Downloads.
+- **A playlist YouTube sends back empty by mistake** no longer opens with 0 songs or takes the place of the copy kept on your device: you see that copy, or Try again (#976).
+- **Playlists pinned to Home** keep their cover, on the phone and on TV (#976).
 - **An artist's Play** takes all their top songs.
 - **Albums and singles that refused to be removed** from your library can be removed (#935).
 - **Mixes from your own music** stay the same all day, instead of changing after every song you play (#972).

@@ -214,6 +214,7 @@ internal fun rememberTvOwnRows(
         runCatching { tvTopGenres(sample, c.meta.cachedGenres(sample)) }.getOrNull()?.let { value = it; TvHomeOwn.genres = it }
     }
     val prismLists by c.prismLibrary.lists.collectAsState()
+    val youtubeLists by c.library.playlists.collectAsState()
 
     // Your pinned albums, playlists, artists and mixes, and the rules over your listening.
     // A holiday mix pinned on its own shows only in its season, as on the phone.
@@ -230,7 +231,7 @@ internal fun rememberTvOwnRows(
     }
 
     val year = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    return remember(holidayCovers, wantHoliday, picks, mixes, yours, releases, replay, moods, liked, downloads, genres, prismLists, recent, own, phone, online, settings.home.playlists, settings.home.shortcuts, settings.home.recentTiles) {
+    return remember(holidayCovers, wantHoliday, picks, mixes, yours, releases, replay, moods, liked, downloads, genres, prismLists, youtubeLists, recent, own, phone, online, settings.home.playlists, settings.home.shortcuts, settings.home.recentTiles) {
         buildList {
             if (wantPicks) picks?.let { tvSongRow(HomeSections.QUICK_PICKS, tvRowTitle(phone, HomeSections.QUICK_PICKS), it) }?.let(::add)
             if (wantHoliday) {
@@ -258,13 +259,8 @@ internal fun rememberTvOwnRows(
             if (want(HomeSections.GREETING)) {
                 val likedList = TvPlayList(tr(R.string.liked_songs), liked.filter(offline)).takeIf { HomeShortcut.LIKED in settings.home.shortcuts }
                 val dlList = TvPlayList(tr(R.string.downloads), downloads).takeIf { HomeShortcut.DOWNLOADS in settings.home.shortcuts }
-                // A Prism playlist shows its current name and cover; a deleted one's pin has nothing to open.
-                val pinned: List<BrowseItem> = settings.home.playlists.mapNotNull { pin ->
-                    val prism = pin.id.startsWith(com.prism.music.data.PrismLibrary.PREFIX)
-                    val live = prismLists.firstOrNull { it.id == pin.id }?.item()
-                    if (prism && live == null) null
-                    else PlaylistItem(pin.id, live?.title ?: pin.title, tr(R.string.playlist), c.covers.art(pin.id, live?.thumbnail ?: pin.thumbnail))
-                }
+                val pinned: List<BrowseItem> = com.prism.music.data.currentHomePins(settings.home.playlists, youtubeLists, prismLists)
+                    .map { PlaylistItem(it.id, it.title, tr(R.string.playlist), c.covers.art(it.id, it.thumbnail)) }
                 val albums = recent.filter { it.album?.id != null }.distinctBy { it.album!!.id }.take(settings.home.recentTiles)
                     .map { s -> AlbumItem(s.album!!.id!!, s.album!!.title, s.primaryArtist, s.thumbnail) }
                 tvTilesRow(

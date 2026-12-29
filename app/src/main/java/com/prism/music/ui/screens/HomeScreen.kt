@@ -1114,6 +1114,7 @@ private fun GreetingSection(cfg: HomeSectionConfig, recent: List<Song>) {
     /** [playable]: what holding the tile offers to play (null for pages like Replay or Search). */
     data class Tile(val title: String, val icon: ImageVector?, val image: String?, val playable: Playable?, val onClick: () -> Unit)
     val prismLists by c.prismLibrary.lists.collectAsState()
+    val youtubeLists by c.library.playlists.collectAsState()
     val tiles = buildList {
         settings.home.shortcuts.forEach { sc ->
             val (icon, route) = when (sc) {
@@ -1133,12 +1134,7 @@ private fun GreetingSection(cfg: HomeSectionConfig, recent: List<Song>) {
             }
             add(Tile(sc.label, icon, null, playable) { nav.go(route) })
         }
-        settings.home.playlists.forEach { pin ->
-            val prism = pin.id.startsWith(com.prism.music.data.PrismLibrary.PREFIX)
-            // A deleted Prism playlist's pin has nothing to open.
-            if (prism && prismLists.none { it.id == pin.id }) return@forEach
-            // A Prism playlist shows its current name and cover (it changes on the phone; the pin keeps a copy).
-            val pl = prismLists.firstOrNull { it.id == pin.id }?.item()?.let { pin.copy(title = it.title, thumbnail = it.thumbnail ?: pin.thumbnail) } ?: pin
+        com.prism.music.data.currentHomePins(settings.home.playlists, youtubeLists, prismLists).forEach { pl ->
             val art = c.covers.art(pl.id, pl.thumbnail)
             add(Tile(pl.title, null, art, Playable.Of(PlaylistItem(pl.id, pl.title, tr(R.string.playlist), art))) { nav.go(Routes.playlist(pl.id)) })
         }

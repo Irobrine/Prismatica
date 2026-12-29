@@ -10,6 +10,7 @@ import com.prism.music.data.model.ArtistItem
 import com.prism.music.data.model.BrowseItem
 import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.Song
+import com.prism.music.data.prefs.PinnedPlaylist
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -1098,6 +1099,19 @@ class LibraryRepository(private val c: AppContainer) {
             .map { it.first }
     }
 }
+
+/**
+ * Home's pinned playlists as they are now (I559, #976): their name and cover from the library, as Speed dial's below. The
+ * pin's own copy is from the day it was pinned, and YouTube's address for a cover stops working after a while.
+ */
+internal fun currentHomePins(pins: List<PinnedPlaylist>, youtube: List<BrowseItem>, prism: List<PrismList>): List<PinnedPlaylist> =
+    pins.mapNotNull { pin ->
+        val now: BrowseItem? = if (pin.id.startsWith(PrismLibrary.PREFIX)) {
+            // A deleted Prism playlist's pin has nothing to open.
+            (prism.firstOrNull { it.id == pin.id } ?: return@mapNotNull null).item()
+        } else youtube.firstOrNull { PrismLibrary.samePlaylist(it.id, pin.id) }
+        if (now == null) pin else pin.copy(title = now.title, thumbnail = now.thumbnail ?: pin.thumbnail)
+    }
 
 /**
  * [pins] as they are now: a playlist of the listener's shows its current name and cover (the pin keeps a copy for when
