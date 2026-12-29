@@ -38,6 +38,12 @@ Tuned to you: it listens back. And it has its full name now: Prism Music. Update
 
 There's still no Prism Music server: it all runs on your phone and computer. See every change in the [changelog](CHANGELOG.md).
 
+## What’s next
+
+<a href="https://prismapps.app/music/next/"><img src="https://prismapps.app/img/share-next.jpg" width="100%" alt="What’s next for Prism Music: the coming release as a prism. Each colored line is one part of it and fills up as that part gets ready."></a>
+
+See [what’s in it and how far each part is](https://prismapps.app/music/next/). The picture keeps itself up to date.
+
 ## What it does
 
 <a href="https://prismapps.app/music/"><picture><source media="(prefers-reduced-motion: reduce) and (max-width: 640px)" srcset="docs/readme/look/lyrics-m-still.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/look/lyrics-still.webp"><source media="(max-width: 640px)" srcset="docs/readme/look/lyrics-m.webp"><img src="docs/readme/look/lyrics.webp" width="100%" alt="Lyrics, word by word. Each word lights up as it’s sung. Lyrics come from ten sources, with translations, and with pronunciation for languages like Japanese, Korean and Arabic."></picture></a>
