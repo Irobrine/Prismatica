@@ -3231,6 +3231,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube сейчас ограничивает запросы. Попробуй через несколько минут.</string>
     <string name="youtube_is_refusing_connection">YouTube сейчас отклоняет запросы с твоего интернет-подключения. Попробуй позже или через другое подключение.</string>
     <string name="prism_music_is_having_trouble_right">У YouTube Music сейчас проблемы. Попробуй чуть позже.</string>
+    <string name="playlist_came_empty">YouTube Music ничего не прислал для этого плейлиста. Возможно, он приватный или удалён.</string>
     <string name="pairing_codes_when_another_device_wants">Коды связывания, когда другое устройство хочет играть здесь</string>
     <string name="new_releases">Новинки</string>
     <string name="new_music_from_artists_you_follow">Новая музыка исполнителей, за которыми ты следишь</string>

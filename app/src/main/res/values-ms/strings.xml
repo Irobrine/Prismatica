@@ -3222,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube sedang mengehadkan permintaan sekarang. Cuba lagi dalam beberapa minit.</string>
     <string name="youtube_is_refusing_connection">YouTube sedang menolak permintaan daripada sambungan internet anda sekarang. Cuba lagi nanti, atau dengan sambungan lain.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music sedang menghadapi masalah sekarang. Cuba lagi sebentar nanti.</string>
+    <string name="playlist_came_empty">YouTube Music tidak menghantar apa-apa untuk senarai main ini. Mungkin ia peribadi atau telah dipadam.</string>
     <string name="pairing_codes_when_another_device_wants">Kod gandingan apabila peranti lain mahu bermain di sini</string>
     <string name="new_releases">Keluaran baharu</string>
     <string name="new_music_from_artists_you_follow">Muzik baharu daripada artis yang anda ikuti</string>

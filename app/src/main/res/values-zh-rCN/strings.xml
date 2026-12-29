@@ -3222,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube 目前正在限制请求。请过几分钟再试。</string>
     <string name="youtube_is_refusing_connection">YouTube 目前正在拒绝来自你的网络连接的请求。请稍后再试，或换一个网络连接。</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music 目前遇到问题。请稍后再试。</string>
+    <string name="playlist_came_empty">YouTube Music 没有返回此播放列表的内容。它可能是私享的，或已被删除。</string>
     <string name="pairing_codes_when_another_device_wants">其他设备想在这里播放时的配对代码</string>
     <string name="new_releases">新发行</string>
     <string name="new_music_from_artists_you_follow">你关注的艺人的新音乐</string>

@@ -3225,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">A YouTube most korlátozza a kéréseket. Próbáld újra néhány perc múlva.</string>
     <string name="youtube_is_refusing_connection">A YouTube most elutasítja az internetkapcsolatodról érkező kéréseket. Próbáld újra később, vagy egy másik kapcsolaton.</string>
     <string name="prism_music_is_having_trouble_right">A YouTube Musicnak most gondjai vannak. Próbáld újra kicsit később.</string>
+    <string name="playlist_came_empty">A YouTube Music semmit sem küldött ehhez a lejátszási listához. Lehet, hogy privát, vagy törölték.</string>
     <string name="pairing_codes_when_another_device_wants">Párosítókódok, amikor egy másik eszköz itt szeretne lejátszani</string>
     <string name="new_releases">Új megjelenések</string>
     <string name="new_music_from_artists_you_follow">Új zene a követett előadóidtól</string>

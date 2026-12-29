@@ -1056,7 +1056,7 @@ class YouTubeMusic(
         // I551 (#976): neither a name nor a song is no answer, not an empty playlist (a really empty one has its header).
         // As a failure the kept copy is shown, or Try again; as a page it was "Playlist, 0 songs" and took the copy's place.
         if (header == null && songs.isEmpty() && itemToken(res) == null && !isEpisodesForLater(playlistId) && playlistId.removePrefix("VL") != "LM") {
-            throw java.io.IOException("an empty answer for a playlist")
+            throw java.io.IOException(CoreStrings.text(CoreText.PLAYLIST_CAME_EMPTY))
         }
         val canEditSlots = base.owned || (isEpisodesForLater(playlistId) && api.signedIn)
         return base.copy(

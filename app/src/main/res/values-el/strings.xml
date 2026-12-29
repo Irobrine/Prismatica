@@ -3225,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">Το YouTube περιορίζει τα αιτήματα αυτή τη στιγμή. Δοκίμασε ξανά σε λίγα λεπτά.</string>
     <string name="youtube_is_refusing_connection">Το YouTube απορρίπτει αυτή τη στιγμή τα αιτήματα από τη σύνδεσή σου στο διαδίκτυο. Δοκίμασε ξανά αργότερα ή με άλλη σύνδεση.</string>
     <string name="prism_music_is_having_trouble_right">Το YouTube Music έχει πρόβλημα αυτή τη στιγμή. Δοκίμασε ξανά σε λίγο.</string>
+    <string name="playlist_came_empty">Το YouTube Music δεν έστειλε τίποτα για αυτή την playlist. Ίσως είναι ιδιωτική ή έχει διαγραφεί.</string>
     <string name="pairing_codes_when_another_device_wants">Κωδικοί σύζευξης όταν άλλη συσκευή θέλει να παίξει εδώ</string>
     <string name="new_releases">Νέες κυκλοφορίες</string>
     <string name="new_music_from_artists_you_follow">Νέα μουσική από καλλιτέχνες που ακολουθείς</string>

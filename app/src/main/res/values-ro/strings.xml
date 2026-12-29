@@ -3228,6 +3228,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube limitează cererile acum. Încearcă din nou peste câteva minute.</string>
     <string name="youtube_is_refusing_connection">YouTube refuză acum cererile de la conexiunea ta la internet. Încearcă din nou mai târziu sau cu altă conexiune.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music are probleme acum. Încearcă din nou puțin mai târziu.</string>
+    <string name="playlist_came_empty">YouTube Music nu a trimis nimic pentru acest playlist. Poate fi privat sau șters.</string>
     <string name="pairing_codes_when_another_device_wants">Coduri de asociere când alt dispozitiv vrea să redea aici</string>
     <string name="new_releases">Lansări noi</string>
     <string name="new_music_from_artists_you_follow">Muzică nouă de la artiștii pe care îi urmărești</string>

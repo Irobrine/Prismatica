@@ -3231,6 +3231,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube teď omezuje požadavky. Zkus to znovu za pár minut.</string>
     <string name="youtube_is_refusing_connection">YouTube teď odmítá požadavky z tvého internetového připojení. Zkus to znovu později nebo přes jiné připojení.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music má teď potíže. Zkus to znovu za chvíli.</string>
+    <string name="playlist_came_empty">YouTube Music k tomuto playlistu nic neposlal. Možná je soukromý nebo smazaný.</string>
     <string name="pairing_codes_when_another_device_wants">Párovací kódy, když tu chce hrát jiné zařízení</string>
     <string name="new_releases">Novinky</string>
     <string name="new_music_from_artists_you_follow">Nová hudba od interpretů, které sleduješ</string>

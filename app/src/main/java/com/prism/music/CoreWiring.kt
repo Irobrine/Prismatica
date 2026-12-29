@@ -83,6 +83,7 @@ object AndroidCoreText : CoreStrings.Source {
         CoreText.THE_LYRICS_SAVED_INSIDE_THE_SONG_S_FILE -> R.string.the_lyrics_saved_inside_the_song_s_file
         CoreText.THIS_LIVE_STREAM_CAN_T_BE -> R.string.this_live_stream_can_t_be
         CoreText.THIS_SONG_NEEDS_YOUTUBE_MUSIC_PREMIUM -> R.string.this_song_needs_youtube_music_premium
+        CoreText.PLAYLIST_CAME_EMPTY -> R.string.playlist_came_empty
         CoreText.TOP_RESULTS -> R.string.top_results
         CoreText.TRANSLATE_RETURNED_HTTP -> R.string.translate_returned_http
         CoreText.UNISON -> R.string.unison

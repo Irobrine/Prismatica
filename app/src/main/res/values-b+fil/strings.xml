@@ -3225,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">Nililimitahan ng YouTube ang mga request ngayon. Subukan ulit pagkalipas ng ilang minuto.</string>
     <string name="youtube_is_refusing_connection">Tinatanggihan ng YouTube ang mga request mula sa koneksyon mo sa internet ngayon. Subukan ulit mamaya, o sa ibang koneksyon.</string>
     <string name="prism_music_is_having_trouble_right">May problema ang YouTube Music ngayon. Subukan ulit mamaya.</string>
+    <string name="playlist_came_empty">Walang ipinadala ang YouTube Music para sa playlist na ito. Baka pribado ito o na-delete na.</string>
     <string name="pairing_codes_when_another_device_wants">Mga pairing code kapag gustong mag-play dito ng ibang device</string>
     <string name="new_releases">Mga bagong release</string>
     <string name="new_music_from_artists_you_follow">Bagong musika mula sa mga artist na fina-follow mo</string>

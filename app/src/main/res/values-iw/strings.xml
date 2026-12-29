@@ -3228,6 +3228,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube מגביל בקשות כרגע. נסה שוב בעוד כמה דקות.</string>
     <string name="youtube_is_refusing_connection">YouTube דוחה כרגע בקשות מחיבור האינטרנט שלך. נסה שוב מאוחר יותר, או בחיבור אחר.</string>
     <string name="prism_music_is_having_trouble_right">ל-YouTube Music יש בעיה כרגע. נסה שוב בעוד מעט.</string>
+    <string name="playlist_came_empty">YouTube Music לא שלח כלום עבור הפלייליסט הזה. ייתכן שהוא פרטי או שנמחק.</string>
     <string name="pairing_codes_when_another_device_wants">קודי התאמה כשמכשיר אחר רוצה לנגן כאן</string>
     <string name="new_releases">הוצאות חדשות</string>
     <string name="new_music_from_artists_you_follow">מוזיקה חדשה מאומנים שאתה עוקב אחריהם</string>

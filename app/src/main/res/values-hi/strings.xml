@@ -3225,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube अभी अनुरोध सीमित कर रहा है। कुछ मिनट में फिर से कोशिश करें।</string>
     <string name="youtube_is_refusing_connection">YouTube अभी आपके इंटरनेट कनेक्शन से आने वाले अनुरोध अस्वीकार कर रहा है। बाद में फिर से कोशिश करें, या किसी दूसरे कनेक्शन से।</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music में अभी दिक्कत है। थोड़ी देर में फिर से कोशिश करें।</string>
+    <string name="playlist_came_empty">YouTube Music ने इस प्लेलिस्ट के लिए कुछ नहीं भेजा। हो सकता है कि यह निजी हो या हटा दी गई हो।</string>
     <string name="pairing_codes_when_another_device_wants">जब कोई दूसरा डिवाइस यहां चलाना चाहे तो पेयरिंग कोड</string>
     <string name="new_releases">नई रिलीज़</string>
     <string name="new_music_from_artists_you_follow">आपके फ़ॉलो किए कलाकारों का नया संगीत</string>

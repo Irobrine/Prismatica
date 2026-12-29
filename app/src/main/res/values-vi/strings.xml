@@ -3222,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube đang giới hạn yêu cầu. Hãy thử lại sau vài phút.</string>
     <string name="youtube_is_refusing_connection">YouTube đang từ chối yêu cầu từ kết nối Internet của bạn. Hãy thử lại sau hoặc dùng kết nối khác.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music đang gặp sự cố. Hãy thử lại sau ít phút.</string>
+    <string name="playlist_came_empty">YouTube Music không gửi gì cho danh sách phát này. Có thể danh sách ở chế độ riêng tư hoặc đã bị xóa.</string>
     <string name="pairing_codes_when_another_device_wants">Mã ghép nối khi thiết bị khác muốn phát nhạc ở đây</string>
     <string name="new_releases">Bản phát hành mới</string>
     <string name="new_music_from_artists_you_follow">Nhạc mới từ các nghệ sĩ bạn theo dõi</string>

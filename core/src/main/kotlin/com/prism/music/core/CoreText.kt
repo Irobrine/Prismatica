@@ -57,6 +57,7 @@ enum class CoreText(val key: String, val english: String) {
     SIGN_IN_TO_PLAY_AGE_RESTRICTED("sign_in_to_play_age_restricted", "Sign in to play age-restricted songs"),
     SONGS("songs", "Songs"),
     SYNCED_BY_YOU("synced_by_you", "Synced by you"),
+    PLAYLIST_CAME_EMPTY("playlist_came_empty", "YouTube Music sent nothing for this playlist. It may be private or deleted."),
     THE_LYRICS_SAVED_INSIDE_THE_SONG_S_FILE("the_lyrics_saved_inside_the_song_s_file", "The lyrics saved inside the song's file"),
     THIS_LIVE_STREAM_CAN_T_BE("this_live_stream_can_t_be", "This live stream can't be played"),
     THIS_SONG_NEEDS_YOUTUBE_MUSIC_PREMIUM("this_song_needs_youtube_music_premium", "This song needs YouTube Music Premium: sign in with a Premium account to play it"),

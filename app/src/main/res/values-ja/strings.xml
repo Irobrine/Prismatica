@@ -3222,6 +3222,7 @@
     <string name="youtube_is_limiting_requests_right_now">現在 YouTube がリクエストを制限しています。数分後にもう一度お試しください。</string>
     <string name="youtube_is_refusing_connection">現在 YouTube はお使いのインターネット接続からのリクエストを拒否しています。しばらくしてから、または別の接続で再試行してください。</string>
     <string name="prism_music_is_having_trouble_right">現在 YouTube Music で問題が発生しています。しばらくしてからもう一度お試しください。</string>
+    <string name="playlist_came_empty">YouTube Music からこのプレイリストの内容が届きませんでした。非公開か、削除された可能性があります。</string>
     <string name="pairing_codes_when_another_device_wants">別のデバイスがここで再生しようとしたときのペア設定コード</string>
     <string name="new_releases">新作</string>
     <string name="new_music_from_artists_you_follow">フォローしているアーティストの新曲</string>

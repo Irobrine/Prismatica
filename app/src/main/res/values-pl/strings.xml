@@ -3231,6 +3231,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube ogranicza teraz liczbę żądań. Spróbuj ponownie za kilka minut.</string>
     <string name="youtube_is_refusing_connection">YouTube odrzuca teraz żądania z twojego połączenia internetowego. Spróbuj ponownie później albo przez inne połączenie.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music ma teraz problemy. Spróbuj za chwilę.</string>
+    <string name="playlist_came_empty">YouTube Music nic nie przysłał dla tej playlisty. Może być prywatna albo usunięta.</string>
     <string name="pairing_codes_when_another_device_wants">Kody parowania, gdy inne urządzenie chce tu odtwarzać</string>
     <string name="new_releases">Nowe wydania</string>
     <string name="new_music_from_artists_you_follow">Nowa muzyka obserwowanych wykonawców</string>

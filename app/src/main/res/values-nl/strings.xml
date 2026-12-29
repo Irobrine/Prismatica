@@ -3225,6 +3225,7 @@
     <string name="youtube_is_limiting_requests_right_now">YouTube beperkt op dit moment verzoeken. Probeer het over een paar minuten opnieuw.</string>
     <string name="youtube_is_refusing_connection">YouTube weigert op dit moment verzoeken van je internetverbinding. Probeer het later opnieuw, of via een andere verbinding.</string>
     <string name="prism_music_is_having_trouble_right">YouTube Music heeft op dit moment problemen. Probeer het zo opnieuw.</string>
+    <string name="playlist_came_empty">YouTube Music stuurde niets voor deze playlist. Misschien is deze privé of verwijderd.</string>
     <string name="pairing_codes_when_another_device_wants">Koppelcodes als een ander apparaat hier wil afspelen</string>
     <string name="new_releases">Nieuwe releases</string>
     <string name="new_music_from_artists_you_follow">Nieuwe muziek van artiesten die je volgt</string>
