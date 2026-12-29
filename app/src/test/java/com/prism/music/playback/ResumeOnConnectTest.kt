@@ -91,6 +91,41 @@ class ResumeOnConnectTest {
         it.extras.getCharSequence("android.title")?.contains("connected") == true
     }
 
+    /** 1.9.2's check (R16): "When another app makes a sound: Pause" pauses as a request too; that isn't the listener. */
+    @Test fun anotherAppsSoundIsNotTheListenersPause() {
+        c.settings.setOtherSounds(com.prism.music.data.prefs.OtherSounds.PAUSE)
+        until("set") { c.settings.current.behavior.otherSounds == com.prism.music.data.prefs.OtherSounds.PAUSE }
+        val s = Robolectric.buildService(PlaybackService::class.java).create().also { service = it }.get()
+        idle()
+        s.player.setMediaSource(androidx.media3.exoplayer.source.SilenceMediaSource(60_000_000))
+        s.player.prepare()
+        fun focus(change: Int) {
+            audio().lastAudioFocusRequest.listener.onAudioFocusChange(change)
+            idle()
+        }
+        fun play() {
+            s.player.play()
+            until("focus asked") { audio().lastAudioFocusRequest != null }
+            assertTrue(s.player.playWhenReady)
+        }
+        play()
+        focus(AudioManager.AUDIOFOCUS_LOSS)
+        assertFalse(s.player.playWhenReady)
+        assertEquals(ResumeStop.OTHER, resume.memory().stop)
+        play()
+        s.player.pause()
+        idle()
+        assertEquals("the listener's own", ResumeStop.LISTENER, resume.memory().stop)
+        // Paused by the listener while a voice has the music held: the player reports nothing then.
+        play()
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertEquals(ResumeStop.OTHER, resume.memory().stop)
+        s.listenerPaused()
+        idle()
+        assertEquals(ResumeStop.LISTENER, resume.memory().stop)
+        c.settings.setOtherSounds(com.prism.music.data.prefs.OtherSounds.LOWER)
+    }
+
     @Test fun aPickedDeviceStartsTheServiceWhichPlaysTheSavedQueue() {
         audio().setOutputDevices(listOf(output))
         connect()

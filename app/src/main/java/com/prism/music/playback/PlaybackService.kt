@@ -1694,7 +1694,8 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (playWhenReady) carQuietPrepare = false
-        c.resumeOnConnect.playChanged(playWhenReady, byListener = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        // (A pause [PauseOnDuckFocus] made for another app's sound comes as a request too, and isn't the listener's.)
+        c.resumeOnConnect.playChanged(playWhenReady, byListener = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && pauseOnDuck?.pausedByFocus != true)
         // #216: the explicit song left current when none that may play came after it stays paused, whatever presses Play.
         if (!playWhenReady || c.queue.followingHost) return
         val song = player.currentMediaItem?.toSong() ?: return
@@ -3685,6 +3686,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 },
                 // I445: read at each loss, so a change between Pause and Keep playing needs no new focus request.
                 keepPlaying = { c.settings.current.behavior.otherSounds == OtherSounds.KEEP },
+                pausedInHold = { c.resumeOnConnect.playChanged(false, byListener = true) },
             )
             pauseOnDuck = focus
             player.addListener(focus)

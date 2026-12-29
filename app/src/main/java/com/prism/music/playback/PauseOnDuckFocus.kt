@@ -28,6 +28,8 @@ import androidx.media3.common.Player
 class PauseOnDuckFocus(
     private val focus: FocusPort,
     private val controls: Controls,
+    /** The listener paused while the music was already held for a voice: the player reports nothing then. */
+    private val pausedInHold: () -> Unit = {},
     /** I445: "Keep playing" is chosen now (a may-duck loss then changes nothing); otherwise it pauses. */
     private val keepPlaying: () -> Boolean = { false },
 ) : Player.Listener {
@@ -52,6 +54,9 @@ class PauseOnDuckFocus(
 
     private var hasFocus = false
     private var resumeOnGain = false
+    /** The pause the player is on is ours (another app took the sound), not the listener's. */
+    var pausedByFocus = false
+        private set
     /** The `playWhenReady` our own [Controls.pause] / [Controls.play] is about to report. */
     private var expectPlayWhenReady: Boolean? = null
     private var released = false
@@ -79,6 +84,7 @@ class PauseOnDuckFocus(
         expectPlayWhenReady = null
         if (resumeOnGain) {
             resumeOnGain = false
+            pausedInHold()
             abandonFocus()
             AudioDiagnostics.log("state", "stays paused: paused by the listener while the navigation voice spoke")
         }
@@ -86,6 +92,7 @@ class PauseOnDuckFocus(
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (released) return
+        if (playWhenReady) pausedByFocus = false
         if (expectPlayWhenReady == playWhenReady) {
             expectPlayWhenReady = null
             return
@@ -131,8 +138,7 @@ class PauseOnDuckFocus(
                 resumeOnGain = false
                 abandonFocus()
                 if (controls.playWhenReady) {
-                    expectPlayWhenReady = false
-                    controls.pause()
+                    pauseForFocus()
                     AudioDiagnostics.log("state", "paused: audio focus lost")
                 }
             }
@@ -143,8 +149,7 @@ class PauseOnDuckFocus(
                 hasFocus = false
                 if (controls.playWhenReady) {
                     resumeOnGain = true
-                    expectPlayWhenReady = false
-                    controls.pause()
+                    pauseForFocus()
                     AudioDiagnostics.log(
                         "state",
                         if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) "paused: transient audio focus loss"
@@ -174,20 +179,20 @@ class PauseOnDuckFocus(
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
                 hasFocus = false
                 resumeOnGain = true
-                if (controls.playWhenReady) {
-                    expectPlayWhenReady = false
-                    controls.pause()
-                }
+                if (controls.playWhenReady) pauseForFocus()
             }
             else -> {
                 hasFocus = false
                 resumeOnGain = false
-                if (controls.playWhenReady) {
-                    expectPlayWhenReady = false
-                    controls.pause()
-                }
+                if (controls.playWhenReady) pauseForFocus()
             }
         }
+    }
+
+    private fun pauseForFocus() {
+        expectPlayWhenReady = false
+        pausedByFocus = true // Before the pause: the service's listener hears of it first.
+        controls.pause()
     }
 
     private fun abandonFocus() {
