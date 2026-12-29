@@ -1087,10 +1087,12 @@ private suspend fun androidx.lifecycle.Lifecycle.tickOnSoundNotice(
         override fun onReceive(c: Context?, intent: android.content.Intent?) { notices.trySend(Unit) }
     }
     am?.registerAudioDeviceCallback(devices, null)
-    // The timer covers an Android that doesn't send it.
+    // The timer covers an Android that doesn't send it. On the app, not the page: Android takes a closed page's receivers away
+    // by itself, and a reading still under way then ended here with a crash ("Receiver not registered").
+    val app = context.applicationContext
     receiver?.let {
         androidx.core.content.ContextCompat.registerReceiver(
-            context, it, android.content.IntentFilter(VOLUME_CHANGED), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            app, it, android.content.IntentFilter(VOLUME_CHANGED), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
     try {
@@ -1101,7 +1103,7 @@ private suspend fun androidx.lifecycle.Lifecycle.tickOnSoundNotice(
         }
     } finally {
         am?.unregisterAudioDeviceCallback(devices)
-        receiver?.let { context.unregisterReceiver(it) }
+        receiver?.let { app.unregisterReceiver(it) }
     }
 }
 

@@ -3,6 +3,8 @@ package com.prism.music
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.prism.music.ui.player.FollowVolume
@@ -58,5 +60,24 @@ class SoundNoticeTest {
         compose.mainClock.advanceTimeBy(6_000)
         frames(8)
         assertEquals(1f, volume.level)
+    }
+
+    /** The lock screen closed while the volume was being read: Android had taken its receivers away, and the app crashed (1.9.2's check). */
+    @Test fun aPageClosedWhileTheVolumeIsReadEndsQuietly() {
+        val closed = object : android.content.ContextWrapper(context) {
+            override fun unregisterReceiver(receiver: android.content.BroadcastReceiver?) =
+                throw IllegalArgumentException("Receiver not registered: $receiver")
+        }
+        var shown by androidx.compose.runtime.mutableStateOf(true)
+        val volume = PlayerVolume(context)
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalContext provides closed) {
+                if (shown) FollowVolume(volume)
+            }
+        }
+        compose.waitForIdle()
+        shown = false
+        compose.waitForIdle()
+        frames(3)
     }
 }

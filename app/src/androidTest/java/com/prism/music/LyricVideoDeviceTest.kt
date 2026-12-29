@@ -71,8 +71,9 @@ class LyricVideoDeviceTest {
             assertEquals("one track, no sound", 1, reader.trackCount)
             val format = reader.getTrackFormat(0)
             assertEquals(MediaFormat.MIMETYPE_VIDEO_AVC, format.getString(MediaFormat.KEY_MIME))
-            assertEquals(width, format.getInteger(MediaFormat.KEY_WIDTH))
-            assertEquals(height, format.getInteger(MediaFormat.KEY_HEIGHT))
+            // (An encoder that can't make that size, as the Android 9 emulator's, gets the next smaller one of the same shape: [videoSize].)
+            val size = format.getInteger(MediaFormat.KEY_WIDTH) to format.getInteger(MediaFormat.KEY_HEIGHT)
+            assertTrue("$size", size in listOf(1f, 0.75f, 0.5f).map { (width * it).toInt() to (height * it).toInt() })
             val length = format.getLong(MediaFormat.KEY_DURATION) / 1_000_000f
             assertTrue("$length s", abs(length - seconds) < 0.15f)
             reader.selectTrack(0)
