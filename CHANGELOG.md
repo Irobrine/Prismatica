@@ -10,10 +10,10 @@ The new things below are in the Android app; a line says so when it is on Window
 
 ### New
 
-- **Prism is now Prism Music:** the app has its full name under the icon, in every sentence and all 32 languages, on TV, on the Windows window and in the installer. "Prism" on its own is now the family of apps. Nothing else changes, and updates keep your library and settings.
+- **Prism is now Prism Music:** the app has its full name under the icon, on its screens in all 32 languages, on TV, on the Windows window and in the installer. "Prism" on its own is now the family of apps. Nothing else changes, and updates keep your library and settings.
 - **Radios that adapt to you:** skip two songs by one artist right away and that artist's songs move back in radios and Autoplay, further with each skip, and hearing one through brings them back. Like a song, and some of the next ones are close to it. Only songs Prism Music picked move, and it's forgotten when the session ends. "Adapt as I listen" under Playback turns it off.
 - **Radios that keep to your language:** when most of the last few songs you heard share a language, songs clearly in another one move back in radios and Autoplay. Prism Music goes by the letters in titles, lyrics already on your phone and genres it knows, so it can't always tell, and a mixed session is left alone. The same switch turns it off.
-- **Suggested songs under your playlists:** a few songs that fit, each added with one tap, at the end of a playlist you can change. Off until you turn it on under Recommendations & history (#880).
+- **Suggested songs under your playlists:** a few songs that fit, each added with one tap, at the end of a playlist you can change. Off until you turn it on in Settings → Recommendations (#880).
 - **Continue on Home:** albums, playlists and podcasts you stopped halfway, in one row. A tap carries on where you left off. On for new installs, offered once to everyone else.
 - **For right now on Home:** a row of what you usually play around this hour, on weekdays or weekends, from the history on your phone. Add it in Customize Home.
 - **Not now:** leave a song or an artist out of Prism Music's picks for 30 days from its ⋯ menu, without changing your taste. Undo right away, or bring it back under Exclusions.
@@ -34,12 +34,12 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Tablets use the room:** song lists in two columns, the artist beside their music, and more shortcuts, genres and moods across Home and Search.
 - **Keep playing through short sounds:** when another app plays a notification or a voice, the music can go on at full volume. Settings → Playback → When another app makes a sound, which also holds Pause; lowering the volume stays the default.
 - **Play when a device connects:** pick your car or headphones once in Settings → Car, and Prism Music plays on from where it stopped when they connect. A trial, off until you pick a device; whether it works depends on your phone and your car.
-- **Linux:** A first Linux build of the desktop app to try, from chewygander's work.
+- **Linux:** a first trial build of the desktop app for testers, from chewygander's work (#897).
 - **Three phone settings reach Windows:** show the output device as an icon, square music video cards on Home, and leave Milestones off Replay. Music video cards on Home are now wide unless you pick Square.
 - **Share songs as Spotify links:** for friends who use Spotify. Turn it on under Settings → Accounts & sharing, with Spotify connected, on the phone and on Windows. With no sure match, no internet or a slow answer you get the usual link (#892, #800).
 - **Open song and album links from Spotify, Apple Music, Deezer and TIDAL:** share, tap or paste one, and Prism Music finds the same song or album on YouTube Music. When it isn't sure, it asks which one you mean. On Windows, paste the link into search (#800).
 - **Move in from another app:** bring your plays, liked songs and playlists from an InnerTune, Metrolist, ArchiveTune, ViVi or Echo backup. Settings → Accounts & sharing → Bring your history → Another app. The file is read on your phone, and importing it twice adds nothing twice. ViVi's CSV file brings liked songs only. Replay and Rewind count the plays once you turn them on under Count history from (#470).
-- Songs in a playlist that can't be played here any more: **Find them** looks for another recording of each and puts the ones you pick in their place.
+- Songs in a playlist that can't be played here anymore: **Find them** looks for another recording of each and puts the ones you pick in their place.
 - **Smooth order** in a playlist's sort menu: the whole list in DJ mode's order, to look at first and then save as a new playlist.
 - Color mesh: the movement slider now changes only the movement, and skin tones and oranges are no longer pushed as strong (#906).
 - **Same loudness for every song** no longer makes quiet, dynamic songs or steady bass sound rough. Songs it used to lift a lot now play a little softer.
@@ -70,7 +70,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Two new playlist sorts:** Least played and Not played lately.
 - **Prism Music name on shared cards:** lyric cards now carry the same small name as your other shared pictures, and Settings, Accounts & sharing has one switch for all of them. On by default.
 - **The support card comes sooner:** the one-time card on Home now shows after 30 hours of listening instead of 100. If you've already seen it, it won't come back.
-- **Mono audio:** both ears hear everything, for one earbud or hearing on one side. Settings → Sound quality. Prism Spatial is off while it's on. Hi-res songs follow the next time Prism Music starts.
+- **Mono audio:** both ears hear everything, for one earbud or hearing on one side. Settings → Sound & quality. Prism Spatial is off while it's on. Hi-res songs follow the next time Prism Music starts.
 - **Sleep timer by songs:** stop after 2, 3, 5 or 10 songs. Skipped songs don't count, and the player shows how many are left.
 - **Back to the line being sung:** scroll through the lyrics and a small button takes you back, also while the music is paused (#764).
 - **GitHub Sponsors:** Settings, Backup & about has a second way to support Prism Music, beside Ko-fi, on the phone and on Windows.
@@ -95,7 +95,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Library's Downloaded chip** shows your downloads.
 - **Loop a part** shows its tag in Immersive mode too.
 - **On TV:** Back returns to your place on an artist's page, closing a setting's list or its ⓘ returns to that setting, and Left no longer jumps to another settings page. A restored song shows its length, Home doesn't pull focus back from the side menu, and Sing's check can be read in full. A list of choices opens on the one in use, an audio file opened with Prism Music plays, and in Arabic, Hebrew and Persian the progress bar runs left to right and the remote's arrows close panels the right way.
-- **A music file that can't be opened any more** says so in plain words.
+- **A music file that can't be opened anymore** says so in plain words.
 - **After Android closes Prism Music while music plays** and restarts it by itself, the paused song no longer keeps it running in the background: soon after, it lets go, and the old player card goes too.
 - **Settings:** six explanations behind the ⓘ now name the choices and rows as they are called on screen. Long names of choices are shown whole.
 - **Full-screen lyrics:** with the controls hidden, the arrow back to the line being sung works on the first tap.
@@ -137,7 +137,10 @@ The new things below are in the Android app; a line says so when it is on Window
 - **On Windows, less work for your disk:** Prism Music writes much less while playing, clears covers it no longer needs and makes smaller backups.
 - **On Windows, downloads that failed offline** try again, also after you change the language.
 - **On Windows, casting:** one failed send to a speaker no longer changes the sound format.
-- **On Windows, keys and lists:** Ctrl and the arrows no longer change the song while you type, a double click on Save makes one smart playlist, and "Add to playlist" lists your own first.
+- **On Windows, keys and lists:** Ctrl and the arrows no longer change the song while you type, and a double click on Save makes one smart playlist.
+- **Add to playlist** lists your own playlists first.
+- **History with TalkBack:** each More button says which song it belongs to, and the search box has a name.
+- **On TV, "Translate into"** names the language set on the TV.
 - **On Windows, a Look you paste or open** is shown before you use it.
 - **Looks and Community Looks open sooner:** the cards draw their small previews one after another, where all of them at once made the page stand still for a moment.
 - **Self-test:** on the phone it no longer says songs can't be unlocked just because one is being unlocked or was a moment ago.

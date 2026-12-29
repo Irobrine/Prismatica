@@ -96,8 +96,8 @@ See [what’s in it and how far each part is](https://prismapps.app/music/next/)
 | **Podcasts** | Speed control, skip buttons, a memory of where you stopped, and video where the show has it. |
 | **No account needed** | Make playlists and save albums without signing in. Or sign in to sync your likes, playlists, albums and artists with YouTube Music. |
 | **Bring your history** | Bring in your plays and playlists from Spotify's data download, YouTube Music or Last.fm. They stay on your phone. |
-| **Connect other services** | Optional Last.fm scrobbling and Discord status. Spotify connects through a free developer app you make yourself, not a regular Spotify sign-in, and Prism Music walks you through it. |
-| **Your language** | Prism Music comes in 31 languages. They were translated by AI (Claude), so [corrections are welcome](CONTRIBUTING.md#translations). |
+| **Connect other services** | Optional Last.fm scrobbling and Discord status. Spotify connects with a read-only sign-in (unofficial) or a free developer app you make yourself, and Prism Music walks you through it. |
+| **Your language** | Prism Music comes in 32 languages. All but English were translated by AI (Claude), so [corrections are welcome](CONTRIBUTING.md#translations). |
 | **Slower phones** | Performance mode is one switch that makes Prism Music much lighter to run. |
 
 </details>
@@ -175,6 +175,7 @@ Prism Music connects directly from your phone to YouTube Music, to lyric service
 - **Song recognition** sends an audio fingerprint to Shazam, never the sound itself.
 - **Lyrics translation** and some pronunciation guides send the lyrics' text to Google Translate.
 - **Share to LRCLIB** sends lyrics you synced yourself to [LRCLIB](https://lrclib.net), only when you tap it. It shows you everything first: the song's title, artist, album, length and the lyrics. No account and nothing about you.
+- **A link from Spotify, Apple Music, Deezer or TIDAL** that you open in Prism Music asks that service which song or album it is.
 - **Extras you turn on,** such as Last.fm, Spotify, Discord, Wikipedia bios and RSS podcasts, talk to those services.
 
 Listen Together, Blend and moving playback to another phone only talk to other devices on your Wi-Fi, and only while they're open. A party link holds only the songs and the start time, and goes only to the people you send it to.

@@ -61,7 +61,7 @@ These are on the phone, unless a line says otherwise.
 
 - **Deleted a playlist?** Tap **Undo**, or find it for 30 days under **Recently deleted** at the bottom of Library's playlists, with **Restore**.
 - **Folders in folders:** hold a folder and pick **Move to a folder**. It goes one level deep.
-- **Songs that can't be played here any more:** a playlist says how many at the top. Tap **Find them**, pick the recordings you want, and confirm.
+- **Songs that can't be played here anymore:** a playlist says how many at the top. Tap **Find them**, pick the recordings you want, and confirm.
 - **Smooth order:** in a playlist's sort menu. It puts the whole list in DJ mode's order for you to look at, then you save it as a new playlist or keep the order.
 - **More ways to sort and filter:** playlists also sort by **Least played** and **Not played lately**, and smart playlists can filter by title, year and when you last played the artist.
 - **Save as a file:** in the **⋯** menu of a playlist, Liked Songs or an album, as M3U8 or CSV.
@@ -101,7 +101,7 @@ Once you're signed in, the Spotify card has switches for **Your playlists** (wit
 This is Spotify's official way, but you need Spotify Premium to make the app. Prism Music walks you through it in **Settings → Accounts & sharing → Spotify → Use your own developer app**:
 
 1. Tap **Open the dashboard** and log in to [Spotify's developer dashboard](https://developer.spotify.com/dashboard). Accept the developer terms if it asks.
-2. Tap **Create app**. Any name and description will do (for example "My Prism"). The website can stay empty.
+2. Tap **Create app**. Any name and description will do (for example "My Prism Music"). The website can stay empty.
 3. Under **Redirect URIs**, add exactly `http://127.0.0.1:43827/callback` (in Prism Music, tap the **Redirect URI** row to copy it), then tap **Add**.
 4. Under "Which API/SDKs are you planning to use?", tick **Web API**. Agree to the terms and tap **Save**.
 5. In your new app's settings, copy the **Client ID**. Prism Music doesn't need the Client secret.
@@ -256,7 +256,7 @@ Settings has 17 pages in five groups.
 | Page | What you'll find there |
 |---|---|
 | **Playback** | What plays when your queue ends, music videos and explicit songs, queue and shuffle, **Transitions** (crossfade, **Blend when I skip**, DJ-style beat matching), start-up speed and pitch, the sleep timer fade, **When another app makes a sound**, **Stop when swiped away**, **Phone face down** |
-| **Sound & quality** | **Lossless playback**, quality on mobile data, Premium quality, video quality, **Same loudness for every song**, **Mono sound** (both ears hear everything), **Prism Spatial**, the **Equalizer**, **Skip silence** |
+| **Sound & quality** | **Lossless playback**, quality on mobile data, Premium quality, video quality, **Same loudness for every song**, **Mono audio** (both ears hear everything), **Prism Spatial**, the **Equalizer**, **Skip silence** |
 | **Gestures & buttons** | What taps and swipes do on the cover and the mini player, holding next or previous to seek, haptics, **Swipe up for the queue**, notification and car buttons, **Lock to portrait**, picture-in-picture |
 
 ### Your music
@@ -335,7 +335,7 @@ A Look keeps colors, fonts, icons, backgrounds, the player and the lyrics' look 
 - **Sign the TV in:** on the TV, choose **Sign in with your phone** and scan the QR code with your phone. Your account goes over your home network, encrypted. Discord and Last.fm stay on your phone.
 - **Use your phone as a remote:** in the phone's player, tap the device button (**Play on**), find the TV under **Prism Music devices**, and tap **Remote**. **Bring my Prism Music** copies your history, likes and Prism Music playlists to the TV.
 - **A song's menu** (new in 1.9.2): hold OK on a song to play it next, add it to the queue, like it, or go to its album or artist. In the queue you can also remove it.
-- **Playback on the TV** (new in 1.9.2): the TV's settings have the sleep timer, **When the queue ends**, **Mono sound** and **Show only the translation**. The sleep timer is in the player's menu too.
+- **Playback on the TV** (new in 1.9.2): the TV's settings have the sleep timer, **When the queue ends** and **Mono audio**. The sleep timer is in the player's menu too.
 - **Black screen** (new in 1.9.2), in the player's menu: the picture goes black while the music plays on. Any key brings it back, except the volume keys.
 - **Smart playlists** (new in 1.9.2) find new songs by their rules on the TV, where it has what they need. Rules about sound, downloads or the last days keep the list your phone sent.
 - **A playback log from the TV** (new in 1.9.2): turn on **Keep a playback log** under About in the TV's settings, then **Send to your phone** and scan the QR code. Both need the same Wi-Fi.
@@ -407,9 +407,9 @@ Prism Music starts by itself if it's open then, or its notification is showing. 
 - **Skip AI-made songs** (new in 1.9.0): turn it on in **Settings → Recommendations**. AI artists are left out of radios, autoplay and mixes. A song you tap yourself always plays, and **Allow this artist** in an artist's menu brings one back.
 - **Radios that listen back** (new in 1.9.2): skip two songs by one artist right away, and that artist moves back in radios and Autoplay. Like a song, and more like it follow. When you're listening in one language, songs clearly in another move back. It's forgotten when the session ends, and **Adapt as I listen** (Settings → Playback) turns it off. On the phone.
 - **Not now** (new in 1.9.2), in a song's or an artist's **⋯** menu: leaves it out of Prism Music's picks for 30 days. Bring it back under **Exclusions**.
-- **Continue** on Home (new in 1.9.2): albums, playlists and podcasts you stopped halfway. **For now** is a row of what you usually play around this hour. Add or remove either in **Customize Home**.
+- **Continue** on Home (new in 1.9.2): albums, playlists and podcasts you stopped halfway. **For right now** is a row of what you usually play around this hour. Add or remove either in **Customize Home**.
 - **Suggested songs under playlists** (new in 1.9.2): a few songs that fit, at the end of a playlist you can change. Turn it on in **Settings → Recommendations**.
-- **Fresh first** (new in 1.9.2): set **Settings → Playback → Shuffle** to it, and songs you heard in the last few days come later in a shuffle.
+- **Fewer repeats** (new in 1.9.2): set **Settings → Playback → Shuffle** to it, and songs you heard in the last few days come later in a shuffle.
 - **Podcasts** (new in 1.9.2): **New episodes** in a show's **⋯** menu tells you when it has one, each show keeps its own speed, and **Chapters** by the seek bar lists the parts of an episode. **Add a podcast by RSS** also brings in the OPML file another podcast app saved, or saves one of yours.
 - **Tune your radios:** Settings → Recommendations → familiar or new, hits or deep cuts, calm or energetic.
 - **Your taste** (new in 1.9.2), from Replay or **Settings → Recommendations**: the artists and genres your mixes lean on, what is turned down now and how to bring it back, and **Start fresh**. On the phone.
