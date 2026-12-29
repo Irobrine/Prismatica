@@ -2,6 +2,7 @@ package com.prism.music
 
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.PlaylistItem
+import com.prism.music.data.prefs.HomeSections
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,6 +66,21 @@ class SignInKeptTest {
         c.library.sync()
         assertEquals(emptyList<String>(), c.library.albums.value.map { it.id })
         assertEquals(emptyList<String>(), c.library.playlists.value.map { it.id })
+    }
+
+    /** A 1.9.1 backup restored: Home is the same in that session as after the next start (no Continue or Radios row). */
+    @Test fun anOlderBackupsHomeIsTheSameAtOnce() = runBlocking {
+        fun rows() = c.settings.current.home.layout.map { it.key }
+        // This start's own look at Home, on the store from before the restore.
+        c.settings.addNewHomeSections()
+        File(app.filesDir, "restore_settings.json").writeText("""{"parts":["SETTINGS"],"values":{"onboarded":"b:true"}}""")
+        c.backup.applyRestoredSettings()
+        until("the old Home") { c.settings.current.onboarded && HomeSections.CONTINUE !in rows() && HomeSections.RADIOS !in rows() }
+        val first = rows()
+        // The next start.
+        c.settings.addNewHomeSections()
+        c.settings.editNow { }
+        assertEquals(first, rows())
     }
 
     /** Google refusing the connection (403 and its "Sorry..." page, no JSON) isn't a sign-out: all stays, and Home says nothing. */

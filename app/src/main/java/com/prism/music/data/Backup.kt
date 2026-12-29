@@ -170,6 +170,8 @@ class Backup(private val c: AppContainer) {
             // 1.9.2 (I430): a backup made signed out has no sign-in to bring, and mustn't sign this phone out.
             val signIn = BackupPart.ACCOUNTS.name in r.parts && r.values["cookie"]?.contains("SAPISID") == true
             c.settings.fromBackup(r.values, settings = BackupPart.SETTINGS.name in r.parts, accounts = signIn)
+            // An older backup lacks the newest one-time Home steps: run now, not only at the next start, which changed Home.
+            if (BackupPart.SETTINGS.name in r.parts) c.settings.addNewHomeSections()
         }
         s.delete()
     }
