@@ -614,8 +614,15 @@ class LibraryRepository(private val c: AppContainer) {
                 // The copy kept for offline still had it: it was back at the next start without a connection.
                 persist(run, taken = true)
             }
-            .onFailure {
-                c.prismLibrary.dropDeleted(item.id)
+            .onFailure { e ->
+                val refused = owned.exceptionOrNull() is com.prism.music.data.innertube.InnerTubeException
+                if (refused && e is com.prism.music.data.innertube.InnerTubeException) c.prismLibrary.dropDeleted(item.id)
+                // A lost connection doesn't say whether YouTube deleted it: the copy stays, checked before a restore.
+                else {
+                    // Refused as not theirs to delete: a saved one is kept as saved.
+                    if (refused && songs != null && (item as? PlaylistItem)?.owned != true) keepCopy(item, false, songs, folder)
+                    c.prismLibrary.deletedCopy(item.id)?.let { c.prismLibrary.keepDeleted(it.copy(unsure = true)) }
+                }
                 // Only this one goes back: the list may have changed meanwhile.
                 val at = before.indexOfFirst { it.id == item.id }
                 ifStill(run) {
@@ -680,7 +687,11 @@ class LibraryRepository(private val c: AppContainer) {
         return runCatching {
             var say: String? = null
             var whole = true
-            val new = if (copy.saved != null) {
+            // Its delete's answer was lost and YouTube still has it: no second one.
+            val new = if (copy.unsure && fetchPlaylists().any { PrismLibrary.samePlaylist(it.id, copy.id) }) {
+                refreshCollections()
+                copy.id
+            } else if (copy.saved != null) {
                 c.ytm.setLibrarySaved(copy.id.removePrefix("VL"), true)
                 refreshCollections()
                 copy.id

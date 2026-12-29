@@ -371,6 +371,44 @@ class AccountSyncKeepsTest {
 
     // ---- F9: Recently deleted
 
+    /** The delete's answer is lost with the connection: the copy stays, and a playlist still there isn't made twice. */
+    @Test fun aLostConnectionKeepsTheCopyAndMakesNoDouble() = runBlocking {
+        var lost = true
+        account(2) { endpoint, body ->
+            when {
+                lost && (endpoint == "playlist/delete" || endpoint == "like/removelike") -> throw java.io.IOException("made-up: connection lost")
+                endpoint == "browse" && FakeAccountNet.PLAYLISTS in body -> 200 to FakeAccountNet.playlists("PLone")
+                else -> null
+            }
+        }
+        signIn()
+        c.library.playlists.value = listOf(playlist("PLone"))
+        assertTrue(c.library.deletePlaylist(playlist("PLone")).isFailure)
+        assertEquals(listOf(song(1), song(2)), keptSongs())
+        lost = false
+        assertTrue(c.library.restoreDeleted("PLone").isSuccess)
+        assertEquals("still on YouTube: none made", 0, net.bodies("playlist/create").size)
+        assertEquals(null, keptSongs())
+        until("once in Library") { c.library.playlists.value.map { it.id } == listOf("PLone") }
+    }
+
+    /** ...and one that did go is made again from the copy. */
+    @Test fun aLostAnswerAfterADeleteCanBeRestored() = runBlocking {
+        var lost = true
+        account(2) { endpoint, body ->
+            when {
+                lost && (endpoint == "playlist/delete" || endpoint == "like/removelike") -> throw java.io.IOException("made-up: connection lost")
+                endpoint == "browse" && FakeAccountNet.PLAYLISTS in body -> 200 to FakeAccountNet.playlists("PLother")
+                else -> null
+            }
+        }
+        signIn()
+        c.library.deletePlaylist(playlist("PLone"))
+        lost = false
+        assertTrue(c.library.restoreDeleted("PLone").isSuccess)
+        assertEquals(1, net.bodies("playlist/create").size)
+    }
+
     /** A playlist "PLone" of [n] songs that can be deleted and made again; [other] answers first. */
     private fun account(n: Int, other: (String, String) -> Pair<Int, String>? = { _, _ -> null }) {
         net.answer = { endpoint, body, _ ->
