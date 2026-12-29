@@ -218,6 +218,20 @@ class BuildRadioTest {
         assertTrue("autoplay waits for ever", !radios.filling(first))
     }
 
+    /** 1.9.2's check (R13): replaced while filling, then brought back from the earlier queues. */
+    @Test fun aRadioReplacedWhileFillingIsntLeftWaiting() {
+        val source = Fake().apply { slow = setOf("artist2") }
+        val radios = builder(source)
+        radios.start(RadioRecipe(listOf(artist(1), artist(2))))
+        until("second pick asked") { "artist2" in source.asked && queue().isNotEmpty() }
+        val first = c.queue.source.value
+        c.player.playQueue(listOf(song("album1"), song("album2")), 0, QueueSource(QueueKind.ALBUM, "An album"))
+        until("album") { queue() == listOf("album1", "album2") }
+        source.gate.complete(Unit)
+        until("no longer filling") { !radios.filling(first) }
+        assertEquals(listOf("album1", "album2"), queue())
+    }
+
     @Test fun offlineAndListeningAlongDoNotStart() {
         val source = Fake()
         assertTrue(!builder(source, online = false).start(RadioRecipe(listOf(artist(1)))))

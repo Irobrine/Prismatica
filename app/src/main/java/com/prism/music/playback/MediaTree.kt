@@ -348,7 +348,8 @@ class MediaTree(private val c: AppContainer, private val feeds: CarFeeds = CarFe
         folder(SHOW + id, title, subtitle, art, MediaMetadata.MEDIA_TYPE_PODCAST, grouped(group), "ic_auto_podcasts")
 
     private suspend fun accountShows(): List<PodcastItem> {
-        val who = c.settings.current.cookie
+        // The channel, not the sign-in alone: one cookie has several (brand accounts).
+        val who = c.settings.current.let { "${it.cookie}\n${it.authUser}\n${it.dataSyncId}" }
         val kept = accountKept?.takeIf { it.first == who }
         val now = android.os.SystemClock.elapsedRealtime()
         if (kept != null && now - kept.second < KEPT_MS) return kept.third

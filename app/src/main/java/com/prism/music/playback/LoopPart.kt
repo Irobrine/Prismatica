@@ -163,9 +163,10 @@ class PartLooper(private val c: AppContainer, private val connection: PlayerConn
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         val loop = _part.value ?: return
         // A seek inside the loop keeps it, one outside ends it. (A move to another song is a transition.)
-        if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
-            !LoopBounds.holds(newPosition.positionMs, loop)
-        ) end()
+        if (reason != Player.DISCONTINUITY_REASON_SEEK || oldPosition.mediaItemIndex != newPosition.mediaItemIndex) return
+        if (!LoopBounds.holds(newPosition.positionMs, loop)) end()
+        // Just past the end, the message there is already behind: round again from here.
+        else if (newPosition.positionMs > loop.endMs) again()
     }
 
     /** The song's end got there before the message (the file was shorter than it said): round again from there. */

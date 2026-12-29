@@ -125,6 +125,20 @@ class RefusedRunServiceTest {
         assertEquals(1, s.player.mediaItemCount)
     }
 
+    /** 1.9.2's check (R11): a song that failed part way is kept once; one that never played isn't kept at all. */
+    @Test fun whatWasHeardOfASongThatFailsIsKept() {
+        val s = Robolectric.buildService(PlaybackService::class.java).create().also { running = it }.get()
+        pass()
+        s.player.setMediaItems(songs.take(3).map { it.toMediaItem().buildUpon().setUri("file:///not/here/${it.id.takeLast(2)}.m4a").build() })
+        PlaybackService::class.java.getDeclaredField("accumulatedMs").apply { isAccessible = true }.setLong(s, 180_000)
+        s.player.playWhenReady = true
+        s.player.prepare()
+        fun plays() = runBlocking { c.db.plays().eventsSince(0) }.map { it.songId to it.playedMs }
+        soon("the third song") { s.player.currentMediaItemIndex == 2 }
+        repeat(30) { pass() }
+        assertEquals(listOf(songs[0].id to 180_000L), plays())
+    }
+
     @Test fun songsNeverHeardArentRecentlyPlayed() {
         val p = started(4)
         soon("the last one") { p.currentMediaItemIndex == 3 }

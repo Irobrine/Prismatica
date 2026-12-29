@@ -365,6 +365,20 @@ class OfflineWaitC27Test {
         }
     }
 
+    private fun heard(s: PlaybackService, ms: Long) =
+        PlaybackService::class.java.getDeclaredField("accumulatedMs").apply { isAccessible = true }.setLong(s, ms)
+
+    private fun plays() = kotlinx.coroutines.runBlocking { c.db.plays().eventsSince(0) }.map { it.songId to it.playedMs }
+
+    /** 1.9.2's check (R11): what was heard of the song that failed is kept, once, as Prism moves on. */
+    @Test(timeout = 90_000) fun movingOnOfflineKeepsWhatWasHeardOfTheFailedSong() {
+        onThePhone(download.id)
+        goneThenFails(listOf(streamed, download)) { heard(it, 180_000) }
+        waitFor("the play kept") { plays().isNotEmpty() }
+        pass(500)
+        assertEquals(listOf(streamed.id to 180_000L), plays())
+    }
+
     companion object {
         /** 20 s of silent 8 kHz 16-bit mono WAV. */
         private val WAV: ByteArray by lazy {
