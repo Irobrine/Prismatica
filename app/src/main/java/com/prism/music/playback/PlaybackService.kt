@@ -2071,6 +2071,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                             val to = if (!back && stoppedOn(id) && player.playWhenReady && offlineMoveAllowed() && !c.network.isOnline()) nextOnPhone() else null
                             if (to != null) {
                                 AudioDiagnostics.log("song", "$id: still offline: on to ${player.getMediaItemAt(to).mediaId}, which is on the phone")
+                                flushPlayTime() // (What was heard of it is kept: the seek finds no song to count.)
                                 untrack()
                                 player.seekTo(to, 0)
                                 player.prepare()
@@ -2239,6 +2240,7 @@ open class PlaybackService : MediaLibraryService(), Player.Listener {
                 return@launch
             }
             // (Not play(): paused meanwhile, the next song waits paused.)
+            flushPlayTime() // (What was heard of it is kept.)
             untrack() // (The song that won't play wasn't skipped by the listener.)
             player.seekToNextMediaItem()
             player.prepare()
