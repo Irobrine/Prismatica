@@ -2011,7 +2011,7 @@ private fun DownloadedCollections(visible: List<Song>, sort: SortMode, query: St
         // A single's page is one song: that's already in the list below.
         val (keptAlbums, keptPlaylists) = kept.orEmpty()
             // Songs marked to skip don't keep a list out of here (#221).
-            .filter { (id, p) -> stillKept(id, p, deleted.map { it.id }, account.map { it.id }) && p.songs.size >= 2 && com.prism.music.download.PlaylistDownloads.allDownloaded(p.songs.filter { !it.unavailable }.ifEmpty { p.songs }, skipped, standIns) { it in done || standIns[it] in done } && matches(p) }
+            .filter { (id, p) -> stillKept(id, p, surelyDeleted(deleted), account.map { it.id }) && p.songs.size >= 2 && com.prism.music.download.PlaylistDownloads.allDownloaded(p.songs.filter { !it.unavailable }.ifEmpty { p.songs }, skipped, standIns) { it in done || standIns[it] in done } && matches(p) }
             .distinctBy { it.second.id }
             .partition { it.second.kind == CollectionKind.ALBUM }
         // One card per album name and artist: YouTube lists some albums twice (two editions, two ids), and the songs
@@ -2065,6 +2065,9 @@ internal fun stillKept(id: String, page: CollectionPage, deleted: List<String>, 
     if (!page.owned || library.isEmpty() || com.prism.music.data.PrismLibrary.isPrismList(id.removePrefix("VL")) || id.removePrefix("VL") in setOf("LM", "SE")) return true
     return among(library)
 }
+
+/** The ones in "Recently deleted" that are gone; not one whose delete was lost with the connection, which may still be there. */
+internal fun surelyDeleted(deleted: List<com.prism.music.data.DeletedPlaylist>): List<String> = deleted.filterNot { it.unsure }.map { it.id }
 
 /** "More by …": the artist's other albums and singles, fetched once this part of the page is reached. */
 @Composable

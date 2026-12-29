@@ -232,6 +232,36 @@ class BuildRadioTest {
         assertEquals(listOf("album1", "album2"), queue())
     }
 
+    /** A kept radio started anew while it fills has the same id: the first start ending late mustn't call the second one filled. */
+    @Test fun aKeptRadioStartedAnewGoesOnFilling() {
+        val held = CompletableDeferred<Unit>()
+        val source = object : RadioBuilder.Source {
+            var second = 0
+            var ended = false
+            override suspend fun fetch(pick: RadioPick): RadioBuilder.Answer? {
+                val i = pick.id.filter { it.isDigit() }.toInt()
+                if (i == 2) {
+                    // The first request can't be called off (it's on its way); the next one never answers.
+                    if (++second == 1) { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { held.await() }; ended = true }
+                    else kotlinx.coroutines.awaitCancellation()
+                }
+                return songs(i).let { RadioBuilder.Answer(it, it.first().id, "next$i") }
+            }
+            override suspend fun own(seed: String) = emptyList<Song>()
+        }
+        val radios = builder(source)
+        val recipe = RadioRecipe(listOf(artist(1), artist(2)))
+        radios.start(recipe, savedId = "kept")
+        until("second pick asked") { source.second == 1 }
+        radios.start(recipe, savedId = "kept")
+        until("asked again") { source.second == 2 }
+        assertTrue(radios.filling(c.queue.source.value))
+        held.complete(Unit)
+        until("the first one ended") { source.ended }
+        repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60)); Thread.sleep(5) }
+        assertTrue("called filled by the start before", radios.filling(c.queue.source.value))
+    }
+
     @Test fun offlineAndListeningAlongDoNotStart() {
         val source = Fake()
         assertTrue(!builder(source, online = false).start(RadioRecipe(listOf(artist(1)))))

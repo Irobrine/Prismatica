@@ -388,6 +388,11 @@ class AccountSyncKeepsTest {
         lost = false
         assertTrue(c.library.restoreDeleted("PLone").isSuccess)
         assertEquals("still on YouTube: none made", 0, net.bodies("playlist/create").size)
+        // Minutes after the delete, YouTube's list may be behind: the copy goes only later.
+        assertEquals(listOf(song(1), song(2)), keptSongs())
+        c.prismLibrary.keepDeleted(c.prismLibrary.deletedCopy("PLone")!!.let { it.copy(deletedAt = it.deletedAt - 3_600_000) })
+        assertTrue(c.library.restoreDeleted("PLone").isSuccess)
+        assertEquals("still on YouTube: none made", 0, net.bodies("playlist/create").size)
         assertEquals(null, keptSongs())
         until("once in Library") { c.library.playlists.value.map { it.id } == listOf("PLone") }
     }

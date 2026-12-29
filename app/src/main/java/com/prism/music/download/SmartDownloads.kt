@@ -82,6 +82,10 @@ class PlayLikelihood(
     }
 }
 
+/** Not to be picked by Smart Downloads: here or on its way, or asked for by the listener ([smart] false) and still waiting, which stays theirs. */
+internal fun taken(state: Int?, smart: Boolean): Boolean =
+    state == Download.STATE_COMPLETED || state == Download.STATE_DOWNLOADING || (state != null && !smart)
+
 /**
  * Smart downloads, like YouTube Music's: songs you're most likely to play are
  * kept offline, ranked by [PlayLikelihood]. It fills its share of the space you allow
@@ -148,7 +152,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val prefs = applicationContext.getSharedPreferences("smart_downloads", Context.MODE_PRIVATE)
         val canAdd = inputData.getBoolean(KEY_FORCE, false) || now - prefs.getLong("last_added", 0) > 10 * 3_600_000L
         val slice = if (!canAdd) 0L else (budget / 8).coerceIn(150L * 1_048_576, 1_536L * 1_048_576)
-        val have = { id: String -> downloads[id]?.state.let { it == Download.STATE_COMPLETED || it == Download.STATE_DOWNLOADING } }
+        val have = { id: String -> taken(downloads[id]?.state, smart = id in smartIds) }
         val toAdd = ArrayList<Song>()
         var added = 0L
         for ((song, _) in target.values) {

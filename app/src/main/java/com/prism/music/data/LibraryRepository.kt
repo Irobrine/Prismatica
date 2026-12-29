@@ -690,6 +690,8 @@ class LibraryRepository(private val c: AppContainer) {
             // Its delete's answer was lost and YouTube still has it: no second one.
             val new = if (copy.unsure && fetchPlaylists().any { PrismLibrary.samePlaylist(it.id, copy.id) }) {
                 refreshCollections()
+                // Just asked to delete it: YouTube's list may be behind, so the copy stays for now.
+                whole = System.currentTimeMillis() - copy.deletedAt > 10 * 60_000L
                 copy.id
             } else if (copy.saved != null) {
                 c.ytm.setLibrarySaved(copy.id.removePrefix("VL"), true)

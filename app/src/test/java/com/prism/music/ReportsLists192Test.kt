@@ -42,6 +42,10 @@ class ReportsLists192Test {
         // Deleted before "Recently deleted", or elsewhere: the account no longer lists the listener's own.
         assertFalse(stillKept("PLgone", page("PLgone"), emptyList(), listOf("VLPLhere")))
         assertTrue(stillKept("PLhere", page("PLhere"), emptyList(), listOf("VLPLhere")))
+        // A delete lost with the connection: the playlist may still be there, and keeps its card.
+        val copy = com.prism.music.data.DeletedPlaylist(id = "PLgone", title = "Gone", songs = emptyList(), deletedAt = 1)
+        assertEquals(listOf("PLgone"), com.prism.music.ui.screens.surelyDeleted(listOf(copy)))
+        assertEquals(emptyList<String>(), com.prism.music.ui.screens.surelyDeleted(listOf(copy.copy(unsure = true))))
         // Restored: out of "Recently deleted" again.
         assertTrue(stillKept("PLgone", page("PLgone", owned = false), emptyList(), listOf("PLhere")))
         // Signed out or not read yet, albums and Liked songs: nothing to go by.

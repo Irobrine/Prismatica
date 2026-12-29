@@ -39,4 +39,14 @@ class SmartDownloadTest {
         val rec = model.score(song("rec", "Band Q"), recommendedFrom = s["favourite"]!!, rank = 0)
         assertTrue(rec > s["stranger"]!!)
     }
+
+    /** 1.9.2's check (R3): a song asked for and waiting for Wi-Fi was taken over by the next run, and dropped with the setting. */
+    @Test
+    fun aWaitingSongTheListenerAskedForStaysTheirs() {
+        val queued = androidx.media3.exoplayer.offline.Download.STATE_QUEUED
+        assertTrue(com.prism.music.download.taken(queued, smart = false))
+        assertTrue("its own waiting picks may be chosen again", !com.prism.music.download.taken(queued, smart = true))
+        assertTrue("a song that isn't downloaded", !com.prism.music.download.taken(null, smart = false))
+        assertTrue(com.prism.music.download.taken(androidx.media3.exoplayer.offline.Download.STATE_COMPLETED, smart = true))
+    }
 }
