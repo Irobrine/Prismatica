@@ -148,6 +148,19 @@ class AutoPodcastsExploreTest {
         assertEquals(0, accountAsked)
     }
 
+    /** 1.9.2's check (R15): one cookie has several channels, and each has its own shows. */
+    @Test fun anotherChannelOnTheSameSignInReadsItsOwnShows() {
+        signedIn = true
+        account = listOf(PodcastItem("MPSP1", "Mine", "Someone", null))
+        val tree = tree()
+        assertEquals(listOf("pod:MPSP1"), ids(tree, MediaTree.PODCASTS))
+        runBlocking { app.container.settings.saveIdentity(1, "brand-channel") }
+        waitFor { app.container.settings.current.dataSyncId == "brand-channel" }
+        account = listOf(PodcastItem("MPSP2", "The brand's", "Someone", null))
+        assertEquals(listOf("pod:MPSP2"), ids(tree, MediaTree.PODCASTS))
+        assertEquals(2, accountAsked)
+    }
+
     @Test fun anUnknownOrOldIdIsAnEmptyListNotAFailure() {
         val tree = tree()
         assertEquals(emptyList<String>(), ids(tree, "pod:MPSPgone"))
