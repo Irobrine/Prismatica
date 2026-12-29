@@ -220,6 +220,16 @@ class LoopPartTest {
         assertFalse("before it too", loop.on)
     }
 
+    /** 1.9.2's check (R14): just past the end, the jump back there is already behind. */
+    @Test fun aSeekJustPastTheEndGoesRoundAgain() {
+        play()
+        player.pause()
+        loop.set(2_000, 8_000)
+        player.seekTo(8_300); idle()
+        assertTrue(loop.on)
+        assertEquals(2_000L, player.currentPosition)
+    }
+
     @Test fun anotherSongEndsIt() {
         play()
         loop.set(2_000, 8_000)
