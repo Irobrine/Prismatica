@@ -912,7 +912,13 @@ class LibraryRepository(private val c: AppContainer) {
     internal suspend fun reloadPlaylists(run: Job = reads) {
         // Sync 1b: this phone's mirrors of Prism's playlists show as the Prism playlists they are, not twice.
         runCatching {
-            val fresh = c.playlistMirror.withoutMirrors(withPending(fetchPlaylists()))
+            val read = fetchPlaylists()
+            // 1.9.2 (I430), as [readInto] does: nothing, from a YouTube that no longer takes the sign-in, isn't an empty library.
+            if (read.isEmpty() && c.innerTube.seen.value?.of(c.settings.current)?.signedIn == false) {
+                com.prism.music.playback.AudioDiagnostics.log("library", "the account's playlists came back empty, answered as signed out: kept the last list")
+                return
+            }
+            val fresh = c.playlistMirror.withoutMirrors(withPending(read))
             ifStill(run) { playlists.value = fresh; noteRead(AccountList.PLAYLISTS) }
         }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
