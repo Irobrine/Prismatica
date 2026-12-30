@@ -65,8 +65,8 @@ class SignInBackupTest {
         assertNull(Backup.prefsPart("discord"))
     }
 
-    @Test fun singStemsAreLeftOutOfPrismsBackups() {
-        assertNull(Backup.filePart("stems"))
+    @Test fun singFullVocalsHaveTheirOwnBackupPartAndQuickStemsStayOut() {
+        assertEquals(com.prism.music.data.BackupPart.VOCAL_STEMS, Backup.filePart("stems"))
         assertNull(Backup.filePart("stems-quick"))
     }
 }

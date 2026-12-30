@@ -560,6 +560,56 @@ class BackupPartsTest {
         assertFalse(File(files, "restore_downloads.json").exists())
     }
 
+    @Test fun vocalStemsAreBackedUpAndRestoredAsASeparateCategory() {
+        phone()
+        write("files/stems/song1.pcm", "old stem pcm")
+        write("files/stems/song1.json", """{"rate":44100,"totalFrames":100,"complete":true,"version":1}""")
+        write("files/stems-quick/song1.pcm", "quick preview")
+
+        // Without VOCAL_STEMS (even with DOWNLOADS and every other part), files/stems stays out.
+        val withoutStems = Backup.filesToBackUp(data, files, BackupPart.entries.toSet() - BackupPart.VOCAL_STEMS)
+            .map { it.relativeTo(data).invariantSeparatorsPath }
+        assertFalse(withoutStems.any { it.startsWith("files/stems/") })
+        assertFalse(withoutStems.any { it.startsWith("files/stems-quick/") })
+
+        // With VOCAL_STEMS alone, only files/stems is taken (never files/stems-quick or downloads).
+        val onlyStems = Backup.filesToBackUp(data, files, setOf(BackupPart.VOCAL_STEMS))
+            .map { it.relativeTo(data).invariantSeparatorsPath }
+        assertTrue("files/stems/song1.pcm" in onlyStems)
+        assertTrue("files/stems/song1.json" in onlyStems)
+        assertFalse(onlyStems.any { it.startsWith("files/stems-quick/") })
+        assertFalse(onlyStems.any { it.startsWith("files/downloads/") })
+
+        // Restoring VOCAL_STEMS alone replaces files/stems and leaves all other parts intact.
+        stage(
+            """{"format":2,"app":"${app.packageName}","parts":["VOCAL_STEMS"]}""",
+            "files/stems/song2.pcm" to "new stem pcm",
+            "files/stems/song2.json" to """{"rate":48000,"totalFrames":200,"complete":true,"version":1}""",
+        )
+        Backup.applyPending(app)
+        assertFalse(File(data, "files/stems/song1.pcm").exists())
+        assertEquals("new stem pcm", read("files/stems/song2.pcm"))
+        assertEquals("quick preview", read("files/stems-quick/song1.pcm"))
+        assertEquals("audio", read("files/downloads/blob"))
+        assertEquals("old library", read("files/library/prism.json"))
+
+        // Restoring a backup without VOCAL_STEMS leaves files/stems untouched.
+        stage(
+            """{"format":2,"app":"${app.packageName}","parts":["SETTINGS"]}""",
+            "shared_prefs/icon_style.xml" to "new settings",
+        )
+        Backup.applyPending(app)
+        assertEquals("new stem pcm", read("files/stems/song2.pcm"))
+
+        // Restoring a legacy pre-1.7.8 whole backup (parts == null) also leaves files/stems untouched.
+        stage(
+            """{"format":1,"app":"${app.packageName}","withDownloads":true}""",
+            "shared_prefs/icon_style.xml" to "legacy settings",
+        )
+        Backup.applyPending(app)
+        assertEquals("new stem pcm", read("files/stems/song2.pcm"))
+    }
+
     private fun sha(text: String) =
         java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 }

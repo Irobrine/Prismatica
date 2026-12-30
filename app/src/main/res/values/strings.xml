@@ -7035,4 +7035,6 @@
         <item quantity="one">%1$d playlist</item>
         <item quantity="other">%1$d playlists</item>
     </plurals>
+    <string name="backup_vocal_stems">Sing full vocals</string>
+    <string name="backup_vocal_stems_detail">Full-quality separated vocal tracks for Sing karaoke mode (large; otherwise separated again when needed)</string>
 </resources>

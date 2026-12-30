@@ -59,17 +59,27 @@ fun rememberBackupFlow(onDone: (Boolean) -> Unit = {}): () -> Unit {
     val c = LocalContainer.current
     val context = LocalContext.current
     var asking by remember { mutableStateOf(false) }
-    // What goes in (#149): looks, library and history by default; the downloaded audio and the sign-in are opt-in (the
-    // sign-in because it's a key to the account, not just to Prism).
+    // What goes in (#149): looks, library and history by default; the downloaded audio, Sing full vocals and the
+    // sign-in are opt-in (the sign-in because it's a key to the account, not just to Prism).
     var parts by remember {
-        mutableStateOf(com.prism.music.data.BackupPart.entries.toSet() - setOf(com.prism.music.data.BackupPart.DOWNLOADS, com.prism.music.data.BackupPart.ACCOUNTS))
+        mutableStateOf(
+            com.prism.music.data.BackupPart.entries.toSet() - setOf(
+                com.prism.music.data.BackupPart.DOWNLOADS,
+                com.prism.music.data.BackupPart.VOCAL_STEMS,
+                com.prism.music.data.BackupPart.ACCOUNTS,
+            ),
+        )
     }
     var password by remember { mutableStateOf("") }
     var passwordAgain by remember { mutableStateOf("") }
     var askingPassword by remember { mutableStateOf(false) }
-    // Closing without backing up goes back to the safe default (no sign-in, no downloads).
+    // Closing without backing up goes back to the safe default (no sign-in, no downloads, no vocal stems).
     fun resetChoices() {
-        parts = com.prism.music.data.BackupPart.entries.toSet() - setOf(com.prism.music.data.BackupPart.DOWNLOADS, com.prism.music.data.BackupPart.ACCOUNTS)
+        parts = com.prism.music.data.BackupPart.entries.toSet() - setOf(
+            com.prism.music.data.BackupPart.DOWNLOADS,
+            com.prism.music.data.BackupPart.VOCAL_STEMS,
+            com.prism.music.data.BackupPart.ACCOUNTS,
+        )
         password = ""
         passwordAgain = ""
         askingPassword = false
