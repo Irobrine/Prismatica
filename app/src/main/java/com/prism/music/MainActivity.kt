@@ -998,6 +998,14 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                             }
                         }
                         composable(Routes.NEW_RELEASES) { ScreenBackdrop(BackdropScreen.HOME) { com.prism.music.ui.screens.NewReleasesScreen(pageBottom.value) } }
+                        composable(
+                            Routes.GENRE_PLAYLISTS + "?edit={edit}",
+                            listOf(navArgument("edit") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                        ) {
+                            ScreenBackdrop(BackdropScreen.HOME) {
+                                com.prism.music.ui.screens.GenrePlaylistsScreen(pageBottom.value, initialEditId = it.arguments?.getString("edit"))
+                            }
+                        }
                         composable(Routes.EXCLUSIONS) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.screens.ExclusionsScreen(pageBottom.value) } }
                         composable(Routes.SOUNDPROOF) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.screens.SoundProofSettingsScreen(pageBottom.value) } }
                         composable(Routes.SONG_VERSIONS) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.screens.SongVersionsScreen(pageBottom.value) } }

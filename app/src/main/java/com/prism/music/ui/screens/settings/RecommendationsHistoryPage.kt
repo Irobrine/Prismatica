@@ -122,6 +122,12 @@ fun RecommendationsHistoryPage(bottomPadding: Dp, find: String? = null, showBack
     SettingsPageScaffold(page.title, bottomPadding, showBack = showBack, onSearch = onSearch, find = find, reset = reset.pageReset()) {
         group(tr(R.string.made_for_you)) {
             LinkRow(tr(R.string.your_artists), info = tr(R.string.they_shape_your_mixes_and_release)) { nav.go(Routes.PICK_ARTISTS) }
+            val genrePlaylists by c.customGenrePlaylists.playlists.collectAsState()
+            LinkRow(
+                tr(R.string.genre_playlists_title),
+                value = if (genrePlaylists.isEmpty()) null else com.prism.music.trp(R.plurals.genre_playlists_count, genrePlaylists.size),
+                info = tr(R.string.genre_playlists_subtitle),
+            ) { nav.go(Routes.genrePlaylists()) }
             SwitchRow(
                 tr(R.string.new_release_notifications), s.releaseNotifications,
                 info = tr(R.string.when_a_starred_artist_puts_out), changed = releasesChanged,

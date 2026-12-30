@@ -153,7 +153,7 @@ fun MadeForYouSection(cfg: HomeSectionConfig, offline: Boolean = false, yours: L
     if (shown.isEmpty()) {
         // Nothing to make them from yet: a way to start.
         if (favorites.isEmpty() && recent.isEmpty()) {
-            SectionHeader(cfg.title)
+            MadeForYouHeader(cfg.title, strapline = null) { nav.go(Routes.genrePlaylists()) }
             Row(
                 Modifier.padding(horizontal = 16.dp).fillMaxWidth().pane(LocalUi.current.card)
                     .border(1.5.dp, com.prism.music.ui.theme.PrismTokens.spectrum, LocalUi.current.card).clickable { nav.go(Routes.PICK_ARTISTS) }.padding(16.dp),
@@ -169,7 +169,7 @@ fun MadeForYouSection(cfg: HomeSectionConfig, offline: Boolean = false, yours: L
         }
         return
     }
-    SectionHeader(cfg.title, strapline = tr(R.string.made_on_your_phone_from_what))
+    MadeForYouHeader(cfg.title, strapline = tr(R.string.made_on_your_phone_from_what)) { nav.go(Routes.genrePlaylists()) }
     // Carousel (the default) is the row of covers below; the other styles show the same mixes their way.
     if (cfg.style != com.prism.music.data.prefs.SectionStyle.CAROUSEL) {
         val playMix: (Mix) -> Unit = { mix ->
@@ -202,6 +202,21 @@ fun MadeForYouSection(cfg: HomeSectionConfig, offline: Boolean = false, yours: L
                 Spacer(Modifier.height(8.dp))
                 Text(mix.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+        }
+    }
+}
+
+@Composable
+private fun MadeForYouHeader(title: String, strapline: String?, onCustomizeGenres: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.Bottom) {
+        SectionHeader(title, Modifier.weight(1f), strapline = strapline)
+        Box(Modifier.padding(bottom = 6.dp)) {
+            PrismChip(
+                selected = false,
+                onClick = onCustomizeGenres,
+                label = tr(R.string.genre_playlists_customize),
+                icon = PrismIcons.Add,
+            )
         }
     }
 }

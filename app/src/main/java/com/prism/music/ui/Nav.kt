@@ -53,6 +53,9 @@ object Routes {
     const val NEW_RELEASES = "new_releases"
     /** "Pick artists you like" (after the welcome screen, or Settings → Home screen → Your artists). */
     const val PICK_ARTISTS = "pick_artists"
+    /** Customizable genre playlists in Made for you. */
+    const val GENRE_PLAYLISTS = "genre_playlists"
+    fun genrePlaylists(editId: String? = null) = if (editId != null) "$GENRE_PLAYLISTS?edit=${Uri.encode(editId)}" else GENRE_PLAYLISTS
     /** The Prism Account: make one (after the welcome screen, or from Settings) or change it. */
     const val ACCOUNT = "prism_account"
     const val EXCLUSIONS = "exclusions"

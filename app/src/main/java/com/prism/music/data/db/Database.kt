@@ -713,6 +713,9 @@ interface MixDao {
     @Upsert
     suspend fun put(m: MixEntity)
 
+    @Query("DELETE FROM mixes WHERE id = :id")
+    suspend fun delete(id: String)
+
     @Query("DELETE FROM mixes WHERE id LIKE :pattern AND id NOT IN (:keep)")
     suspend fun deleteOthers(pattern: String, keep: List<String>)
 }

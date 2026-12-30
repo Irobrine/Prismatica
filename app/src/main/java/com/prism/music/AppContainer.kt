@@ -1314,6 +1314,8 @@ class AppContainer(val app: Application) {
     val dj = com.prism.music.playback.DjMode()
     val exclusions by lazy { com.prism.music.data.foryou.Exclusions(app) }
     val soundProof by lazy { com.prism.music.data.soundproof.SoundProofRepository(this) }
+    val genreCatalog by lazy { com.prism.music.data.meta.GenreCatalog(app, http) }
+    val customGenrePlaylists by lazy { com.prism.music.data.foryou.CustomGenrePlaylists(app) }
     val forYou by lazy { com.prism.music.data.foryou.ForYou(this) }
     /** What the listener made of Prism's recommendations: served, skipped, heard through (1.7.9). */
     val recFeedback by lazy { com.prism.music.data.foryou.RecFeedback(app) }

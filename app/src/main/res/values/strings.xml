@@ -7006,4 +7006,33 @@
     <string name="vocab_export_failed">Export failed: %1$s</string>
     <string name="vocab_export_permission_denied">AnkiDroid database permission was denied</string>
     <string name="vocab_export_song_button">Export to Anki</string>
+
+    <!-- Customizable genre playlists in Made for you -->
+    <string name="genre_playlists_title">Genre playlists</string>
+    <string name="genre_playlists_subtitle">Custom mixes in Made for you from any genres you pick</string>
+    <string name="genre_playlists_empty">No genre playlists yet. Add as many as you like from MusicBrainz\'s genre list.</string>
+    <string name="genre_playlists_add">Add genre playlist</string>
+    <string name="genre_playlists_edit">Edit genre playlist</string>
+    <string name="genre_playlists_name_label">Playlist name (optional)</string>
+    <string name="genre_playlists_pick_genres">Pick one or more genres</string>
+    <string name="genre_playlists_search_hint">Search MusicBrainz genres…</string>
+    <string name="genre_playlists_catalog_mb">%1$d genres from MusicBrainz</string>
+    <string name="genre_playlists_catalog_loading">Loading genres from MusicBrainz…</string>
+    <string name="genre_playlists_catalog_builtin">%1$d built-in genres (offline)</string>
+    <string name="genre_playlists_add_custom">Add \"%1$s\"</string>
+    <string name="genre_playlists_balance">Mix balance</string>
+    <string name="genre_playlists_balance_library">My music</string>
+    <string name="genre_playlists_balance_balanced">Balanced</string>
+    <string name="genre_playlists_balance_discovery">Mostly new</string>
+    <string name="genre_playlists_color">Cover color</string>
+    <string name="genre_playlists_color_auto">Auto</string>
+    <string name="genre_playlists_building">Building mix…</string>
+    <string name="genre_playlists_refresh">Refresh mix</string>
+    <string name="genre_playlists_delete">Delete</string>
+    <string name="genre_playlists_customize">Genres</string>
+    <string name="genre_mix_default">%1$s mix</string>
+    <plurals name="genre_playlists_count">
+        <item quantity="one">%1$d playlist</item>
+        <item quantity="other">%1$d playlists</item>
+    </plurals>
 </resources>
