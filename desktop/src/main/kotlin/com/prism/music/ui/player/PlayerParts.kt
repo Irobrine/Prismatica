@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -188,6 +190,7 @@ internal fun LyricShareBar(count: Int, card: LyricCardChoice, onShare: () -> Uni
     LyricShareBar(count, onShare, onCancel, modifier)
 
 /** The bar at the bottom of the lyrics while lines are picked: how many, then Share (the card), Copy (the words) and Cancel. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LyricShareBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val white = Color.White
@@ -198,13 +201,16 @@ internal fun LyricShareBar(count: Int, onShare: () -> Unit, onCancel: () -> Unit
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag(tag),
     )
     fun go(a: LyricShare.Action) { LyricShare.action = a; onShare() }
-    Row(
+    // The count stays on one line; where it doesn't fit beside the buttons, they go under it.
+    FlowRow(
         modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.82f)).padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(tr(R.string.lyric_share_count, count, LyricShare.MAX_LINES), color = white, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-        Pill(tr(R.string.lyric_share_button), "lyric_pick_share", strong = true) { go(LyricShare.Action.SHOW) }
-        Pill(tr(R.string.copy), "lyric_pick_copy") { go(LyricShare.Action.COPY_TEXT) }
-        Pill(tr(R.string.cancel), "lyric_pick_cancel", onClick = onCancel)
+        Text(tr(R.string.lyric_share_count, count, LyricShare.MAX_LINES), color = white, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(tr(R.string.lyric_share_button), "lyric_pick_share", strong = true) { go(LyricShare.Action.SHOW) }
+            Pill(tr(R.string.copy), "lyric_pick_copy") { go(LyricShare.Action.COPY_TEXT) }
+            Pill(tr(R.string.cancel), "lyric_pick_cancel", onClick = onCancel)
+        }
     }
 }

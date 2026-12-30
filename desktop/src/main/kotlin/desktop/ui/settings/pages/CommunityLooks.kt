@@ -5,6 +5,7 @@ import desktop.os.FileWindows.showOverApp
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -209,16 +210,28 @@ fun SeasonCard(looks: LookStore, look: Look, onUse: () -> Unit) {
     val s = remember(look) { looks.preview(look) }
     val colors = rememberColors(s, com.prism.music.ui.theme.isAppDark(s))
     Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth().testTag(CommunityTags.SEASON)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            PageSample(colors, Modifier.width(120.dp).height(76.dp))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val sample: @Composable () -> Unit = { PageSample(colors, Modifier.width(120.dp).height(76.dp)) }
+        val words: @Composable (Modifier) -> Unit = { at ->
+            Column(at, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(tr(R.string.for_the_season, look.name), style = MaterialTheme.typography.titleSmall)
                 if (look.note.isNotBlank()) Text(look.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(tr(R.string.season_info), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.width(10.dp))
-            Button(onClick = onUse, modifier = Modifier.testTag(CommunityTags.SEASON_USE)) { Text(tr(R.string.use_it)) }
+        }
+        val use: @Composable () -> Unit = { Button(onClick = onUse, modifier = Modifier.testTag(CommunityTags.SEASON_USE)) { Text(tr(R.string.use_it)) } }
+        BoxWithConstraints {
+            // A narrow window: the card's parts go under each other.
+            if (maxWidth < 440.dp) Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                sample()
+                words(Modifier.fillMaxWidth())
+                use()
+            } else Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                sample()
+                Spacer(Modifier.width(14.dp))
+                words(Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                use()
+            }
         }
     }
 }
