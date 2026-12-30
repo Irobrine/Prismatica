@@ -218,7 +218,8 @@ private fun LooksBody(ctx: PageContext, looks: LookStore, onPending: (Look) -> U
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(tr(R.string.d_override_look_keeps), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // A narrow window: the buttons go under each other instead of squeezing.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val e = edited
                 if (e != null) {
                     Button(onClick = { scope.launch { looks.update(e) } }) { Text(tr(R.string.update)) }

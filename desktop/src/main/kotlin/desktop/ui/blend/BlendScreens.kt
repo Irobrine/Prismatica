@@ -282,7 +282,7 @@ fun BlendScreen(
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth().testTag(BlendTags.PASTE_INPUT),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     val clip = onPaste().orEmpty()
@@ -316,13 +316,19 @@ fun BlendScreen(
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                codeCard(Modifier.weight(1f))
-                pasteCard(Modifier.weight(1f))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // A narrow window: the two cards go under each other.
+                if (maxWidth < 600.dp) Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    codeCard(Modifier.fillMaxWidth())
+                    pasteCard(Modifier.fillMaxWidth())
+                } else Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    codeCard(Modifier.weight(1f))
+                    pasteCard(Modifier.weight(1f))
+                }
             }
         }
 
