@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import com.prism.music.data.model.Song
@@ -142,6 +143,33 @@ class QueueNotForMeTest {
         liked(false)
         tap(tr(R.string.undo))
         liked(true)
+    }
+
+    /** Check of 1.9.2: an artist's page opened behind the player, and nothing seemed to happen. */
+    @Test fun aPageOpenedFromTheQueuePutsThePlayerAway() {
+        val steps = mutableListOf<String>()
+        val song = list[2].copy(artists = listOf(com.prism.music.data.model.ArtistRef("Someone", "UCtest")))
+        c.player.playQueue(listOf(list[0], song), 0, QueueSource(QueueKind.PLAYLIST, "A playlist", originId = "PLtest"))
+        c.player.refreshForTest()
+        compose.setContent {
+            val controller = rememberNavController()
+            androidx.navigation.compose.NavHost(controller, "home") {
+                composable("home") {
+                    val nav = Navigator(controller, openPlayer = {}, onGo = { steps += "page" })
+                    CompositionLocalProvider(LocalContainer provides c, LocalNavigator provides nav) {
+                        PrismTheme(AppSettings(), artworkColor = null) {
+                            Box(Modifier.height(1800.dp)) { InlineQueue(onRevealPlayer = {}, onHidePlayer = {}, onCollapse = { steps += "player away" }) }
+                        }
+                    }
+                }
+                composable("artist/{id}") { steps += "artist" }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(tr(R.string.more_for, "Song 2"), useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        tap(tr(R.string.go_to, "Someone"))
+        assertEquals(listOf("player away", "page", "artist"), steps.distinct())
     }
 
     @Test fun fromAListItIsOnlyMarked() {

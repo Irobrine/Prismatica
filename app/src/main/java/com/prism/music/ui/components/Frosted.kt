@@ -38,6 +38,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -217,12 +220,47 @@ private val greyscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSatur
  */
 private fun ambientTone(dark: Boolean, saturation: Float, darkLevel: Float = 0.22f): ColorFilter {
     val k = if (dark) darkLevel else 0.17f
+    return heldTone(dark, saturation, k)
+}
+
+/** The picture's colors at [k] of their strength, toward black on dark pages and white on light ones. */
+internal fun heldTone(dark: Boolean, saturation: Float, k: Float): ColorFilter {
     val off = if (dark) 0f else (1f - k) * 255f
     val tone = ColorMatrix(floatArrayOf(k, 0f, 0f, 0f, off, 0f, k, 0f, 0f, off, 0f, 0f, k, 0f, off, 0f, 0f, 0f, 1f, 0f))
     // Applied after the saturation (the tone's matrix times it).
     tone.timesAssign(ColorMatrix().apply { setToSaturation(saturation) })
     return ColorFilter.colorMatrix(tone)
 }
+
+/**
+ * How strong a picture's blurred colors may be where [ink] is written straight on them: 1 (untouched) when it reads
+ * everywhere, else only as much held back as it takes for 4.5:1 with a little to spare. A white cover lit the song menu up
+ * behind its white text in dark (check of 1.9.2).
+ */
+internal fun readableLevel(img: ImageBitmap, ink: Color, dark: Boolean, saturation: Float): Float {
+    val px = img.toPixelMap()
+    val stepX = (px.width / 24).coerceAtLeast(1)
+    val stepY = (px.height / 24).coerceAtLeast(1)
+    val colors = buildList {
+        for (y in 0 until px.height step stepY) for (x in 0 until px.width step stepX) {
+            val c = px[x, y]
+            val grey = 0.213f * c.red + 0.715f * c.green + 0.072f * c.blue
+            fun ch(v: Float) = (grey + saturation * (v - grey)).coerceIn(0f, 1f)
+            add(Color(ch(c.red), ch(c.green), ch(c.blue)))
+        }
+    }
+    fun reads(k: Float) = colors.all { c ->
+        val off = if (dark) 0f else 1f - k
+        val under = Color(c.red * k + off, c.green * k + off, c.blue * k + off)
+        val a = ink.compositeOver(under).luminance() + 0.05f
+        val b = under.luminance() + 0.05f
+        maxOf(a, b) / minOf(a, b) >= 5f && (a > b) == dark
+    }
+    var k = 1f
+    while (k > 0.17f && !reads(k)) k -= 0.04f
+    return k.coerceAtLeast(0.17f)
+}
+
 private val ambientDark = ambientTone(dark = true, saturation = 1.35f)
 private val ambientLight = ambientTone(dark = false, saturation = 1.35f)
 private val ambientDarkGrey = ambientTone(dark = true, saturation = 0f)
@@ -256,6 +294,8 @@ fun FrostedBackdrop(
     ambient: Boolean = false,
     /** A backdrop that never scrolls ([heroScroll] is read as 0): drawn once into a picture, then shown ([BakedFrost]). */
     baked: Boolean = false,
+    /** Text sits on the picture itself (a song's menu): its colors are held back as far as that takes, and no further ([readableLevel]). */
+    written: Boolean = false,
 ) {
     val dark = LocalIsDark.current
     val settings = LocalAppSettings.current
@@ -282,10 +322,16 @@ fun FrostedBackdrop(
         BakedFrost(frost, if (tintFilter != null) null else palette, bg, heroHeight, parallax, dark, pureBlack, bleed, mono, ambient, tintFilter, grainBrush, modifier)
         return
     }
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    val heroTone = remember(frost, written, dark, mono, ink) {
+        if (!written || frost == null) return@remember null
+        val saturation = if (mono) 0f else 1.35f
+        readableLevel(frost.image, ink, dark, saturation).takeIf { it < 1f }?.let { heldTone(dark, saturation, it) }
+    }
     Canvas(modifier.fillMaxSize()) {
         drawFrostedBackdrop(
             frost?.image, shown, if (tintFilter != null) null else palette, bg, heroHeight.toPx(), heroScroll(), parallax, dark, pureBlack,
-            bleed, mono, ambient, tintFilter,
+            bleed, mono, ambient, tintFilter, heroTone,
         )
         drawRect(grainBrush, alpha = if (dark) 0.5f else 0.35f)
     }
@@ -365,6 +411,8 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFrostedBackdro
     ambient: Boolean = false,
     /** The Ambient frost in the page tint's color ([ambientTintTone]); then it settles into the (tinted) page color. */
     tintTone: ColorFilter? = null,
+    /** The picture's own part held back so text on it reads ([readableLevel]); null: its full color. */
+    heroTone: ColorFilter? = null,
 ) {
     if (dark && pureBlack) { drawRect(Color.Black); return }
         // Below the picture, where a page's text sits, the frost is always held to the theme's tone (as the whole Ambient
@@ -372,7 +420,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFrostedBackdro
         val toned = tintTone ?: if (dark) {
             if (ambient) (if (mono) ambientDarkGrey else ambientDark) else (if (mono) pageDarkGrey else pageDark)
         } else (if (mono) ambientLightGrey else ambientLight)
-        val filter = if (ambient) toned else if (mono) greyscale else saturate
+        val filter = if (ambient) toned else heroTone ?: if (mono) greyscale else saturate
         @Suppress("NAME_SHADOWING") val palette = if (mono) palette?.grey() else palette
         val w = size.width
         val scroll = heroScroll.coerceIn(0f, heroPx)

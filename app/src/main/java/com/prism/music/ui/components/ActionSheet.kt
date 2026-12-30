@@ -115,7 +115,7 @@ fun ActionSheet(
             dragHandle = null,
         ) { close ->
             Box {
-                if (frosted) FrostedBackdrop(frost, palette, 200.dp, { 0f }, Modifier.matchParentSize(), parallax = 0f)
+                if (frosted) FrostedBackdrop(frost, palette, 200.dp, { 0f }, Modifier.matchParentSize(), parallax = 0f, written = true)
                 CompositionLocalProvider(LocalFrosted provides frosted) {
                     // Never the whole screen tall: a menu that reached the top (the player's, with an animated cover's two
                     // extra rows) didn't follow the finger when pulled down, and stuck. Longer menus scroll inside.

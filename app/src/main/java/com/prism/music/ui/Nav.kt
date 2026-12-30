@@ -169,6 +169,9 @@ class Navigator(
         @Suppress("DEPRECATION")
         return filledRoute(pattern) { e.arguments?.get(it)?.toString() }
     }
+    /** The same way around the app from something on top of it: [onLeave] puts that away before a page opens (the queue in the player). */
+    fun leaving(onLeave: () -> Unit) = Navigator(nav, openPlayer, playMix) { onLeave(); onGo() }
+
     fun back() = nav.popBackOnce()
     /** The page closes itself, its work done ([popBackFromCode]). */
     fun leave() = nav.popBackFromCode()

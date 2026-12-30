@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.prism.music.ui.theme.boxBlur
 import com.prism.music.ui.theme.contrastRatio
 import com.prism.music.ui.theme.schemeFromSeed
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,6 +73,31 @@ class AmbientContrastTest {
         }
         // The song list starts under the photo (its title and buttons sit on the photo's dissolving foot).
         return bmp to hero.toInt()
+    }
+
+    /** A menu's text is written on the picture itself: held back just enough over a hard cover, untouched where it reads already. */
+    @Test
+    fun menusStayReadableOverAnyCover() {
+        val failures = mutableListOf<String>()
+        for (dark in listOf(true, false)) {
+            val scheme = schemeFromSeed(Color(0xFF3A86FF), dark, pureBlack = false)
+            for ((name, frost) in covers) {
+                val level = readableLevel(frost.asImageBitmap(), scheme.onSurfaceVariant, dark, 1.35f)
+                val sheet = Bitmap.createBitmap((w * density).toInt(), (h * density).toInt(), Bitmap.Config.ARGB_8888)
+                CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, Canvas(sheet.asImageBitmap()), Size(sheet.width.toFloat(), sheet.height.toFloat())) {
+                    val c = Color(frost.getPixel(48, 20))
+                    drawFrostedBackdrop(
+                        frost.asImageBitmap(), 1f, ArtPalette(c, c), scheme.background, 200 * density, 0f, 0f, dark, pureBlack = false, bleed = false,
+                        heroTone = if (level < 1f) heldTone(dark, 1.35f, level) else null,
+                    )
+                }
+                val got = worst(sheet, scheme.onSurfaceVariant, top = 0)
+                if (got < 4.5f) failures += "$name ${if (dark) "dark" else "light"}: $got at $level"
+            }
+        }
+        assertTrue("hard to read on the menu:\n" + failures.joinToString("\n"), failures.isEmpty())
+        val ink = schemeFromSeed(Color(0xFF3A86FF), true, pureBlack = false).onSurfaceVariant
+        assertEquals("a dark cover keeps its full color", 1f, readableLevel(cover(0xFF3A0A12.toInt()).asImageBitmap(), ink, true, 1.35f))
     }
 
     /** Below the photo on artist, album and playlist pages: the song rows. */

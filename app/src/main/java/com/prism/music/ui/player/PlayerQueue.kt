@@ -145,19 +145,24 @@ fun InlineQueue(onRevealPlayer: () -> Unit, onHidePlayer: () -> Unit, modifier: 
     // The current song can be picked too (to add to a playlist), but it never moves or goes.
     menuFor?.let { e ->
         val isNow = e.index == index
-        com.prism.music.ui.components.SongActionsSheet(
-            e.song,
-            extra = if (isNow) listOf(
-                com.prism.music.ui.components.SheetItem(PrismIcons.Delete, tr(R.string.clear_everything_after_this), danger = true) { pc.clearAfter(e.index) },
-            ) else listOf(
-                com.prism.music.ui.components.SheetItem(PrismIcons.PlaylistPlay, tr(R.string.move_up_next)) { pc.moveNext(listOf(e.index)) },
-                com.prism.music.ui.components.SheetItem(PrismIcons.QueueMusic, tr(R.string.move_to_the_end)) { pc.moveToEnd(listOf(e.index)) },
-                com.prism.music.ui.components.SheetItem(PrismIcons.Close, tr(R.string.remove_from_the_queue)) { remove(e) },
-                com.prism.music.ui.components.SheetItem(PrismIcons.Delete, tr(R.string.clear_everything_after_this), danger = true) { pc.clearAfter(e.index) },
-            ),
-            onNotForMe = { notForMe(e) },
-            onNotNow = { notNow(e) },
-        ) { menuFor = null }
+        // Go to album, artist or podcast puts the player away first: the page opened behind it, as if nothing had happened.
+        val nav = com.prism.music.ui.LocalNavigator.current
+        val away = remember(nav, onCollapse) { onCollapse?.let { nav.leaving(it) } ?: nav }
+        androidx.compose.runtime.CompositionLocalProvider(com.prism.music.ui.LocalNavigator provides away) {
+            com.prism.music.ui.components.SongActionsSheet(
+                e.song,
+                extra = if (isNow) listOf(
+                    com.prism.music.ui.components.SheetItem(PrismIcons.Delete, tr(R.string.clear_everything_after_this), danger = true) { pc.clearAfter(e.index) },
+                ) else listOf(
+                    com.prism.music.ui.components.SheetItem(PrismIcons.PlaylistPlay, tr(R.string.move_up_next)) { pc.moveNext(listOf(e.index)) },
+                    com.prism.music.ui.components.SheetItem(PrismIcons.QueueMusic, tr(R.string.move_to_the_end)) { pc.moveToEnd(listOf(e.index)) },
+                    com.prism.music.ui.components.SheetItem(PrismIcons.Close, tr(R.string.remove_from_the_queue)) { remove(e) },
+                    com.prism.music.ui.components.SheetItem(PrismIcons.Delete, tr(R.string.clear_everything_after_this), danger = true) { pc.clearAfter(e.index) },
+                ),
+                onNotForMe = { notForMe(e) },
+                onNotNow = { notNow(e) },
+            ) { menuFor = null }
+        }
     }
     adding?.let { songs -> com.prism.music.ui.components.PlaylistPicker(songs, tr(R.string.from_your_queue)) { adding = null } }
 

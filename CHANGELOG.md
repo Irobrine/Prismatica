@@ -56,7 +56,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **Choose the sound device on Windows**: Settings → Player → Output device plays Prism Music on the speaker or headphones you pick. If they're unplugged, the music goes on with Windows' own until they're back.
 - **Shortcuts anywhere on Windows**: set your own keys for Play/Pause, Next, Previous, Like and the mini player that work while another program is in front. Off by default, in Settings → Keys & mouse.
 - **Playback log on TV**: turn it on under About, then send it to your phone by scanning a QR code (#869).
-- **Loop a part** of a song: in the player's menu, pick where it starts and ends, and it repeats until you turn it off. Not while casting or in Listen Together.
+- **Loop a part** of a song: in the player's menu, pick where it starts and ends, and it repeats until you turn it off, with a very short pause at each jump back for now. Not while casting or in Listen Together.
 - **Earlier queues**: at the end of the queue, the last five queues something else replaced. Tap one to go on where it stopped.
 - Deleted playlists can be undone, and stay in **Recently deleted** in Library for 30 days.
 - Folders can now hold other folders, one level deep (#709).
