@@ -82,14 +82,14 @@ class TvSettingsTests {
         compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/group/2"))
         TvFixture.right()
         compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/setting/0"))
-        TvFixture.down()
-        compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/setting/1"))
+        // Past the sleep timer (first since 1.9.2) and the quality.
+        repeat(2) { i -> TvFixture.down(); compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/setting/${i + 1}")) }
         val before = Fixture.container.settings.current.normalize
         TvFixture.ok()
         compose.waitUntil(5_000) { Fixture.container.settings.current.normalize != before }
         // Its ⓘ, one step Right: the explanation, closed by Back, focus back on the ⓘ.
         TvFixture.right()
-        compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/info/1"))
+        compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/info/2"))
         TvFixture.ok()
         compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/infoclose"), 10_000)
         TvFixture.back()
@@ -202,9 +202,10 @@ class TvSettingsTests {
             repeat(2) { i -> TvFixture.down(); compose.awaitFocusOn(hasTestTag("$TAG_SETTINGS/setting/${i + 1}")) }
             compose.onNode(androidx.compose.ui.test.hasText(tr(R.string.tv_backdrop_as_it_comes)), useUnmergedTree = true).assertExists()
             TvFixture.ok()
-            // Lighter, As it comes, Darker…: down to Darker.
-            compose.awaitFocusOn(hasTestTag("${com.prism.music.ui.tv.TAG_ACTIONS}/0"), 10_000)
-            repeat(2) { i -> TvFixture.down(); compose.awaitFocusOn(hasTestTag("${com.prism.music.ui.tv.TAG_ACTIONS}/${i + 1}")) }
+            // Lighter, As it comes, Darker…: open on the one in use (since 1.9.2), then down to Darker.
+            compose.awaitFocusOn(hasTestTag("${com.prism.music.ui.tv.TAG_ACTIONS}/1"), 10_000)
+            TvFixture.down()
+            compose.awaitFocusOn(hasTestTag("${com.prism.music.ui.tv.TAG_ACTIONS}/2"))
             TvFixture.ok()
             compose.waitUntil(5_000) { settings.current.tv.backdropDim == 1 }
             compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText(tr(R.string.tv_backdrop_darker)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
