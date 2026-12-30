@@ -108,6 +108,8 @@ android {
                 manifestPlaceholders["appLabel"] = (project.findProperty("sideByLabel") as String?) ?: "Prism Dev"
                 manifestPlaceholders["profileable"] = "true"
                 signingConfig = signingConfigs.getByName("debug")
+                // `-Ppseudo`: the two test languages in this copy too (en-XA long, ar-XB mirrored), for the release check's tours.
+                if (project.hasProperty("pseudo")) isPseudoLocalesEnabled = true
             }
         }
     }

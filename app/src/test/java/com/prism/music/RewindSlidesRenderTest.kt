@@ -227,6 +227,9 @@ class RewindSlidesRenderTest {
         assertEquals("styczeń", monthName(1, Locale.forLanguageTag("pl")).lowercase())
         assertEquals("January", monthName(1, Locale.ENGLISH))
         assertEquals(12, monthLetters(Locale.forLanguageTag("ar")).size)
+        // Chinese, Japanese and Korean number their months: October to December each keep their own (check of 1.9.2:
+        // all three read "十", or "1").
+        for (l in listOf("zh-CN", "zh-TW", "ja", "ko")) assertEquals(l, (1..12).map { "$it" }, monthLetters(Locale.forLanguageTag(l)))
         assertTrue(monthLetters(Locale.forLanguageTag("ar")).all { it.isNotBlank() })
         assertEquals(7, weekdayLetters(Locale.GERMAN).size)
         assertEquals("M", weekdayLetters(Locale.ENGLISH).first())

@@ -390,9 +390,12 @@ internal fun monthName(month: Int, locale: java.util.Locale = java.util.Locale.g
         // Some Java versions have no stand-alone names for a language and give the month's number instead.
         .takeUnless { it == "$month" } ?: java.time.Month.of(month).getDisplayName(java.time.format.TextStyle.FULL, locale)
 
-/** January to December in one letter each, in the language shown ("J F M…" in English, "Я Ф М…" in Russian). */
+/**
+ * January to December in one letter each, in the language shown ("J F M…" in English, "Я Ф М…" in Russian). Chinese,
+ * Japanese and Korean number their months, so there it's the number: the first letter of "十月", "十一月" and "十二月" is the same.
+ */
 internal fun monthLetters(locale: java.util.Locale = java.util.Locale.getDefault()): List<String> = (1..12).map { m ->
-    java.time.Month.of(m).getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, locale).takeUnless { it == "$m" || it.isBlank() }
+    if (locale.language in setOf("zh", "ja", "ko")) "$m" else java.time.Month.of(m).getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, locale).takeUnless { it == "$m" || it.isBlank() }
         ?: monthName(m, locale).take(1).uppercase(locale)
 }
 
