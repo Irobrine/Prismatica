@@ -34,6 +34,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -286,4 +287,16 @@ private fun CardButton(text: String, ground: Color, ink: Color, enabled: Boolean
     ) {
         Text(text, style = MaterialTheme.typography.titleSmall, color = ink, textAlign = TextAlign.Center)
     }
+}
+
+/**
+ * Holds the lyric card above [player]: turning the phone, or a split screen resized, builds another lyrics panel, and
+ * the card, its lines and a video being made must outlast that.
+ */
+@Composable
+internal fun LyricCardHost(encoder: () -> LyricVideoEncoder = ::CodecLyricVideoEncoder, player: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val open = remember { OpenLyricCard(context) }
+    CompositionLocalProvider(LocalOpenLyricCard provides open, content = player)
+    open.Sheet { shown, onDismiss, onShared -> LyricCardSheet(shown, open.choice, onDismiss, onShared, encoder) }
 }

@@ -1413,28 +1413,19 @@ internal class OpenLyricCard(context: android.content.Context) {
     var lines by mutableStateOf(emptyList<LyricLine>())
     var onShared: () -> Unit = {}
 
+    /** The open card in [sheet]; Windows shares this file and has a sheet of its own, so nothing here names the phone's video encoder. */
     @Composable
-    fun Sheet(encoder: () -> LyricVideoEncoder = ::CodecLyricVideoEncoder) {
+    fun Sheet(
+        sheet: @Composable (LyricCardContent, onDismiss: () -> Unit, onShared: () -> Unit) -> Unit =
+            { shown, onDismiss, onShared -> LyricCardSheet(shown, choice, onDismiss = onDismiss, onShared = onShared) },
+    ) {
         val shown = content ?: return
-        CompositionLocalProvider(LocalCardLines provides lines) {
-            LyricCardSheet(shown, choice, onDismiss = { content = null }, onShared = { onShared() }, encoder = encoder)
-        }
+        CompositionLocalProvider(LocalCardLines provides lines) { sheet(shown, { content = null }, { onShared() }) }
     }
 }
 
-private val LocalOpenLyricCard = androidx.compose.runtime.staticCompositionLocalOf<OpenLyricCard?> { null }
-
-/**
- * Holds the lyric card above [player]: turning the phone, or a split screen resized, builds another lyrics panel, and
- * the card, its lines and a video being made must outlast that.
- */
-@Composable
-internal fun LyricCardHost(encoder: () -> LyricVideoEncoder = ::CodecLyricVideoEncoder, player: @Composable () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val open = remember { OpenLyricCard(context) }
-    CompositionLocalProvider(LocalOpenLyricCard provides open, content = player)
-    open.Sheet(encoder)
-}
+/** The card held above the player on the phone (LyricCardHost); null where the lyrics hold their own. */
+internal val LocalOpenLyricCard = androidx.compose.runtime.staticCompositionLocalOf<OpenLyricCard?> { null }
 
 /**
  * Resolves every line in [lines] through [displayedLyricLine] and [LyricsLook.shown] (#816: shared by the
