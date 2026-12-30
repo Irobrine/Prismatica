@@ -898,9 +898,9 @@ interface VideoSongDao {
         RomanizedEntity::class, ReleaseEntity::class, MixEntity::class, BlendEntity::class, RecognitionEntity::class,
         ImportedPlayEntity::class, ImportMatchEntity::class, SongTraitsEntity::class, SongTagEntity::class, VideoSongEntity::class,
         SongAnalysisEntity::class, SongAutoTagEntity::class, SleepVoteEntity::class, SongSignalEntity::class,
-        CanvasClipEntity::class, TransitionEntity::class],
+        CanvasClipEntity::class, TransitionEntity::class, VocabBookmarkEntity::class],
     views = [CountedPlay::class],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class PrismDatabase : RoomDatabase() {
@@ -934,6 +934,8 @@ abstract class PrismDatabase : RoomDatabase() {
     abstract fun analysis(): AnalysisDao
     /** The listener's own transitions between two songs of a playlist (1.8.8, Mix it yourself). */
     abstract fun transitions(): TransitionDao
+    /** Japanese vocabulary words bookmarked from lyrics. */
+    abstract fun vocabBookmarks(): VocabBookmarkDao
 
     companion object {
         /**
@@ -1052,6 +1054,13 @@ abstract class PrismDatabase : RoomDatabase() {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL("CREATE TABLE IF NOT EXISTS `canvas_clips` (`songId` TEXT NOT NULL, `videoId` TEXT, `why` TEXT NOT NULL, `videoType` TEXT, `height` INTEGER NOT NULL, `itag` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `cropX` REAL NOT NULL, `barLeft` REAL NOT NULL, `barTop` REAL NOT NULL, `barRight` REAL NOT NULL, `barBottom` REAL NOT NULL, `windows` TEXT NOT NULL, `refined` INTEGER NOT NULL, `picked` INTEGER NOT NULL, `rejectedVideos` TEXT NOT NULL, `prefer` TEXT, `checkedAt` INTEGER NOT NULL, `crops` TEXT NOT NULL, PRIMARY KEY(`songId`))")
                     db.execSQL("CREATE TABLE IF NOT EXISTS `transitions` (`playlistId` TEXT NOT NULL, `fromId` TEXT NOT NULL, `toId` TEXT NOT NULL, `outMs` INTEGER NOT NULL, `inMs` INTEGER NOT NULL, `lengthMs` INTEGER NOT NULL, `style` TEXT NOT NULL, `snap` INTEGER NOT NULL, `changedAt` INTEGER NOT NULL, `usedAt` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `fromId`, `toId`))")
+                }
+            },
+            // Japanese vocabulary mining bookmarks table (with SRS review & pitch accent columns).
+            object : Migration(15, 16) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `vocab_bookmarks` (`id` TEXT NOT NULL, `lemma` TEXT NOT NULL, `surface` TEXT NOT NULL, `reading` TEXT NOT NULL, `meaning` TEXT NOT NULL, `partOfSpeech` TEXT NOT NULL, `jlpt` TEXT, `pitchAccent` TEXT, `contextLine` TEXT NOT NULL, `songId` TEXT NOT NULL, `songTitle` TEXT NOT NULL, `songArtist` TEXT NOT NULL, `mastery` INTEGER NOT NULL, `reviewCount` INTEGER NOT NULL, `nextReviewAt` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_vocab_bookmarks_createdAt` ON `vocab_bookmarks` (`createdAt`)")
                 }
             },
         )

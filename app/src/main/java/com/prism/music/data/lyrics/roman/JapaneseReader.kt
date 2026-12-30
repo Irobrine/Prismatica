@@ -21,6 +21,12 @@ interface JapaneseReader : AutoCloseable {
     /** Each run of kanji with the hiragana above it; [splitCounters] reads 20分 as にじゅっ + ぷん. */
     fun furigana(text: String, splitCounters: Boolean = false): List<RubySpan>
 
+    /**
+     * Morphological tokens of [text] with surface offsets, dictionary/normalized lemmas, contextual hiragana readings,
+     * and part-of-speech tags, for vocabulary mining.
+     */
+    fun tokenizeForMining(text: String): List<com.prism.music.data.lyrics.vocab.JapaneseMorpheme> = emptyList()
+
     /** Lets go of what it holds open (Sudachi's dictionary is memory-mapped); Kuromoji's stays in memory. */
     override fun close() {}
 }

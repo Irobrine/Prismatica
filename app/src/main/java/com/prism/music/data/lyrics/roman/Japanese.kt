@@ -132,6 +132,30 @@ class Japanese private constructor(private val tokenizer: Tokenizer) : JapaneseR
         return out
     }
 
+    override fun tokenizeForMining(text: String): List<com.prism.music.data.lyrics.vocab.JapaneseMorpheme> {
+        if (text.isEmpty()) return emptyList()
+        val tokens = runCatching { tokenizer.tokenize(text) }.getOrElse { return emptyList() }
+        return tokens.mapNotNull { t ->
+            val at = t.position
+            val end = at + t.surface.length
+            if (at < 0 || end > text.length || at >= end) return@mapNotNull null
+            val base = t.baseForm.takeIf { it.isNotBlank() && it != "*" } ?: t.surface
+            val rawReading = reading(t)
+            com.prism.music.data.lyrics.vocab.JapaneseMorpheme(
+                surface = t.surface,
+                start = at,
+                end = end,
+                dictionaryForm = base,
+                normalizedForm = base,
+                reading = Kana.toHiragana(rawReading),
+                pos1 = t.partOfSpeechLevel1.orEmpty(),
+                pos2 = t.partOfSpeechLevel2.orEmpty(),
+                conjugationType = t.conjugationType.orEmpty(),
+                conjugationForm = t.conjugationForm.orEmpty(),
+            )
+        }
+    }
+
     private fun isKanji(c: Char) = com.prism.music.data.lyrics.isKanji(c)
 
     /** Whether [c] is written in Japanese (kana or kanji): digits and Latin words are not. */

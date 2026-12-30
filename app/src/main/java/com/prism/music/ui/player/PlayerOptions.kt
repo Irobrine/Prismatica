@@ -110,6 +110,8 @@ fun PlayerOptionsSheet(
     onSpeedPitch: () -> Unit = {},
     /** The lyrics have lines in a script other than Latin letters: romanizing them is offered. */
     romanizable: Boolean = false,
+    /** The song has Japanese lyrics: Japanese word mining toggle is offered in the menu. */
+    japaneseLyrics: Boolean = false,
     onSing: () -> Unit = {},
     onEnhance: () -> Unit = {},
     // What the player's hidden parts did (1.8.0).
@@ -347,6 +349,12 @@ fun PlayerOptionsSheet(
         put(MenuAction.ROMANIZE, ActionItem(PrismIcons.Romanize, tr(R.string.romanize_lyrics), value = if (romanOn) tr(R.string.on_2) else tr(R.string.off), active = romanOn, keepOpen = true) {
             c.romanizer.setOverride(song.id, !romanOn)
         })
+    }
+    if (japaneseLyrics || settings.lyricsVocabMining) {
+        val miningOn = settings.lyricsVocabMining
+        put(MenuAction.VOCAB_MINING, ActionItem(
+            PrismIcons.Bookmark, tr(R.string.vocab_mining), value = if (miningOn) tr(R.string.on_2) else tr(R.string.off), active = miningOn, keepOpen = true,
+        ) { c.settings.setLyricsVocabMining(!miningOn) })
     }
     // 1.8.9.5 (L1): captions on the playing music video, switched here while one plays (the same switch as in Settings).
     if (videoMode) {
@@ -587,6 +595,7 @@ internal fun menuIcon(a: MenuAction): ImageVector = when (a) {
     MenuAction.TRANSLATE -> PrismIcons.Translate
     MenuAction.ROMANIZE -> PrismIcons.Romanize
     MenuAction.LYRICS_ON_VIDEOS -> PrismIcons.Lyrics
+    MenuAction.VOCAB_MINING -> PrismIcons.Bookmark
     MenuAction.LYRICS_AGAIN -> PrismIcons.Refresh
     MenuAction.LYRICS_INTO_FILE -> PrismIcons.Download
     MenuAction.OPEN_LYRICS -> PrismIcons.Lyrics
@@ -642,6 +651,7 @@ internal fun menuLabel(a: MenuAction): String = when (a) {
     MenuAction.TRANSLATE -> tr(R.string.translate_lyrics)
     MenuAction.ROMANIZE -> tr(R.string.romanize_lyrics)
     MenuAction.LYRICS_ON_VIDEOS -> tr(R.string.look_lyrics_on_videos)
+    MenuAction.VOCAB_MINING -> tr(R.string.vocab_mining)
     MenuAction.LYRICS_AGAIN -> tr(R.string.download_lyrics_again)
     MenuAction.LYRICS_INTO_FILE -> tr(R.string.save_lyrics_into_the_file)
     MenuAction.OPEN_LYRICS -> tr(R.string.show_lyrics)

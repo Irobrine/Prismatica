@@ -154,6 +154,7 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
                 listOf(R.string.romanization_romaji_pinyin_latin_letters_transli, R.string.romanize_my_own_language_too, R.string.romanization_native_script).joinToString(" ") { tr(it) },
             ),
             SettingEntry(page, g.language, tr(R.string.japanese_kanji_readings), tr(R.string.romaji_kanji_dictionary_download_kuromoji_japane) + " " + tr(R.string.ipadic) + " " + tr(R.string.sudachi_japanese_analyzer) + " " + tr(R.string.sudachi_dict_full)),
+            SettingEntry(page, g.language, tr(R.string.vocab_dictionaries), tr(R.string.vocab_mining_keywords)),
             SettingEntry(page, g.language, tr(R.string.translation_place), tr(R.string.translation_look) + " " + tr(R.string.translation_romanization_size_color_italic_above)),
             SettingEntry(page, g.language, tr(R.string.translation_size), tr(R.string.translation_romanization_size_color_italic_above)),
             SettingEntry(page, g.language, tr(R.string.translation_color), tr(R.string.translation_romanization_size_color_italic_above)),
@@ -168,6 +169,7 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
             SettingEntry(page, g.sources, tr(R.string.ls_offset), tr(R.string.ls_offset_keywords)),
             SettingEntry(page, g.sources, tr(R.string.show_furigana), tr(R.string.hiragana_readings_above_kanji) + " " + tr(R.string.furigana_uses_the_japanese_reading_data)),
             SettingEntry(page, g.sources, tr(R.string.furigana_parts), tr(R.string.furigana_parts_info), needs = SettingNeeds.furigana),
+            SettingEntry(page, g.sources, tr(R.string.vocab_mining), tr(R.string.vocab_mining_keywords)),
             SettingEntry(page, g.sources, tr(R.string.ls_where_lyrics_show), tr(R.string.look_lyrics_on_videos) + " " + tr(R.string.ls_where_lyrics_show_keywords)),
             // Sing and music files
             SettingEntry(page, g.sing, tr(R.string.enhance_lyrics_enhancement), tr(R.string.enhance_aligner_notice) + " " + tr(R.string.enhance_separator_notice)),
@@ -362,6 +364,7 @@ internal fun lyricsSingChanges(s: AppSettings, d: AppSettings): List<String> = b
     line(R.string.show_only_the_translation, lsOnOff(s.lyrics.translateOnly), lsOnOff(d.lyrics.translateOnly))
     line(R.string.romanize_lyrics, romanizeLabel(romanizeToMerged(s.romanize, s.romanizeAll)), romanizeLabel(romanizeToMerged(d.romanize, d.romanizeAll)))
     line(R.string.show_furigana, lsOnOff(s.lyricsFurigana), lsOnOff(d.lyricsFurigana))
+    line(R.string.vocab_mining, lsOnOff(s.lyricsVocabMining), lsOnOff(d.lyricsVocabMining))
     line(R.string.translation_place, p.extraPlace.label, q.extraPlace.label)
     line(R.string.translation_size, lsPercent(p.extraSize), lsPercent(q.extraSize))
     line(R.string.translation_color, p.extraColor.label, q.extraColor.label)
@@ -409,4 +412,5 @@ internal fun resetLyricsSing(prefs: SettingsRepository, d: AppSettings) {
     prefs.setLyricsFileTranslation(d.lyrics.fileTranslation)
     prefs.setLyricsFurigana(d.lyricsFurigana)
     prefs.setLyricsFuriganaParts(d.lyricsFuriganaParts)
+    prefs.setLyricsVocabMining(d.lyricsVocabMining)
 }

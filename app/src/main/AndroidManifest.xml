@@ -45,6 +45,8 @@
            only while its setting is on; turned off, the bubble goes at once. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Optional direct export of mined Japanese vocabulary to AnkiDroid (asked only when exporting to AnkiDroid). -->
+    <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
 
     <!-- Prism TV (1.8.0): the same APK on Android TV and Google TV. A TV has no touchscreen, often no Wi-Fi (Ethernet),
          camera or autofocus; none of them is needed (microphone and camera are declared above). -->
@@ -59,6 +61,9 @@
         </intent>
         <!-- Android Auto's "is the phone projecting to a car right now" provider. -->
         <provider android:authorities="androidx.car.app.connection" />
+        <!-- AnkiDroid ContentProvider API for direct Japanese vocabulary export. -->
+        <provider android:authorities="com.ichi2.anki.flashcards" />
+        <package android:name="com.ichi2.anki" />
         <!-- The Pixel Watch / Wear OS companion relays the watch's media controls: the session has to be able to
              see it to accept them as a known controller. -->
         <package android:name="com.google.android.apps.wear.companion" />

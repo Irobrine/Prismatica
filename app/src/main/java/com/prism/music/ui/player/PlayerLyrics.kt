@@ -1096,9 +1096,15 @@ internal fun LyricLineWords(
     shown: LyricLine, startMs: Long, endMs: Long, active: Boolean, synced: Boolean, progress: Boolean, clock: State<Long>,
     style: TextStyle, look: LyricsLook, axis: androidx.compose.ui.text.font.FontFamily?, onCard: Boolean, alpha: Float, origin: Float,
     ruby: List<RubySpan>? = null,
+    vocabWords: List<com.prism.music.data.lyrics.vocab.MinableWord>? = null,
+    bookmarkedIds: Set<String> = emptySet(),
+    masteredIds: Set<String> = emptySet(),
+    onWordTap: ((com.prism.music.data.lyrics.vocab.MinableWord) -> Unit)? = null,
+    onLineTap: (() -> Unit)? = null,
+    onLineLongPress: (() -> Unit)? = null,
 ) {
-    if (active) SungLine(shown, clock, style, look, axis, Modifier.fillMaxWidth(), onCard = onCard, ruby = ruby)
-    else RestingLine(shown, style, look, alpha, Modifier.fillMaxWidth(), ruby = ruby)
+    if (active) SungLine(shown, clock, style, look, axis, Modifier.fillMaxWidth(), onCard = onCard, ruby = ruby, vocabWords = vocabWords, bookmarkedIds = bookmarkedIds, masteredIds = masteredIds, onWordTap = onWordTap, onLineTap = onLineTap, onLineLongPress = onLineLongPress)
+    else RestingLine(shown, style, look, alpha, Modifier.fillMaxWidth(), ruby = ruby, vocabWords = vocabWords, bookmarkedIds = bookmarkedIds, masteredIds = masteredIds, onWordTap = onWordTap, onLineTap = onLineTap, onLineLongPress = onLineLongPress)
     // How far the line has been sung: a thin line of split light under it. #399: every synced line that can show it keeps
     // its room, drawn only under the sung one, so a line is as tall sung as resting (the old line shrank and the new one
     // grew at every change, in the middle of the scroll to it: the lines below jumped and the scroll ended off its place).
@@ -1440,6 +1446,16 @@ fun LyricsPanel(
     val romanInstead = romanizeMode(state.song.id) == com.prism.music.data.prefs.RomanizeMode.INSTEAD
     // Japanese kanji with their hiragana readings above (Settings → Lyrics & Sing).
     val furigana = rememberFurigana(state)
+    // Japanese vocabulary mining: underlined tappable words in Japanese lyrics (Settings → Lyrics & Sing / player ⋯ menu).
+    val minedWords = rememberMinedWords(state)
+    val bookmarkStatuses by remember { c.vocabBookmarks.statusesFlow() }.collectAsState(emptyList())
+    val bookmarkedSet = remember(bookmarkStatuses) { bookmarkStatuses.mapTo(HashSet()) { it.id } }
+    val masteredSet = remember(bookmarkStatuses) {
+        bookmarkStatuses.filter { it.mastery >= com.prism.music.data.db.VocabBookmarkEntity.MASTERY_MASTERED }.mapTo(HashSet()) { it.id }
+    }
+    var minedWordTap by remember { mutableStateOf<Triple<com.prism.music.data.lyrics.vocab.MinableWord, String, Long?>?>(null) }
+    var showSongVocab by remember { mutableStateOf(false) }
+    var showSongAnkiExport by remember { mutableStateOf(false) }
     val translateOnly = settings.lyrics.translate && settings.lyrics.translateOnly
 
     // L4: hold a line to pick up to five, then share them as a picture (nothing is made until Share is tapped).
@@ -1550,6 +1566,7 @@ fun LyricsPanel(
             val lineLook = if (displayed.showsTranslationOnly) look.copy(wordByWord = false) else look
             // The readings belong to the Japanese text, so they stay off when the Latin line or translation is shown in its place.
             val rubyLine = if (romanInstead || displayed.showsTranslationOnly) null else furigana?.getOrNull(index)
+            val vocabLine = if (romanInstead || displayed.showsTranslationOnly || picked.isNotEmpty() || hidden) null else minedWords?.getOrNull(index)
             // Arabic, Hebrew and the like read right to left: such a line starts at the right (its direction comes from
             // its words; left unset, Compose laid every line out left to right, so Arabic sat on the left).
             val rtl = remember(shown) { isRtl(shown.text) }
@@ -1569,6 +1586,11 @@ fun LyricsPanel(
                 if (isActive || !synced || look.motion == com.prism.music.data.prefs.LyricsMotion.NONE) 1f else 0.98f, tween(LYRIC_SETTLE_MS, easing = LYRIC_EASING), label = "scale",
             )
             val press = remember { MutableInteractionSource() }
+            val lineTapAction: () -> Unit = {
+                if (picked.isNotEmpty()) pickLine(index)
+                else if (synced) { c.player.seekToLyric(line.timeMs); browsing = false }
+                else onRevealControls()
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1582,14 +1604,10 @@ fun LyricsPanel(
                     // The line being sung reads as selected (TalkBack, and the tests: #308).
                     .semantics { selected = isActive }
                     .then(
-                        if (synced) Modifier.combinedClickable(press, indication = null, enabled = !hidden, onLongClickLabel = tr(R.string.lyric_share_pick), onLongClick = { pickLine(index) }) {
-                            if (picked.isNotEmpty()) pickLine(index) else { c.player.seekToLyric(line.timeMs); browsing = false }
-                        }
+                        if (synced) Modifier.combinedClickable(press, indication = null, enabled = !hidden, onLongClickLabel = tr(R.string.lyric_share_pick), onLongClick = { pickLine(index) }, onClick = lineTapAction)
                         // Plain lyrics don't seek; a tap there still brings the controls back, as before. A clickable
                         // (not a bare gesture) so TalkBack can pick a line too.
-                        else Modifier.combinedClickable(press, indication = null, onLongClickLabel = tr(R.string.lyric_share_pick), onLongClick = { pickLine(index) }) {
-                            if (picked.isNotEmpty()) pickLine(index) else onRevealControls()
-                        },
+                        else Modifier.combinedClickable(press, indication = null, onLongClickLabel = tr(R.string.lyric_share_pick), onLongClick = { pickLine(index) }, onClick = lineTapAction),
                     )
                     // A picked line is marked by a soft light behind it.
                     .then(if (index in picked) Modifier.background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp)) else Modifier),
@@ -1632,6 +1650,12 @@ fun LyricsPanel(
                     LyricLineWords(
                         shown, line.timeMs, line.endMs, isActive, synced, progress = !browsing, clock, style, lineLook, axisFamily, onCard, lineAlpha,
                         origin = when { centred && !line.alignEnd -> 0.5f; line.alignEnd != rtl -> 1f; else -> 0f }, ruby = rubyLine,
+                        vocabWords = vocabLine,
+                        bookmarkedIds = bookmarkedSet,
+                        masteredIds = masteredSet,
+                        onWordTap = if (!vocabLine.isNullOrEmpty()) { tapped -> minedWordTap = Triple(tapped, line.text, line.timeMs.takeIf { synced }) } else null,
+                        onLineTap = lineTapAction,
+                        onLineLongPress = { pickLine(index) },
                     )
                     if (!look.extraAbove) romanised(true)
                     // Background vocals, smaller under the line, lighting up word by word in their own time (#66).
@@ -1688,6 +1712,38 @@ fun LyricsPanel(
                         }.padding(vertical = 6.dp),
                 )
             }
+            if (!minedWords.isNullOrEmpty() && minedWords.any { it.isNotEmpty() }) {
+                Row(
+                    Modifier.padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.1f))
+                            .clickable { showSongVocab = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(PrismIcons.Bookmark, null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.75f))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr(R.string.vocab_song_words), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.1f))
+                            .clickable { showSongAnkiExport = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(PrismIcons.Upload, null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.75f))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr(R.string.vocab_export_song_button), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+                    }
+                }
+            }
         }
     }
     // Full-screen lyrics: the bottom of the screen brings the controls back (tap or swipe up).
@@ -1713,6 +1769,40 @@ fun LyricsPanel(
         onCancel = { picked = emptyList() },
         modifier = Modifier.align(Alignment.BottomCenter),
     )
+    minedWordTap?.let { (word, lineText, lineTimeMs) ->
+        VocabWordSheet(
+            initialWord = word,
+            contextLine = lineText,
+            song = state.song,
+            lineTimeMs = lineTimeMs,
+            onDismiss = { minedWordTap = null },
+        )
+    }
+    if (showSongVocab && minedWords != null) {
+        SongVocabSheet(
+            lines = lines,
+            minedWords = minedWords,
+            synced = synced,
+            song = state.song,
+            bookmarkedIds = bookmarkedSet,
+            masteredIds = masteredSet,
+            onPickWord = { word, lineText, lineTimeMs ->
+                showSongVocab = false
+                minedWordTap = Triple(word, lineText, lineTimeMs)
+            },
+            onExportAnki = {
+                showSongVocab = false
+                showSongAnkiExport = true
+            },
+            onDismiss = { showSongVocab = false },
+        )
+    }
+    if (showSongAnkiExport && minedWords != null) {
+        AnkiExportDialog(
+            source = AnkiExportSource.SongVocab(state.song, lines, minedWords),
+            onDismiss = { showSongAnkiExport = false },
+        )
+    }
     }
 }
 

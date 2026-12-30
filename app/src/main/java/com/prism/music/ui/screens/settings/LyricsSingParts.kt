@@ -398,6 +398,7 @@ internal fun LsLanguageRows(d: AppSettings) {
         onPick = { romanizeToStored(it).let { (mode, all) -> prefs.setRomanize(mode); prefs.setRomanizeAll(all) } },
     )
     LsKanjiRow(d)
+    LsVocabDictsRow()
     ChoiceRow(
         tr(R.string.translation_place), LyricsExtraPlace.entries, s.lyricsExtraPlace, { it.label }, info = tr(R.string.how_a_translation_or_a_line),
         changed = s.lyricsExtraPlace != d.lyricsExtraPlace,
@@ -489,6 +490,73 @@ private fun LsKanjiRow(d: AppSettings) {
     }
 }
 
+/**
+ * Optional offline vocab & kanji dictionaries (JMdict with examples + KANJIDIC2) for Japanese word mining.
+ * Tap an uninstalled dictionary to download; tap or hold a downloaded one to remove it.
+ */
+@Composable
+private fun LsVocabDictsRow() {
+    val c = LocalContainer.current
+    val scope = rememberCoroutineScope()
+    val states by c.models.states.collectAsState()
+    var askingDownload by remember { mutableStateOf<ModelStore.Model?>(null) }
+    var askingRemove by remember { mutableStateOf<ModelStore.Model?>(null) }
+    val dicts = remember { listOf(ModelStore.Model.JMDICT, ModelStore.Model.KANJIDIC2, ModelStore.Model.PITCH_ACCENT) }
+    fun stateOf(m: ModelStore.Model) = states[m] ?: ModelStore.State.Missing
+    fun dictLabel(m: ModelStore.Model): String {
+        val name = m.title
+        return when (val st = stateOf(m)) {
+            ModelStore.State.Ready -> name
+            is ModelStore.State.Downloading -> "$name · " + tr(R.string.downloading_5, (st.fraction * 100).toInt())
+            else -> "$name (" + tr(R.string.not_downloaded) + ")"
+        }
+    }
+
+    ChoiceRow(
+        tr(R.string.vocab_dictionaries), dicts, dicts.firstOrNull { stateOf(it) == ModelStore.State.Ready },
+        { m -> m?.let(::dictLabel).orEmpty() },
+        info = tr(R.string.vocab_dictionaries_info),
+        onLongSelect = { m -> if (m != null && stateOf(m) == ModelStore.State.Ready) askingRemove = m },
+    ) { m ->
+        if (m == null) return@ChoiceRow
+        when (stateOf(m)) {
+            ModelStore.State.Ready -> askingRemove = m
+            is ModelStore.State.Downloading -> Unit
+            else -> askingDownload = m
+        }
+    }
+
+    askingDownload?.let { m ->
+        AlertDialog(
+            onDismissRequest = { askingDownload = null },
+            text = { Text("${tr(R.string.download)} ${m.title}? (${ModelStore.Model.sizeText(m)})") },
+            confirmButton = {
+                PrismTextButton(onClick = {
+                    askingDownload = null
+                    scope.launch { c.models.download(m) }
+                }) { Text(tr(R.string.download)) }
+            },
+            dismissButton = { PrismTextButton(onClick = { askingDownload = null }) { Text(tr(R.string.close)) } },
+        )
+    }
+    askingRemove?.let { m ->
+        AlertDialog(
+            onDismissRequest = { askingRemove = null },
+            text = { Text("${tr(R.string.remove)} ${m.title}?") },
+            confirmButton = {
+                PrismTextButton(onClick = {
+                    askingRemove = null
+                    if (m == ModelStore.Model.JMDICT) c.japaneseWordDict.closeOffline()
+                    if (m == ModelStore.Model.KANJIDIC2) c.kanjiDict.closeOffline()
+                    if (m == ModelStore.Model.PITCH_ACCENT) c.pitchAccentDict.closeOffline()
+                    c.models.delete(m)
+                }) { Text(tr(R.string.remove)) }
+            },
+            dismissButton = { PrismTextButton(onClick = { askingRemove = null }) { Text(tr(R.string.close)) } },
+        )
+    }
+}
+
 // ---------------------------------------------------------------------------- Sources and timing
 
 @Composable
@@ -517,6 +585,11 @@ internal fun LsSourceRows(d: AppSettings) {
         info = tr(R.string.furigana_parts_info),
         changed = s.lyricsFuriganaParts != d.lyricsFuriganaParts,
     ) { prefs.setLyricsFuriganaParts(it) }
+    SwitchRow(
+        tr(R.string.vocab_mining), s.lyricsVocabMining,
+        info = tr(R.string.vocab_mining_info),
+        changed = s.lyricsVocabMining != d.lyricsVocabMining,
+    ) { prefs.setLyricsVocabMining(it) }
     LsWhereLyricsShow(d)
 }
 

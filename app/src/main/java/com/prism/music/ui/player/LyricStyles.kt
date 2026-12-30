@@ -1,10 +1,13 @@
 package com.prism.music.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -323,9 +326,19 @@ fun SungLine(
     dimAlpha: Float = 0.38f,
     /** The kanji's hiragana readings, drawn above the line. */
     ruby: List<RubySpan>? = null,
+    /** Minable Japanese words to underline and make tappable. */
+    vocabWords: List<com.prism.music.data.lyrics.vocab.MinableWord>? = null,
+    bookmarkedIds: Set<String> = emptySet(),
+    masteredIds: Set<String> = emptySet(),
+    onWordTap: ((com.prism.music.data.lyrics.vocab.MinableWord) -> Unit)? = null,
+    onLineTap: (() -> Unit)? = null,
+    onLineLongPress: (() -> Unit)? = null,
 ) {
     var layout by remember(line) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val room = rememberRubyRoom(ruby, style)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val topOffsetPx = remember(room, density) { if (room != null) with(density) { room.sp.toPx() } else 0f }
+    val accentColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
     val st = (if (room != null) style.withRubyRoom(room) else style).copy(shadow = look.shadow ?: style.shadow)
     val timed = remember(line, look.timesWords) { line.wordTimedFor(look) }
     val plan = look.sungPlan(timed.isWordSynced, onCard, strip, axis != null, dimAlpha)
@@ -349,8 +362,23 @@ fun SungLine(
             SungKind.TYPEWRITER -> TypewriterLine(timed, clock, set, look, m, maxLines) { layout = it }
         }
     }
+    val vocabMod = Modifier
+        .drawVocabUnderlines(layout, vocabWords, bookmarkedIds, readingColor, accentColor, topOffsetPx, masteredIds)
+        .then(
+            if (!vocabWords.isNullOrEmpty() && onWordTap != null) {
+                Modifier.pointerInput(vocabWords, layout, topOffsetPx) {
+                    detectTapGestures(
+                        onTap = { pos ->
+                            val hit = hitTestMinableWord(layout, vocabWords, pos, topOffsetPx)
+                            if (hit != null) onWordTap(hit) else onLineTap?.invoke()
+                        },
+                        onLongPress = { onLineLongPress?.invoke() },
+                    )
+                }
+            } else Modifier,
+        )
     val withRuby = @Composable { m: Modifier ->
-        RubyOverlay(ruby, st, room, layout, m, readingColor, look.sung, motion) { inner -> drawn(inner) }
+        RubyOverlay(ruby, st, room, layout, m.then(vocabMod), readingColor, look.sung, motion) { inner -> drawn(inner) }
     }
     // The glow is a blurred copy of the sung words behind them (a text shadow is cut off at the line's edges). The copy is
     // the letters thickened by an outline and only lightly blurred, so the light hugs each letter's shape instead of
@@ -359,7 +387,6 @@ fun SungLine(
     if (!plan.halo || android.os.Build.VERSION.SDK_INT < 31) { withRuby(modifier); return }
     val glowFill = SolidColor(look.sungSolid.copy(alpha = 0.85f))
     val bright = if (plan.kind == SungKind.GROW) st.copy(fontWeight = FontWeight(look.sungWeight)) else set
-    val density = androidx.compose.ui.platform.LocalDensity.current
     val glowStyle = remember(bright, density, glowFill) {
         val px = with(density) { if (bright.fontSize.isSpecified) bright.fontSize.toPx() else 24.dp.toPx() }
         bright.copy(
@@ -382,13 +409,39 @@ fun RestingLine(
     line: LyricLine, style: TextStyle, look: LyricsLook, alpha: Float, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE,
     /** The kanji's hiragana readings, drawn above the line. */
     ruby: List<RubySpan>? = null,
+    /** Minable Japanese words to underline and make tappable. */
+    vocabWords: List<com.prism.music.data.lyrics.vocab.MinableWord>? = null,
+    bookmarkedIds: Set<String> = emptySet(),
+    masteredIds: Set<String> = emptySet(),
+    onWordTap: ((com.prism.music.data.lyrics.vocab.MinableWord) -> Unit)? = null,
+    onLineTap: (() -> Unit)? = null,
+    onLineLongPress: (() -> Unit)? = null,
 ) {
     var layout by remember(line) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val room = rememberRubyRoom(ruby, style)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val topOffsetPx = remember(room, density) { if (room != null) with(density) { room.sp.toPx() } else 0f }
+    val accentColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val textColor = look.others.copy(alpha = alpha)
     val st = if (room != null) style.withRubyRoom(room) else style
-    RubyOverlay(ruby, st, room, layout, modifier, look.others.copy(alpha = alpha)) { m ->
+    val vocabMod = Modifier
+        .drawVocabUnderlines(layout, vocabWords, bookmarkedIds, textColor, accentColor, topOffsetPx, masteredIds)
+        .then(
+            if (!vocabWords.isNullOrEmpty() && onWordTap != null) {
+                Modifier.pointerInput(vocabWords, layout, topOffsetPx) {
+                    detectTapGestures(
+                        onTap = { pos ->
+                            val hit = hitTestMinableWord(layout, vocabWords, pos, topOffsetPx)
+                            if (hit != null) onWordTap(hit) else onLineTap?.invoke()
+                        },
+                        onLongPress = { onLineLongPress?.invoke() },
+                    )
+                }
+            } else Modifier,
+        )
+    RubyOverlay(ruby, st, room, layout, modifier.then(vocabMod), textColor) { m ->
         Text(
-            line.text, m, color = look.others.copy(alpha = alpha), maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+            line.text, m, color = textColor, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
             style = st.copy(fontWeight = FontWeight(look.weight), shadow = look.shadow ?: style.shadow),
             onTextLayout = { layout = it },
         )

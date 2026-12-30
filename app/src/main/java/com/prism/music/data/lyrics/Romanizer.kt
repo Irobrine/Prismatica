@@ -406,6 +406,24 @@ class Romanizer(
     }
 
     /**
+     * Extracts minable Japanese words for each lyric line using the loaded SudachiDict or Kuromoji IPADIC reader
+     * (falling back to script-boundary segmentation when neither dictionary is downloaded yet).
+     */
+    suspend fun mineWords(lines: List<LyricLine>): List<List<com.prism.music.data.lyrics.vocab.MinableWord>> {
+        val reader = japaneseReader()
+        return withContext(Dispatchers.Default) {
+            lines.map { line ->
+                if (line.text.isBlank()) emptyList()
+                else {
+                    val normalized = JapaneseKanji.fromChinese(line.text)
+                    val morphemes = reader?.tokenizeForMining(normalized).orEmpty()
+                    com.prism.music.data.lyrics.vocab.JapaneseWordMiner.mine(line.text, morphemes, line.sourceRuby)
+                }
+            }
+        }
+    }
+
+    /**
      * A line's pieces and furigana, from the same [reader] and split setting, kept by dictionary version and the
      * source's own readings. The romanization and the furigana of one line can't then drift apart.
      */
