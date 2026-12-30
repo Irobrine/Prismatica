@@ -334,7 +334,8 @@ private fun HomeTopRow(greeting: String, dateLabel: String, showGreeting: Boolea
     }
     // The greeting needs about 340 dp; with the shortcut hint beside it that is under 700 dp of page: the hint goes under it then.
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 700.dp) Column(Modifier.fillMaxWidth()) {
+        // Also under it during the tour, whose Skip button is in the top right corner.
+        if (maxWidth < 700.dp || desktop.ui.tour.DesktopCoach.run != null) Column(Modifier.fillMaxWidth()) {
             greetingColumn(Modifier.fillMaxWidth())
             if (showGreeting) Spacer(Modifier.height(10.dp))
             hint()
