@@ -765,6 +765,14 @@ tasks.test {
         }
     }
     jvmArgs("-Xss16m")
+    // A fresh JVM every so often keeps the Skia/Compose scene tests from piling native memory up across the whole suite.
+    maxHeapSize = "2g"
+    forkEvery = 100
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showStackTraces = true
+    }
     // A cap on the whole run (-PtestTimeoutMinutes=40), so a test that hangs fails the run instead of holding it for hours.
     (project.findProperty("testTimeoutMinutes") as String?)?.toLongOrNull()?.let { timeout.set(Duration.ofMinutes(it)) }
     // desktop/picture: the tests use FFmpeg's whole natives jar, not the trimmed copy the app ships (see ffmpegNatives).
