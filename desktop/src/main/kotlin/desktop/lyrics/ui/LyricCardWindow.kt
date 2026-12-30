@@ -13,10 +13,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
@@ -45,8 +43,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -142,9 +138,8 @@ internal fun LyricCardDialog(
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val height = (window - 340.dp).coerceIn(200.dp, 500.dp)
-    val width = height * (shape.width.toFloat() / shape.height)
+    // The card's largest size; in a lower window it takes what the rest leaves, so Save and Copy are always whole.
+    val width = 500.dp * (shape.width.toFloat() / shape.height)
     val name = tr(styleName(ground))
 
     AlertDialog(
@@ -161,10 +156,10 @@ internal fun LyricCardDialog(
         title = { Text(tr(R.string.lyric_card)) },
         text = {
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).focusRequester(focus).focusable(),
+                Modifier.fillMaxWidth().focusRequester(focus).focusable(),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Arrow("‹", tr(R.string.widget_previous), LyricCardTags.PREVIOUS) { step(-1) }
                     // The card gives way to the dialog's width, so both arrows are always in view.
                     Box(Modifier.weight(1f, fill = false).widthIn(max = width).aspectRatio(shape.width.toFloat() / shape.height), contentAlignment = Alignment.Center) {
