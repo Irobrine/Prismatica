@@ -1,6 +1,7 @@
 package com.prism.music
 
 import com.prism.music.data.GoneSongs
+import com.prism.music.data.model.AlbumRef
 import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.Song
 import kotlinx.coroutines.runBlocking
@@ -47,6 +48,13 @@ class GoneSongsTest {
         val found = GoneSongs.find(old, songs = { listOf(song("greyed", "Golden Hour", gone = true)) }, videos = { listOf(video) })
         assertNull(found.sure)
         assertEquals(listOf("video"), found.choices.map { it.id })
+    }
+
+    // Two versions of one song by the same artists: a long line lost its end, and with it what tells them apart.
+    @Test fun `a choice says its length first`() {
+        val long = song("a", artist = "Daft Punk, Pharrell Williams, Nile Rodgers", sec = 248).copy(album = AlbumRef("Random Access Memories", null))
+        assertEquals("4:08 · Daft Punk, Pharrell Williams, Nile Rodgers · Random Access Memories", com.prism.music.ui.screens.goneLabel(long))
+        assertEquals("Ann", com.prism.music.ui.screens.goneLabel(song("b", sec = 0)))
     }
 
     @Test fun `replacing keeps the place in the list`() {

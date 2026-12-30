@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
 import com.prism.music.data.GoneSongs
@@ -36,6 +37,7 @@ import com.prism.music.data.friendlyMessage
 import com.prism.music.data.innertube.SearchFilter
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.SongItem
+import com.prism.music.data.model.formatDuration
 import com.prism.music.playback.QueueKind
 import com.prism.music.playback.QueueSource
 import com.prism.music.tr
@@ -170,7 +172,7 @@ private fun GoneSongsSheet(type: CollectionType, live: LiveCollection, songs: Li
                 }
                 Text(
                     "${f.old.title} · ${f.old.artistText}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                    maxLines = 2, modifier = Modifier.padding(horizontal = 22.dp).padding(top = 10.dp),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 22.dp).padding(top = 10.dp),
                 )
                 val choices = f.sure?.let { listOf(it) } ?: f.choices
                 if (choices.isEmpty()) Text(tr(R.string.gone_no_match), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
@@ -208,14 +210,18 @@ private fun showOutcome(live: LiveCollection, out: GoneSongs.Outcome) {
     live.setVideoIds.value = live.setVideoIds.value - done.keys + out.slots
 }
 
+/** What tells two recordings apart comes first, so a long list of artists never pushes the length off the line: "4:08 · Artist · Album". */
+internal fun goneLabel(s: Song): String =
+    listOf(formatDuration(s.durationSec), versionLabel(s.copy(durationSec = 0))).filter { it.isNotEmpty() }.joinToString(" · ")
+
 @Composable
 private fun GoneChoice(s: Song, picked: Boolean, onPlay: () -> Unit, onPick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onPick).testTag("goneChoice:${s.id}").padding(horizontal = 22.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(s.thumbnail, Modifier.size(48.dp), size = 120)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(s.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
-            Text(versionLabel(s), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            Text(s.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(goneLabel(s), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Icon(PrismIcons.Play, tr(R.string.play, s.title), Modifier.size(40.dp).clickable(onClick = onPlay).padding(8.dp), tint = MaterialTheme.colorScheme.onSurface)
         if (picked) Icon(PrismIcons.Check, tr(R.string.imp_this_one), Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
