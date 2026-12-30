@@ -144,6 +144,8 @@ class FloatingLyrics internal constructor(
     private val screen: (() -> Pair<Int, Int>)? = null,
     /** Where the lyrics are looked up (tests: right where they're asked for). */
     private val loadOn: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+    /** Told as the bubble comes up and goes. */
+    private val shows: (Boolean) -> Unit = {},
 ) : Player.Listener {
     companion object {
         const val TAG = "PrismFloat"
@@ -163,6 +165,7 @@ class FloatingLyrics internal constructor(
                 savePlace = { c.settings.setFloatingLyricsPlace(it) },
                 openPrism = { openPrism(service) },
                 isTv = c.isTv,
+                shows = { c.lyricsSeen(FloatingLyrics::class, it) },
             ).also { it.start() }
 
         private fun openPrism(context: Context) {
@@ -180,6 +183,7 @@ class FloatingLyrics internal constructor(
 
     private var enabled = false
     private var storedPlace = ""
+    private var textScale = 1f
     private var played = false
     private var pausedSince = 0L
     private var screenOn = true
@@ -203,6 +207,10 @@ class FloatingLyrics internal constructor(
     /** What the bubble says now (for tests). */
     internal val shownText: FloatingLyricsRules.Shown? get() = bubble?.shown
 
+    /** The bubble's current text sizes in px (for tests). */
+    internal val bubbleLineTextSizePx: Float? get() = bubble?.lineTextSizePx
+    internal val bubbleNextTextSizePx: Float? get() = bubble?.nextTextSizePx
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
             when (intent.action) {
@@ -218,14 +226,18 @@ class FloatingLyrics internal constructor(
     fun start() {
         player.addListener(this)
         settingsJob = scope.launch(Dispatchers.Main) {
-            settings.map { it.lyrics.floating to it.lyrics.floatingPlace }.distinctUntilChanged().collect { (on, place) ->
+            settings.map { Triple(it.lyrics.floating, it.lyrics.floatingPlace, it.lyrics.floatingSize) }.distinctUntilChanged().collect { (on, place, size) ->
                 enabled = on
                 storedPlace = place
+                textScale = size
+                bubble?.setTextScale(size)
                 update()
             }
         }
         frontJob = scope.launch(Dispatchers.Main) {
             prismInFront.collect { front ->
+                // Back from Prism, where another lyrics version may have been picked or the net may be back: looked up again.
+                if (inFront && !front) lyricsFor = null
                 inFront = front
                 update()
             }
@@ -335,6 +347,7 @@ class FloatingLyrics internal constructor(
             onMovedEnd = { placed() },
             onOpen = openPrism,
             onClose = { closed = true; update() },
+            textScale = textScale,
         )
         val start = FloatingLyricsRules.placeOf(storedPlace) ?: startPlace()
         val lp = WindowManager.LayoutParams(
@@ -359,6 +372,7 @@ class FloatingLyrics internal constructor(
         bubble = view
         params = lp
         registerCallbacks()
+        shows(true)
         // A place saved on a bigger screen, or before the phone turned, is brought back on once it's measured; a longer
         // line that widens the bubble near an edge is brought back on too.
         view.post { keepOnScreen() }
@@ -370,6 +384,7 @@ class FloatingLyrics internal constructor(
         val view = bubble ?: return
         bubble = null
         params = null
+        shows(false)
         unregisterCallbacks()
         runCatching { windows.removeView(view) }
     }

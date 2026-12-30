@@ -115,6 +115,7 @@ class SettingsRoundTripTest {
         "home_playlists" -> json.encodeToString(listOf(PinnedPlaylist("PL1", "A playlist")))
         "library_views" -> "ALBUMS=" + LibraryView.entries.last().name
         "tab_names" -> "HOME=Start"
+        "party_delays" -> """{"wired":40}"""
         "spectrum_stops" -> "ff0000,00ff00"
         else -> null
     }
@@ -190,6 +191,10 @@ class SettingsRoundTripTest {
         assertTrue("the store's keys were found", keys.size > 250)
         val text = snapshotText()
         val file = File(System.getProperty("user.dir"), "src/test/resources/settings-roundtrip-snapshot.txt")
+        if (System.getProperty("prism.updateSettingsSnapshot") == "1" || System.getenv("UPDATE_SETTINGS_SNAPSHOT") == "1") {
+            file.parentFile.mkdirs(); file.writeText(text)
+            return
+        }
         val saved = javaClass.getResourceAsStream("/settings-roundtrip-snapshot.txt")?.bufferedReader()?.readText()
         if (saved == null) {
             file.parentFile.mkdirs(); file.writeText(text)

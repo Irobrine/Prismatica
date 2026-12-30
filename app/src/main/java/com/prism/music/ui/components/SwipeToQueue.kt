@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -156,6 +157,10 @@ fun SwipeToQueue(song: Song, modifier: Modifier = Modifier, content: @Composable
     // While songs are being picked (Select many), a sideways drag shouldn't queue it.
     if (LocalSongSelection.current?.selecting == true) { Box(modifier) { content() }; return }
     val c = LocalContainer.current
+    val together by c.together.state.collectAsState()
+    val guest = together as? com.prism.music.playback.together.TogetherState.Guest
+    // As a guest, a row that can't go into the host's queue doesn't swipe (as Select many leaves it out).
+    if (guest != null && !SelectionPlan.maySuggest(song)) { Box(modifier) { content() }; return }
     val marks = LocalRowMarks.current
     val liked = if (marks != null) song.id in marks.liked.value else song.id in c.library.likedIds.value
     val downloaded = com.prism.music.download.rowDownloaded(
@@ -301,7 +306,7 @@ private fun SwipeFrame(
         }
         Box(
             Modifier
-                .offset { IntOffset(offset.roundToInt(), 0) }
+                .absoluteOffset { IntOffset(offset.roundToInt(), 0) }
                 .draggable(
                     rememberDraggableState { d ->
                         val before = offset

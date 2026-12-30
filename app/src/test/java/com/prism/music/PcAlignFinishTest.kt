@@ -1,6 +1,6 @@
 package com.prism.music
 
-import com.prism.music.bridge.BridgeProtocol
+import com.prism.music.sync.EnhanceOffloadClient
 import com.prism.music.data.enhance.AlignLanguage
 import com.prism.music.data.enhance.AlignRepair
 import com.prism.music.data.enhance.AlignUnit
@@ -88,7 +88,7 @@ class PcAlignFinishTest {
      * An answer the way the PC's model gives one: words roughly through their line, some with no length, a line's
      * first character left behind across the break, a line off its own time, some it was guessing about.
      */
-    private fun answer(plan: PcAlignPlan, seed: Long, withCertainty: Boolean, sureLine: Int = -1): List<BridgeProtocol.AlignedPiece> {
+    private fun answer(plan: PcAlignPlan, seed: Long, withCertainty: Boolean, sureLine: Int = -1): List<EnhanceOffloadClient.AlignedPiece> {
         val r = Random(seed)
         return plan.pieces.map { p ->
             val starts = LongArray(p.units.size)
@@ -113,7 +113,7 @@ class PcAlignFinishTest {
                     else -> 0.15f + r.nextFloat() * 0.6f
                 }
             }
-            BridgeProtocol.AlignedPiece(0.2f + r.nextFloat() * 0.3f, starts, ends, if (withCertainty) certainty else null)
+            EnhanceOffloadClient.AlignedPiece(0.2f + r.nextFloat() * 0.3f, starts, ends, if (withCertainty) certainty else null)
         }
     }
 
@@ -205,12 +205,12 @@ class PcAlignFinishTest {
     /** alignOnPc's tail as it was, on the audio itself. */
     private fun oldTail(
         sent: List<Pair<ChunkPlanner.Plan, List<AlignUnit>>>,
-        answer: List<BridgeProtocol.AlignedPiece>,
-        written: List<BridgeProtocol.AlignedPiece>?,
+        answer: List<EnhanceOffloadClient.AlignedPiece>,
+        written: List<EnhanceOffloadClient.AlignedPiece>?,
         audio: FloatArray,
     ): Old {
         val source = CreditLines.strip(lines)
-        fun timed(answer: List<BridgeProtocol.AlignedPiece>): Pair<List<AlignedUnit>, FloatArray> {
+        fun timed(answer: List<EnhanceOffloadClient.AlignedPiece>): Pair<List<AlignedUnit>, FloatArray> {
             val units = ArrayList<AlignedUnit>()
             val certainty = ArrayList<Float>()
             for ((k, pair) in sent.withIndex()) {
@@ -284,7 +284,7 @@ class PcAlignFinishTest {
 
     @Test fun anAnswerThatDoesNotFitThePlanIsRefused() {
         val plan = PcAlignPlan.of(sent(290_000L))
-        val short = plan.pieces.map { BridgeProtocol.AlignedPiece(0.5f, LongArray(1), LongArray(1)) }
+        val short = plan.pieces.map { EnhanceOffloadClient.AlignedPiece(0.5f, LongArray(1), LongArray(1)) }
         val e = runCatching { PcAlignFinish.finish(plan, short, null, lines, FloatArray(10)) }.exceptionOrNull()
         assertTrue(e is IllegalArgumentException)
     }

@@ -133,4 +133,143 @@ class PrismLibraryTest {
         assertEquals("kept on the phone", replaced, PrismLibrary(dir).list(id)!!.addedAt)
         dir.deleteRecursively()
     }
+
+    /** The YouTube mirror writes back only onto the playlist it read: an edit made in between is never written over. */
+    @Test
+    fun aMirrorWriteOnlyLandsOnThePlaylistItRead() {
+        val dir = Files.createTempDirectory("prismlib").toFile()
+        val lib = PrismLibrary(dir)
+        val id = lib.create("Road trip", listOf(song("a")))
+        val read = lib.list(id)!!
+        lib.add(id, listOf(song("b")))
+        val stale = lib.fromMirrorIf(id, { it.songs.map { s -> s.id } == read.songs.map { s -> s.id } }, "Road trip", "", listOf(song("a"), song("c")))
+        assertFalse("the playlist changed after the read", stale)
+        assertEquals(listOf("a", "b"), lib.list(id)!!.songs.map { it.id })
+        val now = lib.list(id)!!
+        assertTrue(lib.fromMirrorIf(id, { it.songs.map { s -> s.id } == now.songs.map { s -> s.id } }, "Road trip", "", listOf(song("a"), song("b"), song("c"))))
+        assertEquals(listOf("a", "b", "c"), PrismLibrary(dir).list(id)!!.songs.map { it.id })
+        dir.deleteRecursively()
+    }
+
+    /**
+     * Review B1: the mirror's "written only if unchanged" said it wrote when another change won the race and nothing was
+     * written (the old CAS retry ran the check again, found it false, but kept `wrote = true`). Another thread renames
+     * the playlist while the check runs; whatever the order, the answer must match what the file holds.
+     */
+    @Test
+    fun fromMirrorIfNeverReportsAWriteItDidNotMake() {
+        val dir = Files.createTempDirectory("prismlib").toFile()
+        val lib = PrismLibrary(dir)
+        val id = lib.create("A", listOf(song("a")))
+        val renamed = java.util.concurrent.CountDownLatch(1)
+        var first = true
+        val other = Thread { lib.rename(id, "X", ""); renamed.countDown() }
+        val wrote = lib.fromMirrorIf(id, {
+            if (first) {
+                first = false
+                other.start()
+                // The old code lets the rename land here; with the write lock it waits until this write is done.
+                renamed.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            it.title == "A"
+        }, "A", "", listOf(song("a"), song("m")))
+        other.join(5_000)
+        val songs = lib.list(id)!!.songs.map { it.id }
+        if (wrote) assertEquals("it said it wrote: the mirror's songs are there", listOf("a", "m"), songs)
+        else assertEquals("it said it didn't write: the songs are as they were", listOf("a"), songs)
+        assertEquals("the rename is kept either way", "X", lib.list(id)!!.title)
+        assertEquals(lib.lists.value, PrismLibrary(dir).lists.value)
+        dir.deleteRecursively()
+    }
+
+    /**
+     * Review B1: home sync and the UI write the library at once. After every round the file is there, reads, and holds
+     * exactly what the library shows (no lost, stale or deleted write).
+     */
+    @Test
+    fun concurrentWritersNeverLoseOrDeleteTheFile() {
+        val dir = Files.createTempDirectory("prismlib").toFile()
+        val lib = PrismLibrary(dir)
+        val a = lib.create("A", listOf(song("a")))
+        val b = lib.create("B", listOf(song("b")))
+        val file = java.io.File(dir, "prism.json")
+        repeat(700) { round ->
+            val gate = java.util.concurrent.CyclicBarrier(2)
+            val sync = Thread {
+                gate.await()
+                lib.syncSongs(mapOf(a to listOf(song("a"), song("s$round"))))
+            }
+            val ui = Thread {
+                gate.await()
+                // The list stays small (five songs at most), so a round costs little: every call still writes.
+                if (round % 2 == 0) lib.rename(b, "B$round", "") else lib.add(b, listOf(song("u${round % 5}")))
+            }
+            sync.start(); ui.start(); sync.join(); ui.join()
+            assertTrue("round $round: prism.json is there", file.isFile)
+            val again = PrismLibrary(dir)
+            assertTrue("round $round: prism.json reads", again.readable)
+            assertEquals("round $round: the file is what the library shows", lib.lists.value, again.lists.value)
+        }
+        dir.deleteRecursively()
+    }
+
+    /**
+     * 1.9.1: a prism.json that doesn't read is kept beside the new one, and the library stays "not read" after a restart:
+     * sync and the YouTube copies would take what's missing for deleted.
+     */
+    @Test
+    fun aDamagedFileIsKeptAndSyncStaysAway() {
+        val dir = Files.createTempDirectory("prismlib").toFile()
+        val file = java.io.File(dir, "prism.json")
+        file.writeText("""{"lists":[{"id":"prism:1","title":"Road""")
+        val lib = PrismLibrary(dir)
+        assertFalse(lib.readable)
+        lib.create("After", listOf(song("a")))
+        val kept = java.io.File(dir, PrismLibrary.DAMAGED)
+        assertEquals("""{"lists":[{"id":"prism:1","title":"Road""", kept.readText())
+        // The next start: what was made since is there, and it still isn't the whole library.
+        val again = PrismLibrary(dir)
+        assertEquals(listOf("After"), again.lists.value.map { it.title })
+        assertFalse(again.readable)
+        assertFalse(com.prism.music.data.PrismLists(again).loaded())
+        again.create("Later")
+        assertTrue("the damaged one isn't written over", kept.readText().endsWith("Road"))
+        assertEquals(2, PrismLibrary(dir).lists.value.size)
+        dir.deleteRecursively()
+    }
+
+    /** 1.9.1: a deleted playlist leaves its folder, which went on counting it. */
+    @Test
+    fun aDeletedPlaylistLeavesItsFolder() {
+        val dir = Files.createTempDirectory("prismlib").toFile()
+        val lib = PrismLibrary(dir)
+        val a = lib.create("A")
+        val b = lib.create("B")
+        lib.createFolder("Weekend", a)
+        val folder = lib.folders.value.single().id
+        lib.moveToFolder(b, folder)
+        lib.moveToFolder("PL1", folder)
+        lib.delete(a)
+        assertEquals(setOf(b, "PL1"), lib.folders.value.single().playlists.toSet())
+        // Deleted on another device.
+        lib.syncLists(mapOf(b to null))
+        assertEquals(listOf("PL1"), PrismLibrary(dir).folders.value.single().playlists)
+        // A YouTube one, by its browse id.
+        lib.leaveFolder("VLPL1")
+        assertEquals(emptyList<String>(), PrismLibrary(dir).folders.value.single().playlists)
+        dir.deleteRecursively()
+    }
+
+    /** 1.9.1: many albums in one write come out as they did one by one. */
+    @Test
+    fun manyAlbumsAreSavedInOneGo() {
+        val one = Files.createTempDirectory("prismlib").toFile()
+        val many = Files.createTempDirectory("prismlib").toFile()
+        val albums = listOf("1", "2", "3").map { SavedAlbum("MPREb_$it", "Album $it", "", null, null, 5L) }
+        val first = SavedAlbum("MPREb_0", "First", "", null, null, 1L)
+        PrismLibrary(one).apply { saveAlbum(first); albums.forEach { a -> saveAlbum(a) } }
+        PrismLibrary(many).apply { saveAlbum(first); saveAlbums(albums); saveAlbums(emptyList()) }
+        assertEquals(PrismLibrary(one).albums.value, PrismLibrary(many).albums.value)
+        one.deleteRecursively(); many.deleteRecursively()
+    }
 }

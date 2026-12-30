@@ -230,8 +230,8 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
         onNow = on
         if (on) { heldBack = false; watchPlayer() }
         if (!on) offAt = System.nanoTime()
-        if (!on && !alwaysReady) {
-            synchronized(wanted) { wanted.clear() }
+        if (!on) {
+            if (!alwaysReady) synchronized(wanted) { wanted.clear() }
             scheduleRelease()
         }
     }
@@ -308,7 +308,7 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
     }
 
     /** Drops the song in hand at once: its decoders stop, its download stops, and its pass ends. */
-    private fun letGoNow() {
+    internal fun letGoNow() {
         letGo = true
         synchronized(wanted) { wanted.clear() }
         decoders.forEach { it.cancel() }
@@ -344,13 +344,13 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
 
     /** The whole song saved for Sing, as the player saves it ([AppContainer.warmUp]); stopped if Sing lets go of it. */
     private fun fetchWhole(id: String) {
-        c.warmUp(id, whole = true, cellular = c.settings.current.singOnCellular, forSing = true) { download = it }
+        c.warmUp(id, whole = true, cellular = c.settings.current.singOnCellular, forSing = true, writer = ::downloading)
         download = null
         if (letGo) throw Stopped(tr(R.string.sing_was_switched_off))
     }
 
     /**
-     * The PC's vocals for [id] (BS-PolarFormer on its GPU, docs/pc-bridge.md), sent back with a separation done there
+     * The PC's vocals for [id] (BS-PolarFormer on its GPU), sent back with a separation done there
      * for the lyrics or the library, taken as Sing's own: they're better than the phone's ways, and nothing has to
      * run here. Copied once, complete, in Sing's own store (same format: 16-bit stereo at the song's rate); its quick
      * stand-in goes. Run on Sing's worker, so it never meets a separation of the same song. True when Sing has them.
@@ -379,6 +379,12 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
      */
     fun offerPcVocals(id: String) {
         scope.launch(worker) { adoptPc(id) }
+    }
+
+    /** The song's download is about to start: not at all if Sing let go of the song while its link was looked up. */
+    internal fun downloading(w: androidx.media3.datasource.cache.CacheWriter) {
+        download = w
+        if (letGo) w.cancel()
     }
 
     /** The quick way's stand-ins (1.8.x): done first, in seconds, so Sing takes effect at once. */
@@ -462,7 +468,11 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
             wanted.removeAll { w -> todo.none { it.id == w.id } }
             todo.asReversed().forEach { s -> wanted.removeAll { it.id == s.id }; wanted.addFirst(s) }
         }
-        if (job?.isActive != true) job = scope.launch { drain() }
+        if (job?.isActive != true) job = scope.launch {
+            drain()
+            // Songs got ready with Sing off: nothing else would let go of the networks after them.
+            if (!onNow) scheduleRelease()
+        }
     }
 
     /** Songs Sing works with: not live streams, not podcast episodes. */
@@ -539,6 +549,13 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
             }
             return null
         }
+
+        /**
+         * Whether the networks may go: nothing is to be got ready, or Sing is off and nothing is in hand or waiting
+         * ("Get songs ready while Sing is off": the next song loads them again).
+         */
+        internal fun mayRelease(working: Boolean, on: Boolean, busy: Boolean, waiting: Boolean): Boolean =
+            !working || (!on && !busy && !waiting)
     }
 
     /**
@@ -583,12 +600,15 @@ class Sing(private val c: AppContainer) : VocalStemProcessor.Source {
         }
     }
 
-    /** The networks take ~100 MB: let go of them a few minutes after Sing is switched off. */
+    /** The networks are let go of soon ([scheduleRelease]). */
+    internal val releasing: Boolean get() = releaseJob?.isActive == true
+
+    /** The networks take ~100 MB: let go of them a few minutes after Sing is switched off, or got its last song ready. */
     private fun scheduleRelease() {
         releaseJob?.cancel()
         releaseJob = scope.launch {
             delay(3 * 60_000L)
-            withContext(worker) { if (!working) closeNetworks() }
+            withContext(worker) { if (mayRelease(working, onNow, busy, synchronized(wanted) { wanted.isNotEmpty() })) closeNetworks() }
         }
     }
 

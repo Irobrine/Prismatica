@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -130,11 +131,13 @@ fun BringHistoryScreen(bottomPadding: Dp) {
     val reading by imports.reading.collectAsState()
     val mobile by imports.matchOnMobile.collectAsState()
     val lastFmUser by c.lastFm.user.collectAsState()
+    val lastFmHistoryUnavailable by c.lastFm.historyUnavailable.collectAsState()
     val lastImports by imports.lastImports.collectAsState()
     val remind by imports.remindMonths.collectAsState()
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
 
-    var source by remember { mutableStateOf<ImportSource?>(null) }
+    // Saveable: the file picker is another app, and Android may end Prism while it's open.
+    var source by rememberSaveable { mutableStateOf<ImportSource?>(null) }
     var uris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var preview by remember { mutableStateOf<ImportPreview?>(null) }
     var looking by remember { mutableStateOf(false) }
@@ -216,12 +219,18 @@ fun BringHistoryScreen(bottomPadding: Dp) {
                 Item(ImportSource.TAKEOUT.label, tr(R.string.imp_takeout_detail), onClick = { source = ImportSource.TAKEOUT; picker.launch(arrayOf("*/*")) }, icon = PrismIcons.History)
                 Item(
                     ImportSource.LASTFM.label,
-                    lastFmUser?.let { u ->
+                    when {
+                        lastFmUser == null -> tr(R.string.imp_lastfm_connect)
+                        lastFmHistoryUnavailable -> tr(R.string.lastfm_love_needs_pro)
                         // Again: only what was scrobbled since.
-                        lastImports[ImportSource.LASTFM]?.let { tr(R.string.imp_lastfm_detail_since, u, day(it)) } ?: tr(R.string.imp_lastfm_detail, u)
-                    } ?: tr(R.string.imp_lastfm_connect),
+                        else -> lastImports[ImportSource.LASTFM]?.let { tr(R.string.imp_lastfm_detail_since, lastFmUser!!, day(it)) } ?: tr(R.string.imp_lastfm_detail, lastFmUser!!)
+                    },
                     onClick = {
                         if (lastFmUser == null) nav.go(Routes.settings(SettingsSection.LASTFM.key))
+                        else if (lastFmHistoryUnavailable) {
+                            preview = null; lastFmPeek = null
+                            message = tr(R.string.imp_lastfm_err_pro)
+                        }
                         // 1.8.1: a look first (how many scrobbles, from when to when), then Bring them.
                         else if (reading == null && !looking) {
                             message = null; preview = null; lastFmPeek = null; looking = true
@@ -268,7 +277,18 @@ fun BringHistoryScreen(bottomPadding: Dp) {
                     )
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrismButton(
-                            onClick = { lastFmPeek = null; c.scope.launch { done(imports.bringLastFm()) } },
+                            onClick = {
+                                lastFmPeek = null
+                                c.scope.launch {
+                                    val stats = try {
+                                        imports.bringLastFm()
+                                    } catch (e: com.prism.music.data.lastfm.LastFm.LastFmError) {
+                                        message = HistoryImports.lastFmPreviewError(e)
+                                        return@launch
+                                    }
+                                    done(stats)
+                                }
+                            },
                             enabled = reading == null,
                         ) { Text(tr(R.string.imp_bring_them)) }
                         PrismTextButton(onClick = { lastFmPeek = null }) { Text(tr(R.string.cancel)) }

@@ -97,6 +97,17 @@ object LibrarySearch {
         return out.toString()
     }
 
+    /** Digits with a letter on both sides: written for a letter. */
+    private val DIGIT_IN_A_WORD = Regex("(?<=\\p{L})[0-9]+(?=\\p{L})")
+    private val DIGIT_LETTERS = mapOf('0' to 'o', '1' to 'i', '3' to 'e', '4' to 'a', '5' to 's', '6' to 'g', '7' to 't', '8' to 'b', '9' to 'g')
+
+    /**
+     * The word a [norm]ed name spells when it writes letters as digits ("son6formyd3ath", #835), else null: only names
+     * with a digit inside a word, so real numbers ("1999", "7 rings", "24K") match as they always did.
+     */
+    fun lettered(normed: String): String? = if (!DIGIT_IN_A_WORD.containsMatchIn(normed)) null
+    else DIGIT_IN_A_WORD.replace(normed) { m -> m.value.map { DIGIT_LETTERS[it] ?: it }.joinToString("") }
+
     /**
      * The library's songs as entries, each once: [liked], [downloaded] and [files] say where a song is; [others] are
      * songs that are the listener's some other way (in a playlist, tagged).
@@ -120,6 +131,8 @@ object LibrarySearch {
         internal val hays = Array(entries.size) { i -> entries[i].names.joinToString(" ") { norm(spelled(it)) } }
         // The same without its spaces, so "torinouta" finds "鳥の歌" and "acdc" finds "AC/DC" as search on the phone does.
         internal val haysJoined = Array(hays.size) { hays[it].replace(" ", "") }
+        /** The same names with their digits read as letters (#835), for the few that write them so. */
+        internal val lettered = Array(entries.size) { lettered(hays[it]) }
 
         private fun spelled(name: String) =
             spellings[name]?.let { "$name $it ${norm(it).replace(" ", "")}" } ?: name
@@ -144,7 +157,10 @@ object LibrarySearch {
                     it.contains(query.trim(), ignoreCase = true) ||
                         index.spellings[it]?.contains(query.trim(), ignoreCase = true) == true
                 }) 1 else null
-                !words.all { it in index.hays[i] } && (joined.isEmpty() || joined !in index.haysJoined[i]) -> null
+                !words.all { it in index.hays[i] } && (joined.isEmpty() || joined !in index.haysJoined[i]) -> {
+                    val lettered = index.lettered[i]
+                    if (lettered != null && words.all { it in lettered || it in index.hays[i] }) 2 else null
+                }
                 index.titles[i].startsWith(q) -> 0
                 words.all { it in index.titles[i] } -> 1
                 else -> 2

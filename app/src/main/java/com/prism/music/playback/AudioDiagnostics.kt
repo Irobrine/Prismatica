@@ -162,6 +162,31 @@ object AudioDiagnostics {
         return "$type '${d.productName}' $dir #${d.id}"
     }
 
+    /**
+     * I310 (#825): how much sound the last AudioTrack made holds, in ms (null: not known, or not PCM). Set as each track is
+     * made ([trackMade]); Android's own output latency (a Bluetooth codec's delay included) isn't public, so this is the
+     * part of the delay that can be read cheaply.
+     */
+    @Volatile var trackBufferMs: Long? = null
+        private set
+
+    /** A track was made holding [bufferBytes] of PCM at [sampleRate] Hz, [frameBytes] a frame (0: not PCM). */
+    fun trackMade(bufferBytes: Int, sampleRate: Int, frameBytes: Int) {
+        trackBufferMs = bufferMs(bufferBytes, sampleRate, frameBytes)
+    }
+
+    internal fun bufferMs(bufferBytes: Int, sampleRate: Int, frameBytes: Int): Long? =
+        if (bufferBytes <= 0 || sampleRate <= 0 || frameBytes <= 0) null else bufferBytes * 1000L / (sampleRate.toLong() * frameBytes)
+
+    /** I310: the output changed to [d]: its route (A2DP or not: a Bluetooth A2DP route adds its codec's delay) and the track's buffer. */
+    fun outputChanged(d: AudioDeviceInfo?) {
+        if (!enabled) return
+        log("output", routeLine(describe(d), d?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, trackBufferMs))
+    }
+
+    internal fun routeLine(device: String, a2dp: Boolean, bufferMs: Long?): String =
+        "now $device; route ${if (a2dp) "A2DP" else "not A2DP"}; AudioTrack buffer ${bufferMs?.let { "$it ms" } ?: "unknown"} (output latency not readable)"
+
     fun devices(context: Context, which: Int = AudioManager.GET_DEVICES_OUTPUTS): String =
         context.getSystemService(AudioManager::class.java)?.getDevices(which)?.joinToString(", ") { describe(it) } ?: "?"
 
@@ -228,6 +253,7 @@ object AudioDiagnostics {
             append("EQ ${s.eq.enabled}, Sing ${c.sing.on.value}, DJ ${c.dj.onNow}, ")
             append("headphone correction ${c.headphoneEq.active.value?.let { "'${it.profile.name}' at ${(it.strength * 100).toInt()}%" } ?: "none"}\n")
             append("Now: ${n.codec} ${n.sampleRate} Hz → ${n.outputEncoding} ${n.outputSampleRate} Hz, decoder ${n.decoder}, offload ${n.offload}, underruns ${n.underruns}\n")
+            append("Data since Prism started: ${c.dataUse.total() ?: "none"}\n")
             append("Outputs: ${devices(c.app)}")
         }
     }

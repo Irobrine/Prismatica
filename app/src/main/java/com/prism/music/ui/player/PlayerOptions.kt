@@ -201,7 +201,7 @@ fun PlayerOptionsSheet(
     if (editing) { MenuEditorSheet(initialLocal = song.isLocal) { editing = false }; return }
 
     val isLiked = song.id in liked
-    val dl = downloads[song.id]
+    val dl = downloads[song.id]?.takeIf { it.state != androidx.media3.exoplayer.offline.Download.STATE_FAILED }
     val downloaded = dl?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
     fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
     val sleepMin = if (sleepAt > 0) ((sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1 else 0
@@ -211,8 +211,9 @@ fun PlayerOptionsSheet(
     val downloadItem = ActionItem(
         if (downloaded) PrismIcons.DownloadDone else PrismIcons.Download, tr(R.string.download),
         value = when { downloaded -> tr(R.string.downloaded); dl != null -> "${dl.percent.toInt().coerceAtLeast(0)}%"; else -> null },
-        active = downloaded, keepOpen = true,
-    ) { if (dl != null) c.downloads.remove(song.id) else c.downloads.download(song) }
+        // Closes with the tap when the "Waiting for Wi-Fi" bar is about to show: the sheet is a window over it (I296).
+        active = downloaded, keepOpen = dl != null || !c.downloads.wouldHint(song),
+    ) { if (dl != null) c.downloads.remove(song.id) else c.downloads.downloadFromTap(song) }
     val sleepItem = ActionItem(
         PrismIcons.Moon, tr(R.string.sleep_timer),
         value = when { sleepOvertime -> tr(R.string.song_end); sleepAt > 0 -> tr(R.string.min, sleepMin); else -> null },
@@ -401,7 +402,10 @@ fun PlayerOptionsSheet(
     val storedSettings by c.settings.stored.collectAsState()
     val strain by rememberPhoneStrain()
     val perfPausedCanvas = storedSettings.performancePauses(com.prism.music.data.prefs.PerformancePart.CANVAS)
-    val canvasHeld = canvasHeldReason(perfPausedCanvas, strain.powerSave, strain.hot, storedSettings.behavior.canvas.movesInSaver)
+    val canvasHeld = canvasHeldReason(
+        perfPausedCanvas, strain.powerSave, strain.hot, storedSettings.behavior.canvas.movesInSaver,
+        critical = strain.critical, movesWarm = storedSettings.behavior.canvas.movesWarm,
+    )
     val canvasPrefs = if (perfPausedCanvas) storedSettings.behavior.canvas else settings.behavior.canvas
     val isSong = com.prism.music.data.canvas.ClipGate.isSong(song)
     val coverOff = song.id in hidden
@@ -473,9 +477,7 @@ fun PlayerOptionsSheet(
     // Playback diagnostics are on (Settings → About): the listener marks the moment they heard a stutter.
     if (settings.audioDiagnostics) put(MenuAction.MARK_STUTTER, ActionItem(PrismIcons.Info, tr(R.string.mark_a_stutter)) {
         val at = c.player.position
-        com.prism.music.playback.AudioDiagnostics.log(
-            "mark", tr(R.string.the_listener_heard_a_stutter_in, song.title, song.artistText, song.id).format(at / 60_000, at / 1000 % 60),
-        )
+        com.prism.music.playback.AudioDiagnostics.log("mark", stutterNote(song.title, song.artistText, song.id, at))
         toast(tr(R.string.marked_at_d_02d).format(at / 60_000, at / 1000 % 60))
     })
 
@@ -930,4 +932,10 @@ private fun MenuEditRow(
             DragGrip(grip, tr(R.string.drag, label))
         }
     }
+}
+
+/** The diagnostics line for a stutter heard [at] ms in. The text is formatted twice, so a "%" in a name is doubled. */
+internal fun stutterNote(title: String, artist: String, id: String, at: Long): String {
+    fun safe(s: String) = s.replace("%", "%%")
+    return tr(R.string.the_listener_heard_a_stutter_in, safe(title), safe(artist), safe(id)).format(at / 60_000, at / 1000 % 60)
 }

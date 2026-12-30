@@ -113,7 +113,7 @@ class LyricsSourceOrderTest {
     )
     private val prefs = MemPrefs()
     private val repo = LyricsRepository(http, dao, YouTubeMusic(InnerTube(http, { settings })), { settings }).apply {
-        choices = prefs
+        choices = prefs.asStore()
     }
 
     @Test
@@ -123,6 +123,19 @@ class LyricsSourceOrderTest {
         val got = repo.auto(song)!!
         assertEquals(LyricsSource.APPLE, got.source)
         assertTrue(got.wordSynced)
+    }
+
+    /** The web remote's page asks for the lyrics again when others were picked, not each time they're looked up. */
+    @Test
+    fun picksGoUpWhenOtherLyricsArePicked() = runBlocking {
+        repo.auto(song)
+        assertEquals(0, repo.picks.value)
+        repo.choose(song, LyricsSource.LRCLIB)
+        assertEquals(1, repo.picks.value)
+        repo.forgetChoice(song)
+        assertEquals(2, repo.picks.value)
+        repo.auto(song, force = true)
+        assertEquals(3, repo.picks.value)
     }
 
     @Test

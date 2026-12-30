@@ -4,24 +4,6 @@ import com.prism.music.data.lyrics.RubySpan
 import com.prism.music.data.lyrics.isKanji
 import com.prism.music.data.lyrics.roman.Kana
 
-/**
- * A single morphological token from SudachiDict or Kuromoji IPADIC, carrying both its in-context surface/reading
- * and its dictionary/normalized base form for accurate dictionary lookup.
- */
-data class JapaneseMorpheme(
-    val surface: String,
-    val start: Int,
-    val end: Int,
-    val dictionaryForm: String,
-    val normalizedForm: String,
-    /** Contextual reading in hiragana. */
-    val reading: String,
-    val pos1: String,
-    val pos2: String = "",
-    val conjugationType: String = "",
-    val conjugationForm: String = "",
-)
-
 /** A single grammatical piece in a conjugated Japanese word (e.g. 忘れ [忘れる: stem] + られ [potential/passive] + なかっ [negative] + た [past]). */
 data class MorphemeStep(
     val surface: String,

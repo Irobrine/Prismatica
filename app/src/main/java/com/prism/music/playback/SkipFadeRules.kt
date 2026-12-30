@@ -61,6 +61,11 @@ data class SkipNow(
     /** 1.8.8.5: how loud each one's sound is now (dBFS, before its volume, [LevelMeter]); NaN when not known. */
     val mainDb: Float = Float.NaN,
     val headDb: Float = Float.NaN,
+    /** C14 (1.8.9.5 check): each one's loudest sample lately (linear, before its volume, [LevelMeter.peak]); NaN when not known. */
+    val mainPeak: Float = Float.NaN,
+    val headPeak: Float = Float.NaN,
+    /** The song left is over (or out of the queue) and the main player went on without it, or stands at the queue's end. */
+    val ranOn: Boolean = false,
 )
 
 /** What to do now; null and false fields leave things as they are. */
@@ -196,6 +201,11 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
         lastAt = now
     }
 
+    /** The queue changed under the run: the chosen song's place is [index] now, -1 when it's no longer in it. */
+    fun retarget(index: Int) {
+        if (active) target = index
+    }
+
     private fun reset() {
         phase = Phase.IDLE
         target = -1; warm = false; progress = 0f
@@ -214,6 +224,8 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
         val age = r.now - pressAt
         // Whatever happened, [LIMIT_MS] after the press all is normal.
         if (age >= LIMIT_MS) return finishNow(r, "the ${LIMIT_MS / 1000.0} s limit (${phase.name.lowercase()})", s)
+        // Taken out of the queue before the move ([retarget]): there's nowhere to go, the main player's own song plays on.
+        if (target < 0 && (phase == Phase.LOADING || phase == Phase.FADING)) return finishNow(r, "the chosen song left the queue", s)
         when (phase) {
             Phase.IDLE -> Unit
             Phase.FADE_OUT -> {
@@ -228,6 +240,7 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
             }
             Phase.LOADING -> {
                 s.headPlay = r.mainWants
+                if (r.ranOn) return finishNow(r, "the song left ended while the chosen one loaded", s)
                 when {
                     r.headFailed -> { s.plain = true; s.mainVolume = 1f; return end(s, r, "the chosen song didn't load: a plain skip", clean = false) }
                     age >= LOAD_LIMIT_MS -> { s.plain = true; s.mainVolume = 1f; return end(s, r, "the chosen song wasn't ready in ${LOAD_LIMIT_MS / 1000} s: a plain skip", clean = false) }
@@ -246,6 +259,9 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
             Phase.FADING -> {
                 s.headPlay = r.mainWants
                 if (r.headFailed) { s.plain = true; s.mainVolume = 1f; return end(s, r, "the chosen song stopped in the fade: a plain skip", clean = false) }
+                // The song left ended before the fade did (Next in its last seconds): the main player went on to its next
+                // song, as loud as the fade had left it, over the chosen one. It's silenced and moved now, as at the fade's end.
+                if (r.ranOn && r.mainWants && !r.headPlaying) return finishNow(r, "the song left ended as the chosen one stopped to load", s)
                 // Only music counts: a pause (or either one loading) holds the fade where it is.
                 if (r.headPlaying && r.mainPlaying) fadedMs += r.now - lastAt
                 lastAt = r.now
@@ -256,9 +272,14 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
                 val outgoing = curve().gains(holdOut(p)).second
                 match = matchStep(match, matchGain(r.mainDb, r.headDb), r.now - lastMatchAt)
                 lastMatchAt = r.now
-                s.headVolume = incoming * (match + (1f - match) * p)
-                s.mainVolume = outgoing
-                if (p >= 1f) {
+                val head = incoming * (match + (1f - match) * p)
+                // C14 (1.8.9.5 check): Android adds the two players with no limiter, so two loud masters held up together
+                // went over full scale (+2.1 dBFS on Pendulum, the volumes summing to 1.6). Both come down in the same
+                // balance only as far as their peaks need; songs with room to spare keep the curve as it was.
+                val room = fullScale(outgoing, head, r.mainPeak, r.headPeak)
+                s.headVolume = head * room
+                s.mainVolume = outgoing * room
+                if (p >= 1f || r.ranOn) {
                     s.headVolume = 1f
                     s.mainVolume = 0f
                     seekLeadMs = if (warm) leadWarmMs else leadColdMs
@@ -368,8 +389,9 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
         s.target = target
         when (phase) {
             Phase.FADE_OUT -> s.then = true
-            Phase.LOADING -> s.plain = true
-            Phase.FADING -> if (r.headPlaying && !r.headFailed) s.moveMs = r.headPos else s.plain = true
+            // (There already when it went on to it by itself: not started over.)
+            Phase.LOADING -> s.plain = target >= 0 && r.mainIndex != target
+            Phase.FADING -> if (target >= 0) { if (r.headPlaying && !r.headFailed) s.moveMs = r.headPos else s.plain = true }
             else -> Unit
         }
         s.mainVolume = 1f
@@ -416,6 +438,9 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
     }
 
     private fun end(s: SkipStep, r: SkipNow, how: String, clean: Boolean): SkipStep {
+        // 1.9.0 check: the head is let go right after this step; until it's gone it would sound beside the main player at
+        // full volume (the hand-over's last step left it at its last share: the same song twice, in step).
+        s.headVolume = 0f
         s.end = SkipEnd(
             how, clean,
             heardMs = heardAt.takeIf { it != 0L }?.let { it - pressAt },
@@ -495,6 +520,26 @@ class SkipFadeRules(private val curve: () -> CrossfadeCurve = { CrossfadeCurve.E
 
         /** The share of the fade the song left stays at full volume before it goes down. */
         const val HOLD_SHARE = 0.35f
+
+        /** The loudest the two may be together (linear): full scale, which one song alone at full volume may reach by itself. */
+        const val CEILING = 1f
+
+        /**
+         * C14: the share of [mainVolume] and [headVolume] that keeps their peaks' sum ([mainPeak], [headPeak], before the
+         * volumes) under [CEILING]; 1 when there's room. 1.9.0 check: a peak not known yet (the chosen song's first 0.15 s)
+         * counts as full scale while the other's is known; neither known (a path the meters don't see), nothing to go by.
+         */
+        fun fullScale(mainVolume: Float, headVolume: Float, mainPeak: Float, headPeak: Float): Float {
+            if (mainPeak.isNaN() && headPeak.isNaN()) return 1f
+            if (mainPeak.isNaN()) return fullScale(mainVolume, headVolume, CEILING, headPeak)
+            if (headPeak.isNaN()) return fullScale(mainVolume, headVolume, mainPeak, CEILING)
+            if (mainPeak.isInfinite() || headPeak.isInfinite()) return 1f
+            // A song already over full scale on its own (float output, untouched by the normalizer) sets the ceiling, so
+            // it doesn't drop the moment the fade starts nor the chosen one jump at its end: only the sum is kept down.
+            val ceiling = maxOf(CEILING, mainVolume * mainPeak, headVolume * headPeak)
+            val sum = mainVolume * mainPeak + headVolume * headPeak
+            return if (sum <= ceiling) 1f else ceiling / sum
+        }
 
         /** Where the song left is on the curve at the fade's [p]: at its start until [HOLD_SHARE], then over the rest. */
         fun holdOut(p: Float): Float = ((p - HOLD_SHARE) / (1f - HOLD_SHARE)).coerceIn(0f, 1f)

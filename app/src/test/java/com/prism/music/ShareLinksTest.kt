@@ -25,6 +25,9 @@ class ShareLinksTest {
         assertEquals("https://music.youtube.com/watch?v=dQw4w9WgXcQ", ShareLinks.findIn("Check this out https://youtu.be/dQw4w9WgXcQ?si=xyz"))
         assertEquals("https://music.youtube.com/watch?v=dQw4w9WgXcQ", ShareLinks.findIn("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42"))
         assertEquals("https://music.youtube.com/watch?v=abc123", ShareLinks.findIn("https://m.youtube.com/shorts/abc123"))
+        assertEquals("https://music.youtube.com/watch?v=abc123", ShareLinks.findIn("https://www.youtube.com/live/abc123?si=x"))
+        assertEquals("https://music.youtube.com/watch?v=abc123", ShareLinks.findIn("https://www.youtube.com/embed/abc123"))
+        assertEquals("https://music.youtube.com/playlist?list=PLx", ShareLinks.findIn("https://www.youtube.com/embed/videoseries?list=PLx"))
         assertEquals("https://music.youtube.com/playlist?list=PLx", ShareLinks.findIn("(https://youtube.com/playlist?list=PLx)"))
         assertEquals("https://music.youtube.com/channel/UCabc", ShareLinks.findIn("https://www.youtube.com/channel/UCabc"))
         // YouTube Music links go through as they are.
@@ -35,5 +38,29 @@ class ShareLinksTest {
         // A share from anywhere can be malformed: it isn't a crash, just nothing to open.
         assertNull(ShareLinks.findIn("https://youtube.com/watch?v=%E0%A4%A"))
         assertNull(ShareLinks.findIn("https://youtube.com/" + "a".repeat(20_000)))
+    }
+
+    /** A link can name any number of videos: the first 500 are taken, each once. */
+    @Test
+    fun aVeryLongWatchVideosLinkIsCutShort() {
+        val ids = List(2_000) { "v$it" }
+        assertEquals(ids.take(500), ShareLinks.watchVideoIds(listOf("watch_videos"), ids.joinToString(",")))
+        assertEquals(listOf("a", "b"), ShareLinks.watchVideoIds(listOf("watch_videos"), "a, b,,a"))
+    }
+
+    @Test
+    fun temporaryQueueAndPlaylistWatchLinksKeepTheirQueue() {
+        assertEquals(
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=TLGGtemp123",
+            ShareLinks.findIn("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=TLGGtemp123"),
+        )
+        assertEquals(
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=TLGGtemp123",
+            ShareLinks.findIn("https://youtu.be/dQw4w9WgXcQ?list=TLGGtemp123"),
+        )
+        assertEquals(
+            "https://music.youtube.com/watch_videos?video_ids=v1,v2,v3",
+            ShareLinks.findIn("https://www.youtube.com/watch_videos?video_ids=v1,v2,v3"),
+        )
     }
 }

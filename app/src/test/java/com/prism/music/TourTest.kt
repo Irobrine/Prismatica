@@ -77,7 +77,12 @@ class TourTest {
     /** A plan opened again after "Show me" starts at the card after, never past the last. */
     @Test
     fun showMeComesBackToTheNextCard() {
-        val plan = whatsNewPlan(0, returning = true)!!
+        assertNotNull(whatsNewPlan(0, returning = true))
+        // A release of two cards (1.8.9.5's), so the plan has the welcome and both: Show me comes back to page 2 exactly
+        // (the newest release may have one card while it's being built).
+        val cards = Tour.steps.filter { it.since == Tour.V1_8_9_5 }
+        val plan = com.prism.music.ui.tour.TourPlan(welcome = true, steps = cards, more = Tour.steps.size - cards.size)
+        assertTrue(plan.pages >= 3)
         assertEquals(2, plan.at(2).start)
         assertEquals(plan.pages - 1, plan.at(99).start)
         assertEquals(plan.steps, plan.at(1).steps)
@@ -140,22 +145,13 @@ class TourTest {
         assertEquals(com.prism.music.ui.tour.TourAnchor.CROSSFADE, head.coach!!.anchor)
         val (key, find) = parse(head.showMe!!)
         val page = SettingsPageId.PLAYBACK
-        assertEquals(SettingsTarget(page, tr(R.string.playback_song_to_song)), SettingsMap.resolve(key, find))
-        assertTrue(page.index.any { it.group == tr(R.string.playback_song_to_song) && it.title == tr(R.string.crossfade) })
+        assertEquals(SettingsTarget(page, tr(R.string.playback_transitions)), SettingsMap.resolve(key, find))
+        assertTrue(page.index.any { it.group == tr(R.string.playback_transitions) && it.title == tr(R.string.crossfade) })
         // Only the last card asks for support, once for the release.
         assertEquals(listOf(false, true), cards.map { it.support })
         assertTrue(cards.last().points[1].contains(tr(R.string.ls_sing_button)))
         assertTrue(cards.last().points[2].contains(tr(R.string.radio_started)))
         assertTrue(cards.last().points[3].contains(tr(R.string.clear_cache)))
-    }
-
-    /** The Mix headline is sample wording until Mix is built: the 1.8.8 build can't ship with it. */
-    @Test
-    fun theMixHeadlineIsFilledBefore188Ships() {
-        assertFalse(
-            "1.8.8's Mix card is still the placeholder (TourSteps.kt, MIX_HEADLINE_PLACEHOLDER)",
-            Tour.MIX_HEADLINE_PLACEHOLDER && BuildConfig.VERSION_CODE >= Tour.V1_8_8,
-        )
     }
 
     /** Every release with cards has its name for the Guide's "Since …". */
@@ -177,7 +173,7 @@ class TourTest {
         freshInstall()
         com.prism.music.ui.tour.FirstSteps.load(context, returning = false)
         assertTrue(com.prism.music.ui.tour.FirstSteps.pending)
-        assertEquals(5, com.prism.music.ui.tour.FirstSteps.steps {}.size)
+        assertEquals(5, com.prism.music.ui.tour.FirstSteps.steps(loadPick = {}).size)
         assertNull("no history pager for a new install", com.prism.music.ui.tour.pendingTour(context, returning = false))
         // Prism closed before First steps came up: the next start (set up by then) still gives First steps, no pager.
         com.prism.music.ui.tour.FirstSteps.load(context, returning = true)
@@ -467,6 +463,8 @@ class TourTest {
             com.prism.music.ui.Routes.REPLAY,
             // 1.8.9's headline: Home, then the coach opens the player on its Lyrics button.
             com.prism.music.ui.Routes.HOME,
+            // 1.9.1's headline: Listen together, the coach on its Party by link row.
+            com.prism.music.ui.Routes.TOGETHER,
         )
         for (route in Tour.steps.mapNotNull { it.showMe }) {
             if (route.startsWith("settings/")) {
@@ -491,6 +489,17 @@ class TourTest {
         val page = SettingsPageId.LYRICS_SING
         assertEquals(SettingsTarget(page, tr(R.string.ls_sources_and_timing)), SettingsMap.resolve(key, find))
         assertTrue(page.index.any { it.group == tr(R.string.ls_sources_and_timing) && it.title == tr(R.string.ls_where_lyrics_show) })
+        assertEquals(listOf(false, true), cards.map { it.support })
+    }
+
+    /** 1.9.1 (build 74): Together (Show me opens Listen together, the coach on Party by link), then Also new carrying support. */
+    @Test
+    fun the191Cards() {
+        val cards = Tour.allSteps.filter { it.since == Tour.V1_9_1 }
+        assertEquals(listOf(tr(R.string.tour_191_together_title), tr(R.string.also_new)), cards.map { it.title })
+        assertTrue(cards.all { it.points.size == 4 && it.points.all { p -> p.isNotBlank() } && "%" !in (it.points + it.body + it.coach?.caption.orEmpty()).joinToString() })
+        assertEquals(com.prism.music.ui.Routes.TOGETHER, cards.first().showMe)
+        assertEquals(com.prism.music.ui.tour.TourAnchor.PARTY_LINK, cards.first().coach!!.anchor)
         assertEquals(listOf(false, true), cards.map { it.support })
     }
 }

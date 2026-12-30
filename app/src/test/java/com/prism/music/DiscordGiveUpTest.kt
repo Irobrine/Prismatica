@@ -33,7 +33,8 @@ class DiscordGiveUpTest {
 
     @After fun end() = scope.cancel()
 
-    private fun presence(url: String) = DiscordPresence(context, OkHttpClient(), scope, gatewayUrl = url, backoffMs = { 10L }).apply {
+    private fun presence(url: String, apiBase: String = "https://discord.com/api/v9") =
+        DiscordPresence(context, OkHttpClient(), scope, gatewayUrl = url, backoffMs = { 10L }, apiBase = apiBase, box = DiscordTokenSealTest.PlainBox).apply {
         signIn("test-token")
         setEnabled(true)
     }
@@ -115,6 +116,147 @@ class DiscordGiveUpTest {
             assertTrue("the token is never written", lines.none { "test-token" in it })
         } finally {
             com.prism.music.playback.AudioDiagnostics.setEnabled(false) { "" }
+        }
+    }
+
+    /** One server run for [answer]: it answers every request with that HTTP reply (or, null, hangs up). */
+    private fun coverLog(answer: String?): List<String> {
+        val log = java.io.File(context.filesDir, "diagnostics/audio.log")
+        log.delete()
+        com.prism.music.playback.AudioDiagnostics.init(context)
+        com.prism.music.playback.AudioDiagnostics.setEnabled(true) { "test" }
+        val server = ServerSocket(0)
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { s ->
+                    s.getInputStream().read(ByteArray(4096))
+                    if (answer != null) { s.getOutputStream().write(answer.toByteArray()); s.getOutputStream().flush() }
+                }
+            }
+        }
+        try {
+            val p = presence("ws://127.0.0.1:${deadPort()}/", "http://127.0.0.1:${server.localPort}")
+            p.show(com.prism.music.data.model.Song(id = "s1", title = "Song", thumbnail = "https://example.com/cover.jpg?secret=abc"), true, 0, 200_000)
+            val until = System.currentTimeMillis() + 5_000
+            fun covers() = log.takeIf { it.exists() }?.readText().orEmpty().lines().filter { "[discord]" in it && "cover" in it }
+            while (covers().isEmpty() && System.currentTimeMillis() < until) Thread.sleep(20)
+            Thread.sleep(400)
+            return covers()
+        } finally {
+            server.close()
+            com.prism.music.playback.AudioDiagnostics.setEnabled(false) { "" }
+        }
+    }
+
+    /** I286 (1.8.9.6): a cover Discord refuses used to leave no trace; now one line with the code, and nothing secret. */
+    @Test fun aCoverRefusedWithHttp400IsOneLineInTheLog() {
+        val lines = coverLog("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        assertEquals(lines.joinToString("\n"), 1, lines.size)
+        assertTrue(lines[0], "HTTP 400" in lines[0])
+        assertTrue(lines[0], "test-token" !in lines[0] && "example.com" !in lines[0] && "secret" !in lines[0])
+    }
+
+    @Test fun aCoverRequestThatThrowsIsOneLineWithTheClassOnly() {
+        val lines = coverLog(null)
+        assertEquals(lines.joinToString("\n"), 1, lines.size)
+        assertTrue(lines[0], "Exception" in lines[0])
+        assertTrue(lines[0], "test-token" !in lines[0] && "example.com" !in lines[0] && "127.0.0.1" !in lines[0])
+    }
+
+    /** One text or close frame to the client (servers don't mask). */
+    private fun java.io.OutputStream.frame(opcode: Int, payload: ByteArray) {
+        write(0x80 or opcode)
+        if (payload.size < 126) write(payload.size) else { write(126); write(payload.size shr 8); write(payload.size and 0xFF) }
+        write(payload)
+        flush()
+    }
+
+    /** The client's next frame, unmasked. */
+    private fun java.io.DataInputStream.text(): String {
+        readUnsignedByte()
+        var n = readUnsignedByte() and 0x7F
+        if (n == 126) n = readUnsignedShort()
+        val mask = ByteArray(4).also { readFully(it) }
+        val data = ByteArray(n).also { readFully(it) }
+        return String(ByteArray(n) { (data[it].toInt() xor mask[it % 4].toInt()).toByte() })
+    }
+
+    /** A gateway of this computer's own: [talk] runs after the WebSocket handshake, then the line stays open. */
+    private fun gateway(talk: (java.io.DataInputStream, java.io.OutputStream) -> Unit): ServerSocket {
+        val server = ServerSocket(0)
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) {
+                    val s = server.accept()
+                    thread(isDaemon = true) {
+                        runCatching {
+                            val input = java.io.DataInputStream(s.getInputStream())
+                            var key = ""
+                            while (true) {
+                                @Suppress("DEPRECATION") val line = input.readLine()
+                                if (line.isNullOrEmpty()) break
+                                if (line.startsWith("Sec-WebSocket-Key:", true)) key = line.substringAfter(':').trim()
+                            }
+                            val accept = java.util.Base64.getEncoder().encodeToString(
+                                java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
+                            )
+                            val out = s.getOutputStream()
+                            out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".toByteArray())
+                            out.flush()
+                            talk(input, out)
+                        }
+                    }
+                }
+            }
+        }
+        return server
+    }
+
+    /** Discord closing first is seen: 4004 asks for a new sign-in. */
+    @Test fun aSignInDiscordClosesAsInvalidIsSignedOut() {
+        val server = gateway { input, out ->
+            out.frame(8, byteArrayOf(0x0F, 0xA4.toByte()))
+            while (true) input.readUnsignedByte()
+        }
+        try {
+            waitFor(presence("ws://127.0.0.1:${server.localPort}/"), DiscordPresence.State.SIGNED_OUT)
+        } finally {
+            server.close()
+        }
+    }
+
+    /** A cover that arrives after the song's status was sent goes out with its caption. */
+    @Test fun aCoverFetchedLaterKeepsItsCaption() {
+        val sent = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server = gateway { input, out ->
+            out.frame(1, """{"op":0,"t":"READY","d":{}}""".toByteArray())
+            while (true) sent += input.text()
+        }
+        val api = ServerSocket(0)
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) api.accept().use { s ->
+                    s.getInputStream().read(ByteArray(4096))
+                    val body = """[{"external_asset_path":"external/x"}]"""
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
+                    s.getOutputStream().flush()
+                }
+            }
+        }
+        try {
+            val p = presence("ws://127.0.0.1:${server.localPort}/", "http://127.0.0.1:${api.localPort}")
+            waitFor(p, DiscordPresence.State.CONNECTED)
+            p.show(com.prism.music.data.model.Song(id = "s1", title = "The song", thumbnail = "https://example.com/cover.jpg"), true, 0, 200_000)
+            val until = System.currentTimeMillis() + 10_000
+            while (sent.none { "large_image" in it } && System.currentTimeMillis() < until) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+            val withCover = sent.firstOrNull { "large_image" in it }
+            assertTrue(sent.toString(), withCover != null && "\"large_text\":\"The song\"" in withCover)
+        } finally {
+            server.close()
+            api.close()
         }
     }
 

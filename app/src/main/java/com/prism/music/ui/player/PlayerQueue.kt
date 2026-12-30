@@ -82,6 +82,7 @@ internal fun InlineQueue(
     onHidePlayer: () -> Unit,
     modifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
+    onCollapse: (() -> Unit)? = null,
     pull: PanelPull? = null,
 ) {
     val c = LocalContainer.current
@@ -93,7 +94,8 @@ internal fun InlineQueue(
     val settings by c.settings.flow.collectAsState()
     // Songs already played sit above Now Playing (#68), a scroll up; the list opens at Now Playing.
     val playedIdx by pc.played.collectAsState()
-    val played = playedIdx.takeLast(MAX_PLAYED).mapNotNull { queue.getOrNull(it) }
+    // Worked out again only when the queue is: each tap while picking recomposes this, and a queue can hold thousands.
+    val played = remember(queue, playedIdx) { playedIdx.takeLast(MAX_PLAYED).mapNotNull { queue.getOrNull(it) } }
     val nowItem = if (played.isEmpty()) 0 else played.size + 1
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = nowItem)
     // Scrolled to the very top, a pull down has nothing above it to show: the queue follows the finger back into the
@@ -106,6 +108,7 @@ internal fun InlineQueue(
     val autoplayFrom = if (autoplayStart > 0) autoplayStart else queue.size
     val upNext by pc.upNext.collectAsState()
     val shuffled by pc.shuffle.collectAsState()
+    // In play order, so with shuffle on this is the shuffled order.
     val userQueued by c.queue.userQueued.collectAsState()
     // In play order, and under its headings, worked out off the main thread: a two-thousand-song queue mapped and
     // sectioned on the frame the panel opened, which is the frame its rise and fade start on. The panel is there at
@@ -304,6 +307,24 @@ internal fun InlineQueue(
             locked = locked, onLock = { c.settings.setQueueLocked(!locked) },
             modifier = pullToClose,
         )
+        // I321 (#622): with "Show where it's playing from", a clickable "Playing from <playlist>" header line.
+        val playlistOrigin = if (!selecting && settings.player.showPlayingFromPlaylist) playingFromPlaylist(source) else null
+        if (playlistOrigin != null) {
+            val nav = com.prism.music.ui.LocalNavigator.current
+            Text(
+                tr(R.string.tv_playing_from, playlistOrigin.title),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onCollapse?.invoke(); nav.go(playlistOrigin.route) }
+                    .padding(vertical = 2.dp)
+                    .testTag("queuePlayingFromPlaylist"),
+            )
+        }
         // Q4 (1.8.8.5, #405): with "Song lengths in the queue", how many songs are still to come and how long they last.
         if (!selecting && settings.view.queueLengths) {
             com.prism.music.playback.QueueEdit.summary((queued + upcoming).map { it.song })?.let {
@@ -749,7 +770,7 @@ private fun djBadge(key: com.prism.music.playback.MusicKey?, bpmValue: Double?):
 }
 
 @Composable
-private fun Heading(title: String, modifier: Modifier = Modifier) {
+internal fun Heading(title: String, modifier: Modifier = Modifier) {
     Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.fillMaxWidth())
 }
 
@@ -856,7 +877,8 @@ internal fun QueueRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             // #328: as the version picked to play in its place, if any.
-            val shown = com.prism.music.data.SongVersions.shownOf(song)
+            // (Not for another device's song, 1.9.1: that one plays as it is there.)
+            val shown = if (com.prism.music.ui.player.live.LocalAwayPlayer.current != null) song else com.prism.music.data.SongVersions.shownOf(song)
             Text(shown.title, style = MaterialTheme.typography.titleMedium, color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(shown.artistText, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

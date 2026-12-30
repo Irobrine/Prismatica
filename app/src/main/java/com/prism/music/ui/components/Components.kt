@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.graphics.drawscope.rotate
 import com.prism.music.ui.theme.PrismIcons
 import androidx.compose.animation.core.RepeatMode
@@ -20,6 +21,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -101,7 +103,6 @@ import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Routes
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.ink3
-import androidx.compose.foundation.border
 import kotlinx.coroutines.launch
 import com.prism.music.data.prefs.MenuAction
 
@@ -184,6 +185,8 @@ fun SongRow(
     showAlbum: Boolean = true,
     /** 1.8.3.2: sideways swipes on the row (off in a list that scrolls sideways, and in Library until asked for). */
     swipe: Boolean = true,
+    /** Optional album name shown between the artist and [trailingInfo]; yields before the artist when tight. */
+    albumInfo: String? = null,
     /** #488, #559: the row's place in its list, for "Rows in lists" (null: drawn plain whatever it says). */
     position: Int? = null,
     onClick: () -> Unit,
@@ -229,7 +232,7 @@ fun SongRow(
     @Composable
     fun Row(rowModifier: Modifier) = SongRowLayout(
         song, rowModifier, index, playing, trailingInfo, starred,
-        liked = liked, downloaded = downloaded, videoSaved = videoSaved, showAlbum = showAlbum,
+        liked = liked, downloaded = downloaded, videoSaved = videoSaved, showAlbum = showAlbum, albumInfo = albumInfo,
         onLongClick = when {
             pick != null -> ({ selection!!.toggle(song) })
             pickable -> ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); selection!!.start(song, selectScope) })
@@ -306,6 +309,7 @@ fun SongRowLayout(
     downloaded: Boolean = false,
     videoSaved: Boolean = false,
     showAlbum: Boolean = true,
+    albumInfo: String? = null,
     onLongClick: (() -> Unit)? = null,
     onMore: () -> Unit = {},
     onClick: () -> Unit = {},
@@ -370,11 +374,25 @@ fun SongRowLayout(
                 if (liked) Icon(PrismIcons.HeartFilled, tr(R.string.liked), mark, tint = scheme.ink3)
                 if (downloaded) Icon(PrismIcons.DownloadDone, tr(R.string.downloaded), mark, tint = scheme.ink3)
                 if (videoSaved) Icon(PrismIcons.Video, tr(R.string.video_saved), mark, tint = scheme.ink3)
-                Text(
-                    listOfNotNull(song.artistText, trailingInfo ?: song.album?.title?.takeIf { showAlbum }).joinToString(" · "),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                )
+                val artist = song.artistText
+                val trailing = trailingInfo?.takeIf { it.isNotBlank() }
+                val album = (albumInfo ?: if (trailing == null && showAlbum) song.album?.title else null)?.takeIf { it.isNotBlank() }
+                if (artist.isNotBlank() && (trailing != null || album != null)) {
+                    SongRowSubtitle(
+                        artist = artist,
+                        trailing = trailing.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        album = album,
+                    )
+                } else {
+                    Text(
+                        listOfNotNull(artist.takeIf { it.isNotBlank() }, album, trailing).joinToString(" · "),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                    )
+                }
             }
             // Found in lyrics mode by its lyrics: the line that has what was typed.
             lyricLine?.let { line ->
@@ -403,6 +421,174 @@ fun SongPickMark(picked: Boolean?, modifier: Modifier = Modifier) {
     Box(modifier.size(48.dp).testTag("pick"), contentAlignment = Alignment.Center) {
         if (picked) Icon(PrismIcons.CheckCircle, tr(R.string.picked), Modifier.size(22.dp), tint = scheme.onSurface)
         else Box(Modifier.size(20.dp).border(1.5.dp, scheme.ink3, CircleShape))
+    }
+}
+
+/**
+ * I447: Splits the available subtitle width between the artist and `trailingInfo` (after the `" · "` separator).
+ * When both fit, each keeps its natural width. Otherwise the artist gives way first so short trailing info (such as a
+ * history time and play count) stays whole; if the trailing info itself is long (such as an album name), it yields so
+ * the artist keeps a readable share.
+ */
+internal fun splitSubtitleWidths(
+    available: Int,
+    sep: Int,
+    artistNatural: Int,
+    trailingNatural: Int,
+): Pair<Int, Int> {
+    val budget = (available - sep).coerceAtLeast(0)
+    if (artistNatural + trailingNatural <= budget) return artistNatural to trailingNatural
+    val minStub = minOf(artistNatural, (budget * 0.15f).toInt())
+    if (trailingNatural <= budget - minStub) return (budget - trailingNatural) to trailingNatural
+    val artistShare = minOf(artistNatural, (budget * 0.35f).toInt())
+    val trailing = (budget - artistShare).coerceAtLeast(0).coerceAtMost(trailingNatural)
+    val artist = (budget - trailing).coerceAtLeast(0)
+    return artist to trailing
+}
+
+/**
+ * Splits the available subtitle width between artist, optional album, and optional trailing info.
+ * - Without an album, behaves like [splitSubtitleWidths] (short trailing stays whole, artist gives way first).
+ * - With an album, the album gives way first (cut with "…"), then the artist, while a short trailing genre or time
+ *   stays whole when there is room for it. When there isn't room for an album stub alongside artist and trailing, the
+ *   album is dropped (width 0) so its separator isn't shown and artist + trailing share the full width.
+ */
+internal fun splitSubtitleWidths(
+    available: Int,
+    sep: Int,
+    artistNatural: Int,
+    albumNatural: Int,
+    trailingNatural: Int,
+): Triple<Int, Int, Int> {
+    if (albumNatural <= 0) {
+        if (trailingNatural <= 0) return Triple(minOf(artistNatural, available).coerceAtLeast(0), 0, 0)
+        val (a, t) = splitSubtitleWidths(available, sep, artistNatural, trailingNatural)
+        return Triple(a, 0, t)
+    }
+    if (trailingNatural <= 0) {
+        val budget = (available - sep).coerceAtLeast(0)
+        if (artistNatural + albumNatural <= budget) return Triple(artistNatural, albumNatural, 0)
+        val minAlbum = minOf(albumNatural, (budget * 0.20f).toInt())
+        if (artistNatural <= budget - minAlbum) return Triple(artistNatural, (budget - artistNatural).coerceAtLeast(0), 0)
+        val artistW = (budget - minAlbum).coerceAtLeast(0)
+        return Triple(artistW, minAlbum, 0)
+    }
+    val budget = (available - 2 * sep).coerceAtLeast(0)
+    if (artistNatural + albumNatural + trailingNatural <= budget) {
+        return Triple(artistNatural, albumNatural, trailingNatural)
+    }
+    val minArtist = minOf(artistNatural, (budget * 0.30f).toInt())
+    val minAlbum = minOf(albumNatural, (budget * 0.12f).toInt())
+    if (trailingNatural <= budget - minArtist) {
+        val rem = budget - trailingNatural
+        if (artistNatural + minAlbum <= rem) {
+            return Triple(artistNatural, (rem - artistNatural).coerceAtLeast(0), trailingNatural)
+        }
+        if (rem >= minArtist + minAlbum) {
+            return Triple((rem - minAlbum).coerceAtLeast(0), minAlbum, trailingNatural)
+        }
+        val (a, t) = splitSubtitleWidths(available, sep, artistNatural, trailingNatural)
+        return Triple(a, 0, t)
+    }
+    val (a, t) = splitSubtitleWidths(available, sep, artistNatural, trailingNatural)
+    return Triple(a, 0, t)
+}
+
+/**
+ * I447: Single-line `"artist · [album · ]trailing"` subtitle. Without [album], the artist ellipsizes before [trailing]
+ * does; with [album], the album ellipsizes first, then the artist, while a short [trailing] (genre or time) stays whole
+ * when there's room. Child text nodes are cleared from accessibility and replaced by one combined text property on the
+ * container so TalkBack still reads the line once.
+ */
+@Composable
+internal fun SongRowSubtitle(
+    artist: String,
+    trailing: String,
+    style: androidx.compose.ui.text.TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onArtistLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
+    onTrailingLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
+    album: String? = null,
+    onAlbumLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
+) {
+    val cleanAlbum = album?.takeIf { it.isNotBlank() }
+    val cleanTrailing = trailing.takeIf { it.isNotBlank() }
+    val full = listOfNotNull(artist.takeIf { it.isNotBlank() }, cleanAlbum, cleanTrailing).joinToString(" · ")
+    androidx.compose.ui.layout.Layout(
+        modifier = modifier.semantics { text = androidx.compose.ui.text.AnnotatedString(full) },
+        content = {
+            Text(
+                artist,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = style,
+                color = color,
+                onTextLayout = onArtistLayout,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            Text(
+                " · ",
+                maxLines = 1,
+                softWrap = false,
+                style = style,
+                color = color,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            Text(
+                cleanAlbum.orEmpty(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = style,
+                color = color,
+                onTextLayout = onAlbumLayout,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            Text(
+                " · ",
+                maxLines = 1,
+                softWrap = false,
+                style = style,
+                color = color,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            Text(
+                cleanTrailing.orEmpty(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = style,
+                color = color,
+                onTextLayout = onTrailingLayout,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        },
+    ) { measurables, constraints ->
+        val sep1 = measurables[1].measure(androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight))
+        val artistNatural = measurables[0].maxIntrinsicWidth(constraints.maxHeight)
+        val albumNatural = if (cleanAlbum != null) measurables[2].maxIntrinsicWidth(constraints.maxHeight) else 0
+        val trailingNatural = if (cleanTrailing != null) measurables[4].maxIntrinsicWidth(constraints.maxHeight) else 0
+        val sepCount = (if (albumNatural > 0) 1 else 0) + (if (trailingNatural > 0) 1 else 0)
+        val available = if (constraints.hasBoundedWidth) constraints.maxWidth else artistNatural + albumNatural + trailingNatural + sep1.width * sepCount
+        val (artistMaxW, albumMaxW, trailingMaxW) = splitSubtitleWidths(available, sep1.width, artistNatural, albumNatural, trailingNatural)
+        val artistP = measurables[0].measure(androidx.compose.ui.unit.Constraints(maxWidth = artistMaxW, maxHeight = constraints.maxHeight))
+        val parts = mutableListOf<androidx.compose.ui.layout.Placeable>(artistP)
+        if (cleanAlbum != null && albumMaxW > 0) {
+            parts += sep1
+            parts += measurables[2].measure(androidx.compose.ui.unit.Constraints(maxWidth = albumMaxW, maxHeight = constraints.maxHeight))
+        }
+        if (cleanTrailing != null && trailingMaxW > 0) {
+            parts += measurables[3].measure(androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight))
+            parts += measurables[4].measure(androidx.compose.ui.unit.Constraints(maxWidth = trailingMaxW, maxHeight = constraints.maxHeight))
+        }
+        val width = parts.sumOf { it.width }.coerceIn(constraints.minWidth, constraints.maxWidth)
+        // On one baseline: another script's letters (a Japanese name beside a time) can make its line taller.
+        fun baseOf(p: androidx.compose.ui.layout.Placeable) = p[androidx.compose.ui.layout.FirstBaseline].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: p.height
+        val base = parts.maxOf(::baseOf)
+        val height = parts.maxOf { base - baseOf(it) + it.height }.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height, mapOf(androidx.compose.ui.layout.FirstBaseline to base)) {
+            var x = 0
+            for (p in parts) { p.placeRelative(x, base - baseOf(p)); x += p.width }
+        }
     }
 }
 
@@ -469,6 +655,12 @@ internal fun songRowBarColor(lightPage: Boolean, onSurface: Color): Color = if (
 
 private val STILL_BARS: List<androidx.compose.runtime.State<Float>> = listOf(0.6f, 1f, 0.75f).map { androidx.compose.runtime.mutableFloatStateOf(it) }
 
+/** #804: Home's "Square" choice for music videos; everywhere else they stay wide. */
+val LocalSquareVideoCards = androidx.compose.runtime.compositionLocalOf { false }
+
+/** Whether [item]'s card is a wide one (a music video, unless [square] cards are asked for). */
+internal fun wideCard(item: BrowseItem, square: Boolean): Boolean = !square && item is SongItem && item.song.isVideo
+
 @Composable
 fun ItemCard(item: BrowseItem, modifier: Modifier = Modifier, width: Dp = Dp.Unspecified, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val round = item is ArtistItem
@@ -481,7 +673,7 @@ fun ItemCard(item: BrowseItem, modifier: Modifier = Modifier, width: Dp = Dp.Uns
         when (item) {
             is MoodItem -> MoodTile(item, Modifier.fillMaxWidth().aspectRatio(1.6f), onClick)
             else -> {
-                val video = item is SongItem && item.song.isVideo
+                val video = wideCard(item, LocalSquareVideoCards.current)
                 Artwork(
                     LocalContainer.current.covers.art(item),
                     Modifier.fillMaxWidth().aspectRatio(if (video) 16f / 9f else 1f),
@@ -540,10 +732,11 @@ private fun Color.compositeOverBlack(): Color = Color(red * alpha, green * alpha
 @Composable
 fun ItemCarousel(items: List<BrowseItem>, onClick: (BrowseItem) -> Unit, cardWidth: Dp = Dp.Unspecified) {
     val w = if (cardWidth == Dp.Unspecified) com.prism.music.ui.theme.LocalUi.current.cardWidth else cardWidth
+    val square = LocalSquareVideoCards.current
     LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         // Each once: a shelf listing one twice crashed the row ("Key was already used", #346's kind).
         items(items.distinctBy { it.id + it.title }, key = { it.id + it.title }) { item ->
-            ItemCard(item, width = if (item is SongItem && item.song.isVideo) w * 1.5f else w) { onClick(item) }
+            ItemCard(item, width = if (wideCard(item, square)) w * 1.5f else w) { onClick(item) }
         }
     }
 }
@@ -592,11 +785,14 @@ fun PrismProgressBar(progress: (() -> Float)?, modifier: Modifier = Modifier, he
     androidx.compose.foundation.Canvas(modifier.fillMaxWidth().height(height).clip(CircleShape).semantics { contentDescription = tr(R.string.loading) }) {
         drawRect(track)
         val brush = com.prism.music.ui.theme.PrismTokens.spectrum(dark, 0f, size.width)
-        if (progress != null) {
-            drawRect(brush, size = size.copy(width = size.width * progress().coerceIn(0f, 1f)))
-        } else {
-            val from = (run?.value ?: 0f) * size.width
-            drawRect(brush, topLeft = androidx.compose.ui.geometry.Offset(from, 0f), size = size.copy(width = size.width * 0.35f))
+        // Right-to-left languages fill from the right.
+        scale(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f, 1f) {
+            if (progress != null) {
+                drawRect(brush, size = size.copy(width = size.width * progress().coerceIn(0f, 1f)))
+            } else {
+                val from = (run?.value ?: 0f) * size.width
+                drawRect(brush, topLeft = androidx.compose.ui.geometry.Offset(from, 0f), size = size.copy(width = size.width * 0.35f))
+            }
         }
     }
 }
@@ -851,6 +1047,8 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
     val downloads by c.downloadState.collectAsState()
     val videos by c.videoState.collectAsState()
     val disliked by c.library.dislikedIds.collectAsState()
+    val speedDialPinned by c.library.speedDialPinned.collectAsState()
+    val onSpeedDial = speedDialPinned.any { it.id == song.id }
     var pickPlaylist by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     var credits by remember { mutableStateOf(false) }
@@ -860,6 +1058,9 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
     val standIns by c.downloadStandIns.collectAsState()
     val dl = downloads.forRow(song.id, standIns)
     val downloaded = dl?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
+    // A failed one says so, and a tap tries it again.
+    val failed = dl?.state == androidx.media3.exoplayer.offline.Download.STATE_FAILED
+    val going = dl != null && !failed
     val together by c.together.state.collectAsState()
     // 1.8.5: the snooze state of this song, for the menu's row.
     val snoozed by c.snoozes.tracks.collectAsState()
@@ -913,9 +1114,14 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
     // #471: named for what a tap does once it's downloaded (it read "Downloaded", and nobody found how to remove one).
     val downloadItem = if (local || rss) null else ActionItem(
         if (downloaded) PrismIcons.DownloadDone else PrismIcons.Download, if (downloaded) tr(R.string.remove_download) else tr(R.string.download),
-        value = if (!downloaded && dl != null) "${dl.percent.toInt().coerceAtLeast(0)}%" else null,
-        active = downloaded, keepOpen = true,
-    ) { if (dl != null) c.downloads.remove(song.id) else c.downloads.download(song) }
+        value = when {
+            failed -> tr(R.string.failed)
+            !downloaded && dl != null -> "${dl.percent.toInt().coerceAtLeast(0)}%"
+            else -> null
+        },
+        // Closes with the tap when the "Waiting for Wi-Fi" bar is about to show: the sheet is a window over it (I296).
+        active = downloaded, keepOpen = going || !c.downloads.wouldHint(song),
+    ) { if (going) c.downloads.remove(song.id) else c.downloads.downloadFromTap(song) }
     // Straight to its most replayed stretch (or its chorus).
     val bestPartItem = if (song.isEpisode || song.isLive || guest != null) null else ActionItem(PrismIcons.FlameFilled, tr(R.string.play_from_the_best_part)) { c.player.playFromBestPart(song) }
     // An episode's own rows: its show, and played or not.
@@ -938,7 +1144,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
                 com.prism.music.ui.screens.localAlbumRoute(c, localShown)?.let { nav.go(it) }
             }
         }
-    } else shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album), value = shown.album.title.takeIf { it.length <= 22 }) { nav.go(Routes.album(id)) } }
+    } else shown.album?.let { alb -> alb.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album), value = alb.title.takeIf { it.length <= 22 }) { nav.go(Routes.album(id)) } } }
     val artistItems = if (localShown != null && localTrack != null) {
         localShown.primaryArtist.takeIf { it.isNotBlank() }?.let { name ->
             listOf(ActionItem(PrismIcons.Person, tr(R.string.go_to, name)) { com.prism.music.ui.screens.localArtistRoute(c, localShown)?.let { nav.go(it) } })
@@ -969,7 +1175,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
             toast(tr(R.string.got_it_prism_will_steer_clear))
         }
     var showSoundProof by remember(song.id) { mutableStateOf(false) }
-    // The row menu's own rows, not in Edit this menu: what the page adds, snoozing and the taste switch.
+    // The row menu's own rows, not in Edit this menu: what the page adds, snoozing, speed dial and the taste switch.
     val ownRows = extra.map { it.toAction() } + listOfNotNull(
         prepareItem,
         if (song.isEpisode || song.primaryArtist.isBlank()) null else ActionItem(
@@ -979,6 +1185,21 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
         if (song.isEpisode) null else ActionItem(
             PrismIcons.Timer, if (isSnoozed) tr(R.string.unsnooze) else tr(R.string.snooze), active = isSnoozed, keepOpen = true,
         ) { c.snoozes.toggle(song) },
+        // I399: pin or unpin this song on Home's Speed dial.
+        if (song.isEpisode || rss) null else ActionItem(
+            if (onSpeedDial) PrismIcons.PinFilled else PrismIcons.Pin,
+            if (onSpeedDial) tr(R.string.remove_from_speed_dial) else tr(R.string.add_to_speed_dial),
+            active = onSpeedDial,
+        ) {
+            if (onSpeedDial) {
+                c.library.removeFromSpeedDial(song.id)
+                toast(tr(R.string.removed_from_speed_dial))
+            } else {
+                val max = com.prism.music.ui.screens.speedDialMaxTiles(c.settings.current.home.speedDialRows)
+                if (c.library.pinToSpeedDial(com.prism.music.data.SpeedDialPin.fromSong(song), max)) toast(tr(R.string.added_to_speed_dial))
+                else toast(tr(R.string.speed_dial_is_full))
+            }
+        },
         // Plays as usual, but its plays don't shape recommendations (a song played for someone else). A file's plays
         // shape them as much as any other song's, so it's here too.
         if (song.isEpisode) null else {
@@ -1428,15 +1649,13 @@ internal fun youTubeUndo(ytm: com.prism.music.data.innertube.YouTubeMusic, playl
 }
 
 /**
- * L2 (1.8.8.5, #605): makes the YouTube Music playlist [name] from the YouTube videos among [ids] (once each), a long
- * list 50 at a time after the first. Its id and how many songs went in, or null if YouTube gave no id.
+ * L2 (1.8.8.5, #605): makes the YouTube Music playlist [name] from the YouTube videos among [ids] (once each). Its id
+ * and how many songs went in, or null if YouTube gave no id.
  */
 internal suspend fun makeYouTubePlaylist(ytm: com.prism.music.data.innertube.YouTubeMusic, name: String, ids: List<String>, privacy: String): Pair<String, Int>? {
-    val videos = com.prism.music.data.innertube.YouTubeMusic.videoIdsFor(ids)
-    val id = runCatching {
-        ytm.createPlaylist(name, videos.take(50), privacy = privacy)?.also { if (videos.size > 50) runCatching { ytm.addAllToPlaylist(it, videos.drop(50)) } }
-    }.getOrNull() ?: return null
-    return id to videos.size
+    var songsIn = 0
+    val id = runCatching { ytm.createPlaylist(name, ids, privacy = privacy) { songsIn = it } }.getOrNull() ?: return null
+    return id to songsIn
 }
 
 /**
@@ -1589,6 +1808,21 @@ internal fun addedMessage(result: com.prism.music.data.innertube.YouTubeMusic.Pl
     else -> tr(R.string.added_to, title)
 }
 
+/** Whether this phone has a computer paired for home sync (its Prism playlists go there too). */
+@Composable
+internal fun syncPaired(): Boolean {
+    val peers by LocalContainer.current.handoff.syncPairings.peers.collectAsState()
+    return peers.isNotEmpty()
+}
+
+/** Where a new Prism playlist is kept, said truly: with a sync pairing, on the devices this phone syncs with too. */
+internal fun keptWhereNote(synced: Boolean): String =
+    tr(if (synced) R.string.kept_on_this_phone_and_synced else R.string.kept_on_this_phone_and_in)
+
+/** The empty playlist list's line when signed out, said as truly as [keptWhereNote]. */
+internal fun firstPlaylistNote(synced: Boolean): String =
+    tr(if (synced) R.string.make_your_first_playlist_synced else R.string.make_your_first_playlist_it_s)
+
 /** Name a new playlist: a YouTube Music one (and who can open it), or with [local] a Prism one kept on this phone. */
 @Composable
 fun NewPlaylistDialog(onDismiss: () -> Unit, local: Boolean = false, onCreate: (name: String, privacy: String) -> Unit) {
@@ -1603,7 +1837,7 @@ fun NewPlaylistDialog(onDismiss: () -> Unit, local: Boolean = false, onCreate: (
                 com.prism.music.ui.components.PrismTextField(name, { name = it.take(150) }, label = { Text(tr(R.string.name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (local) {
                     Text(
-                        tr(R.string.kept_on_this_phone_and_in),
+                        keptWhereNote(syncPaired()),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     return@Column

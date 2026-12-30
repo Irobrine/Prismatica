@@ -54,6 +54,8 @@ class SpeakersTvsBrowserPageTest : ListeningPageHarness(SettingsPageId.SPEAKERS_
     private val tvGroup = t(R.string.prism_on_a_tv)
     private val browserGroup = t(R.string.cn_browser_remote)
     private val handoffGroup = t(R.string.handoff)
+    /** Phone/desktop sync's group (plan-sync.md): Pair a device and "Keep look and settings the same" on a fresh install. */
+    private val syncGroup = t(R.string.device_sync)
     private val share = t(R.string.share_prism_with_a_tv)
     private val downloader = t(R.string.downloader_code)
     private val forceTv = t(R.string.force_tv_mode)
@@ -61,10 +63,6 @@ class SpeakersTvsBrowserPageTest : ListeningPageHarness(SettingsPageId.SPEAKERS_
     private val addressAndCode = t(R.string.cn_address_and_code)
     private val handoff = t(R.string.available_for_handoff)
     private val pairedDevices = t(R.string.cn_paired_devices)
-    private val pcGroup = t(R.string.pc_audio)
-    private val playOnPc = t(R.string.play_on_a_pc)
-    private val pcRow = t(R.string.pc_bridge_pc)
-    private val connectNow = t(R.string.pc_bridge_connect_now)
 
     /** A line of content in one of the page's sheets (`ConnectTags.LINE`): not a row, counted by no budget. */
     private val line = "settings:connect:line"
@@ -88,19 +86,13 @@ class SpeakersTvsBrowserPageTest : ListeningPageHarness(SettingsPageId.SPEAKERS_
         runCatching { compose.waitUntil(5_000) { !container.webRemote.running.value } }
     }
 
-    @Test fun threeGroupsWithinTheBudgets() {
+    @Test fun fourGroupsWithinTheBudgets() {
         show()
         assertBudgets("defaults")
-        assertEquals(listOf(tvGroup, browserGroup, handoffGroup, pcGroup), groupTitles())
-        // Share Prism with a TV, the Downloader code and Force TV mode; the remote's switch; handoff's switch; Play on a
-        // PC's switch, the PC to play on and the quality.
-        assertEquals(listOf(if (TvInstall.DOWNLOADER_CODE.isBlank()) 2 else 3, 1, 1, 3), groupSizes())
-        assertEquals(SettingsTags.ROW_PICK, typeOf(t(R.string.pc_bridge_quality)))
-        assertEquals(t(R.string.pc_bridge_lossless), valueOf(t(R.string.pc_bridge_quality)))
-        assertEquals(SettingsTags.ROW_SWITCH, typeOf(playOnPc))
-        assertEquals(SettingsTags.ROW_PICK, typeOf(pcRow))
-        assertEquals(t(R.string.pc_bridge_pick), valueOf(pcRow))
-        assertFalse("Connect now only while it's on", hasRow(connectNow))
+        assertEquals(listOf(tvGroup, browserGroup, handoffGroup, syncGroup), groupTitles())
+        // Share Prism with a TV, the Downloader code and Force TV mode; the remote's switch; handoff's switch; sync's
+        // Pair a device and its switch (the devices and Sync now come with a paired computer).
+        assertEquals(listOf(if (TvInstall.DOWNLOADER_CODE.isBlank()) 2 else 3, 1, 1, 2), groupSizes())
         assertEquals(0, changedRows())
         assertTrue("no group repeats the page's name", groupTitles().none { it == me.title })
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(share))
@@ -301,39 +293,6 @@ class SpeakersTvsBrowserPageTest : ListeningPageHarness(SettingsPageId.SPEAKERS_
     }
 
     /** The old links land, and every line of the page's search names a group the page draws. */
-    /**
-     * Play on a PC: picking a PC stores it and turns the bridge on; the switch then says how the connection goes, a
-     * "Connect now" row comes, the root's line says so, and Reset this page turns it off (the PC picked stays).
-     */
-    @Test fun playOnAPcIsStoredShownAndReset() {
-        show()
-        assertFalse("off as Prismatica comes", stored.sound.pcBridge.on)
-        try {
-            container.settings.setPcBridgePc("00:11:22:33:44:55", "Desk PC")
-            until("pc_bridge") { it.sound.pcBridge.on && it.sound.pcBridge.address == "00:11:22:33:44:55" }
-            compose.waitForIdle()
-            assertEquals("Desk PC", valueOf(pcRow))
-            assertTrue(hasRow(connectNow))
-            assertEquals(SettingsTags.ROW_LINK, typeOf(connectNow))
-            assertBudgets("playing on a PC")
-            assertEquals(4, groupSizes()[3])
-            assertTrue(t(R.string.root_pc_bridge_on) in me.value(stored))
-            assertEquals(1, changedRows())
-            val lines = resetLines(confirm = true)
-            assertEquals(lines.joinToString("\n"), 1, lines.size)
-            assertTrue(lines.toString(), lines.any { it.startsWith("$playOnPc: ${t(R.string.on_2)} → ${t(R.string.off)}") })
-            until("the reset") { !it.sound.pcBridge.on }
-            assertEquals("the PC picked stays", "00:11:22:33:44:55", stored.sound.pcBridge.address)
-            assertFalse(hasRow(connectNow))
-            // Found in search, with what only shows while it's on saying so.
-            assertTrue(SettingsIndex.search("windows pc bluetooth").any { it.title == playOnPc })
-            val needs = SettingsIndex.entries.single { it.page == me && it.title == connectNow }.needs
-            assertTrue(needs != null && !needs.on(AppSettings()))
-        } finally {
-            container.settings.setPcBridgeOn(false)
-        }
-    }
-
     @Test fun theOldRoutesAndSearch() {
         assertEquals(SettingsTarget(me), SettingsMap.resolve("connect"))
         // "Control from a browser" was the group's title; it is the group's switch now.
@@ -343,7 +302,7 @@ class SpeakersTvsBrowserPageTest : ListeningPageHarness(SettingsPageId.SPEAKERS_
 
         show()
         val mine = SettingsIndex.entries.filter { it.page == me && !it.isPage }
-        assertEquals(mine.joinToString { it.group }, setOf(tvGroup, browserGroup, handoffGroup, pcGroup), mine.map { it.group }.toSet())
+        assertEquals(mine.joinToString { it.group }, setOf(tvGroup, browserGroup, handoffGroup, syncGroup), mine.map { it.group }.toSet())
         assertTrue(mine.map { it.group }.toSet() == groupTitles().toSet())
         // What only shows with the remote on says so.
         val off = AppSettings(webRemote = false)

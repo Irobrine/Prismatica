@@ -29,6 +29,17 @@ object HistoryRemoval {
     suspend fun remove(db: PrismDatabase, ids: Collection<Long>): Removed? {
         if (ids.isEmpty()) return null
         val list = ids.distinct()
+        return removeInDb(db, list)?.also { r ->
+            // Phone/desktop sync: the plays go on the other devices too.
+            com.prism.music.sync.PhoneSync.current?.let { sync -> runCatching { sync.playsRemoved(r.events) } }
+        }
+    }
+
+    /** Takes every play of [songId] out of this phone's history (I435, #882), keeping them for Undo. */
+    suspend fun removeAllOfSong(db: PrismDatabase, songId: String): Removed? =
+        remove(db, db.plays().idsOfSong(songId))
+
+    private suspend fun removeInDb(db: PrismDatabase, list: List<Long>): Removed? {
         return db.withTransaction {
             val plays = db.plays()
             val events = list.chunked(CHUNK).flatMap { plays.byIds(it) }
@@ -53,6 +64,12 @@ object HistoryRemoval {
             for ((songId, at) in removed.lastPlayed) {
                 val now = db.songs().get(songId)?.lastPlayed ?: continue
                 if (at > now) db.songs().touch(songId, at)
+            }
+        }
+        com.prism.music.sync.PhoneSync.current?.let { sync ->
+            runCatching {
+                val songs = removed.events.map { it.songId }.distinct().chunked(CHUNK).flatMap { db.songs().getAll(it) }.associateBy { it.id }
+                sync.playsRestored(removed.events, songs)
             }
         }
     }

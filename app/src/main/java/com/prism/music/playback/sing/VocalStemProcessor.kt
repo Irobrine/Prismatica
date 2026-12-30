@@ -127,6 +127,9 @@ class VocalStemProcessor(
     @Volatile private var alignerParked = false
     private val aligner = Thread({ alignLoop() }, "PrismSingAlign").apply { isDaemon = true; start() }
 
+    /** The player is gone for good: the alignment thread ends (it would keep this processor and wake for it as long as Prism lives). */
+    fun close() = aligner.interrupt()
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val enc = inputAudioFormat.encoding
         if (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT) return AudioProcessor.AudioFormat.NOT_SET
@@ -276,6 +279,16 @@ class VocalStemProcessor(
         if (t0 != 0L) com.prism.music.playback.AudioDiagnostics.processed("Sing", t0, total, rate)
     }
 
+    /** [frames] of the music as they are. */
+    private fun passThrough(input: ByteBuffer, out: ByteBuffer, frames: Int) {
+        val bytes = frames * (if (float) 4 else 2) * channels
+        val limit = input.limit()
+        input.limit(input.position() + bytes)
+        out.put(input)
+        input.limit(limit)
+        position += frames
+    }
+
     private fun processRun(input: ByteBuffer, out: ByteBuffer, frames: Int) {
         val id = songId
         // Sing is off (or disabled for this song after OOM) and nothing is being taken out (or gliding out):
@@ -285,12 +298,7 @@ class VocalStemProcessor(
             gain = 0f; fade = 0f; instGain = 0f
             if (!sing.onNow) oomForSong = null
             releaseSingBuffers()
-            val bytes = frames * (if (float) 4 else 2) * channels
-            val limit = input.limit()
-            input.limit(input.position() + bytes)
-            out.put(input)
-            input.limit(limit)
-            position += frames
+            passThrough(input, out, frames)
             return
         }
         if (!sing.onNow) releaseRing()
@@ -301,12 +309,7 @@ class VocalStemProcessor(
             releaseSingBuffers()
             if (gain < 1e-5f && fade < 1e-4f) {
                 gain = 0f; fade = 0f
-                val bytes = frames * (if (float) 4 else 2) * channels
-                val limit = input.limit()
-                input.limit(input.position() + bytes)
-                out.put(input)
-                input.limit(limit)
-                position += frames
+                passThrough(input, out, frames)
                 return
             }
         }

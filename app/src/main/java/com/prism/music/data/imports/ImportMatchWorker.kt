@@ -40,6 +40,7 @@ class PlaceSteps(private val every: Int) {
 class ImportMatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext.container
+        if (c.network.isOfflineMode()) return Result.success()
         // Data saver on mobile data pauses matching (it searches YouTube for each song); it waits for Wi-Fi.
         if (c.dataSaving()) {
             later(applicationContext, mobile = false)

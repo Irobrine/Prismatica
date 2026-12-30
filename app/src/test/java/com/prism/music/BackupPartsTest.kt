@@ -6,6 +6,7 @@ import com.prism.music.data.db.VideoSongEntity
 import com.prism.music.data.writeVideoSongsJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -55,6 +56,23 @@ class BackupPartsTest {
         // The settings' values wait for the store to open.
         assertTrue(read("files/restore_settings.json")!!.contains("theme_mode"))
         assertFalse(File(files, "restore_pending").exists())
+    }
+
+    /** Phone/desktop sync: its store never goes in a backup, and a restore starts it afresh (a new sync identity). */
+    @Test fun syncIsLeftOutAndARestoreStartsItAfresh() {
+        phone()
+        assertNull("files/sync isn't backed up", Backup.filePart(Backup.SYNC_DIR))
+        write("files/sync/snapshot.json", "this phone's sync identity")
+        write("files/sync/met-devices", "made-up-device\tpc\t1")
+        stage(
+            """{"format":2,"app":"${app.packageName}","parts":["LIBRARY"]}""",
+            "files/library/prism.json" to """{"playlists":[]}""",
+            // An older backup that held it anyway: never put back.
+            "files/sync/snapshot.json" to "another phone's sync identity",
+        )
+        Backup.applyPending(app)
+        assertFalse(File(files, "sync").exists())
+        assertEquals("old history", read("databases/prism.db"))
     }
 
     /**
@@ -180,6 +198,31 @@ class BackupPartsTest {
         // What "Settings" is for still goes.
         val settingsOnly = Backup.filesToBackUp(data, files, setOf(BackupPart.SETTINGS)).map { it.relativeTo(data).invariantSeparatorsPath }
         assertTrue(settingsOnly.toString(), "shared_prefs/icon_style.xml" in settingsOnly && "files/looks/my-a.json" in settingsOnly)
+    }
+
+    /**
+     * I341 (#831): "Settings & looks" came to over 500 MB because work and cache folders under files/ counted as Settings.
+     * They stay out; what the listener chose (their Looks, a picked font, picked background photos) stays in and restores.
+     */
+    @Test fun settingsBackupLeavesWorkAndCacheFoldersOut() {
+        phone()
+        val out = listOf("lyrics-tags/a.flac", "seasonal/covers/x.jpg", "autoeq/INDEX.md", "karaoke/ref-1.bin")
+        val kept = listOf("looks/my-a.json", "fonts/app.ttf", "backdrops/home-1.jpg")
+        (out + kept).forEach { write("files/$it", "data") }
+        for (parts in listOf(setOf(BackupPart.SETTINGS), BackupPart.entries.toSet())) {
+            val names = Backup.filesToBackUp(data, files, parts).map { it.relativeTo(data).invariantSeparatorsPath }
+            out.forEach { assertFalse("$parts takes $it: $names", "files/$it" in names) }
+            kept.forEach { assertTrue("$parts leaves out $it: $names", "files/$it" in names) }
+        }
+        // And a restore of such a backup still puts the chosen things back.
+        stage(
+            """{"format":2,"app":"${app.packageName}","parts":["SETTINGS"]}""",
+            "files/looks/my-b.json" to "look b",
+            "files/fonts/app.ttf" to "font",
+        )
+        Backup.applyPending(app)
+        assertEquals("look b", read("files/looks/my-b.json"))
+        assertEquals("font", read("files/fonts/app.ttf"))
     }
 
     /** A backup made by 1.7.8 to 1.8.6 with "Settings" holds that file: restored, this phone keeps its own sign-in. */
@@ -612,4 +655,125 @@ class BackupPartsTest {
 
     private fun sha(text: String) =
         java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /**
+     * 1.8.9.6 (I274): a restore never turns Smart Downloads on by itself. A backup without its answer (made before
+     * 1.8.1.1) restored onto a set-up phone used to lose the "already decided" flag, and the next start wrote it as on.
+     */
+    @Test fun aRestoreNeverTurnsSmartDownloadsOn(): Unit = kotlinx.coroutines.runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val settings = com.prism.music.data.prefs.SettingsRepository(app, scope)
+        try {
+            settings.editNow { it[androidx.datastore.preferences.core.booleanPreferencesKey("onboarded")] = true }
+            settings.fromBackup(mapOf("onboarded" to "b:true", "pure_black" to "b:true"), settings = true, accounts = false)
+            // The next start's one-time rule for people who used the old default.
+            settings.editNow { com.prism.music.data.prefs.SettingsRepository.keepSmartDownloads(it) }
+            assertEquals(null, settings.forBackup(settings = true, accounts = false)["smart_downloads"])
+            assertFalse(settings.smartDownloadsChosen())
+        } finally { settings.editNow { it.clear() } }
+    }
+
+    // ---------------------------------------------------------------- 1.9.1
+
+    /** Likes on their way to the account, and the ones sync brought, aren't settings: restored, they'd go to another account. */
+    @Test fun likesOnTheirWayStayOutOfABackup() {
+        listOf("like_waiting", "sync_received_likes").forEach { assertNull(it, Backup.prefsPart(it)) }
+        assertNull("the clips' index goes with the clips", Backup.filePart("spotify_canvas.json"))
+        assertEquals("beside queue.json", BackupPart.HISTORY, Backup.filePart("queue-place.json"))
+        phone()
+        write("shared_prefs/like_waiting.xml", "this phone's likes")
+        // Made by 1.9.0, which held them.
+        stage(
+            """{"format":2,"app":"${app.packageName}","parts":["SETTINGS"]}""",
+            "shared_prefs/icon_style.xml" to "new settings",
+            "shared_prefs/like_waiting.xml" to "someone's likes",
+            "shared_prefs/sync_received_likes.xml" to "someone's likes",
+        )
+        Backup.applyPending(app)
+        assertEquals("new settings", read("shared_prefs/icon_style.xml"))
+        assertEquals("this phone's likes", read("shared_prefs/like_waiting.xml"))
+        assertNull(read("shared_prefs/sync_received_likes.xml"))
+    }
+
+    /** Half-written files stay out; Android's good copy of a preferences file goes with its own part, both ways. */
+    @Test fun halfWrittenFilesStayOutOfABackup() {
+        phone()
+        write("files/library/prism.json.tmp", "half")
+        write("files/library/prism.json.bad", "damaged")
+        write("files/looks/cover.part", "half")
+        write("shared_prefs/search.xml.bak", "old searches")
+        fun taken(part: BackupPart) = Backup.filesToBackUp(data, files, setOf(part)).map { it.relativeTo(data).invariantSeparatorsPath }
+        assertEquals(listOf("files/library/prism.json"), taken(BackupPart.LIBRARY).filter { "prism.json" in it })
+        assertFalse("shared_prefs/search.xml.bak" in taken(BackupPart.SETTINGS))
+        assertFalse("files/looks/cover.part" in taken(BackupPart.SETTINGS))
+        assertTrue("shared_prefs/search.xml.bak" in taken(BackupPart.HISTORY))
+        // Left behind, Android would put it over the restored file.
+        stage("""{"format":2,"app":"${app.packageName}","parts":["HISTORY"]}""", "shared_prefs/search.xml" to "new searches")
+        Backup.applyPending(app)
+        assertEquals("new searches", read("shared_prefs/search.xml"))
+        assertNull(read("shared_prefs/search.xml.bak"))
+    }
+
+    /** A file that goes away while the backup is written (a cover, a cached answer) is left out; the backup is whole. */
+    @Test fun aFileGoneWhileBackingUpIsLeftOut() {
+        val there = write("files/looks/my-a.json", "look")
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zip ->
+            Backup.addFile(zip, "files/looks/gone.json", File(data, "files/looks/gone.json"))
+            Backup.addFile(zip, "files/looks/my-a.json", there)
+        }
+        java.util.zip.ZipInputStream(out.toByteArray().inputStream()).use { zip ->
+            assertEquals("files/looks/my-a.json", zip.nextEntry.name)
+            assertEquals("look", zip.readBytes().decodeToString())
+            assertNull(zip.nextEntry)
+        }
+    }
+
+    /** A restore cut short (a flat battery) after some files moved: the next start goes on, and keeps those. */
+    @Test fun aRestoreCutShortGoesOn() {
+        phone()
+        write("databases/prism.db", "new history")
+        write("files/library/prism.json", "new library")
+        stage(
+            """{"format":2,"app":"${app.packageName}","parts":["HISTORY","LIBRARY"]}""",
+            "cleared" to "",
+            "shared_prefs/search.xml" to "new searches",
+        )
+        Backup.applyPending(app)
+        assertEquals("new history", read("databases/prism.db"))
+        assertEquals("new library", read("files/library/prism.json"))
+        assertEquals("new searches", read("shared_prefs/search.xml"))
+        assertFalse(File(files, "restore_pending").exists())
+        assertFalse("the mark stays in the staging folder", File(data, "cleared").exists())
+    }
+
+    /** History from a newer Prism, whose database this one can't read (Room would empty it): refused, nothing changed. */
+    @Test fun aNewerDatabaseIsRefused() {
+        val made = lazy { AppContainer(app) }
+        try {
+            val c = made.value
+            val known = c.db.openHelper.readableDatabase.version
+            app.deleteDatabase("version.db")
+            openDb("version.db").also { it.openHelper.writableDatabase; it.close() }
+            assertEquals(known, Backup.databaseVersion(app.getDatabasePath("version.db")))
+            app.deleteDatabase("version.db")
+            assertNull(Backup.databaseVersion(write("files/not-a-database", "old history")))
+
+            fun restore(version: Int, parts: String): Throwable? {
+                val db = java.nio.ByteBuffer.allocate(100).put("SQLite format 3".toByteArray()).putInt(60, version).array()
+                val zip = java.io.ByteArrayOutputStream().also { out ->
+                    java.util.zip.ZipOutputStream(out).use { z ->
+                        z.putNextEntry(java.util.zip.ZipEntry("prism-backup.json"))
+                        z.write("""{"format":2,"app":"${app.packageName}","parts":[$parts]}""".toByteArray()); z.closeEntry()
+                        z.putNextEntry(java.util.zip.ZipEntry("databases/prism.db")); z.write(db); z.closeEntry()
+                    }
+                }.toByteArray()
+                val uri = android.net.Uri.parse("content://made.up/backup-$version")
+                org.robolectric.Shadows.shadowOf(app.contentResolver).registerInputStream(uri, zip.inputStream())
+                return runCatching { kotlinx.coroutines.runBlocking { Backup(c).stage(uri) } }.exceptionOrNull()
+            }
+            assertEquals(app.getString(R.string.that_backup_is_from_a_newer), restore(known + 1, "\"HISTORY\"")?.message)
+            assertFalse("nothing waits for the next start", File(files, "restore_pending").exists())
+        } finally { made.closeAfterTest() }
+    }
 }

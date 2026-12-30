@@ -1,6 +1,6 @@
 package com.prism.music.data.enhance
 
-import com.prism.music.bridge.BridgeProtocol
+import com.prism.music.sync.EnhanceOffloadClient
 import com.prism.music.data.lyrics.LyricLine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -33,10 +33,10 @@ data class PcAlignPlan(val pieces: List<PcAlignPlanPiece>) {
     val readings: Boolean get() = pieces.any { p -> p.units.any { it.spoken != it.clean } }
 
     /** The pieces as the PC is asked to time them by readings. */
-    fun spokenPieces(): List<BridgeProtocol.JobPiece> = pieces.map { p -> BridgeProtocol.JobPiece(p.fromMs, p.toMs, p.units.map { it.spoken }) }
+    fun spokenPieces(): List<EnhanceOffloadClient.JobPiece> = pieces.map { p -> EnhanceOffloadClient.JobPiece(p.fromMs, p.toMs, p.units.map { it.spoken }) }
 
     /** The same pieces with the kanji as written. */
-    fun writtenPieces(): List<BridgeProtocol.JobPiece> = pieces.map { p -> BridgeProtocol.JobPiece(p.fromMs, p.toMs, p.units.map { it.clean }) }
+    fun writtenPieces(): List<EnhanceOffloadClient.JobPiece> = pieces.map { p -> EnhanceOffloadClient.JobPiece(p.fromMs, p.toMs, p.units.map { it.clean }) }
 
     val unitCount: Int get() = pieces.sumOf { it.units.size }
 
@@ -100,8 +100,8 @@ object PcAlignFinish {
      */
     fun finish(
         plan: PcAlignPlan,
-        readings: List<BridgeProtocol.AlignedPiece>,
-        asWritten: List<BridgeProtocol.AlignedPiece>?,
+        readings: List<EnhanceOffloadClient.AlignedPiece>,
+        asWritten: List<EnhanceOffloadClient.AlignedPiece>?,
         lyricLines: List<LyricLine>,
         rms: FloatArray,
         minConfidence: Float = MIN_CONFIDENCE,
@@ -129,7 +129,7 @@ object PcAlignFinish {
     }
 
     /** The units with one answer's times, and its certainty per unit (a PC that doesn't say: every unit is sure). */
-    internal fun timed(plan: PcAlignPlan, answer: List<BridgeProtocol.AlignedPiece>): Pair<List<AlignedUnit>, FloatArray> {
+    internal fun timed(plan: PcAlignPlan, answer: List<EnhanceOffloadClient.AlignedPiece>): Pair<List<AlignedUnit>, FloatArray> {
         require(answer.size >= plan.pieces.size) { "the answer has ${answer.size} pieces for ${plan.pieces.size}" }
         val units = ArrayList<AlignedUnit>(plan.unitCount)
         val certainty = FloatArray(plan.unitCount)

@@ -50,7 +50,7 @@ jobs:
       - name: Run unit tests
         continue-on-error: true
         run: |
-          ./gradlew testDebugUnitTest \
+          ./gradlew :core:test :app:testDebugUnitTest \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
             -Dkotlin.daemon.jvmargs="-Xmx3g" \
             --stacktrace

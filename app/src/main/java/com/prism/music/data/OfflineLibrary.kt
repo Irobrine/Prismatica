@@ -37,6 +37,7 @@ class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded?
         val playlistId: String? = null, val isMix: Boolean = false, val seedVideoId: String? = null, val params: String? = null,
         /** On an artist's page, a shelf can hold songs and videos. */
         val song: Song? = null, val plays: Long? = null,
+        val owned: Boolean = false,
     )
 
     @Serializable
@@ -68,7 +69,7 @@ class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded?
     data class Library(val playlists: List<BrowseItem>, val albums: List<BrowseItem>, val artists: List<BrowseItem>)
 
     private fun BrowseItem.toItem(): Item? = when (this) {
-        is PlaylistItem -> Item("playlist", id, title, subtitle, thumbnail, isMix = isMix, seedVideoId = seedVideoId, params = params)
+        is PlaylistItem -> Item("playlist", id, title, subtitle, thumbnail, isMix = isMix, seedVideoId = seedVideoId, params = params, owned = owned)
         is AlbumItem -> Item("album", id, title, subtitle, thumbnail, playlistId = playlistId)
         is ArtistItem -> Item("artist", id, title, subtitle, thumbnail)
         is PodcastItem -> Item("podcast", id, title, subtitle, thumbnail)
@@ -77,7 +78,7 @@ class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded?
     }
 
     private fun Item.toBrowse(): BrowseItem? = when (kind) {
-        "playlist" -> PlaylistItem(id, title, subtitle, thumbnail, isMix, seedVideoId, params)
+        "playlist" -> PlaylistItem(id, title, subtitle, thumbnail, isMix, seedVideoId, params, owned = owned)
         "album" -> AlbumItem(id, title, subtitle, thumbnail, playlistId)
         "artist" -> ArtistItem(id, title, subtitle, thumbnail)
         "podcast" -> PodcastItem(id, title, subtitle, thumbnail)
@@ -96,7 +97,7 @@ class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded?
         runCatching { atomicWrite(listsFile, InnerTube.json.encodeToString(Lists.serializer(), l)) }
     }
 
-    private fun pageFile(id: String) = File(pagesDir, id.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+    private fun pageFile(id: String) = File(pagesDir, id.replace(UNSAFE, "_") + ".json")
 
     /** Keeps a playlist or album (opened as [id]) with its songs, for opening offline. */
     fun savePage(id: String, page: CollectionPage) {
@@ -128,7 +129,7 @@ class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded?
         .sortedByDescending { it.lastModified() }
         .mapNotNull { f -> f.name.removeSuffix(".json").let { id -> page(id)?.let { id to it } } }
 
-    private fun artistFile(id: String) = File(artistsDir, id.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+    private fun artistFile(id: String) = File(artistsDir, id.replace(UNSAFE, "_") + ".json")
 
     private fun keptShelves(page: ArtistPage, itemsEach: Int) = page.shelves.mapNotNull { s ->
         val items = s.items.take(itemsEach).mapNotNull { it.toItem() }
@@ -207,9 +208,13 @@ class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded?
     /** When the copy of [id] was saved (0 if there's none). */
     fun savedAt(id: String): Long = pageFile(id).lastModified()
 
-    /** Every saved page's cover and songs' covers, so the covers they need are kept. */
+    /** The one field [covers] needs from a saved page: its songs aren't decoded for it. */
+    @Serializable
+    private data class Cover(val thumbnail: String? = null)
+
+    /** Every saved page's, artist's and library item's cover, so those covers are kept. */
     fun covers(): List<String?> = pagesDir.listFiles()?.flatMap { f ->
-        runCatching { InnerTube.json.decodeFromString(Page.serializer(), f.readText()).let { listOf(it.thumbnail) } }.getOrDefault(emptyList())
+        runCatching { listOf(InnerTube.json.decodeFromString(Cover.serializer(), f.readText()).thumbnail) }.getOrDefault(emptyList())
     }.orEmpty() + artistsDir.listFiles()?.mapNotNull { f -> readArtist(f)?.thumbnail }.orEmpty() +
         (library()?.let { l -> (l.playlists + l.albums + l.artists).map { it.thumbnail } } ?: emptyList())
 
@@ -227,6 +232,7 @@ class OfflineLibrary(context: Context, private val playlistAdded: PlaylistAdded?
 
     internal companion object {
         const val MAX_PAGES = 400
+        private val UNSAFE = Regex("[^A-Za-z0-9_-]")
         /** Artist pages kept: the most recently opened. Their photos go with them ([covers]). */
         const val MAX_ARTISTS = 120
         const val MAX_ARTIST_BYTES = 256 * 1024

@@ -1,6 +1,220 @@
+<picture><source media="(max-width: 640px)" srcset="docs/readme/look/head-changes-m.webp"><img src="docs/readme/look/head-changes.webp" width="100%" alt="Prism Music: every change. What came with each version, newest first."></picture>
+
 # Changelog
 
 What changed in each release. Older releases are described on the [Releases page](https://github.com/Yigder/Prism/releases).
+
+## 1.9.1
+
+### New
+
+- **Playing on your other device:** with your phone and Prism for Windows paired, each shows what the other is playing, with its controls, and can take the music over. Off by default.
+- **Listen Together, in step:** friends on the same Wi-Fi hear the same moment of the song, on phones and in Prism for Windows. The page says who keeps up and who added which song, and each speaker or pair of headphones can have its own Bluetooth delay. When you leave, or it ends, your own queue comes back, paused.
+- **Party guests without Prism:** friends on the same Wi-Fi scan a code, see what's playing and what's next in their browser, and suggest songs. You say yes or no, or let them in without asking. Off until you turn it on, for each session.
+- **Party by link:** send friends anywhere a link with your songs and a start time. Everyone's Prism, on phones and Windows, plays the same songs at the same time, about a second or two apart, and nothing goes through a server. Your own queue comes back when you leave or it ends (#423, #727).
+- **Last.fm, Spotify and your settings on the computer:** after pairing, Prism offers once to connect the computer to Last.fm and Spotify too, and to copy your phone's other settings.
+- **A short set-up for new installs:** pick the language and a look, and bring your music. Every step can be skipped.
+- **Offline mode:** one switch that keeps Prism off the internet. Your downloads and the files on your phone play as always, and casting and sync at home keep working. Off by default.
+- **Download quality:** downloads can have a quality of their own, apart from streaming.
+- **Output as an icon:** under the player, a small icon can stand in for the name of what the music plays on (#846).
+- **Square music videos on Home:** video cards can take the same shape as songs (#804).
+- **More and longer mixes:** Home can have mixes for up to 10 of your top genres, and mixes can run up to 100 songs (#865, #577).
+- **Canvas on a warm phone:** a switch keeps Canvas and animated covers moving when the phone gets warm (#779, #786).
+- **Speed dial:** pin songs, albums, artists and playlists to it. The first pin puts Speed dial on Home.
+- **Songs only:** playlists can leave out their music videos. One choice for all of them, in the sort menu, and Prism remembers it (#860).
+- **Immersive artwork** can stretch the cover to fill the screen (#862).
+- **History:** "Remove all plays of this song" in a song's menu, with Undo (#882), and Shuffle takes your whole history or search, not only the part on screen (#678).
+- **Android Auto:** long lists have a "Jump to the end" row.
+- **Tablets:** the player's side panel can be closed (tap its open tab, or the Lyrics button), and it opens the way you left it (#891).
+- **On TV:** Back can stop the music when it leaves Prism. It is in the Sound settings, off by default (#887).
+- **Replay** shows your top 20 artists instead of 12, and can leave out Milestones (Settings → Recommendations).
+- **Windows keys:** M mutes and unmutes, and Shift with Left or Right jumps 10 seconds (#895).
+- **Windows full player:** a button at the top right puts the side panel away, with the player in the middle. Prism remembers it (#895).
+- A new community Look, Bruma, by jesusmabas (#857).
+
+### Fixes
+
+- **Your own transitions** start where you put them, in the style you picked. On some Bluetooth speakers they could start 2 to 4 seconds late, as a plain crossfade. They can still start late when you jump to just before the spot (#896).
+- **Swipe feed (preview):** tapping Not for me no longer closes Prism, the songs follow your likes, your plays and your own playlists in turn, and the first card shows sooner (#878).
+- **Search in December:** Prism made all of Home's holiday mixes in one go, hundreds of requests to YouTube at once, and sent them again at every visit to Home when YouTube refused. That could leave search answering "HTTP 403". It makes them minutes apart now, and stops for hours when one is refused, on phones and in Prism for Windows (#928, #931).
+- **Rewind and Replay:** a slide shared while its number was still counting up now shows the whole number in the picture. Holding a slide to pause it no longer jumps to the next one when you let go.
+- **Mobile data:** a song whose link YouTube refuses is no longer asked for again and again, and a song that is whole on the phone isn't looked up again. At Low, the next songs are fetched once instead of twice. Playback diagnostics now say what the network brought, by kind (#845).
+- **Songs that stopped for a few seconds and went on:** YouTube refuses some of the anonymous visitor numbers it hands out, and Prism kept using a refused one until it was closed. It asks for another at once now. Where a network has no IPv4, a refused song goes on to the next way to play it.
+- **Mobile data, moving covers:** each song is fetched once and used for everything Prism needs from it, and Canvas and music videos load only while the player is on screen (#845).
+- **Mobile data, music videos:** a video's picture loads only while someone can see it, and a little ahead instead of minutes. With the screen off, only its sound does (#845).
+- **Mobile data, genres:** on mobile data, the artists of a long playlist are no longer looked up one by one. That waits for Wi-Fi (#845).
+- **Music videos:** the next video's sound no longer starts, cuts out and starts again when its song's cover comes in.
+- **Downloads in Offline mode** wait until it's off. Before, an album's songs could fail one by one.
+- **When song after song won't play:** Prism stops after ten and says so, instead of skipping through your whole queue and adding more to it. Play tries again, and Pause works while it goes from one to the next. Songs you never heard no longer show up as recently played.
+- **Large text:** a setting's long value goes under its name instead of squeezing it, and What's new's "Show me" brings its row clear of Prism's bar.
+- **Light mode:** the time picker is light too, and the status bar's icons can be read on dark pages, also after you turn the phone.
+- **Likes:** a like or unlike no longer comes undone when a download, a play or an account sync touches the song at the same moment.
+- **Library search** finds a title that writes letters as digits, like SON6FORMYD3ATH (#835).
+- **Add to playlist:** tapping a playlist that already has a whole playlist's or album's songs no longer takes them all out (#935). For one song, a tap still removes it, with Undo.
+- **Rearranging a long playlist:** the song stays with your finger while the page scrolls, all the way to the first and last place (#843).
+- **Playlist genres** are worked out once and kept while Prism runs, until the playlist's songs change (#823).
+- **Music videos:** Controls over videos offers all four choices, and there's no dark line under the words on a full-screen video (#854).
+- **Music videos for Japanese songs:** a song shown with its reading ("夏霞 - Summer haze") finds its music video, also when the video names it in 【】 (thanks, rakesh-mahapatro-456, #894).
+- **Search:** the song itself comes before its music video as the top result, unless you ask for the video (#872).
+- **The Play tile in Quick Settings** picks up your last queue when Prism isn't running (#868).
+- **Skipping quickly on a slow connection** no longer makes Prism look up every song you skipped past, or hold up the rest of the app.
+- **Small cover screens:** the player's close-fitting layout is used on a Razr's whole cover screen too, not only in its smaller mode, so nothing overlaps with the buttons row on (#809).
+- **Phones with 4 GB of memory or less:** Prism keeps half as many covers in memory, so a long session leaves more room for everything else. Covers look the same.
+- **The update message** is easier to close: its × has room of its own (#872).
+- **Full player:** no darker strip behind Android's gesture bar.
+- **Songs YouTube doesn't play where you are (signed in):** Prism moves on to the next song at once, instead of loading for about half a minute.
+- **Songs that kept loading or stayed silent with Prism in the background (signed in):** Android could end the part of the phone that unlocks YouTube's links, and Prism then did its heaviest work again for each song. It does that work once now, keeps the result, and starts again at once when Android ends it. Songs also start faster after Prism is opened.
+- **Sleep timer:** "End of song" now stops at the end of the song with Crossfade or Automix on (#864).
+- **Pairing with a computer or another phone:** when this phone is on mobile data and can't reach it, Prism says so and what to do.
+- **Lock screen player:** it goes away when Prism is closed, and after its ten minutes of pause even if the phone slept (#861).
+- **Android Auto:** Home, Made for you, Recents and Library at the top show their icons again instead of white squares (#900).
+- **Android Auto:** a song that is in two lists plays on in the list you opened last, so Liked songs no longer seem to shuffle (#913).
+- **Android Auto:** with holding to seek on, cars that send a held next or previous as two quick presses now move inside the song without skipping first. Some cars send it another way, and those still skip first (#812 stays open).
+- **Spotify links:** long playlists come in whole when you are signed in to Spotify (without it, Spotify lists only the first 100 songs), and one you deleted can be imported again (#865).
+- **Back:** tapping it twice quickly no longer leaves an empty screen.
+- **Links:** a page opened from a link while the full player is up shows in front, not behind the player.
+- **History:** a long artist name no longer cuts off the time a song played.
+- **Customize Home:** in Add a section and Pinned playlists, dragging scrolls the list instead of moving the sheet (#888). The same goes for adding songs to a playlist, arranging Search and making a cover.
+- **Settings → Player:** Animated covers and Canvas say so when Reduce motion is what keeps them still.
+- **Opening the lyrics** takes less memory, which helps on phones with little of it.
+- **Queue:** going back with Previous puts the songs you added back under Next in queue, so the next one you add goes after them (#699).
+- **Songs from files on the phone** no longer start over, or jump to the queue's first song with Repeat one on, when Prism fills in their album or cover (#831).
+- **Crossfade:** a blend that was ready before Prism knew where the song's music ends is now moved to the right place, instead of starting after the music has stopped.
+- **Artist pages:** the arrow beside Videos opens all the videos, and in other languages top songs and Android Auto's artist list show every song (#872).
+- **On TV:** "Show only the translation" is in the Lyrics settings, under Translate into, once a language is picked (#842).
+- **On TV:** the ring around a Settings row is no longer cut off, the lyrics glow works on Android 9 to 11, the progress line shows under the line being sung, and a Look sent from the phone that changes the icons restarts Prism by itself (if a song is playing, the icons change the next time Prism starts). Thanks to hossain-murad (#847, #849, #852).
+- **Security:** the libraries Prism is built and tested with stay on patched releases. Thanks to cyberlog69 (#876).
+- **Windows starts faster:** the first page shows in about 2 and a half seconds instead of 5 on our test PC. Prism gets this ready by itself about a minute after its first start, so it counts from the second start on.
+- **Windows:** long playlists, albums and big libraries open at once and take far less memory: Prism makes only the rows and covers on screen, not all of them.
+- **Windows:** Prism starts on computers with Java Access Bridge turned on (#877), and playlists longer than 100 songs load in full.
+- **Windows:** Library > Playlists no longer closes Prism for anyone with a smart playlist (#885), and Prism no longer closes by itself now and then when it shuts its library or takes over a phone's.
+- **Windows:** the queue comes back after a restart, paused where you left it.
+- **Windows:** a radio station whose connection drops is opened again, instead of the next song coming on.
+- **Windows:** Prism follows the proxy set in Windows, so it works behind a VPN or company network that uses one (#867).
+- **Windows window:** maximizing leaves the taskbar in view, a maximized window can be dragged back down, and the corners are easier to grab (#875).
+- **Windows keys:** the shortcuts work as soon as Prism opens and after you close the full player, without a click first. Esc in a full-screen video goes back to the player instead of closing it.
+- **Windows queue:** with Shuffle on, it shows the songs in the order they'll play.
+- **Windows, minimized or in the tray:** what nobody can see now stops: lyrics, moving backgrounds, visualizer, Canvas and video. It is all in the right place when you open the window again. Canvas is still found for each song, so it is ready when you come back; "Pause Canvas while hidden", in Player > Canvas, stops that too.
+- **Windows Canvas:** after a long pause, the moving cover starts again with the music instead of staying still.
+- **Windows covers:** sharp in the player, kept on the computer so they show at once next time, and let go from memory while Prism is minimized or in the tray. A downloaded song has its cover's colors offline too.
+
+### A check of the whole app
+
+Prism's whole code was read for faults before this release. What you may notice:
+
+- **Library:** lists longer than 500, and lists cut short by a bad connection, no longer lose items. Likes keep the date they were made, so "Liked this month" is right. Switching channel or leaving Library while it loads no longer mixes accounts.
+- **Backup and restore:** a restore survives being cut short, and a backup from a newer Prism is refused instead of half read. Copying account playlists into Prism takes lists of up to 10,000 songs and never drops songs when a read fails.
+- **Imports:** more of your imported likes reach YouTube after an interrupted run, and long mixes no longer count twice in new imports.
+- **Downloads:** unfinished ones go on after a restart, and a bad update download can be tried again. One that failed says "Failed" in the song's menu, and a tap tries it again.
+- **Playback:** Radio from the notification and the car uses the app's own radio, a crossfade waits under a voice message, and clearing a long queue is quick. With "Blend when I skip" on, a song added with Play next while the skip is still blending plays next.
+- **Casting:** muting no longer pauses, and skipping while a song loads behaves.
+- **Android Auto:** kept playlists and albums open offline, with up to 1,000 songs instead of 200. Lyrics try again after a failure and follow the source you picked.
+- **Lyrics:** they load when the connection comes back, and an instrumental no longer shows a Chinese note as its lyrics. Typewriter lyrics keep Center and Right.
+- **Links:** `/live/` and `/embed/` links open the song. A link opened offline plays the song if it is on your phone, and says so if it isn't.
+- **Smart playlists:** Random order stays the same while you play, and artist and album rules match other alphabets in upper or lower case.
+- **Looks:** Undo also takes back a Look's icons and font.
+- **Canvas:** "Not now" closes the question "Use music videos?" in the player.
+- **Picture-in-picture:** when the next song has no video, the small window shows its cover instead of the whole player squeezed in.
+- **Status bar:** the clock and battery stay readable when night turns to day with the player open, and on Sync lyrics and Share to LRCLIB in light mode.
+- **Settings:** a damaged settings file no longer stops Prism from starting. A copy of it is kept.
+- **Replay:** the big listening time fits its card at large text sizes.
+- **Translations:** "Light" as a theme and "Light" as a letter weight have their own words in every language.
+- **Pages** that failed to load offline load again when the connection is back.
+- **On TV:** long playlists load to the end, a page that fails has Try again, Sing works after a seek, and signing out of YouTube keeps Spotify.
+- **Foldables:** half open, the lyrics, queue and stats stay above the fold.
+- **Arabic, Persian and Urdu:** big titles are drawn whole again. On Android 17 a title's last letter fell onto a second line.
+- **Right-to-left languages:** sliders, song swipes, the color picker and the equalizer follow the direction you drag. The player's times stand at the right ends of the bar.
+- **Prism for Windows:** the seek bar moves the song when you let go, uploads and imports go on when you leave the page, links with a list play the list, several files open as one queue, long episodes take less memory, sound comes back after the output was unplugged, songs on an unplugged drive stay listed, and About has Check for updates.
+
+## 1.9.0
+
+### Prism, everywhere
+
+- **Prism for Windows (preview).** Prism now runs on a Windows computer, with your library, lyrics and downloads. Sign it in from your phone with Prism Connect: no password is typed on the computer. It's a preview and isn't signed yet, so Windows may warn you the first time you run the installer (`Prism-Setup-1.9.0-preview.msi`, attached to this release).
+- **Keep Prism's playlists in your YouTube account.** Each playlist you make in Prism gets a private copy in your YouTube Music account, so it's on every device signed in to it, and changes made on either side follow. Covers and folders stay in Prism, and playlists you made on YouTube are never changed. Settings, Accounts & sharing. Off until you turn it on.
+- **Your phone and computer, in sync at home.** Pair Prism for Windows with your phone once, by scanning its QR code (the computer's first sign-in shows it, so one scan signs it in and sets up sync). From then on, whenever both are on the same Wi-Fi, they keep the same Prism playlists and folders, saved albums and playlists, tags, best parts, your own covers, lyric timing and your own synced lyrics, hidden songs and dislikes, Replay plays, and your Looks and the settings that mean the same on both. Likes go through your YouTube account when you're signed in; between two signed-out devices, home sync carries them too, and a like from another device is never sent to an account. It goes straight between your devices on your home network: no server, no new sign-in. Your sign-in, downloaded audio and settings for one device (like its sound output or window size) never sync. Settings, Speakers & TVs, Sync. Nothing runs until you pair a computer. On Windows, choose Allow when Windows asks whether Prism can use your network, and set your home Wi-Fi to Private network in Windows settings.
+- **Likes and playlists stay current.** When you come back to Prism it reads your likes and playlists again, so changes made on another device show up. On Wi-Fi it also does so once an hour in the background.
+- **Swipe feed (preview).** Songs new to you, each starting at its best part: swipe for the next one, or play the whole song. Settings, Recommendations, then a card at the top of Explore. Off until you turn it on.
+- **Score my singing (preview).** While Sing plays a song without its lead voice, Prism listens through the microphone and scores how close your pitch is to the song's own singer. Settings, Lyrics & Sing. It asks for the microphone when you turn it on. Off until you turn it on.
+- **Skip AI-made songs.** Leaves songs by AI artists out of the radios, autoplay, mixes and picks Prism makes for you, using a community list of AI artists' channels (Soul Over AI) and YouTube's own "AI" label. It works through crossfades and Mix too. A song you tap or line up yourself always plays, and "Allow this artist" in an artist's menu puts one back. Settings, Recommendations. Off until you turn it on.
+
+### Car, TV and speakers
+
+- **Choose the folders Android Auto shows**, in your order, each with its own icon instead of a white square. Settings, Car, Folders in the car (#791).
+- An artist in Android Auto lists all their top songs, up to 200, instead of 15 to 17 (#791).
+- Your own music files in Android Auto, under Library.
+- **Holding next or previous in the car can seek** instead of skipping song after song. Settings, Gestures & buttons. Off until you turn it on (#812). Taps in the notification and in the app always skip.
+- After a restart, the car also plays a downloaded song offline.
+- **On TV: Delete all downloads**, in Storage beside Clear cache.
+- **On TV: lyrics and the player over the blurred cover.** TV Settings, Background style (#807).
+- On a Bluetooth speaker a blend no longer jumps, and the crackle after a slow-to-fast blend is gone (#825).
+- Casting to a Google speaker group: the playback log now says so, with the format sent, to help find why some groups stay silent (#793).
+
+### Playback and the player
+
+- **Prefer the explicit version.** A clean song you play gives way to its explicit copy when YouTube has one. Settings, Playback. Off until you turn it on (#810).
+- **Open videos as songs.** A music video you tap in Search or Home plays as its song, sound only. Settings, Playback. Off until you turn it on.
+- **Show where it's playing from.** "Playing from" with the playlist's name on the player and at the top of the queue; tap it to open the playlist. Settings, Player. Off until you turn it on (#622).
+- **Fill or Fit** for music videos in full screen (#805).
+- **Player background: Follow the phone**, black at night and white by day (#797).
+- **The blurred cover, blurred or sharp.** Settings, Player (#815).
+- **Canvas edge to edge**: the loop plays edge to edge at the top of the player while the cover stays as it is (#831).
+- **Phone face down**: stay paused when you pick the phone up, and how sensitive it is. Settings, Playback.
+- "Tapping ahead skips the songs above it" now works without shuffle too, so songs you queued above the one you tap are skipped (#829).
+- An offline downloaded song starts at once, instead of after about a minute.
+- More songs play their studio sound instead of the music video's (#588).
+- A music video fades into the player's background instead of ending in a hard line.
+- The player fits a small cover screen such as a Razr's (#809), and in landscape the song's title no longer sits on top of the artist.
+- With "Stop when swiped away" on, the notification goes with the music.
+- A Canvas loop that showed nothing on some phones plays again.
+- Pausing just before a crossfade no longer uses battery for as long as the pause lasts, which made Android close Prism on some phones.
+- The opt-in skip blend never gets louder than the songs.
+- "Show only the translation" also applies to the one-line lyric and to Immersive (#816).
+- **Floating lyrics size** (#830), and the lyrics screen's progress line moves smoothly.
+
+### Library and Home
+
+- **Playlist chips**: All, Yours, Saved and From Spotify (#801).
+- **Library can open where you left it**: Settings, Home & Library, Open Library on, "Last used". Each tab keeps its scroll (#799).
+- **Your own files and Search as Home sections**, from Customize Home (#791).
+- **YouTube's Home only**, in Customize Home. Off until you turn it on (#826).
+- **Import a public Spotify playlist from its link** (thanks to bttglc, PR #789), and Spotify playlist links open in Prism (#800).
+- Play and Shuffle on a long playlist queue every song, not only the first page (#831).
+- An artist's Albums and Singles load all of them, up to 500.
+- The playing song is marked in an artist's Top songs (#827), and the artist page keeps its place when you come back.
+- Song lengths on playlist pages (#774), and playlist length as hours and minutes (#750).
+- A playlist's header counts the songs that can play (#823).
+- Songs you dislike leave Home's playlist previews at once (#625).
+- A playlist made with Gemini plays all its songs, not only the first, and a shared link with a playlist or a list of songs in it queues the whole list.
+- Select none in the From sheet clears the picks (#736).
+- Search's row of filters scrolls to the one you picked.
+- Replay's genre bar is easier to read, and TalkBack reads it.
+- Hide Library's three buttons. Settings, Home & Library.
+- Tapping Download on mobile data says it's waiting for Wi-Fi, with Download now (#810). Download now fetches the song at once; a music video's picture still waits for Wi-Fi.
+- The 4x2 widget's play button keeps its size on big widgets (#828).
+- A new community Look, Midnight Blue, by Alukkk (#790).
+
+### Podcasts
+
+- YouTube podcast episodes have a Video button, like songs.
+- Podcast feeds that publish video show the picture too.
+- A podcast that went silent after 15 to 25 minutes plays on (#817).
+
+### Settings and the rest
+
+- **Your Discord sign-in is now sealed on the phone**, the way your Spotify sign-in already was: locked with a key kept in Android's secure storage, never stored as plain text. A sign-in saved by an older Prism is sealed when Prism starts. Thanks to the person who pointed this out.
+- **Day and night keeps your own changes.** Once you've changed the layout (buttons, tabs, cover size, the greeting), a timed Look switch changes only colors and backgrounds.
+- Example cards for When the queue ends, Tapping a played song while shuffled, Controls over videos and Labels, and a Transitions group on Playback with the crossfade choices and Fade on pause and play.
+- The Guide is a row on the Settings front page, a few pages have shorter names (Discord status, Speakers & TVs, Recommendations), and the loudness cards say plain words first.
+- A Lyrics tools row on Lyrics & Sing, and Theme & colors explains each group.
+- Small buttons are easier to tap, with the same look.
+- The Last.fm history import says plainly that Last.fm now needs a paid Pro plan for it, and points to a Spotify data download or Google Takeout instead (#773). Artist genres now come from Deezer.
+- Search no longer fails with "HTTP 403" until a restart.
+- "Settings & looks" backups leave caches out, so they're much smaller (#831).
+- Lyrics can be saved into small FLAC and MP3 files too.
+- Prism keeps fewer covers in memory, so album pages and other cover-heavy screens use less memory on small phones.
+- Settings written to a log never include your sign-in.
+- A downloaded model only writes inside its own folder, and the code is checked by CodeQL (thanks to cyberlog69, PR #811).
 
 ## 1.8.9.5
 
@@ -592,9 +806,9 @@ A refactor of Prismatica that diverges from Prism. Built on Prismatica 1.8.5 and
 - **Monthly recap.** In a month's first week, Home shows last month at a glance; a tap opens that month's story. A notification for it is off until you turn it on.
 - **Rewind 2026** opens on December 1 with four new slides: your year day by day, your week hour by hour, the songs Prism found for you that you kept playing, and your milestones. Every slide you share now says Prism Rewind and the year. Rewinds of past years stay as they were.
 - **Replay on your home screen.** Two widgets: this week's top song, or the top song and artist.
-- **Finish the lyric** (off by default, Settings → Recommendations & history → Replay). Guess the last word of lines from your most played songs, from lyrics already saved on your phone.
+- **Finish the lyric** (off by default, Settings → Recommendations → Replay). Guess the last word of lines from your most played songs, from lyrics already saved on your phone.
 - **Share the clock and the calendar** as a picture.
-- **Notifications in one row.** Rewind's, the monthly recap's and the milestones' notifications sit together under Settings → Recommendations & history → Replay → Notifications. The two new ones are off by default.
+- **Notifications in one row.** Rewind's, the monthly recap's and the milestones' notifications sit together under Settings → Recommendations → Replay → Notifications. The two new ones are off by default.
 
 ### New
 

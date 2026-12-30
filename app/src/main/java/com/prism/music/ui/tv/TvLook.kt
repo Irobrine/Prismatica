@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
+import com.prism.music.ui.player.drawStillBlur
 import com.prism.music.ui.player.drawStillMesh
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -140,6 +141,8 @@ fun TvPictureBackdrop(url: String?, modifier: Modifier = Modifier) {
  */
 @Composable
 fun TvMeshBackdrop(url: String?, modifier: Modifier = Modifier) {
+    // I293 (#807): Settings → Look → Background → Background style: the blurred cover itself instead of the mesh.
+    if (LocalAppSettings.current.tv.backdropStyle == com.prism.music.data.prefs.TvBackdropStyle.BLURRED) return TvBlurredCoverBackdrop(url, modifier)
     val mesh = rememberArtworkMesh(url)
     // Settings → Look → Background (1.8.1): darker, as the listener likes it behind the lyrics.
     val shade = com.prism.music.data.prefs.TvPrefs.coverShade(LocalAppSettings.current.tv.backdropDim)
@@ -152,6 +155,32 @@ fun TvMeshBackdrop(url: String?, modifier: Modifier = Modifier) {
     // into it too, so it costs nothing as the lyrics move.
     else TvBaked(mesh to shade, modifier) {
         drawStillMesh(mesh)
+        if (shade > 0f) drawRect(Color.Black.copy(alpha = shade))
+    }
+}
+
+/**
+ * I293 (#807): the cover blurred (made once per cover, the phone's own [rememberFullArtworkBlur] cache), then drawn once
+ * into a picture as the mesh is, with the same shade over it; a new cover fades in over the last. Until the blur is
+ * made, the cover's frost, so the player is never flat black.
+ */
+@Composable
+fun TvBlurredCoverBackdrop(url: String?, modifier: Modifier = Modifier) {
+    val blurred = com.prism.music.ui.player.rememberFullArtworkBlur(url)
+    val shade = com.prism.music.data.prefs.TvPrefs.coverShade(LocalAppSettings.current.tv.backdropDim)
+    if (blurred == null) androidx.compose.foundation.layout.Box(modifier.fillMaxSize()) {
+        TvAuraFrom(url)
+        if (shade > 0f) androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
+    }
+    else TvBlurredCoverPicture(blurred, shade, modifier)
+}
+
+/** The baked picture of one blurred cover under [shade]: made again only when the cover or the shade changes. [onBaked] is for tests. */
+@Composable
+internal fun TvBlurredCoverPicture(blurred: androidx.compose.ui.graphics.ImageBitmap, shade: Float, modifier: Modifier = Modifier, onBaked: () -> Unit = {}) {
+    TvBaked(blurred to shade, modifier) {
+        onBaked()
+        drawStillBlur(blurred)
         if (shade > 0f) drawRect(Color.Black.copy(alpha = shade))
     }
 }
@@ -222,8 +251,8 @@ fun androidx.compose.foundation.layout.BoxScope.TvLightChoice(
 /** A focused card and a progress line in the split light ([white] false) or White light, whichever is in use now. */
 @Composable
 private fun TvLightExample(white: Boolean) {
-    val ring = Brush.sweepGradient(PrismTokens.ringOf(white, PrismTokens.whiteAccent, PrismTokens.light))
-    val line = Brush.horizontalGradient(*PrismTokens.runOf(white, PrismTokens.whiteAccent, PrismTokens.light, dark = true).toTypedArray())
+    val ring = Brush.sweepGradient(PrismTokens.ringOf(white, PrismTokens.light))
+    val line = Brush.horizontalGradient(*PrismTokens.runOf(white, PrismTokens.light, dark = true).toTypedArray())
     androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
         androidx.compose.foundation.layout.Box(
             Modifier.size(96.dp).border(TV_RING, ring, TvShapes.card).padding(6.dp)

@@ -1,8 +1,13 @@
 package com.prism.music.playback
 
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -41,6 +46,76 @@ class LevelMeterTest {
         feed(l, 0.05, 2_000) // -29 dBFS
         feed(l, 0.5, 1_200)  // to -9
         assertEquals(-9.03f, l.db, 0.5f)
+    }
+
+    /** [ms] of buffers whose loudest sample is [top] (10 ms each, [amp]'s RMS). */
+    private fun feedPeaks(l: LevelMeter.Level, amp: Double, top: Double, ms: Int) {
+        val n = rate / 100
+        repeat(ms / 10) { l.add(2 * n * amp * amp / 2, 2 * n, 0.01, top) }
+    }
+
+    @Test fun itHoldsThePeakAndLetsGoSlowly() {
+        // C14 (1.8.9.5 check): the skip-blend keeps two players' peaks under full scale together.
+        val l = LevelMeter.Level()
+        assertTrue(l.peak.isNaN())
+        feedPeaks(l, 0.3, 0.98, 500)
+        assertEquals(0.98f, l.peak, 1e-4f)
+        // A quiet stretch: the peak is held whole a second later (it covers the sound waiting in the player) ...
+        feedPeaks(l, 0.05, 0.1, 1_000)
+        assertEquals(0.98f, l.peak, 1e-4f)
+        // ... let go slowly once the hold is over, never a step down ...
+        var last = l.peak
+        repeat(150) {
+            feedPeaks(l, 0.05, 0.1, 10)
+            assertTrue("went up: ${l.peak} after $last", l.peak <= last + 1e-6f)
+            assertTrue("a step down: ${l.peak} after $last", last - l.peak < 0.02f)
+            last = l.peak
+        }
+        assertTrue("not let go: $last", last < 0.9f)
+        // ... and a louder one is taken at once.
+        feedPeaks(l, 0.3, 1.0, 10)
+        assertEquals(1f, l.peak, 1e-4f)
+        l.clear()
+        assertTrue(l.peak.isNaN())
+    }
+
+    @Test fun aPeakStillWaitingInTheAudioTracksBufferCountsWhole() {
+        // 1.9.0 check, C14 evening: the meter sees each buffer as it goes into the audio track, about 0.25 s before it's
+        // heard on the A16 (Media3 keeps 0.25 to 0.75 s there). A peak that decayed meanwhile was taken at 85 % of its size
+        // the moment it was heard, so the skip-blend let two loud masters sum to 1.175 (+1.4 dBFS on Pendulum).
+        for (leadMs in listOf(250, 500, 750)) {
+            val l = LevelMeter.Level()
+            feedPeaks(l, 0.3, 0.6, 500)
+            feedPeaks(l, 0.3, 1.0, 10)
+            // What went in after the peak, still in the buffer when the peak is heard.
+            feedPeaks(l, 0.3, 0.6, leadMs)
+            assertEquals("$leadMs ms behind", 1f, l.peak, 1e-4f)
+        }
+        // At twice the speed the same buffer holds twice the music: still covered.
+        val l = LevelMeter.Level()
+        feedPeaks(l, 0.3, 1.0, 200)
+        feedPeaks(l, 0.3, 0.6, 1_490)
+        assertEquals(1f, l.peak, 1e-4f)
+    }
+
+    /** 1.9.1: with "Blend when I skip" off nobody asks, so nothing is measured; the sound is the same either way. */
+    @Test fun switchedOffItPassesTheSoundThroughAndMeasuresNothing() {
+        val m = LevelMeter()
+        m.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
+        m.flush(AudioProcessor.StreamMetadata.Builder().setPositionOffsetUs(0).build())
+        val pcm = ByteArray(rate * 2) { (it * 31).toByte() } // Half a second.
+        fun pass(): ByteArray {
+            m.queueInput(ByteBuffer.allocateDirect(pcm.size).order(ByteOrder.nativeOrder()).apply { put(pcm); flip() })
+            return m.output.let { o -> ByteArray(o.remaining()).also { o.get(it) } }
+        }
+        assertArrayEquals(pcm, pass())
+        assertTrue(!m.db.isNaN() && !m.peak.isNaN())
+        m.on = false
+        assertArrayEquals(pcm, pass())
+        assertTrue("an old level kept: ${m.db}", m.db.isNaN() && m.peak.isNaN())
+        m.on = true
+        assertArrayEquals(pcm, pass())
+        assertTrue(!m.db.isNaN() && !m.peak.isNaN())
     }
 
     @Test fun aFlushStartsAfresh() {

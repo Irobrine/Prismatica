@@ -116,12 +116,11 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
     var previewLen by remember(song.id) { androidx.compose.runtime.mutableIntStateOf(0) }
     var previewDrag by remember(song.id) { mutableStateOf(false) }
     var downloaded by remember { mutableStateOf(0f) }
-    // The PC's engine over the cable (docs/pc-bridge.md, "Lyrics enhancement on the PC"): it does the work while it's there.
-    val pcEngine by c.pcBridge.link.engine.collectAsState()
-    val pcLink by c.pcBridge.link.state.collectAsState()
-    val pcName = (pcLink as? com.prism.music.bridge.BridgeLink.State.Connected)?.pcName.orEmpty()
-    val pcAligns = pcEngine?.can(com.prism.music.bridge.BridgeProtocol.ABILITY_ALIGN) == true
-    val pcSeparates = pcEngine?.can(com.prism.music.bridge.BridgeProtocol.ABILITY_SEPARATE) == true
+    // The paired desktop's GPU engine (EnhanceOffloadClient): it does the work while it's connected.
+    val pcEngine by c.enhanceOffload.engine.collectAsState()
+    val pcName = pcEngine?.pcName.orEmpty()
+    val pcAligns = pcEngine?.let { it.ready && it.canAlign } == true
+    val pcSeparates = pcEngine?.let { it.ready && it.canSeparate } == true
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             try {
@@ -334,7 +333,7 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
                     Icon(PrismIcons.Laptop, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        tr(R.string.enhance_on_pc, pcName.ifBlank { "PC" }, e.detail.ifBlank { "GPU" }),
+                        tr(R.string.enhance_on_pc, pcName.ifBlank { "PC" }, e.gpuSummary.ifBlank { "GPU" }),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
@@ -345,7 +344,7 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
                 label = if (alignment != null) tr(R.string.enhance_resync_lyrics) else tr(R.string.enhance_sync_lyrics),
                 title = if (alignment != null) tr(R.string.enhance_resync_lyrics) else tr(R.string.enhance_sync_lyrics),
                 detail = alignment?.let { "${tr(R.string.enhance_words_timed, it.lines.sumOf { l -> l.words.size })} · ${if (it.quality.reliable) tr(R.string.enhance_quality_reliable) else tr(R.string.enhance_quality_doubtful)}" }
-                    ?: if (pcAligns) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.bridge.PcEnhance.ALIGNER_NAME else tr(R.string.enhance_aligner_notice),
+                    ?: if (pcAligns) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.sync.EnhanceOffloadClient.ALIGNER_NAME else tr(R.string.enhance_aligner_notice),
                 done = alignment != null,
                 state = taskState(taskOf(EnhanceKind.LYRICS)),
                 onPc = pcAligns,
@@ -377,7 +376,7 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
                 label = tr(R.string.enhance_separate_voices),
                 title = tr(R.string.enhance_separate_voices),
                 detail = if (separation != null) tr(R.string.enhance_vocals_ready)
-                    else if (pcSeparates) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.bridge.PcEnhance.SEPARATOR_NAME else tr(R.string.enhance_separation_original_kept),
+                    else if (pcSeparates) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.sync.EnhanceOffloadClient.SEPARATOR_NAME else tr(R.string.enhance_separation_original_kept),
                 done = separation != null,
                 state = taskState(taskOf(EnhanceKind.VOCALS)),
                 onPc = pcSeparates,
@@ -412,7 +411,7 @@ fun EnhanceSheet(song: Song, onDismiss: () -> Unit) {
                 label = tr(R.string.enhance_make_instrumental),
                 title = tr(R.string.enhance_make_instrumental),
                 detail = if (hasGenerated) tr(R.string.enhance_instrumental_ready)
-                    else if (pcSeparates) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.bridge.PcEnhance.SEPARATOR_NAME else tr(R.string.enhance_separator_notice),
+                    else if (pcSeparates) tr(R.string.enhance_on_pc_short) + ": " + com.prism.music.sync.EnhanceOffloadClient.SEPARATOR_NAME else tr(R.string.enhance_separator_notice),
                 done = hasGenerated,
                 state = taskState(taskOf(EnhanceKind.INSTRUMENTAL)),
                 onPc = pcSeparates,

@@ -1,0 +1,97 @@
+# Builds, tests, and packages Prismatica Desktop (Windows MSI) and attaches it to the release alongside Prismatica.apk.
+# Also runs desktop unit tests on PRs/pushes touching desktop/ or core/.
+name: Prismatica Desktop
+
+on:
+  release:
+    types: [published]
+  push:
+    branches:
+      - Prismatica-Refracted
+    paths:
+      - 'desktop/**'
+      - 'core/**'
+      - '.github/workflows/desktop-release.yml'
+  pull_request:
+    branches:
+      - Prismatica-Refracted
+    paths:
+      - 'desktop/**'
+      - 'core/**'
+      - '.github/workflows/desktop-release.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of an existing release to attach Prismatica-Setup-<version>.msi to (leave blank for build-only)
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/Prismatica-Refracted' && github.event_name != 'release' }}
+
+      - name: Test desktop and core
+        shell: pwsh
+        run: |
+          ./gradlew -p desktop test -Ponline --stacktrace
+
+      - name: Package Windows MSI installer
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          ./gradlew -p desktop packageMsi -Ponline --stacktrace
+
+      - name: Stage installer and SHA-256
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $versionLine = Select-String -Path app/build.gradle.kts -Pattern 'versionName\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $version = $versionLine.Matches[0].Groups[1].Value
+          $msi = Get-ChildItem -Path desktop/build/compose/binaries/main/msi -Filter '*.msi' | Select-Object -First 1
+          if (-not $msi) { throw "No MSI produced in desktop/build/compose/binaries/main/msi" }
+          New-Item -ItemType Directory -Force release-out | Out-Null
+          $target = "release-out/Prismatica-Setup-$version.msi"
+          Copy-Item $msi.FullName $target
+          $hash = (Get-FileHash $target -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Prismatica-Setup-$version.msi" | Set-Content -Encoding ASCII "$target.sha256"
+          Get-ChildItem release-out
+
+      - name: Upload installer artifact
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: prismatica-desktop-windows-msi
+          path: release-out/*
+          if-no-files-found: error
+
+      - name: Attach installer to GitHub Release
+        if: env.TAG != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem release-out -File | ForEach-Object { $_.FullName }
+          gh release upload "$env:TAG" @files --clobber --repo "${{ github.repository }}"

@@ -126,6 +126,22 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
         assertFalse(drawn.any { it.startsWith("Three parts") })
     }
 
+    /** B2 (1.8.9.6): one ⓘ per group, none on a row; every explanation moved into its group's ⓘ. */
+    @Test fun eachGroupHasOneInfoAndNoRowHasItsOwn() {
+        page()
+        val marks = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("More about", substring = true), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].first() }
+        assertEquals(listOf(motion, "Design language", "Your light", "Accent", "Pages", "Glass").map { "More about $it" }, marks)
+    }
+
+    /** B5 (1.8.9.6): the Performance mode text lists Rewind and Replay (their stories hold still), and the words before stay lowercase. */
+    @Test fun thePerformanceTextNamesRewindAndReplay() {
+        val pauses = com.prism.music.ui.screens.PERFORMANCE_PAUSES
+        assertTrue(pauses, "Rewind and Replay stories hold still" in pauses)
+        assertTrue(pauses, pauses.startsWith("blur and frosted glass"))
+        assertTrue(tr(R.string.paused_you_can_still_change_them, pauses).contains("Rewind"))
+    }
+
     @Test fun inDarkItDrawsTheSameRows() {
         prefs.setThemeMode(ThemeMode.DARK)
         await { stored.themeMode == ThemeMode.DARK }
@@ -435,7 +451,8 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
             titles(d.copy(shapes = d.shapes.copy(scheme = com.prism.music.data.prefs.SchemeFamily.CATPPUCCIN, schemeVariant = "frappe"))),
         )
         assertEquals(listOf("Preset"), titles(d.copy(lightStyle = LightStyle.WHITE)))
-        assertEquals(listOf("Preset"), titles(d.copy(spectrumStops = listOf(1, 2))))
+        assertEquals("colors left over from a custom light", emptyList<String>(), titles(d.copy(spectrumStops = listOf(1, 2))))
+        assertEquals(listOf("Preset"), titles(d.copy(spectrumPreset = "CUSTOM", spectrumStops = listOf(1, 2))))
         assertEquals(listOf("Smooth or bands"), titles(d.copy(spectrumBands = true)))
         assertEquals(listOf("Accent from"), titles(d.copy(colorSource = ColorSource.ARTWORK)))
         assertEquals(listOf("Accent color", "How it's used", "Light mode accent"), titles(d.copy(accent = 1, accentExact = true, accentLight = 2)))
@@ -540,5 +557,11 @@ class ThemeColorsPageTest : ThemeLooksPageHarness() {
         prefs.setThemeMode(ThemeMode.DARK); await { stored.themeMode == ThemeMode.DARK }
         show(glass = true) { ThemeColorsPage(0.dp, onSearch = {}) }
         save("theme-colors", "whole-dark")
+    }
+
+    /** Colors left over from a custom light printed "Preset: X → X". */
+    @Test fun leftoverCustomColorsAreNotAChangedPreset() {
+        val leftover = AppSettings(spectrumStops = listOf(0xFF112233.toInt(), 0xFF445566.toInt()))
+        assertEquals(themeColorsChanges(AppSettings(), true), themeColorsChanges(leftover, true))
     }
 }

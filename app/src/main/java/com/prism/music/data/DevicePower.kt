@@ -17,6 +17,11 @@ object DevicePower {
      */
     fun mayBeSlow(context: Context): Boolean {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) return true
+        return littleMemory(context)
+    }
+
+    /** Calls itself low on memory, or has 4 GB or less. */
+    private fun littleMemory(context: Context): Boolean {
         val am = context.getSystemService(ActivityManager::class.java) ?: return false
         if (am.isLowRamDevice) return true
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
@@ -57,4 +62,8 @@ object DevicePower {
         isConstrained(context) -> 1_200L
         else -> 0L
     }
+
+    /** A phone (not a tablet or a TV, whose screens hold more and larger covers) with 4 GB or less, like the Galaxy A16. */
+    fun smallPhone(context: Context): Boolean =
+        !com.prism.music.ui.tv.TvDevice.isTv(context) && context.resources.configuration.smallestScreenWidthDp < 600 && littleMemory(context)
 }

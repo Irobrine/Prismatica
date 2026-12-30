@@ -1,25 +1,22 @@
 <div align="center">
 
-<img src="docs/screenshots/icon.png" width="96" alt="Prism app icon">
+<img src="docs/screenshots/icon.png" width="96" alt="Prismatica app icon">
 
 # Prismatica
 
-**Prismatica, a fork of [Prism](https://github.com/Yigder/Prism).**
+**Prismatica (Refracted), a fork of [Prism](https://github.com/Yigder/Prism).**
 
 **Your music, refracted.**<br>
-A free YouTube Music app for Android phones and TVs.<br>
-Lyrics that light up word by word, mixes made on your phone, and no ads or tracking.
+A free, open-source YouTube Music app for Android phones, Android TV, and Windows.<br>
+Lyrics that light up word by word, GPU-assisted lyrics alignment & vocal separation, mixes made on your device, and no ads or tracking.
 
-[![Latest release](https://img.shields.io/github/v/release/Yigder/Prism?label=download&color=7c4dff)](../../releases/latest)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-0078d4?logo=windows&logoColor=white)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20Prism-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/yigder)
 
 ### [⬇ Download Prismatica.apk](../../releases/latest/download/Prismatica.apk)
 
-[What's new](../../releases/latest) · [All changes](CHANGELOG.md) · [Watch the film](../../releases/download/v1.7.0/Prism-1.7-film.mp4)
-
-<a href="../../releases/download/v1.7.0/Prism-1.7-film.mp4"><img src="docs/screenshots/preview.gif" width="720" alt="Prism 1.7: word-by-word lyrics on the player. Click to watch the full film."></a>
+[What's new](../../releases/latest) · [Guide](docs/GUIDE.md) · [All changes](CHANGELOG.md)
 
 <img src="docs/screenshots/home.jpg" width="24%" alt="Home with the Replay card, shortcuts and Made for you">
 <img src="docs/screenshots/player.jpg" width="24%" alt="Now playing, colored by the album art">
@@ -33,43 +30,51 @@ Lyrics that light up word by word, mixes made on your phone, and no ads or track
 
 ## Install
 
+### On a phone
+
 1. Download **[Prismatica.apk](../../releases/latest/download/Prismatica.apk)** on your phone (Android 8.0 or newer).
 2. Open it. Android will ask you to allow installs from your browser or file manager.
 3. That's it. You can sign in with your YouTube Music account to sync your library, or skip that.
 
 Updates: when there's a new version, tap the banner on Home. Your downloads, history and settings are kept.
 
-**On a Windows PC** (to play your phone's music on the PC's speakers or earbuds): download **[PrismaticaBridge.exe](../../releases/latest/download/PrismaticaBridge.exe)** and run it (Windows 10 or 11 with Bluetooth; no install needed). Pair the phone and PC once in Bluetooth settings, then on the phone turn on Settings → Speakers, TVs & browser → Play on a PC. Windows may say "Windows protected your PC" the first time, since the app isn't signed: choose **More info → Run anyway**.
+Then see the **[guide](docs/GUIDE.md)**: signing in, Spotify, bringing your music over from other apps, moving to a new phone, and what's on every settings page.
 
-**On a TV** (Android TV or Google TV): type code **8986606** into the Downloader app on the TV. Or, on your phone, turn on Settings → Speakers, TVs & browser → Share Prism with a TV, then type the address it shows into the TV.
+### On a TV
 
-### If Android says "App was denied access"
+On an Android TV or Google TV, type code **8986606** into the Downloader app. Or, on your phone, turn on Settings → Speakers & TVs → Share Prism with a TV, then type the address it shows into the TV.
 
-The optional lock screen player needs a permission called "Display over other apps". From Android 13, Android may refuse it at first, because Prism doesn't come from a store. To allow it:
+### On a Windows PC
 
-1. Open Prism's App info page, and tap ⋮ at the top right.
+Download **Prismatica-Setup-&lt;version&gt;.msi** from the [latest release](../../releases/latest) and run it (Windows 10 or 11). Since it isn't code-signed yet, Windows may warn you the first time: choose **More info → Run anyway**.
+
+Pair your phone and PC once in Settings → Speakers & TVs (over Wi-Fi or USB-ADB) to:
+- Sync your library, playlists, likes, history, Looks, and settings bidirectionally.
+- See what's playing on your other device, control it remotely, and hand playback off seamlessly.
+- Offload GPU-accelerated vocal separation (BS-PolarFormer) and word-level lyrics alignment (Qwen3-ForcedAligner) to your PC's NVIDIA or AMD GPU.
+- Listen natively on Windows with 32-bit float WASAPI output, Windows Volume Mixer integration, SMTC media controls, and optional Start with Windows / configurable tray actions.
+
+<details>
+<summary><b>Android says "App was denied access"</b></summary>
+<br>
+
+The optional lock screen player and the optional floating lyrics need a permission called "Display over other apps". From Android 13, Android may refuse it at first, because Prismatica doesn't come from a store. To allow it:
+
+1. Open Prismatica's App info page, and tap ⋮ at the top right.
 2. Tap **Allow restricted settings**.
 3. Go back and allow the permission.
 
-Prism walks you through this on the setting's page. It uses the permission only to bring its player up on your lock screen, and never draws over other apps.
+Prismatica walks you through this on the setting's page. It uses the permission only to bring its player up on your lock screen and, if you turn on floating lyrics, to show their small bubble over other apps. Nothing else is ever drawn over other apps, and turning floating lyrics off takes the bubble away at once.
+</details>
 
-## New in 1.1.0
+<details>
+<summary><b>Prismatica isn't in Android Auto's list</b></summary>
+<br>
 
-- **Music videos start at once:** a video's song is looked up once and kept, and "Prepare music videos" (Settings → Downloads, storage & data) can get the whole library ready ahead of a tap.
-- **Long lists start at once:** a queue of thousands no longer has to be built before the first sound, and it's read off the main thread.
-- **A swipe keeps the speed of your hand**, and previous and next morph with the rest of the player.
-- **The deck folds instead of jumping** over the lyrics and the queue, and the player's heart and menu fade in and out.
-- **A tap plays on 150 ms of audio** instead of a whole second.
+Android Auto hides apps that don't come from the Play Store. Open Android Auto's settings, tap the version number about 10 times, then in the ⋮ menu → Developer settings turn on **Unknown sources**.
+</details>
 
-Everything is worked out on your phone. See every change in the [changelog](CHANGELOG.md).
-
-<p align="center">
-<img src="docs/screenshots/replay-clock.jpg" width="32%" alt="Replay's listening clock: the week hour by hour, with the busiest hour and day named">
-<img src="docs/screenshots/replay-calendar.jpg" width="32%" alt="Replay's listening calendar: every day with music, shaded by how much was played">
-<img src="docs/screenshots/replay-milestones.jpg" width="32%" alt="Replay's milestones: a song's 50th play, with the date it was reached">
-</p>
-
-## What Prism does
+## What Prismatica does
 
 <table>
 <tr>
@@ -78,7 +83,7 @@ Everything is worked out on your phone. See every change in the [changelog](CHAN
 <td width="50%">
 
 ### Lyrics, word by word
-Lyrics from ten sources, with translations and pronunciation for languages like Korean, Japanese and Arabic. Pick from six styles, or turn the cover and lyrics into a full-screen lyric video.
+Lyrics from ten sources, with translations, pronunciation, Japanese furigana, and word mining / Anki export. Enhance plain or line-synced lyrics with AI word-level alignment on-device or offloaded to your PC GPU.
 
 </td>
 </tr>
@@ -88,7 +93,7 @@ Lyrics from ten sources, with translations and pronunciation for languages like 
 <td>
 
 ### Sing and DJ mode
-**Sing** takes the singer's voice out of the song, so you can sing along to the real track. **DJ mode** puts your queue in an order where each song blends into the next.
+**Sing** takes the singer's voice out of the song so you can sing along to the real track, with key shifting and optional Karaoke scoring. **DJ mode** puts your queue in an order where each song blends into the next.
 
 </td>
 </tr>
@@ -97,8 +102,8 @@ Lyrics from ten sources, with translations and pronunciation for languages like 
 <td><img src="docs/screenshots/mix.jpg" alt="A Daily Mix"></td>
 <td>
 
-### Mixes made on your phone
-Daily Mixes, new music from your artists, and a radio that keeps playing when your queue ends. Your listening history never leaves your phone.
+### Mixes made on your device
+Daily Mixes, MusicBrainz-backed Genre playlists, Speed dial pinning, Swipe feed, SoundProof AI music filtering, and a radio that keeps playing when your queue ends. Your listening history stays on your devices.
 
 </td>
 </tr>
@@ -118,13 +123,13 @@ See your top songs, artists and genres for any time you pick. Every December, yo
 <td>
 
 ### Find songs, and podcasts too
-Find out what song is playing around you. Listen to podcasts with speed control, skip buttons, and a memory of where you stopped.
+Find out what song is playing around you. Listen to podcasts with speed control, skip buttons, video support, and a memory of where you stopped.
 
 </td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/player.jpg" alt="Now playing"></td>
-<td><img src="docs/screenshots/account.jpg" alt="Prism Account"></td>
+<td><img src="docs/screenshots/account.jpg" alt="Prismatica Account"></td>
 <td>
 
 ### No account needed
@@ -134,68 +139,67 @@ Make playlists and save albums without signing in. Or sign in to sync your likes
 </tr>
 </table>
 
-### Prism on your TV
+### On your TV
 
 Big lyrics, music videos and Sing, with screens made for a remote. Your phone can act as the remote too, and sign the TV in for you.
 
 <p align="center">
-<img src="docs/screenshots/tv-home.jpg" width="49%" alt="Prism TV's Home: Quick picks and holiday mixes">
-<img src="docs/screenshots/tv-player.jpg" width="49%" alt="Prism TV's full-screen player">
+<img src="docs/screenshots/tv-home.jpg" width="49%" alt="TV Home: Quick picks and mixes">
+<img src="docs/screenshots/tv-player.jpg" width="49%" alt="TV full-screen player">
 </p>
-
-### Play on a PC
-
-Your phone keeps playing and doing all of its processing, and a Windows PC plays the finished sound on its own speakers or earbuds, losslessly (FLAC over Bluetooth), at its own volume. If the PC goes away, the music pauses and carries on when it's back. Needs the Prismatica Bridge app on the PC ([pc-bridge](pc-bridge/README.md), [how it works](docs/pc-bridge.md)).
 
 ### And more
 
 | | |
 |---|---|
-| **Make it yours** | Colors, fonts, icons, backgrounds, and layouts for the player and lyrics. Save them as a Look, share it, or try one from the community. |
+| **Make it yours** | Material You & custom color schemes, fonts, icons, backgrounds, and layouts for the player and lyrics. Save them as a Look, share it, or try one from the community. |
 | **Lock screen player** | Turn it on to see the cover, controls and lyrics on your lock screen. |
-| **Offline** | Download songs with their lyrics and covers. Prism can also download songs you'll likely play next, and it plays your own music files. Artist pages work offline too. |
-| **Sound** | Equalizer, headphone correction, even volume between songs, crossfades, speed and pitch, and lossless playback of your own files. |
-| **Play anywhere** | Send music to Chromecast, Google TV and other speakers and TVs on your Wi-Fi. Control Prism from a browser, or move playback to another phone. |
-| **Listen together** | Phones on the same Wi-Fi play in step, and friends can add songs to your queue. Make a shared Blend playlist with a friend from a QR code. |
+| **Offline & storage** | Download songs with their lyrics and covers, global Offline mode, offline-first on mobile data, data usage meter/cap, Smart Downloads, resource management, and your own local music files. |
+| **Sound** | Equalizer, headphone correction (AutoEq), even volume between songs, crossfades, speed and pitch, and lossless playback of your own files. |
+| **Play anywhere** | Send music to Chromecast, Google TV and other speakers and TVs on your Wi-Fi. Control Prismatica from a browser, or hand playback off between your phone and Windows PC. |
+| **Listen together** | Phones and computers on the same Wi-Fi play in step, and friends can add songs — even from a browser without the app. Party links sync playback for friends far away. |
 | **Music videos** | Switch any song to its official video in one tap, with the lyrics still in sync. |
-| **Bring your history** | Bring in your plays and playlists from Spotify's data download, YouTube Music or Last.fm. They stay on your phone. |
-| **Connect other services** | Optional Last.fm scrobbling and Discord status. Spotify connects through a free developer app you make yourself, not a regular Spotify sign-in, and Prism walks you through it. |
-| **Android Auto** | Your library, your mixes, and lyrics on the car screen. |
-| **Your language** | Prism comes in 31 languages. They were translated by AI (Claude), so [corrections are welcome](CONTRIBUTING.md#translations). |
-| **Slower phones** | Performance mode is one switch that makes Prism much lighter to run. |
+| **Bring your history** | Bring in your plays and playlists from Spotify's data download, YouTube Music or Last.fm. They stay on your device. |
+| **Connect other services** | Optional Last.fm scrobbling and Discord status. Spotify connects through a free developer app you make yourself, not a regular Spotify sign-in, and Prismatica walks you through it. |
+| **Android Auto** | Your library, your mixes, local files, and lyrics on the car screen. |
+| **Your language** | Comes in 31 languages. They were translated by AI (Claude), so [corrections are welcome](CONTRIBUTING.md#translations). |
+| **Slower phones** | Performance mode is one switch that makes the app much lighter to run. |
 
-<img src="docs/screenshots/android-auto-lyrics.jpg" width="600" alt="Prism on Android Auto, the sung line shown in place of the song title">
+<img src="docs/screenshots/android-auto-lyrics.jpg" width="600" alt="Android Auto with the sung line shown in place of the song title">
 
 > [!WARNING]
-> **Android Auto lyrics are for passengers and for use while parked only.** Do not read lyrics while driving. You can turn car lyrics off in Settings → Devices & connections → Android Auto, or with the lyrics button on the car's player.
-
-**Prism not in Android Auto's list?** Android Auto hides apps that don't come from the Play Store. Open Android Auto's settings, tap the version number about 10 times, then in the ⋮ menu → Developer settings turn on **Unknown sources**.
+> **Android Auto lyrics are for passengers and for use while parked only.** Do not read lyrics while driving. You can turn car lyrics off in Settings → Car, or with the lyrics button on the car's player.
 
 ## Privacy
 
-There is no Prism server and no tracking. Your history, recommendations, downloads and settings stay on your phone. If you sign in, your session is stored only inside the app.
+There is no Prismatica server and no tracking. Your history, recommendations, downloads and settings stay on your devices. If you sign in, your session is stored only inside the app.
 
-Prism connects directly from your phone to YouTube Music, to lyric services, and to a few music services for genres and release dates. A few features also send what they need to work:
+<details>
+<summary><b>What Prismatica connects to</b></summary>
+<br>
+
+Prismatica connects directly from your device to YouTube Music, to lyric services, and to a few music services for genres and release dates. A few features also send what they need to work:
 
 - **Song recognition** sends an audio fingerprint to Shazam, never the sound itself.
 - **Lyrics translation** and some pronunciation guides send the lyrics' text to Google Translate.
-- **Extras you turn on,** such as Last.fm, Spotify, Discord, Wikipedia bios and RSS podcasts, talk to those services.
+- **Extras you turn on,** such as Last.fm, Spotify, Discord, Wikipedia bios, MusicBrainz genres, SoundProof, and RSS podcasts, talk to those services.
 
-Listen Together, Blend and moving playback to another phone only talk to other devices on your Wi-Fi, and only while they're open.
+Listen Together, Blend, phone-desktop sync, and Handoff only talk to other devices on your Wi-Fi (or over USB-ADB), and only while enabled. A party link holds only the songs and the start time, and goes only to the people you send it to.
 
-## Support Prism
+The only thing Prismatica draws over other apps is the floating lyrics bubble, and only while you have that setting on (it's off until you turn it on). Turn it off and the bubble goes at once.
+</details>
 
-Prism is free, and I build it in my spare time. If you enjoy it, you can buy me a coffee on **[Ko-fi](https://ko-fi.com/yigder)**. Every tip helps, and none is expected.
+## Contributing
 
-<a href="https://ko-fi.com/yigder"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-Ko--fi-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support Prism on Ko-fi"></a>
-
-## Help out
-
-Bug reports and ideas are welcome in [Issues](../../issues). To build Prism or send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
+To build Prismatica or send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
-Prism doesn't copy artwork, fonts or code from other apps, but many of its ideas and sources come from elsewhere.
+Prismatica is a fork of [Prism](https://github.com/Yigder/Prism) by Yigder.
+
+<details>
+<summary><b>Ideas, sources and code</b></summary>
+<br>
 
 **Ideas**
 
@@ -205,24 +209,25 @@ Prism doesn't copy artwork, fonts or code from other apps, but many of its ideas
 
 **Sources and code**
 
-- **Music and song info:** YouTube Music. Genres from Apple's iTunes Search API and Deezer. Release dates from Deezer.
+- **Music and song info:** YouTube Music. Genres from Apple's iTunes Search API, Deezer, and MusicBrainz. Release dates from Deezer.
 - **Lyrics:** [Better Lyrics](https://betterlyrics.org), NetEase, KuGou, LyricsPlus, Bini, [LRCLIB](https://lrclib.net), Unison, Genius and YouTube Music. Lyrics belong to their rights holders.
 - **Animated covers:** Apple Music, Tidal and the ViVi Music canvas list.
-- **Playlist import:** handed off to [TuneMyMusic](https://www.tunemymusic.com), a separate service. Prism shares nothing with it.
+- **Playlist import:** handed off to [TuneMyMusic](https://www.tunemymusic.com), a separate service. Prismatica shares nothing with it.
 - **Signed-in playback:** [yt-dlp's EJS solver](https://github.com/yt-dlp/ejs) (Unlicense), with [meriyah](https://github.com/meriyah/meriyah) and [astring](https://github.com/davidbonnet/astring).
 - **Song recognition:** Shazam's service, with the fingerprint code ported from [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
-- **Sing:** Deezer's [Spleeter](https://github.com/deezer/spleeter) model (MIT), converted by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), on [ONNX Runtime](https://github.com/microsoft/onnxruntime).
+- **Sing & GPU enhancement:** Deezer's [Spleeter](https://github.com/deezer/spleeter) model (MIT) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on [ONNX Runtime](https://github.com/microsoft/onnxruntime); optional desktop GPU separation with BS-PolarFormer (MIT) and forced alignment with Qwen3-ForcedAligner-0.6B (Apache-2.0).
 - **Headphone correction:** [AutoEq](https://github.com/jaakkopasanen/AutoEq) (MIT).
+- **AI music filtering:** SoundProof and the list of AI artists' channels from [Soul Over AI](https://github.com/xoundbyte/soul-over-ai) (CC BY 4.0).
 - **Fonts:** Outfit, Manrope, Plus Jakarta Sans, Urbanist, Nunito, Fraunces, Geist Mono, Atkinson Hyperlegible Next and OpenDyslexic, all under the SIL Open Font License.
 - **Libraries:** [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor), [Haze](https://github.com/chrisbanes/haze), [Coil](https://coil-kt.github.io/coil/), Media3 ExoPlayer and more. The app lists them all with their licenses in Settings → Backup & about → Open-source licenses.
-- **The film's music:** "Minimal Tech" by PaulYudin (Pixabay).
 
 All trademarks belong to their owners.
+</details>
 
 ## License
 
-Copyright (C) 2026 Yigder
+Copyright (C) 2026 Yigder & Prismatica contributors
 
-Prism is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but without any warranty; see the license for details.
+Prismatica is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but without any warranty; see the license for details.
 
-The license covers Prism's own code. The libraries it's built with keep their own licenses. Music, artwork, lyrics and the YouTube and YouTube Music names belong to their respective owners, and Prism is not affiliated with Google or YouTube.
+The license covers Prismatica's own code. The libraries it's built with keep their own licenses. Music, artwork, lyrics and the YouTube and YouTube Music names belong to their respective owners, and Prismatica is not affiliated with Google or YouTube.

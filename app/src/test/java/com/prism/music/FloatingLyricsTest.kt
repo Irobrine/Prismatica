@@ -54,6 +54,8 @@ import java.time.Duration
 @Config(sdk = [34], application = Application::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 class FloatingLyricsTest {
+    companion object { @org.junit.BeforeClass @JvmStatic fun englishLabels() = EnglishLabels.read() }
+
     private class FakePlayer : SimpleBasePlayer(Looper.getMainLooper()) {
         var playing = true
         var songs = listOf("one")
@@ -200,6 +202,19 @@ class FloatingLyricsTest {
         front.value = true
         idle()
         assertFalse(up())
+        front.value = false
+        idle()
+        assertTrue(up())
+    }
+
+    /** Another lyrics version picked in Prism, or a look-up that failed offline: asked again on the way out of Prism. */
+    @Test fun backFromPrismTheLyricsAreLookedUpAgain() {
+        lyricsFor = { null }
+        start()
+        assertFalse(up())
+        lyricsFor = { timed }
+        front.value = true
+        idle()
         front.value = false
         idle()
         assertTrue(up())
@@ -463,6 +478,25 @@ class FloatingLyricsTest {
         assertTrue(shows(playing = false, pausedSince = 90_000L))
         assertFalse(shows(playing = false, pausedSince = 70_000L))
         assertFalse("never played", shows(playing = false, pausedSince = 0L))
+    }
+
+    @Test fun sizeSettingScalesTheBubblesTextAnd100PercentIsUnchanged() {
+        start()
+        val baseLine = gate!!.bubbleLineTextSizePx!!
+        val baseNext = gate!!.bubbleNextTextSizePx!!
+        val scaledDensity = app.resources.displayMetrics.scaledDensity
+        assertEquals("default 100% keeps 15 sp main line", 15f * scaledDensity, baseLine, 0.01f)
+        assertEquals("default 100% keeps 13 sp next line", 13f * scaledDensity, baseNext, 0.01f)
+
+        settings.value = AppSettings(lyrics = LyricsPrefs(floating = true, floatingSize = 1.4f))
+        idle()
+        assertEquals("140% scales main line", baseLine * 1.4f, gate!!.bubbleLineTextSizePx!!, 0.01f)
+        assertEquals("140% scales next line", baseNext * 1.4f, gate!!.bubbleNextTextSizePx!!, 0.01f)
+
+        settings.value = AppSettings(lyrics = LyricsPrefs(floating = true, floatingSize = 0.8f))
+        idle()
+        assertEquals("80% scales main line", baseLine * 0.8f, gate!!.bubbleLineTextSizePx!!, 0.01f)
+        assertEquals("80% scales next line", baseNext * 0.8f, gate!!.bubbleNextTextSizePx!!, 0.01f)
     }
 
     private fun closeAction(): Int {

@@ -5,9 +5,12 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.SystemClock
 import android.util.Log
 import com.prism.music.data.stream.StreamResolver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
@@ -319,7 +322,50 @@ class MixTempo(
      * background priority: its scans only run at default priority with nothing playing or loading.
      */
     private val buffering: () -> Boolean = { false },
+    /** Saves a song whole as the player would stream it, when that's about as small as what a scan fetches (#845). */
+    private val saveAhead: (Fetch) -> Saved = { Saved.NOT_SUITED },
+    /** The song's audio is all on the phone now (a local file, a download, the song cache): quick, nothing copied. */
+    private val onPhone: (id: String) -> Boolean = { false },
 ) {
+    /** What came of saving a song whole for its scan ([saveAhead]). */
+    enum class Saved {
+        /** It's in the song cache, or as much as came before the connection broke: the rest another time. */
+        SAVED,
+        /** The player's file is much bigger than a scan's, or none of it could be kept: the scan fetches its own. */
+        NOT_SUITED,
+        /** Stopped ([Fetch.stop]): nothing more is fetched for this scan. */
+        STOPPED,
+    }
+
+    /**
+     * A song's audio being fetched for its scan (#845): saved whole, or its own smallest file. Both block on the
+     * network, where cancelling a coroutine doesn't reach; [stop] does. [ahead]: for the queue's scan, which gives way
+     * when the song becomes the player's own ([letGo]); a scan the listener asked for goes on.
+     */
+    class Fetch internal constructor(val id: String, internal val ahead: Boolean) {
+        @Volatile var stopped = false
+            private set
+        private var cancel: (() -> Unit)? = null
+
+        /** [cancel] ends the request about to start; at once when this has been stopped already. */
+        fun stopsWith(cancel: () -> Unit) {
+            if (synchronized(this) { this.cancel = cancel; stopped }) cancel()
+        }
+
+        fun stop() { synchronized(this) { stopped = true; cancel }?.invoke() }
+    }
+
+    /** Songs being fetched for their scans, or waiting to be. */
+    private val fetches = ConcurrentHashMap.newKeySet<Fetch>()
+    /** One song is fetched at a time, apart from [lock]: a scan with its audio on the phone never waits for a download. */
+    private val fetching = Mutex()
+
+    /**
+     * [id] is the player's own to fetch now (playing, or next): what the queue's scan was fetching of it stops at once
+     * (a saved part stays), and isn't held against the song. It can be scanned later, from the player's copy.
+     */
+    fun letGo(id: String) { for (f in fetches) if (f.ahead && f.id == id) f.stop() }
+
     private val prefs = context.getSharedPreferences("mix_tempo", Context.MODE_PRIVATE)
     /** Form id ([Loudness.formId]) -> integrated loudness (LUFS; NaN when it couldn't be measured). Also marks it as scanned. */
     private val loudPrefs = context.getSharedPreferences("song_loudness", Context.MODE_PRIVATE)
@@ -408,6 +454,7 @@ class MixTempo(
         for (p in listOf(prefs, keyPrefs, quickPrefs)) p.edit().remove(id).apply()
         failed.remove(id)
         traits?.forget(id)
+        failed.remove(id)
     }
 
     /** Every song measured so far, whole or by a quick scan (what [measuredCount] counts). */
@@ -624,6 +671,7 @@ class MixTempo(
          * ([extraFits], [walkWidth]). Every other scan keeps the background priority and the two places it always had.
          */
         eager: Boolean = false,
+        upNext: Boolean = false, ahead: Boolean = false,
     ): Tempo? {
         // The analyses this scan would redo: the recording's, and the song's own when it plays as that recording (a
         // version picked for it, a file matched to it) — the song's row is the one its page shows, so it counts as work.
@@ -634,6 +682,7 @@ class MixTempo(
         // Kept from being scanned ([skip]): its figure can't be had, so neither a walk nor a play asks again.
         if (skipped(id) || (sourceSongId != null && skipped(sourceSongId))) return cached(id)
         if (done() || hasFailed(id)) return cached(id)
+        if (upNext && !playersCopy(id)) return cached(id)
         if (priority) scanPriority.playingWants()
         // This call's own copy of the form's audio, when it's copied off the phone's caches ([local]): its own name, as it
         // is now taken before the place ([withScanSlot]), where two calls for the same form could otherwise share one.
@@ -647,19 +696,33 @@ class MixTempo(
             // Decided per song, here, and never part-way through one: the thread priority, and whether it may share.
             val threadPriority = scanThreadPriority(eager)
             val two = deferToPlaying && mayScanTwice()
+            val fetch = if (network && !upNext && !id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX)) Fetch(id, ahead) else null
+            if (fetch != null) fetches += fetch
             // Where its audio is read from, before its place is taken (1.9): a stream's address is a network lookup (and
             // a signature solved), which used to hold a place no decode could use meanwhile.
-            val located = withContext(Dispatchers.IO) {
-                withThreadPriority(threadPriority) {
-                    runCatching {
-                        staleScratchSwept
-                        val file = File.createTempFile("mix_", ".part", context.cacheDir).also { scratch = it }
-                        locate(id, network, sourceSongId, file)
+            val located = try {
+                val block: suspend () -> Result<Source?> = {
+                    val alreadyOnPhone = withContext(Dispatchers.IO) { onPhone(id) }
+                    suspend fun runLocate(): Result<Source?> = withContext(Dispatchers.IO) {
+                        withThreadPriority(threadPriority) {
+                            runCatching {
+                                staleScratchSwept
+                                val file = File.createTempFile("mix_", ".part", context.cacheDir).also { scratch = it }
+                                locate(id, network && !upNext, sourceSongId, file, fetch)
+                            }
+                        }
                     }
+                    if (fetch != null && !alreadyOnPhone) fetching.withLock {
+                        if (done() || hasFailed(id) || fetch.stopped) Result.success(null) else runLocate()
+                    } else runLocate()
                 }
+                if (fetch != null) stopsIfLetGo(fetch, block) else block()
+            } finally {
+                if (fetch != null) fetches -= fetch
             }
             located.exceptionOrNull()?.let { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (fetch?.stopped == true) return cached(id)
                 Log.w(TAG, "scan of $id failed: $e")
                 failed[id] = android.os.SystemClock.elapsedRealtime()
                 return cached(id)
@@ -689,6 +752,7 @@ class MixTempo(
                         val r = try {
                             runCatching {
                                 kotlinx.coroutines.runInterruptible {
+                                    if (upNext) Log.i(TAG, "scanning $id from the player's own copy")
                                     BackgroundBudget.asJob(scheduled) { scan(id, source, file, describe, tagger, passPriority) }
                                 }
                             }.onFailure {
@@ -860,11 +924,41 @@ class MixTempo(
      * Where [id]'s audio is: on the phone (copied into [file] when it's in a cache), else its stream's address. Null when
      * it isn't on the phone and [network] doesn't allow fetching it.
      */
-    private fun locate(id: String, network: Boolean, sourceSongId: String?, file: File): Source? {
+    private fun locate(id: String, network: Boolean, sourceSongId: String?, file: File, fetch: Fetch? = null): Source? {
         val uri = local(id, sourceSongId ?: id, file)
         if (uri != null) return Source.Phone(uri)
         if (!network || id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX)) return null
+        if (fetch != null) {
+            if (fetch.stopped) return null
+            if (fetch.ahead) when (saveAhead(fetch)) {
+                Saved.SAVED -> return local(id, sourceSongId ?: id, file)?.let { Source.Phone(it) }
+                Saved.STOPPED -> return null
+                Saved.NOT_SUITED -> {}
+            }
+            if (fetch.stopped) return null
+            val a = streams.analysisAudio(id)
+            if (fetch.stopped) return null
+            Log.d(TAG, "downloading $id to scan it")
+            val call = http.newCall(Request.Builder().url(a.url).apply {
+                if (a.contentLength > 0) header("Range", "bytes=0-${a.contentLength - 1}")
+            }.build())
+            fetch.stopsWith(call::cancel)
+            call.execute().use { r ->
+                if (!r.isSuccessful) throw java.io.IOException("audio returned HTTP ${r.code}")
+                file.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+            }
+            return Source.Phone(android.net.Uri.fromFile(file))
+        }
         return Source.Stream(streams.analysisAudio(id))
+    }
+
+    /** #845: stops [fetch] immediately if this coroutine is cancelled while [block] is running. */
+    private suspend fun <T> stopsIfLetGo(fetch: Fetch, block: suspend () -> T): T = kotlinx.coroutines.coroutineScope {
+        var done = false
+        val watch = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try { kotlinx.coroutines.awaitCancellation() } finally { if (!done) fetch.stop() }
+        }
+        try { block() } finally { done = true; watch.cancel() }
     }
 
     /** The form's scan, from [source] ([locate]); [file] is the call's scratch copy. */
@@ -907,12 +1001,25 @@ class MixTempo(
                 // asked again another time), as the quick scan does with the same source.
                 ranged.failure?.let { throw it }
                 return scan
+
             } finally {
                 ranged.close()
             }
         } finally {
             file.delete()
         }
+    }
+
+    /** #845: waits until [id] is whole on the phone ([onPhone]), at most [playersCopyWaitMs]. */
+    private suspend fun playersCopy(id: String): Boolean = withContext(Dispatchers.IO) {
+        if (onPhone(id)) return@withContext true
+        AudioDiagnostics.log("background", "song scan of $id waits for the player's own copy")
+        val whole = kotlinx.coroutines.withTimeoutOrNull(playersCopyWaitMs) {
+            while (!onPhone(id)) kotlinx.coroutines.delay(PLAYERS_COPY_POLL_MS)
+            true
+        } == true
+        if (!whole) AudioDiagnostics.log("background", "song scan of $id: the player's copy wasn't whole in time; not scanned this time")
+        whole
     }
 
     /** What a scan reads from the samples it decoded once, beside the figures proper ([analyse]). */
@@ -1066,6 +1173,10 @@ class MixTempo(
 
     companion object {
         private const val TAG = "PrismMix"
+        /** How long a scan waits for the player's own copy of a song it streams ([playersCopy]); tests shorten it. */
+        @Volatile internal var playersCopyWaitMs = 20 * 60_000L
+        /** How often it looks: a cheap look at the cache's index. */
+        private const val PLAYERS_COPY_POLL_MS = 1_000L
         /** DJ mode's quick scans running at once. */
         private const val QUICK_AT_ONCE = 3
 
@@ -1078,7 +1189,7 @@ class MixTempo(
         internal const val LUFS_VERSION = 2
 
         /** A scan that failed (a file briefly gone, a read that went wrong) may be asked for again after this. */
-        internal const val FAILED_RETRY_MS = 5 * 60_000L
+        internal const val FAILED_RETRY_MS = 10 * 60_000L
 
     /** [normalizationReady], on its own figures so it can be read (and tested) without a phone. */
     internal fun normalizationReady(scanned: Boolean, lufs: Float?, current: Boolean, hasPeak: Boolean): Boolean = when {
@@ -1344,6 +1455,21 @@ class MixTempo(
         }
 
         /**
+         * Whether the file the player would stream ([player] bytes) does for the scan too, in place of the smallest one
+         * ([smallest]): only where it's hardly bigger (Low), as a song skipped meanwhile was fetched for nothing.
+         */
+        internal fun oneCopyDoes(player: Long, smallest: Long): Boolean = player > 0 && smallest > 0 && player <= smallest + smallest / 2
+
+        /**
+         * The songs the player streams itself out of the queue ([queue]: the playing item, then the ones after it in play
+         * order): the one playing and the very next, which it loads ahead of its turn (#845). Their scans read its copy.
+         */
+        internal fun playersOwn(queue: List<String?>, playing: String?): Set<String> {
+            if (playing == null || queue.firstOrNull() != playing) return setOfNotNull(playing)
+            return setOfNotNull(playing, queue.getOrNull(1))
+        }
+
+        /**
          * Which of the songs up next get their whole-song scan: on screen, the playing one and those coming ([ahead]); out
          * of sight, only the very next song, whose volume is what's about to be heard (the rest wait until it's their
          * turn, and may never come: A16, 1.8.2: four songs scanned at once took a core and a half for a minute). The
@@ -1418,6 +1544,8 @@ class MixTempo(
         private const val EASE_AFTER_UNDERRUN_MS = 4_000L
         /** At most this long per step, so a scan still finishes on a phone that keeps running dry. */
         private const val MAX_EASE_MS = 4_000
+        /** How long a song whose scan failed isn't scanned again. */
+        private const val FAILED_FOR_MS = 10 * 60_000L
         /** Longer than this (a DJ set, an hour-long mix) isn't measured past this point. */
         private const val MAX_SECONDS = 15 * 60
 

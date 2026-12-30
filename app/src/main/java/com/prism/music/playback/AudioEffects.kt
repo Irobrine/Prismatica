@@ -71,17 +71,6 @@ object EqPresets {
     }?.let { com.prism.music.tr(it) } ?: name
 }
 
-data class SpatialInfo(
-    val dolbyDetected: Boolean,
-    val dolbyEffects: List<String>,
-    val hasEffectPanel: Boolean,
-    val spatializerAvailable: Boolean,
-    val spatializerEnabled: Boolean,
-    val spatializerLevel: String,
-    val headTracking: Boolean,
-    val output: String,
-)
-
 /**
  * The order audio-effect work runs in, on one thread of its own ([executor]). Every effect call is a round trip to
  * Android's audio server, which can stall for seconds (a stuck audioserver after a reboot, a Bluetooth route change,
@@ -125,7 +114,7 @@ internal class EffectQueue(private val executor: ExecutorService) {
 /**
  * Owns the audio effect chain attached to the player's audio session:
  * a 10-band EQ (DynamicsProcessing on API 28+, platform Equalizer otherwise),
- * bass boost and loudness enhancer.
+ * bass boost and loudness enhancer. (Loudness normalization is [NormalizerProcessor]'s.)
  * It also announces the session so system / OEM engines such as Dolby Atmos
  * can attach their own processing.
  *
@@ -134,13 +123,13 @@ internal class EffectQueue(private val executor: ExecutorService) {
  * there. What callers set ([wanted]) is read by that thread when it gets to it.
  *
  * #519 ("the equalizer, bass boost, loudness and preamp change nothing"): the effects are made only once the session has
- * a track on it ([trackReady]) and only when something is asked of them (see [Asks]). They used to be made as the service
- * started, on a session with nothing playing yet. Android keeps such effects in a register of its own (the audio policy's,
- * 512 KB for every app on the phone), and when the app's process ends before anything plays (Android closing a backgrounded
- * Prism, an update, a swipe), bass boost, virtualizer and loudness enhancer stay in that register for good, until the
- * phone restarts (seen on the A16, Android 16: 32 of them left over 15 days filled it). From then on every effect anyone
- * asks for is refused ("memory limit exceeded"), Prism's included, silently: the sliders moved and nothing changed. Made
- * after a track, they're let go of with the process (measured).
+ * a track on it ([trackReady]) and only when something is asked of them (the equalizer on).
+ * They used to be made as the service started, on a session with nothing playing yet. Android keeps such effects in a
+ * register of its own (the audio policy's, 512 KB for every app on the phone), and when the app's process ends before
+ * anything plays (Android closing a backgrounded Prism, an update, a swipe), bass boost, virtualizer and loudness
+ * enhancer stay in that register for good, until the phone restarts (seen on the A16, Android 16: 32 of them left over
+ * 15 days filled it). From then on every effect anyone asks for is refused ("memory limit exceeded"), Prism's included,
+ * silently: the sliders moved and nothing changed. Made after a track, they're let go of with the process (measured).
  *
  * I103 / I194 (1.8.9.5, a POCO F5 Pro and a Poco C55: no sound at all until the equalizer was off): Android's 10-band
  * DynamicsProcessing can be accepted on a phone and still make the sound silent, which Prism can't see. "Compatible
@@ -409,8 +398,8 @@ class AudioEffects(
              * boost and loudness only when on and above 0. The equalizer on but flat asks for nothing: no platform effect
              * made just to pass the sound through.
              */
-            fun of(s: EqSettings, normalizationDb: Float = 0f) = Asks(
-                equalizer = normalizationDb != 0f || (s.enabled && (s.preampDb != 0f || s.bands.any { it != 0f })),
+            fun of(s: EqSettings) = Asks(
+                equalizer = s.enabled && (s.preampDb != 0f || s.bands.any { it != 0f }),
                 bass = s.enabled && s.bassBoost > 0,
                 loudness = s.enabled && s.loudnessGainMb > 0,
             )
@@ -426,7 +415,7 @@ class AudioEffects(
         runCatching {
             val range = eq.bandLevelRange
             val centers = FloatArray(eq.numberOfBands.toInt()) { eq.getCenterFreq(it.toShort()) / 1000f }
-            legacyLevels(centers, legacyGainsDb(s, 0f), range[0].toInt(), range[1].toInt())
+            legacyLevels(centers, legacyGainsDb(s), range[0].toInt(), range[1].toInt())
                 .forEachIndexed { band, mb -> eq.setBandLevel(band.toShort(), mb.toShort()) }
             eq.enabled = on
         }
@@ -459,12 +448,11 @@ class AudioEffects(
         private fun appSettings(context: Context): StateFlow<AppSettings>? = runCatching { context.container.settings.flow }.getOrNull()
 
         /**
-         * The gain in dB for each of the 10 bands on the plain Equalizer: the band and the preamp only with the equalizer
-         * on, and a normalization gain either way. I103 / §12.6: with the equalizer off and only normalization asking for
-         * an effect, the bands and preamp left on the sliders were applied too.
+         * The gain in dB for each of the 10 bands on the plain Equalizer: the band and the preamp, only with the equalizer
+         * on (I103 / §12.6: off, what's left on the sliders stays out).
          */
-        internal fun legacyGainsDb(s: EqSettings, normalizationDb: Float): FloatArray = FloatArray(10) { i ->
-            normalizationDb + if (s.enabled) s.bands.getOrElse(i) { 0f } + s.preampDb else 0f
+        internal fun legacyGainsDb(s: EqSettings): FloatArray = FloatArray(10) { i ->
+            if (s.enabled) s.bands.getOrElse(i) { 0f } + s.preampDb else 0f
         }
 
         /**
@@ -495,34 +483,7 @@ class AudioEffects(
          * changing, or out of step, at the cross. With nothing of Prism's in use it shares the main session, as with the
          * equalizer off.
          */
-        fun tailOwnSession(eq: EqSettings): Boolean = Asks.of(eq, 0f).let { it.equalizer || it.bass || it.loudness }
-
-        fun spatialInfo(context: Context): SpatialInfo {
-            val effects = runCatching { AudioEffect.queryEffects().toList() }.getOrDefault(emptyList())
-            val dolby = effects.filter {
-                it.implementor.contains("dolby", true) || it.name.contains("dolby", true) ||
-                    it.name.contains("atmos", true) || it.name.contains("DAP", false)
-            }.map { it.name }.distinct()
-            val panel = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
-                .resolveActivity(context.packageManager) != null
-            val am = context.getSystemService(AudioManager::class.java)
-            var available = false
-            var enabled = false
-            var level = "Not supported"
-            var head = false
-            if (Build.VERSION.SDK_INT >= 32 && am != null) {
-                val sp = am.spatializer
-                available = sp.isAvailable
-                enabled = sp.isEnabled
-                level = when (sp.immersiveAudioLevel) {
-                    android.media.Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_MULTICHANNEL -> "Multichannel"
-                    android.media.Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE -> "None"
-                    else -> "Other"
-                }
-                if (Build.VERSION.SDK_INT >= 33) head = sp.isHeadTrackerAvailable
-            }
-            return SpatialInfo(dolby.isNotEmpty(), dolby, panel, available, enabled, level, head, outputDevice(context))
-        }
+        fun tailOwnSession(eq: EqSettings): Boolean = Asks.of(eq).let { it.equalizer || it.bass || it.loudness }
 
         fun outputDevice(context: Context): String {
             val am = context.getSystemService(AudioManager::class.java) ?: return "Unknown"

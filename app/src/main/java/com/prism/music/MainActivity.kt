@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import com.prism.music.ui.screens.firstRunPages
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -127,6 +128,8 @@ import com.prism.music.download.SmartDownloadWorker
 import com.prism.music.ui.LocalNavigator
 import com.prism.music.ui.Navigator
 import com.prism.music.ui.Routes
+import com.prism.music.ui.popBackOnce
+import com.prism.music.ui.popBackFromCode
 import com.prism.music.ui.player.MiniPlayer
 import com.prism.music.ui.player.NowPlayingScreen
 import com.prism.music.ui.player.PlayerMorph
@@ -186,9 +189,11 @@ open class MainActivity : ComponentActivity() {
     private val deepLink = MutableStateFlow<Uri?>(null)
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val askForNotifications: () -> Unit =
+        { if (Build.VERSION.SDK_INT >= 33) runOnUiThread { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        prismEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Prism TV (1.8.0): on a TV, Prism's screens are TvActivity's (made for a remote); whatever opened this one (a
         // link, the media notification, an old shortcut) opens that instead.
@@ -202,7 +207,7 @@ open class MainActivity : ComponentActivity() {
         c.player.connect()
         com.prism.music.ui.FastRefresh.attach(
             window,
-            if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay,
+            if (Build.VERSION.SDK_INT >= 30) runCatching { display }.getOrNull() else @Suppress("DEPRECATION") windowManager.defaultDisplay,
         )
         // The downloads start in the background (their index and cache come off the disk) while the first frame draws;
         // screens read c.downloadState meanwhile, so they never wait for them (1.7.9.3: Home's first frame waited 3.4 s
@@ -215,9 +220,16 @@ open class MainActivity : ComponentActivity() {
         // Not asked here any more (a prompt before the welcome screen, with no reason given): the tour or the first
         // download asks, through this.
         if (c.returningUser == null) c.returningUser = c.settings.current.let { it.onboarded || it.isLoggedIn }
+        // 1.9.1: a new install is set up first. Asked before First steps notes that Prism was opened.
+        if (c.setUpDue == null) c.setUpDue = com.prism.music.data.FirstRunSetup.due(this, c.settings.current, c.returningUser == true)
+        // In the store before First steps notes the opening (once ever, a few ms): killed in between, the next start
+        // would find Prism opened and no set-up under way, and show the old welcome.
+        if (c.setUpDue == true && c.settings.current.behavior.setupStep == 0 && !c.settings.current.onboarded) {
+            kotlinx.coroutines.runBlocking { c.settings.keepSetupStep(com.prism.music.data.FirstRunSetup.LANGUAGE) }
+        }
         // 1.8.8: a new install is given First steps (once), never the history pager.
         com.prism.music.ui.tour.FirstSteps.load(this, c.returningUser == true)
-        c.notificationPrompt = { if (Build.VERSION.SDK_INT >= 33) runOnUiThread { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) } }
+        c.notificationPrompt = askForNotifications
         SmartDownloadWorker.schedule(this, c.settings.current.smartDownloads)
         // Tops up the smart downloads when it's been a while (runNow skips it within ~10 hours of the last run).
         if (c.settings.current.smartDownloads) SmartDownloadWorker.runNow(this, force = false, onlyIfDue = true)
@@ -318,6 +330,12 @@ open class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onDestroy() {
+        // The container outlives the activity: it mustn't go on asking through one that's gone (launching from it throws).
+        if (container.notificationPrompt === askForNotifications) container.notificationPrompt = null
+        super.onDestroy()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Before Android 12 there's no auto-enter: going Home with a video playing floats it here.
@@ -359,6 +377,12 @@ open class MainActivity : ComponentActivity() {
 
     /** A music.youtube.com link opened in Prism, or a YouTube / YouTube Music link shared to it. */
     private fun linkIn(intent: Intent?): Uri? {
+        // A party by link (1.9.1, #423), opened or shared to Prism: it is shown first, and nothing plays without a tap.
+        val partyText = if (intent?.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else intent?.dataString
+        com.prism.music.playback.together.PartyLink.findIn(partyText, container.together.partyNow())?.let {
+            container.together.opened.value = it
+            return Uri.parse("prism://party")
+        }
         // A friend's Blend code, shared to Prism from a chat: Blend asks whether to make it.
         val blendCode = if (intent?.action == Intent.ACTION_SEND) com.prism.music.data.blend.BlendCode.findIn(intent.getStringExtra(Intent.EXTRA_TEXT)) else null
         if (blendCode != null) {
@@ -371,6 +395,13 @@ open class MainActivity : ComponentActivity() {
             container.looks.decode(lookCode)?.let { container.looks.pending.value = it }
                 ?: Toast.makeText(this, tr(R.string.that_look_code_couldn_t_be), Toast.LENGTH_SHORT).show()
             return Uri.parse("prism://looks")
+        }
+        // A public Spotify playlist link shared to Prism, or opened with it (#800): Import playlist loads it right away.
+        // Track and album links are not taken here.
+        val spotifyLink = com.prism.music.data.imports.SpotifyLink.inIntent(intent?.action, intent?.getStringExtra(Intent.EXTRA_TEXT), intent?.dataString)
+        if (spotifyLink != null) {
+            container.imports.pendingLink.value = spotifyLink
+            return Uri.parse("prism://import")
         }
         // An audio file opened with Prism from a file manager (1.8.5): it plays on its own, from the file, and the
         // player opens. The opener's read grant comes with the intent; nothing is copied. Prism's own files and providers
@@ -540,6 +571,26 @@ private fun rememberArtworkColor(song: Song?, settings: com.prism.music.data.pre
     return color
 }
 
+/**
+ * Edge to edge, the bars' icons being Prism's to pick ([PrismRoot], the player, a page that asks). Android sets this up
+ * again at each turn of the phone, by the phone's own light or dark mode, which put dark icons on a dark page: from
+ * then on it keeps the icons there are.
+ */
+internal fun ComponentActivity.prismEdgeToEdge() {
+    var ours = false
+    val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+    fun style(lightScrim: Int, darkScrim: Int, light: () -> Boolean) = androidx.activity.SystemBarStyle.auto(lightScrim, darkScrim) { res ->
+        if (ours) !light()
+        else res.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+    // (The navigation bar's two are what enableEdgeToEdge() uses itself.)
+    enableEdgeToEdge(
+        style(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { bars.isAppearanceLightStatusBars },
+        style(android.graphics.Color.argb(0xe6, 0xff, 0xff, 0xff), android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)) { bars.isAppearanceLightNavigationBars },
+    )
+    ours = true
+}
+
 @Composable
 private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
     val c = LocalContainer.current
@@ -578,10 +629,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         val rootView = androidx.compose.ui.platform.LocalView.current
         LaunchedEffect(dark) {
             (rootView.context as? android.app.Activity)?.window?.let { w ->
-                androidx.core.view.WindowCompat.getInsetsController(w, rootView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
+                com.prism.music.ui.player.setBarIcons(w, rootView, statusLight = !dark, navLight = !dark)
             }
         }
         // Settings → Layout & navigation → "Hide the status bar" (#115), and again each time Prism comes back to the front.
@@ -682,6 +730,22 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         }
         // Playback that should be watched (a music video picked from a list) brings the player up.
         LaunchedEffect(Unit) { c.player.showPlayer.collect { PlayerMorph.request(null); openPlayer() } }
+        // A link that couldn't play had already asked for the player: with nothing in it, it isn't open.
+        LaunchedEffect(Unit) { linkMissed.watch { if (c.player.currentSong.value == null) closePlayer() } }
+        // "Playing on your other device" (1.9.1, I379): nothing is followed or drawn with its switch off.
+        val live = com.prism.music.ui.player.live.rememberLiveScreens(
+            if (settings.behavior.liveView) c.live else null, c.player.isPlaying,
+            say = { c.player.reportError(it) },
+        )
+        // This phone's own player takes the other device's place.
+        LaunchedEffect(playerOpen, song != null) { if (playerOpen && song != null) live.open = false }
+        // A song in the mini player's place: this phone's, or the other device's.
+        val miniThere = song != null || live.mini
+        val playerUp = playerOpen && song != null || live.open
+        // #845: loops and video sync for this phone's player wait until it's up and seen ([AppContainer.playerInSight]).
+        com.prism.music.ui.player.TellsPlayerInSight(playerOpen && song != null)
+        // A page is to be seen: whichever player is up makes way.
+        val leavePlayers = { closePlayer(); live.open = false }
         com.prism.music.ui.components.LyricsToFilesHost()
         val haze = rememberHazeState()
         val backStackState = navController.currentBackStackEntryAsState()
@@ -693,18 +757,24 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         // Done button sat under the tab bar on phones, which it measures itself against when it's opened from Settings).
         val onboardingPicker = (route?.startsWith(Routes.PICK_ARTISTS) == true || route?.startsWith(Routes.ACCOUNT) == true) && onboardingArg
         val showChrome = route != Routes.LOGIN && route != Routes.LOGIN_ADD && route != Routes.DISCORD_LOGIN &&
-            route != Routes.SPOTIFY_BEFORE && route != Routes.SPOTIFY_LOGIN && route != Routes.WELCOME && !onboardingPicker
+            route != Routes.SPOTIFY_BEFORE && route != Routes.SPOTIFY_LOGIN && route != Routes.WELCOME && !onboardingPicker &&
+            // 1.9.1: the set-up, and the import page it opens before Prism is set up.
+            route != Routes.SETUP && !(route == Routes.IMPORT && !settings.onboarded && !settings.isLoggedIn) &&
+            // 1.9.0: the swipe feed fills the screen (its cards play; the mini player would be the paused main one).
+            route != Routes.FEED
         // Stable identity: the tab list feeds TabBar, NavRail, swipeBetweenTabs and the NavHost transition specs. A fresh
         // list every root recomposition would restart the pointer input and rebuild all of those.
         val tabs = remember(settings.navTabs, settings.tabNames) { settings.navTabs.map { it.tab(settings.tabNames[it]) } }
 
         val together by c.together.state.collectAsState()
-        val inSession = together is com.prism.music.playback.together.TogetherState.Hosting || together is com.prism.music.playback.together.TogetherState.Guest
+        val inSession = together is com.prism.music.playback.together.TogetherState.Hosting || together is com.prism.music.playback.together.TogetherState.Guest ||
+            together is com.prism.music.playback.together.TogetherState.ByLink
         // Wide windows (tablets, foldables, a phone on its side) put the tabs in a rail down the start edge.
         val window = com.prism.music.ui.theme.LocalWindowLayout.current
         // #264 (1.8.0): on a tablet the listener picks bottom or side; phones (compact) always have the tabs at the bottom.
         val useRail = showChrome && window.rail && settings.behavior.tabBarPosition != com.prism.music.data.prefs.TabBarPosition.BOTTOM
         val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
         val cutoutStart = WindowInsets.displayCutout.union(WindowInsets.navigationBars).asPaddingValues().calculateStartPadding(layoutDirection)
         val railInset = if (useRail) cutoutStart + RAIL_MARGIN + RAIL_WIDTH + 4.dp else 0.dp
         // Room the pages leave at the bottom for the bar, the mini player and the system's own bar. The mini player's
@@ -716,12 +786,12 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         // the page inside it — on every frame of the mini player's 300 ms slide in, which showed as the mini player and the
         // tapped row skipping frames. Each page reads the room where it uses it instead.
         val miniSlot = animateDpAsState(
-            if (song != null) miniHeight(settings.miniPlayerStyle) + 8.dp else 0.dp,
+            if (miniThere) miniHeight(settings.miniPlayerStyle) + 8.dp else 0.dp,
             tween(slotMs, easing = chromeEase),
             label = "miniSlot",
         )
         val sessionSlot = animateDpAsState(
-            if (inSession) 42.dp else 0.dp,
+            (if (inSession) 42.dp else 0.dp) + (if (live.also) 42.dp else 0.dp),
             tween(slotMs, easing = chromeEase),
             label = "sessionSlot",
         )
@@ -743,7 +813,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         // Decided once: the tab Prism opens on is the root every other tab sits on, and the welcome
         // screen is a real destination, so signing in from it navigates inside a graph that already exists.
         val root = remember { (settings.startTab.takeIf { it in settings.navTabs } ?: settings.navTabs.first()).tab().route }
-        val start = remember { if (!settings.onboarded && !settings.isLoggedIn) Routes.WELCOME else root }
+        val start = remember { com.prism.music.data.FirstRunSetup.start(settings, c.setUpDue == true, root) }
         val goRoot: () -> Unit = remember(navController, root) {
             {
                 navController.navigate(root) {
@@ -808,10 +878,10 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         } else androidx.compose.animation.EnterTransition.None
 
         LaunchedEffect(Unit) {
-            c.player.errors.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+            c.player.errors.collect { Toast.makeText(context, it, if (it.length > 60) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
         }
         LaunchedEffect(Unit) {
-            c.together.events.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+            c.together.events.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
         }
         LaunchedEffect(Unit) {
             c.cast.events.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
@@ -820,10 +890,15 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
             c.handoff.events.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
         }
         com.prism.music.ui.components.HandoffDialogs()
+        // A party by link: the sheets that make one and answer one, and the one Prism was at when it was closed.
+        LaunchedEffect(Unit) { c.together.resumeParty() }
+        com.prism.music.ui.screens.PartyLinkSheets { leavePlayers(); navigator.go(Routes.TOGETHER) }
         // Desk mode (#265, 1.8.0, off unless switched on): the ambient screen while charging and playing.
         com.prism.music.ui.tv.AmbientHost(onTv = false)
         LaunchedEffect(Unit) {
-            deepLink.collect { uri -> if (uri != null) { handleDeepLink(uri, navigator, c); deepLink.value = null } }
+            // A page opened from outside Prism is there to be seen: over the full player it opened behind it.
+            val linked = Navigator(navController, openPlayer = { playerOpen = true }, closePlayer = leavePlayers)
+            deepLink.collect { uri -> if (uri != null) { handleDeepLink(uri, linked, c); deepLink.value = null } }
         }
 
         val selectTab: (String) -> Unit = remember(navController, navigator, tabs, root, goRoot) { { r ->
@@ -877,7 +952,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         androidx.activity.compose.BackHandler(enabled = true) {}
         // Select many (1.8.3): the songs picked in a list, one selection for the app; Back ends it.
         val selection = remember { com.prism.music.ui.components.SongSelection() }
-        androidx.activity.compose.BackHandler(selection.selecting && !playerOpen) { selection.clear() }
+        androidx.activity.compose.BackHandler(selection.selecting && !playerOpen && !live.open) { selection.clear() }
         CompositionLocalProvider(
             com.prism.music.ui.components.LocalRowMarks provides rowMarks,
             com.prism.music.ui.components.LocalSongSelection provides selection,
@@ -891,7 +966,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
         ) {
             // While the full player is open it covers everything else, so TalkBack shouldn't reach the screen, tabs and
             // mini player under it (they're only drawn, not hidden, to keep the player's slide smooth).
-            val covered = playerOpen && song != null
+            val covered = playerUp
             val underPlayer = Modifier.coveredByPlayer(covered)
             // "Hide it on the player" (Reddit, 1.7.9.1): the status bar goes as the player opens and comes back as it closes.
             LaunchedEffect(covered, settings.hideStatusBarPlayer) {
@@ -904,7 +979,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                     Modifier.fillMaxSize().then(underPlayer).nestedScroll(barScroll)
                         // The page is copied only when glass will sample it (#343), on the background behind it (1.8.7).
                         .glassSource(haze, com.prism.music.ui.theme.glassSamplesThePage(Build.VERSION.SDK_INT, settings.liquidGlass, settings.frostedGlass), MaterialTheme.colorScheme.background)
-                        .then(if (settings.swipeTabs && !useRail) swipeBetweenTabs(tabs, route, selectTab) else Modifier),
+                        .then(if (settings.swipeTabs && !useRail) swipeBetweenTabs(tabs, route, rtl, selectTab) else Modifier),
                 ) {
                   CompositionLocalProvider(com.prism.music.ui.components.LocalHiddenByPlayer provides hiddenByPlayer) {
                     // The same cross-fade both ways, and for the back gesture too: left to its default,
@@ -968,37 +1043,8 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                                 ?: if (fadeMs == 0) ExitTransition.None else fadeOut(if (isTabSwap(initialState, targetState)) tabFadeSpec else popFadeSpec)
                         },
                     ) {
-                        composable(Routes.WELCOME) {
-                            WelcomeScreen(
-                                onSignIn = { navController.navigate(Routes.LOGIN) },
-                                // A Prism Account (on this phone), then a few artists, so the mixes and Release Radar have
-                                // something to start from.
-                                onAccount = { navController.navigate(Routes.ACCOUNT + "?onboarding=true") },
-                                onSkip = { navController.navigate(Routes.PICK_ARTISTS + "?onboarding=true") },
-                            )
-                        }
-                        composable(
-                            Routes.ACCOUNT + "?onboarding={onboarding}",
-                            listOf(navArgument("onboarding") { type = NavType.BoolType; defaultValue = false }),
-                        ) {
-                            val onboarding = it.arguments?.getBoolean("onboarding") == true
-                            ScreenBackdrop(BackdropScreen.SETTINGS) {
-                                com.prism.music.ui.screens.PrismAccountScreen(onboarding, if (onboarding) 0.dp else pageBottom.value) {
-                                    if (onboarding) navController.navigate(Routes.PICK_ARTISTS + "?onboarding=true") else navController.popBackStack()
-                                }
-                            }
-                        }
-                        composable(
-                            Routes.PICK_ARTISTS + "?onboarding={onboarding}",
-                            listOf(navArgument("onboarding") { type = NavType.BoolType; defaultValue = false }),
-                        ) {
-                            val onboarding = it.arguments?.getBoolean("onboarding") == true
-                            ScreenBackdrop(BackdropScreen.HOME) {
-                                com.prism.music.ui.screens.PickArtistsScreen(onboarding, if (onboarding) 0.dp else pageBottom.value) {
-                                    if (onboarding) { c.settings.setOnboarded(true); goRoot() } else navController.popBackStack()
-                                }
-                            }
-                        }
+                        // Welcome or the set-up, a Prism Account and the artist picker.
+                        firstRunPages(navController, pageBottom.value, goRoot)
                         composable(Routes.NEW_RELEASES) { ScreenBackdrop(BackdropScreen.HOME) { com.prism.music.ui.screens.NewReleasesScreen(pageBottom.value) } }
                         composable(
                             Routes.GENRE_PLAYLISTS + "?edit={edit}",
@@ -1025,7 +1071,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         composable(Routes.BLENDS) { ScreenBackdrop(BackdropScreen.LIBRARY) { com.prism.music.ui.screens.BlendsScreen(pageBottom.value) } }
                         composable(Routes.BLEND_SCAN) {
                             com.prism.music.ui.screens.BlendScanScreen { code ->
-                                navController.popBackStack()
+                                navController.popBackFromCode()
                                 c.blends.pending.value = code
                             }
                         }
@@ -1034,7 +1080,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         }
                         composable(Routes.LOOK_SCAN) {
                             com.prism.music.ui.screens.BlendScanScreen(tr(R.string.point_at_a_prism_look_s), com.prism.music.data.looks.LookCode::findIn) { code ->
-                                navController.popBackStack()
+                                navController.popBackFromCode()
                                 c.looks.decode(code)?.let { c.looks.pending.value = it }
                                     ?: Toast.makeText(context, tr(R.string.that_look_code_couldn_t_be), Toast.LENGTH_SHORT).show()
                             }
@@ -1088,6 +1134,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         composable(Routes.CATALOGUE + "?find={find}", listOf(navArgument("find") { type = NavType.StringType; nullable = true; defaultValue = null })) { ScreenBackdrop(BackdropScreen.HOME) { CatalogueScreen(pageBottom.value) } }
                         composable(Routes.MOODS) { ScreenBackdrop(BackdropScreen.SEARCH) { com.prism.music.ui.screens.MoodsScreen(pageBottom.value) } }
                         composable(Routes.EXPLORE) { ScreenBackdrop(BackdropScreen.SEARCH) { com.prism.music.ui.screens.ExploreScreen(pageBottom.value) } }
+                        composable(Routes.FEED) { com.prism.music.ui.screens.FeedScreen() }
                         composable(Routes.IMPORT) { ScreenBackdrop(BackdropScreen.LIBRARY) { com.prism.music.ui.screens.ImportScreen(pageBottom.value) } }
                         composable(Routes.DESIGN_GALLERY) { ScreenBackdrop(BackdropScreen.SETTINGS) { com.prism.music.ui.components.DesignGallery(pageBottom.value) } }
                         // 1.8.8: the Guide and its topics. HOOK (part B): onFirstSteps = start First steps again.
@@ -1119,29 +1166,31 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         composable(Routes.LOGIN) {
                             LoginScreen(
                                 onDone = goRoot,
-                                onBack = { navController.popBackStack() },
+                                // (Also how the page closes itself once signed in: not only a tap.)
+                                onBack = { navController.popBackFromCode() },
                             )
                         }
                         composable(Routes.DISCORD_LOGIN) {
-                            com.prism.music.ui.screens.DiscordLoginScreen(onBack = { navController.popBackStack() })
+                            com.prism.music.ui.screens.DiscordLoginScreen(onBack = { navController.popBackFromCode() })
                         }
                         composable(Routes.SPOTIFY_BEFORE) {
                             com.prism.music.ui.screens.SpotifyBeforeScreen(
                                 onSignIn = { navController.navigate(Routes.SPOTIFY_LOGIN) },
-                                onBack = { navController.popBackStack() },
+                                onBack = { navController.popBackOnce() },
                             )
                         }
                         composable(Routes.SPOTIFY_LOGIN) {
                             com.prism.music.ui.screens.SpotifyLoginScreen(
                                 // Signed in: back past "Before you sign in" to where the listener came from.
                                 onDone = { if (!navController.popBackStack(Routes.SPOTIFY_BEFORE, inclusive = true)) navController.popBackStack() },
-                                onBack = { navController.popBackStack() },
+                                onBack = { navController.popBackOnce() },
                             )
                         }
                         composable(Routes.LOGIN_ADD) {
                             LoginScreen(
                                 onDone = goRoot,
-                                onBack = { navController.popBackStack() },
+                                // (Also how the page closes itself once signed in: not only a tap.)
+                                onBack = { navController.popBackFromCode() },
                                 addAccount = true,
                             )
                         }
@@ -1204,12 +1253,14 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                             .padding(start = railInset).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        AnimatedVisibility(inSession && !playerOpen && route != Routes.TOGETHER, enter = chromeEnter, exit = chromeExit) {
+                        AnimatedVisibility(inSession && !playerUp && route != Routes.TOGETHER, enter = chromeEnter, exit = chromeExit) {
                             TogetherPill(together, Modifier.padding(bottom = 8.dp)) { navigator.go(Routes.TOGETHER) }
                         }
-                        AnimatedVisibility(song != null && (!playerOpen || morphKeepsMini) && !selection.selecting, enter = miniEnterNow, exit = miniExit) {
+                        LiveAlsoLine(live, !playerUp && !selection.selecting)
+                        AnimatedVisibility(miniThere && (!playerUp || (morphKeepsMini && !live.open)) && !selection.selecting, enter = miniEnterNow, exit = miniExit) {
                             com.prism.music.ui.FastWhileRunning(transition)
-                            MiniPlayer(
+                            com.prism.music.ui.player.live.MiniPlayerSlot(
+                                live,
                                 Modifier.widthIn(max = 720.dp).customizable(com.prism.music.ui.components.CustomizeTarget.MINI_PLAYER)
                                     .playerMorphMini(),
                             ) {
@@ -1236,17 +1287,19 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                             .graphicsLayer { alpha = if (com.prism.music.ui.theme.hiddenByKeyboard(keyboard.getBottom(this), size.height)) 0f else 1f }
                             .then(if (docked) Modifier else Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)),
                     ) {
-                        AnimatedVisibility(inSession && !playerOpen && route != Routes.TOGETHER, enter = chromeEnter, exit = chromeExit) {
+                        AnimatedVisibility(inSession && !playerUp && route != Routes.TOGETHER, enter = chromeEnter, exit = chromeExit) {
                             TogetherPill(together, Modifier.padding(bottom = 8.dp)) { navigator.go(Routes.TOGETHER) }
                         }
+                        LiveAlsoLine(live, !playerUp)
                         // "Joined to the tab bar" (1.7.6): one piece of glass, the mini player on top of the tabs.
                         val joined = settings.miniPlayerJoined && settings.navStyle == NavBarStyle.FLOATING
-                        if (!joined) AnimatedVisibility(song != null && (!playerOpen || morphKeepsMini), enter = miniEnterNow, exit = miniExit) {
+                        if (!joined) AnimatedVisibility(miniThere && (!playerUp || (morphKeepsMini && !live.open)), enter = miniEnterNow, exit = miniExit) {
                             com.prism.music.ui.FastWhileRunning(transition)
                             // Spectrum's bar (the Card style over the docked tab bar) sits right on the tab bar, edge to edge.
                             val flush = docked && settings.miniPlayerStyle == MiniPlayerStyle.CARD && !(settings.liquidGlass || settings.frostedGlass) &&
                                 !com.prism.music.ui.theme.LocalUi.current.material
-                            MiniPlayer(
+                            com.prism.music.ui.player.live.MiniPlayerSlot(
+                                live,
                                 (if (flush) Modifier else Modifier.padding(bottom = 8.dp).then(if (docked) Modifier.padding(horizontal = 10.dp) else Modifier))
                                     .customizable(com.prism.music.ui.components.CustomizeTarget.MINI_PLAYER)
                                     .playerMorphMini(),
@@ -1257,13 +1310,13 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         }
                         val joinedMini: (@Composable () -> Unit)? = if (!joined) null else ({
                             AnimatedVisibility(
-                                song != null && (!playerOpen || morphKeepsMini),
+                                miniThere && (!playerUp || (morphKeepsMini && !live.open)),
                                 enter = joinedMiniEnter,
                                 exit = shrinkVertically(tween(com.prism.music.ui.theme.PrismTokens.Motion.STANDARD, easing = chromeEase), shrinkTowards = Alignment.Bottom) +
                                     fadeOut(tween(com.prism.music.ui.theme.PrismTokens.Motion.QUICK)),
                             ) {
                                 com.prism.music.ui.FastWhileRunning(transition)
-                                MiniPlayer(Modifier.customizable(com.prism.music.ui.components.CustomizeTarget.MINI_PLAYER).playerMorphMini(), bare = true) {
+                                com.prism.music.ui.player.live.MiniPlayerSlot(live, Modifier.customizable(com.prism.music.ui.components.CustomizeTarget.MINI_PLAYER).playerMorphMini(), bare = true) {
                                     PlayerMorph.request(null)
                                     openPlayer()
                                 }
@@ -1285,20 +1338,25 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                 }
                 }
 
+
                 // #354: what the player shows for this song, ready before it's opened.
                 val artAhead = song?.takeIf { !playerOpen }?.let { c.covers.art(it) }
                 if (artAhead != null) {
                     val warmContext = androidx.compose.ui.platform.LocalContext.current
-                    LaunchedEffect(artAhead, settings.fullBleedArtwork, settings.player.background, settings.player.blur) {
+                    val bgAhead = settings.player.background.resolve(androidx.compose.foundation.isSystemInDarkTheme())
+                    val sharpAhead = settings.player.coverSharp && bgAhead == com.prism.music.data.prefs.PlayerBackground.BLUR
+                    LaunchedEffect(artAhead, settings.fullBleedArtwork, bgAhead, sharpAhead, settings.player.blur, settings.immersivePlayer, settings.lyricsLook.pageBackground) {
                         // Let playback start settle, then have the art ready well before the player is opened: waiting
                         // 1.5 s left decode/blur work landing in the middle of a quick open (the art was cold).
                         kotlinx.coroutines.delay(200)
                         runCatching {
                             com.prism.music.ui.player.warmPlayerArt(
                                 warmContext, artAhead, settings.fullBleedArtwork,
-                                meshToo = settings.player.background != com.prism.music.data.prefs.PlayerBackground.GRADIENT &&
-                                    settings.player.background != com.prism.music.data.prefs.PlayerBackground.ONE_COLOR,
+                                meshToo = bgAhead != com.prism.music.data.prefs.PlayerBackground.GRADIENT &&
+                                    bgAhead != com.prism.music.data.prefs.PlayerBackground.ONE_COLOR,
                                 blurStrength = settings.player.blur,
+                                blurToo = com.prism.music.ui.player.showsCoverBlur(bgAhead, settings.lyricsLook.pageBackground) || settings.immersivePlayer,
+                                sharpToo = sharpAhead,
                             )
                         }
                     }
@@ -1368,6 +1426,19 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         }
                     }
                 }
+                // The other device's song in a full player, over this phone's (1.9.1).
+                AnimatedVisibility(
+                    live.open, enter = com.prism.music.ui.player.playerSlideIn(settings.reduceMotion), exit = live.exit(settings.reduceMotion),
+                ) {
+                    val settled = transition.currentState == androidx.compose.animation.EnterExitState.Visible &&
+                        transition.targetState == androidx.compose.animation.EnterExitState.Visible
+                    val leaving = transition.targetState != androidx.compose.animation.EnterExitState.Visible
+                    // The normal player says these itself while it's up.
+                    val mainUp = androidx.compose.runtime.rememberUpdatedState(playerOpen && song != null)
+                    androidx.compose.runtime.SideEffect { if (!mainUp.value) { playerCover.settled = settled; playerCover.leaving = leaving } }
+                    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (!mainUp.value) { playerCover.settled = false; playerCover.leaving = false } } }
+                    com.prism.music.ui.player.live.LivePlayerScreen(live, mainUp = { mainUp.value }) { openPlayer() }
+                }
                 // The cover, title, artist and play control between the two players' places, on the same number.
                 val shownMorph = (song ?: lastChromeSong.value)?.let { com.prism.music.data.SongVersions.shownOf(it) }
                 com.prism.music.ui.player.CoverFlightLayer((song ?: lastChromeSong.value)?.let { com.prism.music.data.PlaylistCovers.artOf(it) })
@@ -1381,11 +1452,11 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                 // Over the player it sits at the top, under "Customize this": lower down it covered the Play button.
                 // Its own scope reads the room the chrome leaves: read here, it recomposed this whole root on every frame
                 // of the mini player sliding in.
-                BottomBarsAboveChrome(pageBottom, overPlayer = playerOpen && song != null)
+                BottomBarsAboveChrome(pageBottom, overPlayer = playerUp)
                 com.prism.music.ui.components.CustomizingPill(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
                 customizing?.let { (target, key) ->
                     // Going to the whole settings page leaves the player (it would cover the page).
-                    com.prism.music.ui.screens.CustomizeSheet(target, key, onLeave = { closePlayer() }) { customizing = null }
+                    com.prism.music.ui.screens.CustomizeSheet(target, key, onLeave = leavePlayers) { customizing = null }
                 }
 
                 // The tour (1.7): the whole of it after setting up a new install or the first time a release with tours
@@ -1398,7 +1469,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         // 1.8.8: a new install's First steps (plan-tour.md §3 B), on the coach, in place of the pager.
                         if (firstSteps.pending) {
                             if (com.prism.music.ui.tour.Coach.run == null) {
-                                closePlayer()
+                                leavePlayers()
                                 firstSteps.start(context) { firstSteps.quickPick?.let { c.player.cue(it) } }
                             }
                         } else {
@@ -1409,21 +1480,21 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                     }
                 }
                 tour?.let { plan ->
-                    com.prism.music.ui.tour.TourOverlay(plan, onOpen = { r -> closePlayer(); navigator.go(r) }, onDone = { tour = null })
+                    com.prism.music.ui.tour.TourOverlay(plan, onOpen = { r -> leavePlayers(); navigator.go(r) }, onDone = { tour = null })
                 }
                 // The coach (1.8.8): a tour that has the person do things, over everything. Nothing while none runs.
                 val coachActions = remember(navigator, openPlayer, closePlayer) {
-                    com.prism.music.ui.tour.CoachActions(go = { r -> navigator.go(r) }, setPlayerOpen = { if (it) openPlayer() else closePlayer() }, tab = selectTab)
+                    com.prism.music.ui.tour.CoachActions(go = { r -> navigator.go(r) }, setPlayerOpen = { if (it) openPlayer() else leavePlayers() }, tab = selectTab)
                 }
                 // The page showing with its arguments ("settings/looks", not "settings/{section}…"), for the steps' checks.
                 val place = route?.let { r -> com.prism.music.ui.filledRoute(r) { a -> @Suppress("DEPRECATION") backStackState.value?.arguments?.get(a)?.toString() } }
-                com.prism.music.ui.tour.CoachHost(place, playerOpen && song != null, coachActions)
+                com.prism.music.ui.tour.CoachHost(place, playerOpen && song != null, coachActions, bottomBar = pageBottom.value)
                 // A step that opened the player with no song in it (none came): closed again when the tour ends.
                 com.prism.music.ui.tour.CoachPlayerReset(playerOpen, { c.player.currentSong.value != null }) { closePlayer() }
                 // First steps' last step: Settings opens Looks; then its closing card.
                 LaunchedEffect(place) { firstSteps.redirect(place)?.let { navigator.go(it) } }
                 if (firstSteps.closing) com.prism.music.ui.tour.FirstStepsClosing(
-                    onGuide = { firstSteps.closing = false; closePlayer(); navigator.go(firstSteps.guideRoute) },
+                    onGuide = { firstSteps.closing = false; leavePlayers(); navigator.go(firstSteps.guideRoute) },
                     onDone = { firstSteps.closing = false },
                 )
                 // What's new's "Show me" (1.8.8): the chip back to the next card, over the coach. Nothing otherwise.
@@ -1435,7 +1506,7 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                 val lookPending by c.looks.pending.collectAsState()
                 val blendPending by c.blends.pending.collectAsState()
                 // 1.8.8 (D11): not while First steps is to come or its card is up, nor in a new install's first session.
-                val clear = showChrome && tour == null && !playerOpen && customizing == null && lookPending == null && blendPending == null && com.prism.music.ui.tour.Coach.run == null && !com.prism.music.ui.tour.FirstSteps.holidayWaits(newInstallSession = c.returningUser == false)
+                val clear = showChrome && tour == null && !playerOpen && !live.open && customizing == null && lookPending == null && blendPending == null && com.prism.music.ui.tour.Coach.run == null && !com.prism.music.ui.tour.FirstSteps.holidayWaits(newInstallSession = c.returningUser == false)
                 LaunchedEffect(clear) {
                     if (!clear || seasonAsk != null) return@LaunchedEffect
                     kotlinx.coroutines.delay(1_500) // after the tour would have come up
@@ -1446,6 +1517,11 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
                         ?.takeIf { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { c.looks.isOn(it) } }?.id
                     seasonAsk = com.prism.music.data.looks.SeasonPrompt.due(today, com.prism.music.data.looks.SeasonPrompt.asked(context), now.onboarded || now.isLoggedIn, onLook)
                 }
+                // Sync 1b (D2): the pairing flow's one question about Prism's playlists in the YouTube account.
+                val mirrorAsk by c.playlistMirror.offer.collectAsState()
+                if (mirrorAsk) com.prism.music.ui.screens.settings.PlaylistMirrorOfferSheet { c.playlistMirror.answer(it) }
+                // I378: what the paired computer can be given once; one question at a time.
+                else com.prism.music.ui.screens.settings.OnceSheet(c.once)
                 seasonAsk?.let { season ->
                     com.prism.music.ui.screens.HolidayModeDialog(season) { yes ->
                         com.prism.music.data.looks.SeasonPrompt.markAsked(context, season, com.prism.music.data.looks.Seasons.today())
@@ -1465,6 +1541,15 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
     }
 }
 
+/** "Desktop is playing too" over the mini player (1.9.1): nothing at all with "Playing on your other device" off. */
+@Composable
+private fun LiveAlsoLine(live: com.prism.music.ui.player.live.LiveScreens, shown: Boolean) {
+    val device = live.away?.now?.device?.name ?: return
+    AnimatedVisibility(live.also && shown, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+        com.prism.music.ui.player.live.LiveAlsoPill(device, Modifier.padding(bottom = 8.dp - com.prism.music.ui.player.live.PILL_ROOM)) { live.open = true }
+    }
+}
+
 /** Above the mini player while a Listen Together session is on: who with, and a way back to it. */
 @Composable
 private fun TogetherPill(state: com.prism.music.playback.together.TogetherState, modifier: Modifier, onClick: () -> Unit) {
@@ -1477,12 +1562,21 @@ private fun TogetherPill(state: com.prism.music.playback.together.TogetherState,
         ?: shown.value ?: return
     val (icon, text) = when (shownState) {
         is com.prism.music.playback.together.TogetherState.Hosting ->
-            PrismIcons.Radio to tr(R.string.hosting_code, shownState.code) + when (shownState.guests.size) { 0 -> ""; 1 -> tr(R.string.t_1_listening); else -> tr(R.string.listening_3, shownState.guests.size) }
+            PrismIcons.Radio to tr(R.string.hosting_code, shownState.code) + when (shownState.guests.size) { 0 -> ""; 1 -> tr(R.string.t_1_listening); else -> tr(R.string.listening_3, shownState.guests.size) } +
+                // (Songs guests suggested from a browser that wait for a yes or a no.)
+                (shownState.web?.waiting?.size?.takeIf { it > 0 }?.let { " · " + tr(R.string.party_web_waiting, it) } ?: "")
         is com.prism.music.playback.together.TogetherState.Guest ->
             PrismIcons.Groups to tr(R.string.with, shownState.hostName) + when {
                 !shownState.listenHere -> tr(R.string.adding_songs)
                 !shownState.inSync -> tr(R.string.out_of_step_2)
                 else -> ""
+            }
+        // (Its Catch up and Leave are a tap away, on the page it opens.)
+        is com.prism.music.playback.together.TogetherState.ByLink ->
+            PrismIcons.Groups to tr(R.string.party_link_title) + " · " + when (shownState.pace) {
+                com.prism.music.playback.together.PlanPace.WAITING -> tr(R.string.party_link_starts_at, com.prism.music.ui.screens.partyStart(shownState.plan.startMs))
+                com.prism.music.playback.together.PlanPace.LEFT, com.prism.music.playback.together.PlanPace.BEHIND -> tr(R.string.party_link_catch_up)
+                else -> tr(R.string.party_link_song_of, shownState.index + 1, shownState.plan.songs.size)
             }
         else -> return
     }
@@ -1669,7 +1763,7 @@ private fun TabBar(
  * carousel, a pager, a slider take theirs) goes to the tab beside it. Watched after the page has had the touch, so it
  * never takes a swipe from what's under the finger.
  */
-private fun swipeBetweenTabs(tabs: List<Tab>, route: String?, onSelect: (String) -> Unit): Modifier = Modifier.pointerInput(tabs, route) {
+private fun swipeBetweenTabs(tabs: List<Tab>, route: String?, rtl: Boolean, onSelect: (String) -> Unit): Modifier = Modifier.pointerInput(tabs, route, rtl) {
     val here = tabs.indexOfFirst { route == it.route || route?.substringBefore('?') == it.route }
     if (here < 0) return@pointerInput
     val far = 96.dp.toPx()
@@ -1688,10 +1782,13 @@ private fun swipeBetweenTabs(tabs: List<Tab>, route: String?, onSelect: (String)
             if (!change.pressed) break
         }
         if (taken || abs(dx) < far || abs(dx) < abs(dy) * 2.5f) return@awaitEachGesture
-        val next = here + if (dx < 0) 1 else -1
+        val next = here + swipeStep(dx, rtl)
         tabs.getOrNull(next)?.let { onSelect(it.route) }
     }
 }
+
+/** Which way along the tabs a sideways swipe of [dx] goes: right to left, the next tab is the one on the left. */
+internal fun swipeStep(dx: Float, rtl: Boolean): Int = if ((dx < 0) != rtl) 1 else -1
 
 /** I184 (#725, 1.8.9.5): the tab bar's fill color for [fill] and [tint] (USUAL = as before; ACCENT tints with [accent]). */
 internal fun navBarFillColor(
@@ -1915,10 +2012,10 @@ internal fun MinimalTab(tab: Tab, selected: Boolean, height: Dp = 44.dp, onClick
 }
 
 /** Opens music.youtube.com links shared into the app. */
-private fun handleDeepLink(uri: Uri, nav: Navigator, c: AppContainer) {
-    val v = uri.getQueryParameter("v")
+internal fun handleDeepLink(uri: Uri, nav: Navigator, c: AppContainer) {
     val list = uri.getQueryParameter("list")
     val path = uri.pathSegments
+    val watch = watchLinkOf(uri)
     when {
         // A Prism TV's QR code, read by the phone's camera (1.8.0): pairs with that TV (and offers it the sign-in).
         uri.scheme == "prism" && uri.host == "pair" -> c.handoff.pairFromLink(uri)
@@ -1939,13 +2036,20 @@ private fun handleDeepLink(uri: Uri, nav: Navigator, c: AppContainer) {
         // Back from Spotify's authorize page (1.8.1): the code already reached Prism on the phone's loopback address, so
         // this only brings its page back (where the connection shows).
         uri.scheme == "prism" && uri.host == "spotify" -> nav.go(Routes.settings(com.prism.music.ui.screens.SettingsSection.SPOTIFY.key))
-        // A widget's cover or title: the player.
-        uri.scheme == "prism" && uri.host == "player" -> nav.openPlayer()
+        // A widget's cover or title: the player. The family door's menu also names what to open on it.
+        uri.scheme == "prism" && uri.host == "player" -> {
+            uri.getQueryParameter("open")?.let { com.prism.music.ui.player.PlayerAsks.open = it }
+            nav.openPlayer()
+        }
         // Release Radar's notification.
         uri.scheme == "prism" && uri.host == "releases" -> nav.go(Routes.NEW_RELEASES)
         uri.scheme == "prism" && uri.host == "blends" -> nav.go(Routes.BLENDS)
         // Bring your history's matching notification (1.8.1).
         uri.scheme == "prism" && uri.host == "bring" -> nav.go(Routes.BRING_HISTORY)
+        // A party link ([Together.opened]) shows over whatever is open.
+        uri.scheme == "prism" && uri.host == "party" -> {}
+        // A Spotify playlist link shared to Prism.
+        uri.scheme == "prism" && uri.host == "import" -> nav.go(Routes.IMPORT)
         // A Look shared to Prism: Appearance → Looks, which shows it first.
         uri.scheme == "prism" && uri.host == "looks" -> nav.go(Routes.settings(com.prism.music.ui.screens.SettingsSection.LOOKS.key))
         // The Quick Settings tile: straight to listening.
@@ -1986,23 +2090,181 @@ private fun handleDeepLink(uri: Uri, nav: Navigator, c: AppContainer) {
         // A handoff pairing code's notification: Prism Connect's settings, where the code shows.
         uri.scheme == "prism" && uri.host == "connect" -> nav.go(Routes.settings(com.prism.music.ui.screens.SettingsSection.CONNECT.key))
         uri.scheme == "prism" && uri.host == "mix" && path.isNotEmpty() -> nav.go(Routes.mix(path[0]))
-        v != null -> {
+        watch != null -> {
             nav.openPlayer()
-            launchSingle(c, v)
+            when (watch) {
+                is WatchLink.Single -> launchSingle(c, watch.videoId)
+                is WatchLink.WatchQueue -> launchWatchQueue(c, watch.videoId, watch.playlistId)
+                is WatchLink.VideoQueue -> launchVideoQueue(c, watch.videoIds)
+            }
         }
-        list != null -> nav.go(Routes.playlist(list))
+        list != null -> nav.go(
+            if (com.prism.music.data.innertube.YouTubeMusic.isAlbumPlaylistId(list)) Routes.album(list.removePrefix("VL"))
+            else Routes.playlist(list),
+        )
         path.firstOrNull() == "browse" && path.size > 1 -> {
             val id = path[1]
-            if (id.startsWith("MPRE")) nav.go(Routes.album(id))
+            if (id.startsWith("MPRE") || com.prism.music.data.innertube.YouTubeMusic.isAlbumPlaylistId(id)) nav.go(Routes.album(id.removePrefix("VL")))
             else if (id.startsWith("MPSP")) nav.go(Routes.podcast(id))
+            else if (id.startsWith("VL")) nav.go(Routes.playlist(id))
             else nav.go(Routes.browse(id, null, ""))
         }
         path.firstOrNull() == "channel" && path.size > 1 -> nav.go(Routes.artist(path[1]))
     }
 }
 
-private fun launchSingle(c: AppContainer, videoId: String) = c.scope.launch {
-    val r = runCatching { c.ytm.next(videoId) }.getOrNull()
-    val song = r?.songs?.firstOrNull { it.id == videoId } ?: Song(videoId, tr(R.string.loading_2))
-    withContext(Dispatchers.Main) { c.player.playSingle(song) }
+/** What a YouTube / YouTube Music watch link plays (I326): one song, a song within a queue/list, or `watch_videos`. */
+internal sealed interface WatchLink {
+    data class Single(val videoId: String) : WatchLink
+    data class WatchQueue(val videoId: String, val playlistId: String) : WatchLink
+    data class VideoQueue(val videoIds: List<String>) : WatchLink
+}
+
+internal fun watchLinkOf(uri: Uri): WatchLink? {
+    val path = uri.pathSegments.orEmpty()
+    val ids = com.prism.music.data.ShareLinks.watchVideoIds(path, uri.getQueryParameter("video_ids"))
+    if (ids.isNotEmpty()) return WatchLink.VideoQueue(ids)
+    val v = uri.getQueryParameter("v")?.takeIf { it.isNotBlank() } ?: return null
+    val list = uri.getQueryParameter("list")?.takeIf { it.isNotBlank() }
+    return if (list != null && !com.prism.music.data.ShareLinks.isSingleSongRadio(v, list)) {
+        WatchLink.WatchQueue(v, list)
+    } else {
+        WatchLink.Single(v)
+    }
+}
+
+internal class WatchQueueStart(
+    val songs: List<Song>,
+    val startIndex: Int,
+    val source: com.prism.music.playback.QueueSource,
+    val counterparts: Map<String, String>,
+    val rest: (suspend () -> List<Song>?)? = null,
+)
+
+/**
+ * Loads the queue for a `watch?v=<videoId>&list=<playlistId>` link (I326): temporary queues (`TLGG…`), mixes/radios
+ * (`RD…`), and playlists/albums (`PL…`, `OLAK…`). Finite lists with continuations page the rest in behind playback.
+ */
+internal suspend fun loadWatchQueue(
+    videoId: String,
+    playlistId: String,
+    defaultMixTitle: String,
+    defaultPlaylistTitle: String,
+    fetchRadio: suspend (videoId: String, playlistId: String) -> com.prism.music.data.model.NextResult,
+    fetchNext: suspend (videoId: String?, playlistId: String?, continuation: String?) -> com.prism.music.data.model.NextResult,
+    defaultLoadingTitle: String = "",
+): WatchQueueStart? {
+    val cleanList = playlistId.removePrefix("VL")
+    val isMix = com.prism.music.data.PrismLibrary.isMix(cleanList) &&
+        !com.prism.music.data.innertube.YouTubeMusic.isEpisodeList(cleanList)
+    val r = runCatching {
+        if (isMix) fetchRadio(videoId, cleanList) else fetchNext(videoId, cleanList, null)
+    }.getOrNull() ?: return null
+    if (r.songs.isEmpty()) return null
+    // (Or its other half: a list with the song where the link has its video.)
+    val foundIndex = r.songs.indexOfFirst { it.id == videoId }.takeIf { it >= 0 } ?: r.songs.indexOfFirst { r.counterparts[it.id] == videoId }
+    val prepended = !isMix && foundIndex < 0
+    val songs: List<Song>
+    val start: Int
+    val counterparts: Map<String, String>
+    if (prepended) {
+        // The linked song isn't in the list's answer: play it first, then the list.
+        val single = runCatching { fetchNext(videoId, null, null) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+        val linked = single?.songs?.firstOrNull { it.id == videoId } ?: Song(videoId, defaultLoadingTitle)
+        songs = listOf(linked) + r.songs
+        start = 0
+        counterparts = single?.counterparts.orEmpty() + r.counterparts
+    } else {
+        songs = r.songs
+        start = foundIndex.takeIf { it >= 0 } ?: 0
+        counterparts = r.counterparts
+    }
+    val kind = if (isMix) com.prism.music.playback.QueueKind.RADIO else com.prism.music.playback.QueueKind.PLAYLIST
+    val title = r.title?.takeIf { it.isNotBlank() } ?: if (isMix) defaultMixTitle else defaultPlaylistTitle
+    val source = com.prism.music.playback.QueueSource(kind, title, originId = cleanList.takeIf { !isMix })
+    var token = r.continuation
+    val rest: (suspend () -> List<Song>?)? = if (isMix || r.isInfinite || token == null) null else {
+        val seenTokens = HashSet<String>()
+        var count = r.songs.size
+        rest@{
+            while (token != null && count < 1000 && seenTokens.add(token!!)) {
+                val more = fetchNext(null, null, token)
+                token = more.continuation
+                if (more.songs.isNotEmpty()) {
+                    count += more.songs.size
+                    // Played first already, it isn't played again where the list has it.
+                    val page = if (prepended) more.songs.filter { it.id != videoId } else more.songs
+                    if (page.isNotEmpty()) return@rest page
+                }
+            }
+            null
+        }
+    }
+    return WatchQueueStart(songs, start, source, counterparts, rest)
+}
+
+private fun launchSingle(c: AppContainer, videoId: String) = c.scope.launch { playLinked(c, videoId) }
+
+/** Plays a link's one song (the phone and the TV); offline, a song Prism doesn't know says so instead. */
+internal suspend fun playLinked(c: AppContainer, videoId: String) {
+    val song = linkedSong(
+        videoId, tr(R.string.loading_2), c.network.isOnline(),
+        fetch = { withContext(Dispatchers.IO) { c.ytm.next(videoId) }.songs },
+        saved = { c.db.songs().get(videoId)?.toSong() },
+    )
+    withContext(Dispatchers.Main) {
+        if (song != null) c.player.playSingle(song)
+        else {
+            android.widget.Toast.makeText(c.app, tr(R.string.offline_not_on_phone), android.widget.Toast.LENGTH_SHORT).show()
+            linkMissed.tell()
+        }
+    }
+}
+
+/** A link's song that couldn't play ([playLinked]), told once to the screen that opened the player for it, even one that only starts now. */
+internal class LinkMissed {
+    private val told = kotlinx.coroutines.flow.MutableStateFlow(false)
+    fun tell() { told.value = true }
+    suspend fun watch(onMissed: () -> Unit) { told.collect { if (it) { told.value = false; onMissed() } } }
+}
+internal val linkMissed = LinkMissed()
+
+/**
+ * A link's song: its details from YouTube ([fetch]), else as the phone has it ([saved]), else a [loading] stand-in while
+ * [online]. Offline an unknown song is null: the stand-in could never play, and it stayed in Speed dial and Replay as
+ * "Loading…" (1.9.1 check, Offline mode).
+ */
+internal suspend fun linkedSong(id: String, loading: String, online: Boolean, fetch: suspend () -> List<Song>, saved: suspend () -> Song?): Song? {
+    runCatching { fetch() }.getOrNull()?.firstOrNull { it.id == id }?.let { return it }
+    val known = runCatching { saved() }.getOrNull()
+    return known?.takeIf { it.title != loading } ?: Song(id, loading).takeIf { online || known != null }
+}
+
+private fun launchWatchQueue(c: AppContainer, videoId: String, playlistId: String) = c.scope.launch {
+    val loaded = loadWatchQueue(
+        videoId = videoId,
+        playlistId = playlistId,
+        defaultMixTitle = tr(R.string.mix_2),
+        defaultPlaylistTitle = tr(R.string.playlist),
+        fetchRadio = { v, list -> c.radio(v, list, keepFirst = true) },
+        fetchNext = { v, list, cont -> c.ytm.next(v, list, continuation = cont) },
+        defaultLoadingTitle = tr(R.string.loading_2),
+    )
+    if (loaded == null) {
+        launchSingle(c, videoId)
+        return@launch
+    }
+    c.queue.counterparts.putAll(loaded.counterparts)
+    withContext(Dispatchers.Main) { c.player.playQueue(loaded.songs, loaded.startIndex, loaded.source, rest = loaded.rest) }
+}
+
+private fun launchVideoQueue(c: AppContainer, videoIds: List<String>) = c.scope.launch {
+    val songs = runCatching { c.ytm.queue(videoIds) }.getOrNull().orEmpty()
+    if (songs.isEmpty()) {
+        videoIds.firstOrNull()?.let { launchSingle(c, it) }
+        return@launch
+    }
+    withContext(Dispatchers.Main) {
+        c.player.playQueue(songs, 0, com.prism.music.playback.QueueSource(com.prism.music.playback.QueueKind.PLAYLIST, tr(R.string.queue)))
+    }
 }

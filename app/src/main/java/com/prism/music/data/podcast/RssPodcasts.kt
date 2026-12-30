@@ -29,6 +29,8 @@ data class RssEpisode(
     val id: String,
     val title: String,
     val audioUrl: String,
+    /** The feed's video file for this episode (I307b): the picture when the listener turns Video on. Went through [RssGuard.link] too. */
+    val videoUrl: String? = null,
     val description: String? = null,
     val publishedAt: Long? = null,
     val durationSec: Int = 0,
@@ -61,6 +63,7 @@ fun RssEpisode.song(show: RssShow) = Song(
     thumbnail = image ?: show.image,
     isEpisode = true,
     podcastId = show.id,
+    hasVideo = videoUrl != null,
 )
 
 @Serializable
@@ -85,11 +88,17 @@ class RssPodcasts(private val dir: File, private val client: OkHttpClient) {
     /** A removed show's links, so the episode playing as it goes keeps playing and seeking. For this run only. */
     private val goneLinks = ConcurrentHashMap<String, String>()
 
+    private val goneVideos = ConcurrentHashMap<String, String>()
+
     fun show(id: String): RssShow? = _shows.value.firstOrNull { it.id == id }
 
     /** Where episode [id]'s audio is: only ever a link from a feed the listener added. Null for anything else. */
     fun audioUrl(id: String): String? =
         show(id.substringBeforeLast(':'))?.episodes?.firstOrNull { it.id == id }?.audioUrl ?: goneLinks[id]
+
+    /** Where episode [id]'s video file is, when its feed publishes one. */
+    fun videoUrl(id: String): String? =
+        show(id.substringBeforeLast(':'))?.episodes?.firstOrNull { it.id == id }?.videoUrl ?: goneVideos[id]
 
     /** Reads the feed the listener pasted and keeps the show (one already here is brought up to date). Throws [RssException]. */
     suspend fun add(address: String): RssShow = withContext(Dispatchers.IO) {
@@ -119,9 +128,10 @@ class RssPodcasts(private val dir: File, private val client: OkHttpClient) {
     private fun refreshShow(show: RssShow, keep: (String) -> Boolean, conditional: Boolean): RssShow? {
         val url = RssGuard.feedAddress(show.feedUrl)
         val feed = fetch(url, show.etag.takeIf { conditional }, show.lastModified.takeIf { conditional }, askedInsecure = false)
+        // Not changed since last time: nothing to write.
+        if (feed == null) return show
         val now = System.currentTimeMillis()
-        // Not changed since last time.
-        val fresh = if (feed == null) show.copy(refreshedAt = now) else {
+        val fresh = run {
             val latest = episodes(show.id, feed.parsed)
             val known = latest.mapTo(HashSet()) { it.id }
             val kept = show.episodes.filter { it.id !in known && keep(it.id) }
@@ -130,6 +140,8 @@ class RssPodcasts(private val dir: File, private val client: OkHttpClient) {
                 episodes = (latest + kept).sortedByDescending { it.publishedAt ?: 0L }, refreshedAt = now, etag = feed.etag, lastModified = feed.lastModified,
             )
         }
+        // A server without that answer sends the same feed again, which isn't a change either.
+        if (fresh.copy(refreshedAt = show.refreshedAt) == show) return show
         change { list -> list.map { if (it.id == show.id) fresh else it } }
         return fresh
     }
@@ -137,7 +149,7 @@ class RssPodcasts(private val dir: File, private val client: OkHttpClient) {
     /** The show goes, with its episodes. Their ids, for what else remembers them. */
     suspend fun remove(id: String): List<String> = withContext(Dispatchers.IO) {
         val gone = show(id)?.episodes.orEmpty()
-        gone.forEach { goneLinks[it.id] = it.audioUrl }
+        gone.forEach { e -> goneLinks[e.id] = e.audioUrl; e.videoUrl?.let { goneVideos[e.id] = it } }
         change { list -> list.filterNot { it.id == id } }
         gone.map { it.id }
     }
@@ -168,7 +180,7 @@ class RssPodcasts(private val dir: File, private val client: OkHttpClient) {
     }
 
     private fun episodes(showId: String, feed: ParsedFeed): List<RssEpisode> = feed.items
-        .map { i -> RssEpisode(episodeId(showId, i.key), i.title.orEmpty(), i.audioUrl, i.description, i.publishedAt, i.durationSec, i.image) }
+        .map { i -> RssEpisode(episodeId(showId, i.key), i.title.orEmpty(), i.audioUrl, i.videoUrl, i.description, i.publishedAt, i.durationSec, i.image) }
         .distinctBy { it.id }
         // Newest first whatever order the feed lists them in; undated ones keep their order, after those.
         .sortedByDescending { it.publishedAt ?: 0L }
@@ -182,7 +194,11 @@ class RssPodcasts(private val dir: File, private val client: OkHttpClient) {
 
     private fun read(): List<RssShow> = runCatching {
         if (!file.isFile) emptyList() else json.decodeFromString(RssFile.serializer(), file.readText()).shows
-    }.getOrDefault(emptyList())
+    }.getOrElse {
+        // Kept beside: the next change writes a new file, which would have taken every added show with it.
+        file.renameTo(File(dir, "$FILE.unreadable"))
+        emptyList()
+    }
 
     private fun write(shows: List<RssShow>) {
         runCatching {

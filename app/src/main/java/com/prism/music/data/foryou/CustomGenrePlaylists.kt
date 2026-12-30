@@ -27,7 +27,7 @@ data class CustomGenrePlaylist(
 ) {
     val mixId: String get() = MadeForYou.customGenre(id)
 
-    fun resolvedTitle(formatSingle: (String) -> String = { "$it mix" }): String =
+    fun resolvedTitle(formatSingle: (String) -> String = { com.prism.music.tr(com.prism.music.R.string.genre_mix_default, it) }): String =
         title.trim().ifEmpty { CustomGenreLogic.defaultTitle(genres, formatSingle) }
 
     fun resolvedColor(): Int = if (color != 0) color else CustomGenreLogic.defaultColor(genres)
@@ -53,10 +53,10 @@ object CustomGenreLogic {
     ).map { it.toInt() }
 
     /** Automatic title when the user leaves the name blank. */
-    fun defaultTitle(genres: List<String>, formatSingle: (String) -> String = { "$it mix" }): String {
+    fun defaultTitle(genres: List<String>, formatSingle: (String) -> String = { com.prism.music.tr(com.prism.music.R.string.genre_mix_default, it) }): String {
         val clean = genres.map { it.trim() }.filter { it.isNotEmpty() }
         return when (clean.size) {
-            0 -> formatSingle("Genre")
+            0 -> formatSingle(com.prism.music.tr(com.prism.music.R.string.genre_playlists_customize))
             1 -> formatSingle(clean[0])
             2 -> "${clean[0]} & ${clean[1]}"
             else -> "${clean[0]}, ${clean[1]} +${clean.size - 2}"
@@ -139,7 +139,7 @@ class CustomGenrePlaylists(context: Context) {
             title = playlist.title.trim(),
             freshShare = playlist.freshShare.coerceIn(0.0, 1.0),
         )
-        require(cleaned.genres.isNotEmpty()) { "At least one genre is required" }
+        require(cleaned.genres.isNotEmpty()) { com.prism.music.tr(com.prism.music.R.string.genre_playlists_pick_genres) }
         val current = _playlists.value.toMutableList()
         val idx = current.indexOfFirst { it.id == cleaned.id }
         if (idx >= 0) current[idx] = cleaned else current += cleaned

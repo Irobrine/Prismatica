@@ -99,7 +99,7 @@ fun LibrarySearchScreen(initial: String, bottomPadding: androidx.compose.ui.unit
     // Titles in other scripts get their Latin spelling, in the background, while this page is open.
     LaunchedEffect(entries) { entries?.let { e -> c.titleSpellings.want(e.flatMap { it.names }) } }
     // The index normalizes every name of everything (10,000 songs, say): built off the main thread, so opening the page
-    // or a spelling arriving never holds a frame up.
+    // or a spelling arriving never holds a frame up; the last index answers until the new one is ready.
     val index by produceState<LibrarySearch.Index?>(null, entries, spellings) {
         val e = entries ?: return@produceState
         value = withContext(Dispatchers.Default) { LibrarySearch.Index(e, spellings) }
@@ -155,7 +155,7 @@ fun LibrarySearchScreen(initial: String, bottomPadding: androidx.compose.ui.unit
         com.prism.music.ui.components.SelectableSongs(songs) {
             androidx.compose.runtime.CompositionLocalProvider(com.prism.music.ui.components.LocalLyricMatches provides lyricLines) {
             LazyColumn(Modifier.fillMaxSize().testTag("libraryResults"), contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
-                if (entries != null && shown.isEmpty() && (query.isNotBlank() || filter != LibFilter())) item("none") {
+                if (index != null && shown.isEmpty() && (query.isNotBlank() || filter != LibFilter())) item("none") {
                     EmptyState(PrismIcons.Search, tr(R.string.nothing_in_your_library_matches), tr(R.string.try_fewer_words_or_another_filter))
                 }
                 var last: LibKind? = null

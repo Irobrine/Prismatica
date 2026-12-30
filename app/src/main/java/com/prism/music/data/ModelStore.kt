@@ -59,7 +59,7 @@ class ModelStore(private val context: Context, private val http: OkHttpClient) {
          * ~210,000 Japanese word definitions and example sentences for offline vocabulary mining.
          */
         JMDICT(
-            "ja-jmdict", "jmdict-examples-eng-3.6.2+20261221203755.json.zip",
+            "ja-jmdict", "jmdict-examples-eng-3.6.2" + "+20261221203755.json.zip",
             "984e0af9579e6523272e10025dcb56544f294025fcd0421890a79315809fc1f0", 14_976_669, tr(R.string.vocab_dict_jmdict), 132_862_026,
             "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261221203755/jmdict-examples-eng-3.6.2%2B20261221203755.json.zip",
         ),
@@ -68,7 +68,7 @@ class ModelStore(private val context: Context, private val http: OkHttpClient) {
          * ~13,100 kanji with on'yomi, kun'yomi, nanori, meanings, stroke count, grade, JLPT, and frequency.
          */
         KANJIDIC2(
-            "ja-kanjidic2", "kanjidic2-en-3.6.2+20261221203755.json.zip",
+            "ja-kanjidic2", "kanjidic2-en-3.6.2" + "+20261221203755.json.zip",
             "5017ea93c0f911ad5b7b4b143d3415973aad5b87eb3af09700a78d43197e2c9c", 1_253_440, tr(R.string.vocab_dict_kanjidic2), 14_830_710,
             "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261221203755/kanjidic2-en-3.6.2%2B20261221203755.json.zip",
         ),
@@ -171,6 +171,7 @@ class ModelStore(private val context: Context, private val http: OkHttpClient) {
 
     /** Removes [m] from the phone (Settings, to free the space). */
     fun delete(m: Model) {
+        part(m).delete()
         dir(m).deleteRecursively()
         set(m, State.Missing)
     }
@@ -179,9 +180,17 @@ class ModelStore(private val context: Context, private val http: OkHttpClient) {
 
     private fun set(m: Model, s: State) = _states.update { it + (m to s) }
 
+    private fun part(m: Model) = File(root, m.file + ".part")
+
     private fun fetch(m: Model) {
         root.mkdirs()
-        val part = File(root, m.file + ".part")
+        val part = part(m)
+        // Half a download is never resumed, so it only takes space.
+        runCatching { receive(m, part) }.onFailure { part.delete() }.getOrThrow()
+        install(m, part)
+    }
+
+    private fun receive(m: Model, part: File) {
         val req = Request.Builder().url(m.url ?: "$BASE/${m.file}").build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException(tr(R.string.the_download_answered_http, resp.code))
@@ -205,9 +214,8 @@ class ModelStore(private val context: Context, private val http: OkHttpClient) {
                 }
             }
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (sha != m.sha256) { part.delete(); throw IOException(tr(R.string.the_download_didn_t_check_out)) }
+            if (sha != m.sha256) throw IOException(tr(R.string.the_download_didn_t_check_out))
         }
-        install(m, part)
     }
 
     /** Unpacks a checked zip into the model's folder; the ready marker goes last, so a half-unpacked one never counts. */
@@ -220,12 +228,17 @@ class ModelStore(private val context: Context, private val http: OkHttpClient) {
             File(dir, READY).writeText(m.sha256)
             return
         }
+        val rootPath = dir.canonicalPath + File.separator
         ZipInputStream(zip.inputStream().buffered()).use { z ->
             while (true) {
                 val e = z.nextEntry ?: break
+                // Entries are flattened to their file name, and anything that still resolves outside the
+                // model's folder (`..`, a crafted name) is skipped rather than written.
                 val name = File(e.name).name
                 if (e.isDirectory || name.isBlank()) continue
-                File(dir, name).outputStream().use { z.copyTo(it) }
+                val file = File(dir, name).canonicalFile
+                if (!file.path.startsWith(rootPath)) continue
+                file.outputStream().use { z.copyTo(it) }
             }
         }
         // Native code loaded from here is kept read-only (Android 14 asks that of anything loaded at run time).

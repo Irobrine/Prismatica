@@ -16,6 +16,9 @@ import androidx.media3.datasource.cache.ContentMetadataMutations
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.prism.music.core.DataKind
+import com.prism.music.core.DataUse
+import com.prism.music.core.countedAs
 import com.prism.music.data.LibraryRepository
 import com.prism.music.data.db.PrismDatabase
 import com.prism.music.data.innertube.InnerTube
@@ -42,11 +45,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.serializer
 import okhttp3.OkHttpClient
@@ -65,14 +70,34 @@ private const val FIRST_FRAME_WAIT_MS = 5_000L
 private const val FIRST_FRAME_SETTLE_MS = 500L
 /** Online starts on which the one-off genre refresh is tried before it's left as done (see "genres_refreshed_1"). */
 private const val GENRE_REFRESH_TRIES = 3
+/** C23: cap Coil's in-memory cover cache at 12% of the app's memory class (Coil's default is 20%, ~51 MB on a 256 MB phone). */
+internal const val IMAGE_MEMORY_CACHE_PERCENT = 0.12
+/**
+ * C23 (1.9.1): the most of it on a phone with little memory ([com.prism.music.data.DevicePower.smallPhone]). Those report the
+ * same 256 MB memory class as phones with three times the memory, so 12% let a Galaxy A16 keep 30 MB of covers, most of
+ * them from album pages already closed. 16 MB holds a screen's covers, the player's and two or three full-width ones, so
+ * going back still shows them at once.
+ */
+internal const val IMAGE_MEMORY_CACHE_SMALL_PHONE = 16L * 1024 * 1024
+
+/** How much of the memory the covers may take on this device ([IMAGE_MEMORY_CACHE_PERCENT], [IMAGE_MEMORY_CACHE_SMALL_PHONE]). */
+internal fun imageMemoryCache(context: Context): coil3.memory.MemoryCache {
+    val share = coil3.memory.MemoryCache.Builder().maxSizePercent(context, IMAGE_MEMORY_CACHE_PERCENT).build()
+    if (!com.prism.music.data.DevicePower.smallPhone(context) || share.maxSize <= IMAGE_MEMORY_CACHE_SMALL_PHONE) return share
+    return coil3.memory.MemoryCache.Builder().maxSizeBytes(IMAGE_MEMORY_CACHE_SMALL_PHONE).build()
+}
 
 class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 
+    /** [container], or null while Prism is still starting: a content provider is asked before [onCreate] is done. */
+    val containerOrNull: AppContainer? get() = if (::container.isInitialized) container else null
+
     /**
      * Every image in Prism goes through here: covers saved on the phone are shown from their files (offline too, #54),
-     * and data saver asks for smaller pictures on mobile data (#40). The rest is Coil's usual memory and disk caching.
+     * and data saver asks for smaller pictures on mobile data (#40). The memory cache is capped (C23,
+     * [imageMemoryCache]) so cover-heavy album browsing stays bounded; the rest is Coil's usual disk caching.
      */
     override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader {
         val imageDiskCache = lazy {
@@ -85,6 +110,12 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         }
         return coil3.ImageLoader.Builder(context)
             .components {
+                // Coil's own client as it comes, refused in Offline mode and with its bytes counted (#845). The only
+                // network fetcher: Coil takes the first one that fits, so a second is never used.
+                add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = {
+                    OkHttpClient.Builder().addInterceptor(com.prism.music.data.OfflineMode.Interceptor())
+                        .apply { if (::container.isInitialized) addNetworkInterceptor(container.dataUse) }.build().countedAs(DataKind.COVERS)
+                }))
                 // First, so a cover kept on the phone is trimmed the same as one from the network (#92).
                 add(com.prism.music.data.VideoCoverInterceptor { ::container.isInitialized && container.settings.current.squareVideoCovers })
                 add(
@@ -98,6 +129,7 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
                 add(com.prism.music.data.DataSaverInterceptor { ::container.isInitialized && container.dataSaving() })
                 add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { if (::container.isInitialized) container.artworkHttp else OkHttpClient() }))
             }
+            .memoryCache { imageMemoryCache(context) }
             .diskCache { imageDiskCache.value }
             .build()
     }
@@ -140,6 +172,8 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
         super.onCreate()
         // Before anything shows a word: Prism's text in the listener's language (Strings.kt).
         Strings.resources = resources
+        // :core's text, logs and diagnostics through the phone's own (CoreWiring.kt).
+        CoreWiring.install()
         language = AppLanguage.shown(this)
         // A crash's details kept on the phone (Settings → About → Diagnostics), from the very start.
         CrashLog.install(this)
@@ -217,6 +251,14 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
                 runCatching { com.prism.music.data.scan.ScanRestoreWorker.schedule(this@PrismApp) }
             }
         }
+        // SimpleCache opens its own database the first time it is touched. Warm it on IO at app startup so a composition
+        // asking availableOffline() never has to construct it on the main thread (skipped under Robolectric so tests
+        // creating their own AppContainer don't collide on SimpleCache's folder lock).
+        if (android.os.Build.FINGERPRINT != "robolectric") {
+            container.scope.launch(kotlinx.coroutines.Dispatchers.IO) { container.warmPlayerCache() }
+        }
+        // Other Prism apps to share the Look with, looked up off the main thread.
+        container.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { container.familyLooks.look() } }
         // Long-press the app icon: Search, Recognize a song, Liked songs, Downloads (Reddit 1.7).
         // Off the main thread: it talks to the launcher's service and loads their icons, and start-up shouldn't wait.
         Thread({ runCatching { com.prism.music.AppShortcuts.publish(this) } }, "PrismShortcuts").start()
@@ -244,6 +286,9 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
             runCatching { com.prism.music.data.soundproof.SoundProofSyncWorker.schedule(this@PrismApp, spOn) }
             if (spOn) runCatching { container.soundProof.warm() }
         }
+        // The family door: another Prism app, if there is one, hears when the rows it shows change.
+        runCatching { com.prism.music.family.DoorLists.watch(container) }
+        com.prism.music.ui.components.onArtPalette = { url, palette -> com.prism.music.family.DoorNow.palette(this, url, palette) }
         // YouTube Music (live), 1.8.1: its job only while signed in and turned on; signing out stops it (read from its
         // preferences, so nothing is built for the many who never turn it on).
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -255,6 +300,20 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
                     )
                 }
                 was = signedIn
+            }
+        }
+        // plan-sync 1a: the account's likes and playlists read again when Prism comes back to the front (at most every five
+        // minutes), and every hour in the background while signed in (not on a TV); signing out stops the job.
+        container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            container.prismOpened.collect { runCatching { container.library.pullOnReturn() } }
+        }
+        container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            container.settings.flow.map { it.isLoggedIn }.distinctUntilChanged().collect { signedIn ->
+                runCatching {
+                    com.prism.music.data.AccountPullWorker.keepScheduled(
+                        signedIn, container.isTv, com.prism.music.data.AccountPullWorker.AppJobs(this@PrismApp),
+                    )
+                }
             }
         }
         container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -307,8 +366,12 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
                     container.visible, container.player.isPlaying, container.player.buffering,
                 ) { shown, playing, buffering -> shown || playing || buffering }.distinctUntilChanged().collectLatest { active ->
                     if (active) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        DataLine.start(container.dataUse)
+                        var turn = 0
                         while (true) {
                             runCatching { com.prism.music.playback.AudioDiagnostics.log("memory", MemoryLine.now()) }
+                            // Every 5 minutes, what the network brought and for what (#845).
+                            if (++turn % 10 == 0) runCatching { DataLine.next(container.dataUse)?.let { com.prism.music.playback.AudioDiagnostics.log("data", it) } }
                             kotlinx.coroutines.delay(30_000)
                         }
                     }
@@ -340,6 +403,26 @@ class PrismApp : Application(), coil3.SingletonImageLoader.Factory {
 }
 
 val Context.container: AppContainer get() = (applicationContext as PrismApp).container
+
+/**
+ * #845: the diagnostics' line of what the network brought since the last one ([DataUse]), beside what Android counted for
+ * Prism in that time: all of it, headers, encryption and web pages (sign-in) too, so what [DataUse] doesn't see shows.
+ */
+internal object DataLine {
+    private var phoneAt = -1L
+
+    private fun phone() = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
+
+    /** The log begins: what came before it isn't in its first line ([DataUse.total] has it). */
+    @Synchronized fun start(use: DataUse) { phoneAt = phone(); use.sinceLast() }
+
+    @Synchronized fun next(use: DataUse): String? {
+        val now = phone()
+        val phone = if (now >= 0 && phoneAt in 0..now) DataUse.size(now - phoneAt) else "unknown"
+        phoneAt = now
+        return use.sinceLast()?.let { "$it; Android counted $phone" }
+    }
+}
 
 /** One line of what this process's memory is made of, for diagnostics (in MB, as Android's own meminfo counts it). */
 internal object MemoryLine {
@@ -380,6 +463,48 @@ class AppContainer(val app: Application) {
 
     /** One of Prism's screens is showing (an activity is started); set by [PrismApp]. */
     val visible = MutableStateFlow(false)
+
+    /**
+     * The full player is up and its screen resumed, nothing of Prism's own over it ([com.prism.music.ui.player.TellsPlayerInSight]:
+     * the phone's player in [MainActivity], the TV's player page); [playerInSight] adds whether the screen is on.
+     */
+    val playerShown = MutableStateFlow(false)
+    /** The player screens seen now, each by its owner: an activity made anew overlaps the one it takes over from. */
+    private val playersSeen = HashSet<Any>()
+
+    /** A player screen ([owner]) is seen, or no longer; [playerShown] holds while any of them is. */
+    fun playerSeen(owner: Any, seen: Boolean) = synchronized(playersSeen) {
+        if (seen) playersSeen += owner else playersSeen -= owner
+        playerShown.value = playersSeen.isNotEmpty()
+    }
+
+    /**
+     * #845 (A16, third reading): someone can see the player: Prism on screen (the screen is on) with its full player up.
+     * Canvas loops for the songs ahead and music videos' sync measures wait for it: with the player closed and the
+     * screen off they came to 38 MB an hour nobody saw. A download's loop ("Save with downloads") doesn't wait.
+     */
+    fun playerInSight(): Boolean = visible.value && playerShown.value
+
+    /** A music video's picture is seen: the playback service says so ([com.prism.music.playback.PictureSight]). */
+    val pictureSeen = MutableStateFlow(false)
+    /** Lyrics are shown somewhere besides the player: over other apps, in the car, on the lock screen, the web remote. */
+    val lyricsShown = MutableStateFlow(false)
+    private val lyricsSeenBy = HashSet<Any>()
+
+    /** A place that shows the playing song's lyrics ([owner]) does so now, or no longer; [lyricsShown] holds while any does. */
+    fun lyricsSeen(owner: Any, seen: Boolean) = synchronized(lyricsSeenBy) {
+        if (seen) lyricsSeenBy += owner else lyricsSeenBy -= owner
+        lyricsShown.value = lyricsSeenBy.isNotEmpty()
+    }
+
+    /**
+     * #845: whether how far the playing video runs behind its song is of use to anyone now: the player is seen (the video,
+     * a Canvas made from it, or the lyrics), or the picture or the lyrics are somewhere else. Else it isn't measured.
+     */
+    fun syncWanted(): Boolean = playerInSight() || pictureSeen.value || lyricsShown.value
+    /** [syncWanted], followed. */
+    val syncWantedNow: kotlinx.coroutines.flow.Flow<Boolean> =
+        kotlinx.coroutines.flow.combine(visible, playerShown, pictureSeen, lyricsShown) { _, _, _, _ -> syncWanted() }
 
     /** Prism's own screen ([MainActivity]) was just opened: floating lyrics' Close ends there (not at the lock screen's player). */
     val prismOpened = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -430,6 +555,9 @@ class AppContainer(val app: Application) {
      */
     @Volatile var returningUser: Boolean? = null
 
+    /** 1.9.1: whether this run started on the first run's set-up (`FirstRunSetup`). Set once, with [returningUser]. */
+    @Volatile var setUpDue: Boolean? = null
+
     /**
      * Asks for notifications once ever, when Prism may not post them yet and is on screen to ask. Never over a coach tour
      * (1.8.8: First steps' like downloads the song, and Android's prompt covered the next step); not marked asked then,
@@ -449,6 +577,8 @@ class AppContainer(val app: Application) {
     val sleepPrefs = com.prism.music.data.prefs.SleepTimerPrefs(app)
     /** Looks (1.7.3): saved, Prism's own and shared looks, Undo for look changes, the day / night schedule. */
     val looks = com.prism.music.data.looks.LookStore(app, settings, scope)
+    /** "Same look in all Prism apps" (the family door): idle until another Prism app is installed. */
+    val familyLooks by lazy { com.prism.music.family.FamilyLooks(app, com.prism.music.family.PrismLookSide(settings, looks), visible, scope) }
     /** Looks people shared on GitHub (themes/ in Prism's repository), fetched only when the listener opens the list. */
     val lookGallery by lazy { com.prism.music.data.looks.LookGallery(http, java.io.File(app.filesDir, "looks"), { settings.lookKinds }) }
     /** "Customize this" (1.7.3): with it on, the mini player, tab bar, player and Home's sections open their own settings. */
@@ -483,11 +613,47 @@ class AppContainer(val app: Application) {
             }
         }
 
+    /** #845: the bytes each kind of request brought, for the diagnostics log only. */
+    val dataUse = DataUse()
+    val network = com.prism.music.data.NetworkState(app, initialOffline = settings.current.behavior.offlineMode)
+        .also { n -> dataUse.metered = { n.metered.value } }
+    init {
+        scope.launch {
+            var wasOffline = network.isOfflineMode()
+            settings.flow.map { it.behavior.offlineMode }.distinctUntilChanged().collect { on ->
+                network.setOfflineMode(on)
+                if (wasOffline && !on) scope.launch(Dispatchers.IO) { runCatching { resumeWaitingWork() } }
+                wasOffline = on
+            }
+        }
+    }
+
+    /** Re-enqueues one-time background work that exited early while Offline mode was on, only when items are waiting. */
+    internal suspend fun resumeWaitingWork() {
+        if (network.isOfflineMode()) return
+        if (db.recognitions().pending().isNotEmpty()) {
+            com.prism.music.data.recognize.RecognitionWorker.schedule(app)
+        }
+        val week = System.currentTimeMillis() - 7L * 86_400_000L
+        if (db.imports().toMatchCount(week) > 0) {
+            val mobile = app.getSharedPreferences(com.prism.music.data.imports.HistoryImports.PREFS, android.content.Context.MODE_PRIVATE)
+                .getBoolean("match_on_mobile", false)
+            com.prism.music.data.imports.ImportMatchWorker.enqueue(app, mobile)
+        }
+    }
+
+    /** The time for a party by link: the dates of YouTube's answers put a wrong clock right (nothing is asked for it). */
+    val networkTime = com.prism.music.playback.together.NetworkTime(System::currentTimeMillis, android.os.SystemClock::elapsedRealtime)
+
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .eventListenerFactory(usageEventListener())
+        .addInterceptor(com.prism.music.data.OfflineMode.Interceptor { network.isOfflineMode() })
+        .addNetworkInterceptor(com.prism.music.data.OfflineMode.Interceptor { network.isOfflineMode() })
         .apply { TestHooks.network?.let(::addInterceptor) }
+        .addNetworkInterceptor(dataUse)
+        .addNetworkInterceptor(networkTime)
         // A redirect to another host is answered without the first host's credentials: OkHttp drops Authorization itself,
         // but not a Cookie header set by hand (InnerTube's sign-in).
         .addNetworkInterceptor { chain ->
@@ -513,7 +679,7 @@ class AppContainer(val app: Application) {
         val ipv4 = chunks.newBuilder().dns(com.prism.music.data.stream.Ipv4OnlyDns()).build()
         val watch = com.prism.music.data.stream.StreamWatch { url, code, family -> resolverMade?.fetched(url, code, family) }
         http.newBuilder()
-            .addInterceptor(YouTubeStreamInterceptor(chunks, ipv4Client = ipv4, watch = watch))
+            .addInterceptor(YouTubeStreamInterceptor(chunks, ipv4Client = ipv4, watch = watch, refusedChunk = com.prism.music.data.stream.Media3RefusedChunk))
             .addNetworkInterceptor(com.prism.music.data.stream.NetFamily.Tag)
             .build()
     }
@@ -544,15 +710,14 @@ class AppContainer(val app: Application) {
     /** 1.8.7 §3.2: what plays for each row, one answer for playback, downloads, covers, history and lyrics. */
     val plays = com.prism.music.data.meta.PlaysAs(com.prism.music.data.meta.PlaysAs.fileIn(app.filesDir), scope, pickOf = { versions.picks.value[it] })
     val streams by lazy { StreamResolver(app, http, settings, innerTube).apply { versionOf = versions::streamedOf; resolverMade = this } }
-    val translator = com.prism.music.data.lyrics.LyricsTranslator(http, File(app.filesDir, "translations"))
+    val translator = com.prism.music.data.lyrics.LyricsTranslator(http.countedAs(DataKind.LYRICS), File(app.filesDir, "translations"))
     /** Artist pages' Wikipedia bios (1.8.2), kept with the artist pages. Asks nothing unless that switch is on. */
     val artistBios by lazy {
         val wikipedia = com.prism.music.data.WikipediaBios(http, "Prism/${BuildConfig.VERSION_NAME} (https://github.com/Yigder/Prism)")
         com.prism.music.data.ArtistBios(File(app.filesDir, "offline/bios"), wikipedia::find)
     }
-    val network = com.prism.music.data.NetworkState(app)
     /** Covers kept on the phone for downloads and the library, so they show offline. */
-    val artwork = com.prism.music.data.ArtworkStore(app, http) { quietNetwork() }
+    val artwork = com.prism.music.data.ArtworkStore(app, http.countedAs(DataKind.COVERS)) { quietNetwork() }
     /** When songs were first seen in each YouTube Music playlist, for Library → Songs' "Date added". */
     val playlistAdded = com.prism.music.data.PlaylistAdded(app)
     init {
@@ -571,13 +736,14 @@ class AppContainer(val app: Application) {
     val lastFm by lazy { com.prism.music.data.lastfm.LastFm(app, http, scope, paused = { dataSaving() }) }
     /** Per-song lyrics synced by the listener on this phone (1.8.9, S1). */
     val userLyrics = com.prism.music.data.lyrics.UserLyricsStore(File(app.filesDir, com.prism.music.data.lyrics.UserLyricsStore.DIR))
-    val lyrics = LyricsRepository(http, db.lyrics(), ytm) { settings.current }.apply {
-        choices = app.getSharedPreferences("lyrics_choice", android.content.Context.MODE_PRIVATE)
-        searchNames = app.getSharedPreferences("lyrics_search_as", android.content.Context.MODE_PRIVATE)
-        wordShifts = app.getSharedPreferences("lyrics_word_shift", android.content.Context.MODE_PRIVATE)
+    val lyrics = LyricsRepository(http.countedAs(DataKind.LYRICS), com.prism.music.data.lyrics.LyricsDaoCache(db.lyrics()), ytm) { settings.current }.apply {
+        versionNames = { com.prism.music.data.SongVersions.shared?.lyricsNames(it) }
+        choices = app.getSharedPreferences("lyrics_choice", android.content.Context.MODE_PRIVATE).asStore()
+        searchNames = app.getSharedPreferences("lyrics_search_as", android.content.Context.MODE_PRIVATE).asStore()
+        wordShifts = app.getSharedPreferences("lyrics_word_shift", android.content.Context.MODE_PRIVATE).asStore()
         userLyrics = this@AppContainer.userLyrics
         // I122: Downloads' lyric counts, worked out once per song and kept.
-        levelCache = app.getSharedPreferences("lyrics_level", android.content.Context.MODE_PRIVATE)
+        levelCache = app.getSharedPreferences("lyrics_level", android.content.Context.MODE_PRIVATE).asStore()
         rowStamps = { db.lyricsStamps().all() }
         online = { network.isOnline() }
         // #344: the same files "Save lyrics into your music files" writes to, read only once they're switched on.
@@ -589,10 +755,10 @@ class AppContainer(val app: Application) {
         enhancement = { s, l -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { enhance.overlay(s, l) } }
     }
     /** Search by a line of the lyrics, from the box itself (1.7.6). */
-    val lyricSearch = com.prism.music.data.lyrics.LyricSearch(http, ytm, db.lyricsSearch(), db.songs(), lyrics::textLines)
+    val lyricSearch = com.prism.music.data.lyrics.LyricSearch(http.countedAs(DataKind.LYRICS), ytm, db.lyricsSearch(), db.songs(), lyrics::textLines)
     /** The listener's own artist, album and genre on songs (1.8.3), shown everywhere without changing the file. */
     val metadata = com.prism.music.data.SongMetadata(app)
-    val meta = MetaRepository(http, db.meta(), metadata::genreOf) { dataSaving() }
+    val meta = MetaRepository(http, db.meta(), metadata::genreOf, { dataSaving() }, metered = network.metered)
     private val spotifyAuthPrefs by lazy {
         app.getSharedPreferences(com.prism.music.data.spotify.SpotifyStore.AUTH_PREFS, android.content.Context.MODE_PRIVATE).also {
             com.prism.music.data.spotify.SpotifySessionNow.watch(it)
@@ -603,7 +769,7 @@ class AppContainer(val app: Application) {
     /** Artwork fetches (Coil): always counted under [com.prism.music.data.UsageCategory.ARTWORK]. */
     val artworkHttp: OkHttpClient = http.newBuilder().eventListenerFactory(usageEventListener(com.prism.music.data.UsageCategory.ARTWORK)).build()
     /** Canvas fetches: always counted under [com.prism.music.data.UsageCategory.CANVAS]. */
-    private val canvasHttp: OkHttpClient = http.newBuilder().eventListenerFactory(usageEventListener(com.prism.music.data.UsageCategory.CANVAS)).build()
+    private val canvasHttp: OkHttpClient = http.countedAs(DataKind.VIDEO).newBuilder().eventListenerFactory(usageEventListener(com.prism.music.data.UsageCategory.CANVAS)).build()
 
     val canvas = com.prism.music.data.canvas.CanvasRepository(canvasHttp).apply {
         hiddenPrefs = app.getSharedPreferences("canvas_hidden", android.content.Context.MODE_PRIVATE)
@@ -630,13 +796,14 @@ class AppContainer(val app: Application) {
     }
     val videoSync by lazy { com.prism.music.playback.VideoSync(app, streamHttp, streams, scope) }
     /** Songs' tempo and edges, for Mix, and their loudness, for normalization. */
-    val mixTempo by lazy {
+    private val mixTempoMade = lazy {
         // Phones with few cores (or little memory, or Performance mode on): scans make way while the listener scrolls (#343).
         val slow = com.prism.music.playback.MixTempo.isSlowPhone(Runtime.getRuntime().availableProcessors(), com.prism.music.data.DevicePower.mayBeSlow(app), false)
         com.prism.music.playback.MixTempo.slowPhone = { slow || settings.current.performanceMode }
         com.prism.music.playback.MixTempo(app, streamHttp, streams, ::audioOnPhone, { yieldToPlaying(null) }, { player.isPlaying.value }, waves, traits, analysis,
-            buffering = { player.buffering.value })
+            buffering = { player.buffering.value }, saveAhead = ::saveForScan, onPhone = ::availableOffline)
     }
+    val mixTempo by mixTempoMade
     /**
      * The sound analysis (docs/audio-analysis.md): descriptors, machine tags, the sleep score and the audio similarity
      * autoplay reads; filled by the song scan, the daily job ([com.prism.music.analysis.AnalysisWorker]) and the listener.
@@ -654,6 +821,35 @@ class AppContainer(val app: Application) {
     val traits by lazy { com.prism.music.data.TraitsStore(db.traits(), scope) }
     /** Songs' loudness outlines, for the waveform progress bar (made by the song scan). */
     val waves by lazy { com.prism.music.data.SongWaves(app) }
+
+    /**
+     * #845: at Low, a song further up the queue (on screen) was fetched twice, its smallest file to measure it and the
+     * player's, as small, to play. There it's saved whole as the player streams it, and measured and played from that one
+     * copy. (The songs the player streams now and next are never saved here: the player has them open, and their scans
+     * wait for its copy, [com.prism.music.playback.MixTempo.measure].) The scan has made sure the network may be used, and
+     * has waited for the playing song. Blocking. Broken off part-way, the rest comes another time, never the other file on
+     * top; nor does it when it's stopped, whether or not anything had come yet.
+     */
+    private fun saveForScan(fetch: com.prism.music.playback.MixTempo.Fetch): com.prism.music.playback.MixTempo.Saved {
+        val id = fetch.id
+        val sizes = runCatching { streams.resolve(id).contentLength to streams.analysisAudio(id).contentLength }.getOrNull()
+        if (fetch.stopped) return com.prism.music.playback.MixTempo.Saved.STOPPED
+        if (sizes == null || !com.prism.music.playback.MixTempo.oneCopyDoes(sizes.first, sizes.second)) return com.prism.music.playback.MixTempo.Saved.NOT_SUITED
+        fun saved() = playerCache.getCachedBytes(songCacheKey(id), 0, Long.MAX_VALUE)
+        val before = saved()
+        warmUp(id, whole = true, cellular = true, waited = true) { w -> fetch.stopsWith(w::cancel) }
+        return when {
+            fetch.stopped -> com.prism.music.playback.MixTempo.Saved.STOPPED
+            saved() > before -> com.prism.music.playback.MixTempo.Saved.SAVED
+            else -> com.prism.music.playback.MixTempo.Saved.NOT_SUITED
+        }
+    }
+
+    /**
+     * #845: song [id] became the player's own to fetch (playing or next): what the queue's scan was fetching of it stops
+     * at once (what's saved of it stays), or it would come twice ([com.prism.music.playback.MixTempo.letGo]).
+     */
+    fun stopSavingAhead(id: String) { if (mixTempoMade.isInitialized()) mixTempo.letGo(id) }
 
     /**
      * Where the form actually heard ([formId]: a song, its music video, the version picked for it, a file on the phone)
@@ -875,17 +1071,13 @@ class AppContainer(val app: Application) {
     /** Recently played animated covers and loops together. */
     private val canvasRecentBytes: Long get() = if (isTv) com.prism.music.data.TvCacheRoom.CANVAS else 400L * 1024 * 1024
     val playerCache: SimpleCache by lazy {
-        SimpleCache(File(app.cacheDir, "song_cache"), cacheEvictor, databaseProvider)
+        SimpleCache(File(app.cacheDir, "song_cache"), cacheEvictor, databaseProvider).also { playerCacheOpen = true }
     }
     /** Whether [playerCache] is open already: a composition asks [availableOffline], which must never open it itself. */
     @Volatile private var playerCacheOpen = false
     /** Shrinks the song cache to fit, after Smart Downloads' space or its picks changed. */
-    fun trimSongCache() { scope.launch(Dispatchers.IO) { runCatching { cacheEvictor.trim(playerCache) } } }
-    init {
-        // SimpleCache opens its own database the first time it is touched. Warm it on IO so a composition asking
-        // availableOffline() never has to construct it (or open that database) on the main thread.
-        scope.launch(Dispatchers.IO) { runCatching { playerCache }.onSuccess { playerCacheOpen = true } }
-    }
+    fun trimSongCache(): kotlinx.coroutines.Job = scope.launch(Dispatchers.IO) { runCatching { cacheEvictor.trim(playerCache) } }
+    internal fun warmPlayerCache() { runCatching { playerCache }.onSuccess { playerCacheOpen = true } }
     val downloadCache: SimpleCache by lazy {
         SimpleCache(File(app.filesDir, "downloads"), NoOpCacheEvictor(), databaseProvider)
     }
@@ -948,8 +1140,24 @@ class AppContainer(val app: Application) {
     val taste = com.prism.music.data.TasteRepository(this)
     /** Playlists and saved albums kept on the phone (no account needed). */
     val prismLibrary = com.prism.music.data.PrismLibrary(java.io.File(app.filesDir, "library")).also { lib ->
+        lib.addDeleteListener { library.playlistDeleted(it) }
         lib.onDeleted = { id -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { transitions.forgetPlaylist(id) } } }
     }
+    /**
+     * Sync 1b: Prism's playlists kept in the YouTube account (off as Prism comes). Follows Prism's playlists and the
+     * switch from the start; [com.prism.music.data.PrismPlaylistMirror.ask] is the pairing flow's one question.
+     */
+    val playlistMirror = com.prism.music.data.PrismPlaylistMirror(
+        java.io.File(app.filesDir, "library"), prismLibrary, com.prism.music.data.mirror.YouTubeMirrorAccount(ytm), settings, scope,
+        leaveOut = ::mirrorLeavesOut,
+    )
+
+    /**
+     * Release check 1.9.0 B3: the Prism playlists the YouTube mirror leaves out, as copies another source keeps in step:
+     * Bring over's copies of the account's own playlists ([com.prism.music.data.PrismAccount.Profile.brought]) and
+     * Spotify's playlists kept in Prism.
+     */
+    fun mirrorLeavesOut(id: String): Boolean = id in account.profile.value?.brought?.values.orEmpty() || spotify.keepsFromSpotify(id)
     /**
      * The listener's own transitions between two songs of a playlist (1.8.8, Mix it yourself): read when the queue's
      * playlist is asked about, never at start. Made once, it clears out rows unused for a year.
@@ -1009,7 +1217,7 @@ class AppContainer(val app: Application) {
         com.prism.music.data.SmartMeasure(
             scope,
             { id, network -> mixTempo.measure(id, network = network, key = true, deferToPlaying = true) },
-            { !network.isMeteredNow() },
+            { !this.network.isOfflineMode() && !this.network.isMeteredNow() },
             cellular = { settings.current.mix.tempoOnCellular },
             checkpoints = scanCheckpoints,
         )
@@ -1037,7 +1245,7 @@ class AppContainer(val app: Application) {
             // Two at once on a phone that can spare them: one song's decoding overlaps the other's analysis (1.9).
             // As many at once as the phone has the cores and memory for (1.4.2: up to 4 with the large heap).
             { mixTempo.walkWidth() },
-            unmetered = { !network.isMeteredNow() },
+            unmetered = { !network.isOfflineMode() && !network.isMeteredNow() },
             // A song that couldn't be measured (a stream that can't play) can be kept from being scanned again, and let back.
             skipped = { id -> mixTempo.skipped(id) },
             skip = { ids -> mixTempo.skip(ids) },
@@ -1077,7 +1285,7 @@ class AppContainer(val app: Application) {
             { id -> loudnessIndex.formId(id, null) },
             // As many at once as the phone has the cores and memory for (1.4.2: up to 4 with the large heap).
             { mixTempo.walkWidth() },
-            unmetered = { !network.isMeteredNow() },
+            unmetered = { !network.isOfflineMode() && !network.isMeteredNow() },
             skipped = { id -> mixTempo.skipped(id) },
             skip = { ids -> mixTempo.skip(ids) },
             unskipAll = { mixTempo.unskipAll() },
@@ -1196,7 +1404,8 @@ class AppContainer(val app: Application) {
             artistPrefs.repairBroughtStars(followed, signedIn)
         }
     }
-    val downloads by lazy { DownloadRepository(app, this, scope) }
+    private val downloadsMade = lazy { DownloadRepository(app, this, scope) }
+    val downloads by downloadsMade
 
     val videoState = kotlinx.coroutines.flow.MutableStateFlow<Map<String, com.prism.music.download.VideoDownload>>(emptyMap())
     /**
@@ -1328,8 +1537,25 @@ class AppContainer(val app: Application) {
      */
     val enhancing: Boolean get() =
         enhanceMade.isInitialized() && enhance.tasks.value.any { it.state == "queued" || it.state == "running" }
+    /** 1.9.0 Karaoke (preview): Sing's score of the singer's pitch; idle until its score is on screen. */
+    val karaoke by lazy { com.prism.music.playback.karaoke.Karaoke(this) }
     val dj = com.prism.music.playback.DjMode()
-    val exclusions by lazy { com.prism.music.data.foryou.Exclusions(app) }
+    val exclusions by lazy {
+        com.prism.music.data.foryou.Exclusions(app).also { ex ->
+            // I335 (1.9.0): folded into SoundProof when enabled; also respects skipAiSongs.
+            ex.aiSongs = com.prism.music.data.foryou.AiSongs(
+                enabled = { settings.current.behavior.skipAiSongs || settings.current.soundProof.enabled },
+                list = { aiArtists },
+                allowed = { ex.aiAllowed.value },
+                ask = { id -> com.prism.music.data.innertube.AiLabel.check(innerTube, id) },
+            )
+        }
+    }
+    /** I335: read from assets/ai_artists.txt the first time the switch needs it (about 30 KB). */
+    private val aiArtists by lazy {
+        runCatching { app.assets.open("ai_artists.txt").use { com.prism.music.data.innertube.AiArtistList.parse(it.readBytes().decodeToString()) } }
+            .getOrDefault(com.prism.music.data.innertube.AiArtistList.EMPTY)
+    }
     val soundProof by lazy { com.prism.music.data.soundproof.SoundProofRepository(this) }
     val genreCatalog by lazy { com.prism.music.data.meta.GenreCatalog(app, http) }
     val customGenrePlaylists by lazy { com.prism.music.data.foryou.CustomGenrePlaylists(app) }
@@ -1372,7 +1598,7 @@ class AppContainer(val app: Application) {
     val discord = com.prism.music.playback.DiscordPresence(app, http, scope)
     init {
         scope.launch {
-            settings.flow.collect { s -> discord.setEnabled(s.discordPresence && discord.signedIn) }
+            settings.flow.collect { s -> discord.setEnabled(s.discordPresence && discord.signedIn && !s.behavior.offlineMode) }
         }
     }
 
@@ -1411,32 +1637,119 @@ class AppContainer(val app: Application) {
 
     /** Prism Connect: playback moving between Prism devices on the same Wi-Fi. */
     val handoff by lazy { com.prism.music.connect.Handoff(app, this) }
-    /** Play on a PC: the phone's finished sound to Prismatica Bridge over Bluetooth (docs/pc-bridge.md). */
-    val pcBridge by lazy { com.prism.music.bridge.PcBridge(app, this) }
-    /** The PC's own copy of the library (docs/pc-library-sync.md, "The sync"): kept per PC, run over the bridge's link. */
-    val pcLibrarySync by lazy { com.prism.music.bridge.PcLibrarySync.forApp(this) }
-    init {
-        // The library messages' handlers go on now, at construction: the link may greet (and the PC send its LIBRARY)
-        // before anything waits on a setting, and a handler registered later would miss it.
-        // Lyrics the PC times while the phone is away (package 9): the plan sent ahead, and its results taken in.
-        pcLibrarySync.lyricsPlanner = com.prism.music.bridge.PcLyricsPlanner { song, _, pcHoldsAudio ->
-            // The PC won't hold the audio: nothing to time it against, and no plan kept for an answer unusable there.
-            if (!pcHoldsAudio) null else enhance.pcLyricsAsk(song)?.let { a ->
-                // Wants 0 (a current `pc:` record is here): nothing to time, no plan kept.
-                val asks = a.wants != com.prism.music.bridge.BridgeLibraryProtocol.WANTS_NO
-                com.prism.music.bridge.PcLyricsPlan(
-                    a.lyricsHash, a.language.name, a.wants,
-                    if (asks) com.prism.music.bridge.wirePlanHash(a.planHash) else 0,
-                    if (asks) com.prism.music.bridge.wirePlan(a.plan) else emptyList(),
-                )
+    /**
+     * Phone/desktop sync on this phone (plan-sync.md Part 2): the adapters' runner on the phone's stores, its requests
+     * over [syncLink] (each session's account check first, then data), other devices' requests answered by it, and the
+     * engine forgetting a pairing as it goes. Never on a TV (its link never starts). Made off the main thread by [sync]'s
+     * controls once a computer is paired (at start too: see the container's last `init`), or by the hourly worker.
+     */
+    val phoneSync: com.prism.music.sync.PhoneSync get() = phoneSyncLazy.value
+    private val phoneSyncLazy = lazy {
+        com.prism.music.sync.PhoneSync.of(this, handoff.syncPairings).also { s ->
+            s.start(app)
+            if (!handoff.isTv) {
+                com.prism.music.sync.link.SyncLinkTransport.plug(s.runner, syncLink, syncGate, handoff.syncPairings, scope, live = liveLink) { android.util.Log.w("PrismSync", it) }
             }
         }
-        // Plans no PC answered in two months go when a run starts.
-        pcLibrarySync.prunePlans = { enhanceStore.prunePcPlans() }
-        pcLibrarySync.start()
-        com.prism.music.bridge.PcLibraryResults.forApp(this@AppContainer).start()
-        // Render mode copies from what the PC holds (it asks this inventory, and marks forms it misses).
-        pcBridge.inventory = pcLibrarySync.inventory
+    }
+    /** GPU lyrics alignment & vocal separation offloaded to a paired Prismatica Desktop over [phoneSync]'s encrypted channel. */
+    val enhanceOffload by lazy { com.prism.music.sync.EnhanceOffloadClient(syncLink, scope) }
+    private val syncGate by lazy { com.prism.music.sync.link.SyncAccountGate({ handoff.ensureSyncAccount() }, handoff.syncPairings) }
+
+    /**
+     * "Playing on your other device" (1.9.1, `live_view`, off by default): what a computer paired for sync plays, and its
+     * controls, over [syncLink]. Asks for nothing while off, hidden or with nothing paired; never on a TV.
+     */
+    val live: com.prism.music.sync.live.LiveRemote get() = liveLink
+    private val liveLink by lazy {
+        com.prism.music.sync.live.LiveLink(
+            syncLink, syncGate, handoff.syncPairings, handoff, com.prism.music.sync.live.PhoneLive(app, player, handoff, scope),
+            on = settings.flow.map { it.behavior.liveView }.stateIn(scope, SharingStarted.Eagerly, settings.current.behavior.liveView),
+            shown = visible, scope = scope, computers = true,
+        ).also { if (!handoff.isTv) it.start() }
+    }
+    /**
+     * Phone/desktop sync's controls: Settings → Sync and the setup after a computer pairs read it. Cheap on the main
+     * thread: [phoneSync]'s runner is made off it, once a computer is paired or a sync is asked for.
+     */
+    @get:Synchronized @set:Synchronized
+    var sync: com.prism.music.sync.control.SyncControl
+        get() = syncSet ?: com.prism.music.sync.control.DeferredSyncControl(
+            handoff.syncPairings, scope,
+            failedWords = { app.getString(com.prism.music.sync.SyncWords.reasonId(com.prism.music.sync.SyncFailure.DATA)) },
+            log = { android.util.Log.w("PrismSync", it) },
+        ) { phoneSync.control }.also { syncSet = it }
+        set(v) { syncSet = v }
+
+    /**
+     * What a paired computer can be given once, on the listener's word (I378): Last.fm, the word to sign in to Spotify
+     * there, the settings kept on each device. Over [phoneSync]'s link, beside its syncs and never part of one.
+     */
+    val once: com.prism.music.sync.once.OnceOffers by lazy {
+        com.prism.music.sync.once.OnceOffers(
+            handoff.pairingStore, handoff.syncPairings,
+            com.prism.music.sync.once.OnceSender(handoff.syncPairings, { phoneSync.runner.transport }),
+            mine = { onceMine() }, settings = { com.prism.music.sync.OnceSettings.of(settings) }, scope = scope,
+        )
+    }
+
+    /** What this phone is signed in to: Last.fm with its key, Spotify only as how it's connected (never a token or cookie). */
+    private fun onceMine(): com.prism.music.sync.once.OnceOffers.Mine {
+        val tag = lastFm.appTag
+        val user = lastFm.user.value
+        val key = lastFm.sessionKey()
+        val store = com.prism.music.data.spotify.SpotifyStore.Companion
+        return com.prism.music.sync.once.OnceOffers.Mine(
+            lastFm = if (tag != null && !user.isNullOrBlank() && key != null) com.prism.music.sync.once.OnceLastFm(user, key, tag) else null,
+            spotify = when {
+                !store.connectedIn(spotifyAuthPrefs) -> null
+                store.sessionIn(spotifyAuthPrefs) -> com.prism.music.sync.once.OnceSpotify()
+                else -> spotify.store.clientId.takeIf { com.prism.music.data.spotify.SpotifyOAuth.validClientId(it) }?.let { com.prism.music.sync.once.OnceSpotify(it) }
+            },
+        )
+    }
+
+    /** Whether [phoneSync] has been made (tests). */
+    val phoneSyncMade: Boolean get() = phoneSyncLazy.isInitialized()
+    private var syncSet: com.prism.music.sync.control.SyncControl? = null
+
+    /**
+     * The once-only "Keep Prism's playlists in your YouTube account?" sheet (D2) at a sync pairing: the playlist mirror's
+     * own ([com.prism.music.data.PrismPlaylistMirror.ask]: once ever, `playlist_mirror_offered`; off until Yes).
+     */
+    @Volatile var mirrorOffer: com.prism.music.sync.control.MirrorOffer = com.prism.music.sync.control.MirrorOffer { playlistMirror.ask() }
+
+    /** The phone's home network for sync: Wi-Fi or Ethernet, never mobile data or a VPN. */
+    private val syncHome by lazy { com.prism.music.sync.link.AndroidSyncHome(app) }
+
+    /**
+     * Home-network sync's transport (plan-sync.md Part 2): only for the computers the setup marked for sync
+     * ([com.prism.music.connect.Handoff.syncPairings]), only on the home network (bound to its address, answering its
+     * subnet only, started again when it changes), never on a TV. The sync engine answers through its handler.
+     */
+    val syncLink: com.prism.music.sync.link.SyncNode by lazy {
+        com.prism.music.sync.link.SyncNode(
+            me = { handoff.device },
+            kind = com.prism.music.sync.link.SyncIds.KIND_PHONE,
+            pairings = handoff.syncPairings,
+            home = syncHome.home,
+            discovery = {
+                com.prism.music.sync.link.AndroidSyncDiscovery(app.getSystemService(android.net.nsd.NsdManager::class.java), scope, syncHome.network) {
+                    if (syncLink.patient) com.prism.music.sync.link.AndroidSyncDiscovery.PATIENT_RESOLVE_MS else com.prism.music.sync.link.AndroidSyncDiscovery.RESOLVE_MS
+                }
+            },
+            scope = scope,
+            kindOf = handoff::kindOf,
+            // Calls go out on the home Wi-Fi or Ethernet itself, never through a VPN or mobile data.
+            bind = { s -> (syncHome.network ?: throw java.io.IOException("no home network")).bindSocket(s) },
+            // Each computer's last address that worked: called directly when mDNS doesn't find it.
+            addresses = app.getSharedPreferences(SYNC_ADDRESSES, 0).let { p ->
+                com.prism.music.sync.link.SyncAddressBook.Saved({ p.getString("a", null) }, { p.edit().putString("a", it).apply() })
+            },
+        )
+    }
+    init {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { if (!handoff.isTv) syncLink.start() }
     }
     init {
         // Force TV mode (Settings → Speakers, TVs & browser): read now, before the first screen asks what this device is
@@ -1465,6 +1778,19 @@ class AppContainer(val app: Application) {
                 if (change == com.prism.music.ui.tv.TvModeChange.CHANGED && up) handoff.refreshAdvertise()
                 lastTv = forced
             }
+        }
+        scope.launch {
+            // Phone/desktop sync: a sign-in to another YouTube account drops this phone's sync marks, even while its data
+            // sync id isn't known yet (a switch seen from the session itself); marks made meanwhile take the id once it
+            // arrives. Signing out keeps them.
+            var before: com.prism.music.sync.control.SyncSession? = null
+            settings.flow.map { com.prism.music.sync.control.SyncSession.of(it.isLoggedIn, it.cookie, it.authUser, it.dataSyncId, it.accountEmail) }
+                .distinctUntilChanged()
+                .collect { now ->
+                    if (com.prism.music.sync.control.SyncSession.switched(before, now)) handoff.syncPairings.accountSwitched()
+                    handoff.syncPairings.accountChanged(now?.let { com.prism.music.sync.control.SyncAccount.key(it.dataSyncId) })
+                    before = now
+                }
         }
         // White light / Spectrum: the home-screen widgets are drawn again to match.
         scope.launch {
@@ -1498,6 +1824,7 @@ class AppContainer(val app: Application) {
      */
     fun availableOffline(id: String): Boolean =
         id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) || versions.fileOf(id) != null ||
+            (downloadsMade.isInitialized() && downloads.downloads.value[id]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED) ||
             downloadState.value[id]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED ||
             cachedWhole(id)
 
@@ -1508,6 +1835,7 @@ class AppContainer(val app: Application) {
      */
     fun availableOfflineOrUnknown(id: String): Boolean =
         id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) || versions.fileOf(id) != null ||
+            (downloadsMade.isInitialized() && downloads.downloads.value[id]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED) ||
             downloadState.value[id]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED ||
             (!playerCacheOpen && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) || cachedWhole(id)
 
@@ -1645,14 +1973,18 @@ class AppContainer(val app: Application) {
                 sound ?: song,
                 videoLeg = uri.getQueryParameter("leg") == "video" && (sound == null || sound == song),
                 accountOverride = altAccount,
-            )
+                qualityOverride = if (useCaches) null else settings.current.behavior.downloadQuality.audioQuality,
+            ) { picked ->
+                // #845: what's loaded of it stays with it when its link is renewed on another network.
+                if (useCaches) readFormat(cacheFormats, id)?.takeIf { before ->
+                    val metered = app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+                    CachedFormat.stays(before, picked, spec.position, playerCache.getCachedBytes(id, 0, Long.MAX_VALUE), metered)
+                } else null
+            }
         } catch (e: Exception) {
             throw com.prism.music.data.stream.SongStreamException(song, e.message ?: tr(R.string.couldn_t_resolve_stream), e)
         }
-        // The song's start was saved ahead from another format (the network changed since, so another quality
-        // was picked): bytes of two formats can't be stitched together, so that start goes.
         val format = CachedFormat.of(s)
-        prebuffered.remove(id)?.let { was -> if (!was.sameFile(format)) runCatching { playerCache.removeResource(id) } }
         if (useCaches) cacheFormat(id, format) else downloadFormat(id, format, spec.position)
         streamDetails[song] = (if (useCaches) "Streaming" else "Downloading") to s
         if (useCaches) onStreamResolved?.invoke(song)
@@ -1716,7 +2048,7 @@ class AppContainer(val app: Application) {
         if (before == format) return
         // 1.8.7 (plan 4.2): another file of the same itag (another length, the volume-levelled variant) isn't joined
         // on either: that made a malformed WebM that stopped seconds in. What's cached of it goes, not mixed.
-        if (!mayAddFormat(before, format, playerCache.getCachedBytes(id, 0, Long.MAX_VALUE) > 0)) {
+        if (!CachedFormat.mayAdd(before, format, playerCache.getCachedBytes(id, 0, Long.MAX_VALUE) > 0)) {
             runCatching { playerCache.removeResource(id) }
             com.prism.music.playback.AudioDiagnostics.log("stream", "$id came as ${format.encode()}, not ${before?.encode() ?: "unrecorded"} as cached: its cached part goes")
         }
@@ -1730,7 +2062,7 @@ class AppContainer(val app: Application) {
     private fun sameFormat(key: String, format: CachedFormat): Boolean {
         val before = readFormat(cacheFormats, key)
         val cached = playerCache.getCachedBytes(key, 0, Long.MAX_VALUE) > 0
-        if (!mayAddFormat(before, format, cached)) {
+        if (!CachedFormat.mayAdd(before, format, cached)) {
             com.prism.music.playback.AudioDiagnostics.log("stream", "$key: not saved ahead as ${format.encode()}, its cached part is ${before?.encode() ?: "unrecorded"}")
             return false
         }
@@ -1745,6 +2077,14 @@ class AppContainer(val app: Application) {
         cacheFormats.edit().remove(key).apply()
     }
 
+    /**
+     * A feed episode's cached spans go (I299, #817): the host sent another file than the one cached. Its only key is the
+     * episode's id ([rssDataSourceFactory]). Blocking (the cache's own lock), so off the main thread.
+     */
+    fun forgetRssAudio(id: String) {
+        runCatching { playerCache.removeResource(id) }
+    }
+
     /** A download was removed (or is being fetched again): its format no longer binds the next one. */
     fun forgetDownloadFormat(id: String) = downloadFormats.edit().remove(id).apply()
 
@@ -1754,20 +2094,14 @@ class AppContainer(val app: Application) {
     companion object {
         /** The mark on a streamed song's key: Downloads holds no such key ([playbackDataSourceFactory]). */
         private const val STREAMED = "streamed:"
+        /** The swipe feed's googlevideo chunk ([feedHttp]). */
+        private const val FEED_CHUNK_BYTES = 256L * 1024
 
         /** The saved preferences [downloadSoundOf] reads (with the downloads in a backup). */
         const val DOWNLOAD_SOUNDS = "download_sound_from"
 
-        /**
-         * Records [id]'s full length in [cache] once all of it is saved there. The cache only learns a length from a
-         * request without one (a song played through); Load ahead's request names its length, so a song it saved whole
-         * didn't count as whole, and offline Prism asked the network for it and skipped it (#213).
-         */
-        /**
-         * Bytes of [now] may join what's cached of a song: nothing is ([cached] false), or it came as the same file
-         * ([before]: the same itag and length, [CachedFormat.sameFile]; null when it wasn't recorded, which isn't taken on trust).
-         */
-        internal fun mayAddFormat(before: CachedFormat?, now: CachedFormat, cached: Boolean): Boolean = CachedFormat.mayAdd(before, now, cached)
+        /** Sync's computers' last addresses that worked ([syncLink]): this phone's network, never in a backup. */
+        const val SYNC_ADDRESSES = "sync_link_addresses"
 
         /**
          * The key a music video's picture is read by ([videoDataSourceFactory]); [whole]: all of it is saved in Downloads.
@@ -1785,14 +2119,16 @@ class AppContainer(val app: Application) {
         internal fun forgetsRefused(upstream: DataSource, invalidate: (String, Boolean) -> Unit): DataSource =
             ForgetOnForbidden(upstream) { key, code -> invalidate(key.removePrefix(STREAMED).removePrefix("video:"), code == 403) }
 
+        /**
+         * Records [id]'s full length in [cache] once all of it is saved there. The cache only learns a length from a
+         * request without one (a song played through); Load ahead's request names its length, so a song it saved whole
+         * didn't count as whole, and offline Prism asked the network for it and skipped it (#213).
+         */
         fun markWhole(cache: Cache, id: String, length: Long) {
             if (length <= 0 || !cache.isCached(id, 0, length)) return
             runCatching { cache.applyContentMetadataMutations(id, ContentMetadataMutations().also { ContentMetadataMutations.setContentLength(it, length) }) }
         }
     }
-
-    /** Songs whose first seconds [warmUp] saved into the song cache, and the file they came from. */
-    private val prebuffered = ConcurrentHashMap<String, CachedFormat>()
 
     /**
      * Gets a song ready to start the moment it's picked: its stream is resolved (the slow part, 1–2 s through
@@ -1803,25 +2139,29 @@ class AppContainer(val app: Application) {
         id: String, whole: Boolean = false, cellular: Boolean = false,
         /** For Sing: waits while the player loads even the song itself, so the two never fetch it side by side. */
         forSing: Boolean = false,
+        /** The caller has waited for the playing song already ([waitForPlaying]). */
+        waited: Boolean = false,
         /** Handed the download as it starts (Sing stops it when it lets go of the song). */
         writer: ((androidx.media3.datasource.cache.CacheWriter) -> Unit)? = null,
     ) {
         if (id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX)) return // a file on the phone is ready already
         if (versions.fileOf(id) != null) return // and so is one picked to play in the song's place
         if (id.startsWith(com.prism.music.data.model.Song.RSS_PREFIX)) return // an hour of a feed's audio isn't fetched on the chance
+        if (network.isOfflineMode()) return
         if (downloadCache.fullyCached(id, 0, C.LENGTH_UNSET.toLong())) return
+        // Whole in the song cache too: it plays from there, with nothing to look up (#845).
+        if (playerCache.fullyCached(songCacheKey(id), 0, C.LENGTH_UNSET.toLong())) return
         // Data saver on mobile data pauses prefetching ahead (a song opened for Sing is the listener's own ask).
         if (dataSaving() && !forSing) return
-        yieldToPlaying(if (forSing) null else id)
+        if (!waited) yieldToPlaying(if (forSing) null else id)
         val s = runCatching { streams.resolve(id) }.getOrNull() ?: return // live streams and failures: nothing to save
-        val metered = network.isMeteredNow()
+        val metered = app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
         // On mobile data only when allowed (Settings → Load ahead on mobile data).
         if (metered && !cellular) return
         // [whole] (Settings → Load ahead): the whole song, so it plays without buffering; it needs the stream's size.
         if (whole && s.contentLength <= 0) return
         // Saved under the key the player reads it by (a picked version's own, [songCacheKey]).
         val key = songCacheKey(id)
-        if (!whole && prebuffered.containsKey(key)) return
         val bytes = if (whole) s.contentLength else PREBUFFER_BYTES.let { if (s.contentLength > 0) minOf(it, s.contentLength) else it }
         if (playerCache.isCached(key, 0, bytes)) return
         // Never added to a part cached in another format (1.8.1): the player's own stream keeps to the format it began
@@ -1835,11 +2175,8 @@ class AppContainer(val app: Application) {
         val upstream = forgetsRefused(OkHttpDataSource.Factory(streamHttp).createDataSource()) { song, refused -> streams.invalidate(song, refused) }
         val source = CacheDataSource(playerCache, upstream)
         runCatching { androidx.media3.datasource.cache.CacheWriter(source, spec, null, null).also { writer?.invoke(it) }.cache() }
-            .onSuccess {
-                prebuffered[key] = format
-                // Saved whole: say so, so it plays from here offline too (#213).
-                if (whole) markWhole(playerCache, key, s.contentLength)
-            }
+            // Saved whole: say so, so it plays from here offline too (#213).
+            .onSuccess { if (whole) markWhole(playerCache, key, s.contentLength) }
             .onFailure { android.util.Log.w("PrismStream", "Couldn't save the start of $id ahead: $it") }
     }
 
@@ -1858,9 +2195,7 @@ class AppContainer(val app: Application) {
             android.os.SystemClock.elapsedRealtime() - songStartedAt > 1_000
         if (!quiet) Thread.sleep(250)
         val until = android.os.SystemClock.elapsedRealtime() + YIELD_MS
-        while (player.buffering.value && (id == null || player.currentSong.value?.id != id) && android.os.SystemClock.elapsedRealtime() < until) {
-            Thread.sleep(150)
-        }
+        while (playingLoads(id) && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(150)
     }
 
     /**
@@ -1883,6 +2218,17 @@ class AppContainer(val app: Application) {
         return if (file != null) song.toMediaItem(localFile = file, localReady = true) else song.toMediaItem()
     }
 
+    /**
+     * [yieldToPlaying] without holding a thread, and over as soon as the job is cancelled (1.9.1): each skip waited on a
+     * thread of its own, so a run of quick skips on a slow connection took them all, and saving a setting waited too.
+     */
+    suspend fun waitForPlaying(id: String?) {
+        kotlinx.coroutines.delay(250)
+        val until = android.os.SystemClock.elapsedRealtime() + YIELD_MS
+        while (playingLoads(id) && android.os.SystemClock.elapsedRealtime() < until) kotlinx.coroutines.delay(150)
+    }
+
+    private fun playingLoads(id: String?): Boolean = player.buffering.value && (id == null || player.currentSong.value?.id != id)
     /**
      * Download cache → song cache → network, with prism:// URIs resolved lazily. Only a whole download is read from
      * Downloads: a song that streams (or plays from the song cache) has its key marked [STREAMED], which Downloads never
@@ -1908,12 +2254,51 @@ class AppContainer(val app: Application) {
     }
 
     /**
+     * 1.9.0 swipe feed: googlevideo read in 256 KB chunks, not the player's 1 MB ones (each with the next fetched ahead).
+     * A card reads a few KB of the file's header and ~0.3 MB of its clip; with 1 MB chunks a 20 s snippet cost ~2.8 MB on
+     * the wire in the trial, with these and a clip ~1.35 MB (`.claude/trials-1.9.0/feed.md`).
+     */
+    private val feedHttp: OkHttpClient by lazy {
+        val chunks = http.newBuilder().addNetworkInterceptor(com.prism.music.data.stream.NetFamily.Tag).build()
+        val ipv4 = chunks.newBuilder().dns(com.prism.music.data.stream.Ipv4OnlyDns()).build()
+        val watch = com.prism.music.data.stream.StreamWatch { url, code, family -> resolverMade?.fetched(url, code, family) }
+        http.newBuilder()
+            .addInterceptor(YouTubeStreamInterceptor(chunks, chunkSize = FEED_CHUNK_BYTES, ipv4Client = ipv4, watch = watch, refusedChunk = com.prism.music.data.stream.Media3RefusedChunk))
+            .addNetworkInterceptor(com.prism.music.data.stream.NetFamily.Tag)
+            .build()
+    }
+
+    /**
+     * The swipe feed's songs (prism://audio/<id>): the same lookup, Downloads and song cache as the player's
+     * ([playbackDataSourceFactory]), so "Play the whole song" starts on the bytes a card already has, but fetched in
+     * [feedHttp]'s small chunks. A link YouTube turns away is forgotten, so the card's one retry gets a fresh one.
+     */
+    fun feedDataSourceFactory(): DataSource.Factory {
+        val upstream = DataSource.Factory { forgetsRefused(OkHttpDataSource.Factory(feedHttp).createDataSource()) { song, refused -> streams.invalidate(song, refused) } }
+        val songCache = CacheDataSource.Factory()
+            .setCache(playerCache)
+            .setCacheKeyFactory { it.key?.removePrefix(STREAMED) ?: it.uri.toString() }
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val downloadsFirst = CacheDataSource.Factory()
+            .setCache(downloadCache)
+            .setUpstreamDataSourceFactory(songCache)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        return ResolvingDataSource.Factory(downloadsFirst) { spec -> resolveAudio(spec, true) }
+    }
+
+    /** [com.prism.music.data.podcast.RssGuard]'s client for a feed's own files, its bytes counted too (#845). */
+    private fun rssHttp(kind: DataKind): OkHttpClient =
+        com.prism.music.data.podcast.RssGuard.audioClient(TestHooks.network).newBuilder().addNetworkInterceptor(dataUse).build().countedAs(kind)
+
+    /**
      * An episode from a feed: the song cache (it's seeked around in, as any episode is), then its own audio link through
      * [com.prism.music.data.podcast.RssGuard]'s client, which holds nothing of YouTube's.
      */
     private fun rssDataSourceFactory(): DataSource.Factory {
         val feedHttp = OkHttpDataSource.Factory(
-            com.prism.music.data.podcast.RssGuard.audioClient(TestHooks.network).newBuilder()
+            rssHttp(DataKind.AUDIO).newBuilder()
                 .eventListenerFactory(usageEventListener(com.prism.music.data.UsageCategory.AUDIO))
                 .build(),
         )
@@ -1940,13 +2325,28 @@ class AppContainer(val app: Application) {
             .setUpstreamDataSourceFactory { ForgetOnForbidden(http.createDataSource()) { key, code -> streams.invalidate(key.removePrefix(STREAMED).removePrefix("video:"), refused = code == 403) } }
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        return ResolvingDataSource.Factory(downloadsFirst) { spec ->
+        val songs = ResolvingDataSource.Factory(downloadsFirst) { spec ->
             val id = spec.uri.lastPathSegment
             if (spec.uri.scheme != "prism" || id == null) spec
             else if (downloadCache.fullyCached("video:$id", spec.position, spec.length)) spec.buildUpon().setKey(pictureKey(id, whole = true)).build()
             else spec.buildUpon().setUri(resolveVideoUrl(id)).setKey(pictureKey(id, whole = false)).build()
         }
+        val rss = rssVideoDataSourceFactory()
+        return DataSource.Factory { com.prism.music.data.podcast.RssOrSongSource(rss.createDataSource(), songs.createDataSource()) }
     }
+
+    /**
+     * I307b: an episode from a feed that publishes a video file, in video mode: that file, read through the feed
+     * client ([com.prism.music.data.podcast.RssGuard]'s, which holds nothing of YouTube's), never kept in a cache (a
+     * video is big, and Downloads don't take feed episodes).
+     */
+    private fun rssVideoDataSourceFactory(): DataSource.Factory = com.prism.music.data.podcast.rssVideoDataSourceFactory(
+        { id -> rssPodcasts.videoUrl(id) },
+        OkHttpDataSource.Factory(rssHttp(DataKind.VIDEO)).setUserAgent(com.prism.music.data.podcast.RssGuard.userAgent),
+    )
+
+    /** I307b: [song] is an episode from a feed, and the feed publishes a video file for it. */
+    fun hasRssVideo(song: com.prism.music.data.model.Song): Boolean = com.prism.music.data.podcast.rssHasVideo(song) { rssPodcasts.videoUrl(it) }
 
     private fun resolveVideoUrl(id: String): android.net.Uri {
         val s = try { streams.resolve(id, withVideo = true) } catch (e: Exception) { throw com.prism.music.data.stream.SongStreamException(id, e.message ?: tr(R.string.couldn_t_resolve_stream), e) }
@@ -1970,7 +2370,7 @@ class AppContainer(val app: Application) {
 
     /** Song downloads (prism://audio/<id>) and saved music videos' pictures (prism://video/<id>). */
     fun downloadDataSourceFactory(): DataSource.Factory {
-        val http = OkHttpDataSource.Factory(streamHttp)
+        val http = OkHttpDataSource.Factory(streamHttp.countedAs(DataKind.DOWNLOADS))
         // A link YouTube turns away (it ran out mid-download) is forgotten, so the download's next try gets a fresh one
         // (#55): it used to try the same dead link until the download failed.
         // (A download coming down as its music video's sound forgets the video's link: that's the one it was given.)
@@ -2020,15 +2420,18 @@ class AppContainer(val app: Application) {
         val answers = com.prism.music.data.canvas.PlayerAnswers()
         com.prism.music.data.canvas.ClipRepository(
             db.canvasClips(),
-            com.prism.music.data.canvas.ClipFinder.create(ytm, innerTube, http, answers = answers),
-            com.prism.music.data.canvas.ClipFetcher(streamHttp, { id -> kotlinx.coroutines.withContext(Dispatchers.IO) { innerTube.visionOsPlayer(id) } }, clipFiles, answers = answers),
+            com.prism.music.data.canvas.ClipFinder.create(ytm, innerTube, http.countedAs(DataKind.VIDEO), answers = answers),
+            com.prism.music.data.canvas.ClipFetcher(streamHttp.countedAs(DataKind.VIDEO), { id -> kotlinx.coroutines.withContext(Dispatchers.IO) { innerTube.visionOsPlayer(id) } }, clipFiles, answers = answers),
         ).apply { files = clipFiles; refiner = com.prism.music.data.canvas.ClipDecode }
     }
     /** 1.8.6: the next two songs' loops got ready on Wi-Fi, and downloads' kept with them (plan-canvas 4.8). */
     val canvasAhead by lazy {
         com.prism.music.data.canvas.CanvasAhead(scope, object : com.prism.music.data.canvas.CanvasAhead.Facts {
             override fun settings() = settings.current
-            override fun metered() = network.isMeteredNow()
+            override fun metered() = network.isOfflineMode() ||
+                app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+            // A TV shows no Canvas loops (its player has none): nothing is fetched for them there.
+            override fun inSight() = playerInSight() && !isTv
             // The song's loop switched off (its animated cover's own switch is read in hasCover).
             override fun hidden(songId: String) = songId in canvas.hiddenLoops.value
             override fun saved(song: com.prism.music.data.model.Song) = canvas.isSaved(song)
@@ -2067,6 +2470,20 @@ class AppContainer(val app: Application) {
                 com.prism.music.data.AppCaches.Part("shared pictures", { com.prism.music.data.AppCaches.dirBytes(share) }, { com.prism.music.data.AppCaches.emptyDir(share) }),
             ),
         )
+    }
+
+    // Last, once every part phone sync reads is made: sync's controls are taken off the main thread, never on a TV; with
+    // a computer paired (now or later) they build the phone's sync ([phoneSync]), which answers the computer from then on.
+    init {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (handoff.isTv) return@launch
+            val control = runCatching { sync }.getOrNull() ?: return@launch
+            // A computer just paired is asked about once a sync has reached it.
+            once.watch(control)
+        }
+        // The playlist mirror starts last too: its first sync asks [mirrorLeavesOut], which reads the Prism Account and
+        // Spotify, made (lazily) from parts declared after it.
+        playlistMirror.start()
     }
 }
 

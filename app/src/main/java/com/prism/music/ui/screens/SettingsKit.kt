@@ -197,7 +197,7 @@ fun Item(title: String, subtitle: String?, onClick: () -> Unit, icon: ImageVecto
     }
 }
 
-/** One thing that can be shown or hidden, for [com.prism.music.ui.screens.settings.ShowChipsRow]. */
+/** One thing that can be shown or hidden, for ShowChipsRow. */
 class ShowOption(val label: String, val on: Boolean, val onChange: (Boolean) -> Unit)
 
 /**

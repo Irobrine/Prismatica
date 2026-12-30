@@ -123,6 +123,9 @@ object CastWire {
 object GoogleCastDevices {
     const val SERVICE = "_googlecast._tcp"
 
+    /** The model ("md") a speaker group made in Google Home announces. */
+    const val GROUP_MODEL = "Google Cast Group"
+
     /**
      * The device a service describes: "fn" is the name people gave it ("Living Room TV"), "md" its model ("Google TV
      * Streamer", "Chromecast", "Google Cast Group"), "id" its stable id. Null without an address.
@@ -192,6 +195,8 @@ class GoogleCastLink(
     @Volatile private var appSession: String? = null
     /** Another app took the device over (YouTube opened on the TV), or ours was closed from the TV. */
     @Volatile private var foreign = false
+    /** Connected again after Prism had its player there: whether that's still what's on is looked at before anything else. */
+    @Volatile private var resuming = false
 
     @Volatile private var mediaSession: Int? = null
     @Volatile private var playerState = "IDLE"
@@ -200,6 +205,7 @@ class GoogleCastLink(
     @Volatile private var durationMs: Long? = null
     @Volatile private var contentId: String? = null
     @Volatile private var volumeLevel: Int? = null
+    @Volatile private var muted = false
 
     // ------------------------------------------------------------ The connection
 
@@ -214,7 +220,7 @@ class GoogleCastLink(
             socket = s
             out = s.getOutputStream()
             transportId = null
-            appSession = null
+            resuming = appSession != null
             mediaSession = null
             foreign = false
             send(CastNs.CONNECTION, CastNs.PLATFORM) { put("type", "CONNECT") }
@@ -267,7 +273,7 @@ class GoogleCastLink(
         val status = json.obj("status") ?: return
         status.obj("volume")?.let { v ->
             val level = v["level"]?.jsonPrimitive?.doubleOrNull
-            val muted = v.str("muted") == "true"
+            muted = v.str("muted") == "true"
             if (level != null) volumeLevel = if (muted) 0 else (level * 100).roundToInt().coerceIn(0, 100)
         }
         val apps = status["applications"] as? JsonArray ?: JsonArray(emptyList())
@@ -325,6 +331,9 @@ class GoogleCastLink(
         transportId?.let { return it }
         var app: JsonObject? = null
         var status = request(CastNs.RECEIVER, CastNs.PLATFORM) { put("type", "GET_STATUS") }
+        // Something else opened on the TV while the connection was gone: it isn't taken back ([onReceiverStatus]).
+        if (resuming && foreign) throw UpnpException(tr(R.string.is_playing_something_else_now, renderer.name))
+        resuming = false
         fun findApp(s: JsonObject) = (s.obj("status")?.get("applications") as? JsonArray)?.map { it.jsonObject }
             ?.firstOrNull { it.str("appId") == CastNs.DEFAULT_RECEIVER }
         app = findApp(status)
@@ -450,6 +459,11 @@ class GoogleCastLink(
             put("type", "SET_VOLUME")
             putJsonObject("volume") { put("level", v.coerceIn(0, 100) / 100.0) }
         }
+        // Muted from its own remote, a new level alone stays silent.
+        if (v > 0 && muted) request(CastNs.RECEIVER, CastNs.PLATFORM) {
+            put("type", "SET_VOLUME")
+            putJsonObject("volume") { put("muted", false) }
+        }
     }
 
     override suspend fun sinkMimes(): Set<String> = CastNs.SINK
@@ -466,6 +480,8 @@ class GoogleCastLink(
             io.cancel()
         }
     }
+
+    override suspend fun letGo(): Unit = io { dropConnection(); io.cancel() }
 
     companion object {
         private const val TAG = "PrismCast"

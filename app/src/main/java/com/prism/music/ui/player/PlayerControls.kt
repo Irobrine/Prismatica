@@ -29,6 +29,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -60,6 +63,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -205,6 +212,13 @@ fun ThinSlider(
         modifier
             .fillMaxWidth()
             .height(activeHeight + 22.dp)
+            .then(
+                // A screen reader reads the bar and moves it, as a finger that lands and lifts does.
+                if (onValueChangeFinished == null) Modifier else Modifier.semantics {
+                    progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(0f, 1f), 0f..1f)
+                    setProgress { v -> onChange(v.coerceIn(0f, 1f)); onFinished?.invoke(); true }
+                },
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -426,9 +440,18 @@ fun PlayheadScrubber(position: androidx.compose.runtime.State<Long>, durationMs:
 internal fun waveformFor(style: ScrubberStyle, scanned: FloatArray?): FloatArray? =
     if (style == ScrubberStyle.WAVE) scanned ?: com.prism.music.data.SongWaves.CALM else null
 
+/** The length to measure the bar by: the player's own, else (a song not opened yet) the one [song] came with; 0 = neither. */
+internal fun songLength(durationMs: Long, song: com.prism.music.data.model.Song?): Long =
+    durationMs.takeIf { it > 0 } ?: ((song?.durationSec ?: 0) * 1000L)
+
+/** How much of the bar is played at [positionMs]: none of it while the length isn't known (1.9.1; it was all of it). */
+internal fun playedPart(positionMs: Long, lengthMs: Long): Float =
+    if (lengthMs <= 0) 0f else (positionMs.toFloat() / lengthMs).coerceIn(0f, 1f)
+
 /**
- * The bar itself. [positionState], when there is one, is read where it's used: in the bar's drawing, so a playhead moving
- * every 60 ms only redraws it, and through [second], so the times recompose once a second rather than with every tick.
+ * Seek bar with elapsed / remaining under it and a centre label between them. [positionState], when there is one, is
+ * read where it's used: in the bar's drawing, so a playhead moving every 60 ms only redraws it, and through [second],
+ * so the times recompose once a second rather than with every tick.
  */
 @Composable
 private fun PlayerScrubberBody(
@@ -438,13 +461,16 @@ private fun PlayerScrubberBody(
     centerLabel: @Composable BoxScope.() -> Unit,
 ) {
     val pc = LocalContainer.current.player
-    val current by pc.currentSong.collectAsState()
+    // 1.9.1: the other device's song, in the live view: its own place and seeking, and nothing only this phone's player has.
+    val away = com.prism.music.ui.player.live.LocalAwayPlayer.current
+    val mine by pc.currentSong.collectAsState()
+    val current = if (away != null) away.song else mine
     // A live stream has no start or end: a full bar marked LIVE, not a clock of its rolling window.
-    if (current?.isLive == true) {
+    if (current?.isLive == true || away != null && durationMs <= 0) {
         Column(Modifier.fillMaxWidth()) {
             ThinSlider(value = 1f, onValueChange = {}, idleHeight = 7.dp, activeHeight = 7.dp)
             Box(Modifier.fillMaxWidth().offset(y = (-9).dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (current?.isLive == true) Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(Color(0xFFFF4D4D), androidx.compose.foundation.shape.CircleShape))
                     Spacer(Modifier.width(6.dp))
                     Text("LIVE", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
@@ -455,11 +481,18 @@ private fun PlayerScrubberBody(
         return
     }
     val scrub = remember { mutableStateOf<Float?>(null) }
-    val duration = durationMs.coerceAtLeast(1)
+    val held = scrub.value != null
+    DisposableEffect(held) {
+        if (held) pc.scrubbing = true
+        onDispose { if (held) pc.scrubbing = false }
+    }
+    // A song put back after a restart isn't opened yet, so the player has no length for it: the bar was full at 0:00.
+    val length = songLength(durationMs, current.takeIf { away == null })
+    val duration = length.coerceAtLeast(1)
     // The value as it's drawn: the song's playhead (read in the drawing, see [ThinSlider.valueAt]) or where it's dragged.
-    val fraction = { scrub.value ?: ((positionState?.value ?: positionMs).toFloat() / duration).coerceIn(0f, 1f) }
+    val fraction = { scrub.value ?: playedPart(positionState?.value ?: positionMs, length) }
     // The times change once a second: read through a derived value so they recompose then, not on every playhead tick.
-    val second by remember(duration, positionMs, positionState) {
+    val second by remember(duration, length, positionMs, positionState) {
         derivedStateOf {
             (scrub.value?.let { (it * duration).toLong() } ?: (positionState?.value ?: positionMs)) / 1000
         }
@@ -471,14 +504,15 @@ private fun PlayerScrubberBody(
     // The best part's place on the bar (it's given in the lyrics' timeline, shifted from the song's by the timing offset).
     val best by c.bestParts.current.collectAsState()
     val shift by pc.lyricShift.collectAsState()
-    val bestMark = best?.takeIf { it.songId == current?.id && LocalAppSettings.current.bestPartButton }
+    val bestMark = best?.takeIf { away == null && it.songId == current?.id && LocalAppSettings.current.bestPartButton }
         ?.startMs?.let { ((it - shift).toFloat() / duration).takeIf { f -> f in 0.01f..0.99f } }
     // Where the crossfade into the next song starts (A6, an option): once it's known, while Crossfade is on.
-    val blend by c.mixState.mark.collectAsState()
+    val mark by c.mixState.mark.collectAsState()
+    val blend = mark.takeIf { away == null }
     val settings = LocalAppSettings.current
     // The bar shaped by the crossfade (1.8.1, an option; the lines only: the waveform and Ribbons keep the mark). Its
     // own start of the blend needs no tick, but dragging across it still gives the step.
-    val shaped = settings.view.crossfadeShape && style != ScrubberStyle.WAVE && style != ScrubberStyle.RIBBONS
+    val shaped = away == null && settings.view.crossfadeShape && style != ScrubberStyle.WAVE && style != ScrubberStyle.RIBBONS
     val blendShape = if (shaped) rememberBlendShape(current?.id, durationMs, blend) else null
     val blendMark = blend?.takeIf { settings.view.crossfadeMark && it.songId == current?.id && blendShape?.fadesOut != true }
         ?.let { (it.startMs.toFloat() / duration).takeIf { f -> f in 0.01f..0.99f } }
@@ -504,8 +538,8 @@ private fun PlayerScrubberBody(
     val pulse = if (settings.visualizer == com.prism.music.data.prefs.VisualizerStyle.PULSE) rememberVisualizerLevel() else null
     // Ribbons drift only while the song plays and Prism is on screen; with Reduce motion (and Performance mode) they hold still.
     val ribbonPhase = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val playing by pc.isPlaying.collectAsState()
-    val ribbonsMove = style == ScrubberStyle.RIBBONS && playing && !settings.reduceMotion
+    val playsHere by pc.isPlaying.collectAsState()
+    val ribbonsMove = style == ScrubberStyle.RIBBONS && (if (away != null) away.clock.speed != 0f else playsHere) && !settings.reduceMotion
     if (ribbonsMove) {
         val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
         LaunchedEffect(lifecycle) {
@@ -531,11 +565,11 @@ private fun PlayerScrubberBody(
         ThinSlider(
             value = 0f,
             valueAt = { fraction() },
-            modifier = Modifier.testTag("progressBar").then(
+            modifier = Modifier.testTag("progressBar").semantics { stateDescription = formatTime(second * 1000L) }.then(
                 if (blendShape != null) Modifier.semantics { this[CrossfadeShapeKey] = blendShape.semanticsValue() } else Modifier,
             ),
             onValueChange = { scrub.value = it },
-            onValueChangeFinished = { scrub.value?.let { pc.seekTo((it * duration).toLong()) }; scrub.value = null },
+            onValueChangeFinished = { scrub.value?.let { (it * duration).toLong() }?.let { to -> if (away != null) away.seekTo(to) else pc.seekTo(to) }; scrub.value = null },
             idleHeight = if (waved) 22.dp else barHeights(style, thick).first,
             activeHeight = if (waved) 26.dp else barHeights(style, thick).second,
             thumb = knob != com.prism.music.data.prefs.ScrubberThumb.NONE,
@@ -556,17 +590,27 @@ private fun PlayerScrubberBody(
         Box(Modifier.fillMaxWidth().offset(y = (-9).dp).heightIn(min = 16.dp)) {
             val elapsed = settings.player.times == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.player.times == com.prism.music.data.prefs.PlayerTimes.ELAPSED
             val left = settings.player.times == com.prism.music.data.prefs.PlayerTimes.BOTH || settings.player.times == com.prism.music.data.prefs.PlayerTimes.LEFT
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (elapsed) Text(formatTime(second * 1000L), style = times, color = Color.White.copy(alpha = 0.55f)) else Spacer(Modifier.width(1.dp))
-                if (left) Text(
-                    if (showLength) formatTime(duration) else "−" + formatTime(duration - second * 1000L),
-                    style = times, color = Color.White.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
-                        .clickable(onClickLabel = if (showLength) tr(R.string.show_time_left) else tr(R.string.show_song_length)) { c.settings.setShowTrackLength(!showLength) },
-                )
+            // Left to right in every language, as the bar above fills: elapsed at its empty end read backwards.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (elapsed) Text(formatTime(second * 1000L), style = times, color = Color.White.copy(alpha = 0.55f)) else Spacer(Modifier.width(1.dp))
+                    if (left) Text(
+                        if (showLength) formatTime(duration) else "−" + formatTime(duration - second * 1000L),
+                        style = times, color = Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .clickable(onClickLabel = if (showLength) tr(R.string.show_time_left) else tr(R.string.show_song_length)) { c.settings.setShowTrackLength(!showLength) },
+                    )
+                }
             }
-            centerLabel()
+            // What's between the times keeps clear of both, at the largest font too (round 4, A16: "Downloaded · Opus 160
+            // kbps" lay over them). The room is the song's own length, the widest a time gets, so nothing moves as it plays.
+            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val timeRoom = if (!elapsed && !left) 0.dp else remember(measurer, density, times, duration) {
+                with(density) { measurer.measure("−" + formatTime(duration), times, maxLines = 1).size.width.toDp() } + 4.dp
+            }
+            Box(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = timeRoom), content = centerLabel)
         }
     }
 }
@@ -630,7 +674,7 @@ fun BoxScope.BestPartChip(): Boolean {
     ) {
         Icon(if (now.mine) PrismIcons.FlameFilled else PrismIcons.Flame, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(12.dp))
         Spacer(Modifier.width(5.dp))
-        Text(if (now.mine) tr(R.string.your_best_part) else tr(R.string.best_part), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.92f))
+        Text(if (now.mine) tr(R.string.your_best_part) else tr(R.string.best_part), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.92f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
     return true
 }
@@ -681,22 +725,18 @@ fun TransportRow(
     skips: Boolean = true,
     /** Where the play control is, for the player's morph (PlayerMorph); nothing on the wide player. */
     playAnchor: Modifier = Modifier,
+    /** I291 (#809): a compact window (a Razr's cover screen): smaller still, so the cover and the title keep their room. */
+    snug: Boolean = false,
 ) {
     val pc = LocalContainer.current.player
-    val style = LocalAppSettings.current.transportStyle
-    // Settings → Player: shuffle and repeat either side of the transport.
-    val modes = LocalAppSettings.current.player.shuffleRepeat
     val c = compactFraction.coerceIn(0f, 1f)
-    val playSize = lerpDp(74.dp, 58.dp, c)
-    // With shuffle and repeat beside it, play's touch area gives a little room back (narrow phones).
-    val playTouch = lerpDp(if (modes) 80.dp else 92.dp, 76.dp, c)
-    val skipSize = lerpDp(53.dp, 44.dp, c)
+    // Settings → Player: shuffle and repeat either side of the transport.
     val shuffle by pc.shuffle.collectAsState()
     val smart by LocalContainer.current.queue.smartShuffle.collectAsState()
     val repeat by pc.repeatMode.collectAsState()
     // The moving play control lands on this transport's own size (the deck is smaller over the lyrics and the queue).
     androidx.compose.runtime.SideEffect {
-        PlayerMorph.playCompact = c >= 0.5f
+        PlayerMorph.playCompact = c >= 0.5f || snug
         PlayerMorph.prevEnabled = previousEnabled
         PlayerMorph.nextEnabled = nextEnabled
         // Nothing to hand over when the player has no previous / next of its own (an episode shows skips instead).
@@ -705,52 +745,91 @@ fun TransportRow(
             PlayerMorph.playerNext = null
         }
     }
+    TransportButtons(
+        isPlaying, isLoading, previousEnabled, nextEnabled, compact, episode, skips, snug,
+        modes = LocalAppSettings.current.player.shuffleRepeat,
+        shuffle = { ShuffleGlyph(shuffle, smart) { pc.toggleShuffle() } },
+        repeat = {
+            ModeGlyph(
+                PrismIcons.Repeat,
+                when (repeat) { Player.REPEAT_MODE_ALL -> tr(R.string.repeat_all); Player.REPEAT_MODE_ONE -> tr(R.string.repeat_one); else -> tr(R.string.repeat_off) },
+                repeat != Player.REPEAT_MODE_OFF,
+                badge = if (repeat == Player.REPEAT_MODE_ONE) "1" else null,
+            ) { pc.cycleRepeat() }
+        },
+        onPlayPause = { pc.togglePlay(loadingCounts = true) }, onPrevious = pc::previous, onPreviousSong = pc::previousSong, onNext = { pc.next() }, onSeekBy = pc::seekBy,
+        compactFraction = c, playAnchor = playAnchor, morph = true,
+    )
+}
+
+/**
+ * [TransportRow] as it's drawn, for this phone's player and for another device's (1.9.1, the live view): what each button
+ * does is the caller's. [modes]: [shuffle] and [repeat] sit either side.
+ */
+@Composable
+internal fun TransportButtons(
+    isPlaying: Boolean, isLoading: Boolean, previousEnabled: Boolean, nextEnabled: Boolean, compact: Boolean, episode: Boolean,
+    skips: Boolean, snug: Boolean,
+    onPlayPause: () -> Unit, onPrevious: () -> Unit, onPreviousSong: () -> Unit, onNext: () -> Unit, onSeekBy: (Long) -> Unit,
+    modes: Boolean = false, shuffle: @Composable () -> Unit = {}, repeat: @Composable () -> Unit = {},
+    compactFraction: Float = if (compact) 1f else 0f,
+    playAnchor: Modifier = Modifier,
+    morph: Boolean = false,
+) {
+    val style = LocalAppSettings.current.transportStyle
+    val c = compactFraction.coerceIn(0f, 1f)
+    val playSize = if (snug) 50.dp else lerpDp(74.dp, 58.dp, c)
+    // With shuffle and repeat beside it, play's touch area gives a little room back (narrow phones).
+    val playTouch = if (snug) 58.dp else lerpDp(if (modes) 80.dp else 92.dp, 76.dp, c)
+    val skipSize = if (snug) 38.dp else lerpDp(53.dp, 44.dp, c)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
-        if (modes) ShuffleGlyph(shuffle, smart) { pc.toggleShuffle() }
+        if (modes) shuffle()
         val prevIcon = if (style == TransportStyle.GLYPHS) PrismIcons.Backward else PrismIcons.Previous
         val nextIcon = if (style == TransportStyle.GLYPHS) PrismIcons.Forward else PrismIcons.Next
         val skip = if (style == TransportStyle.GLYPHS) skipSize else skipSize * 0.82f
         // Settings → Player → "Hold to seek": holding previous / next jumps back / forward.
         val holdMs = LocalAppSettings.current.behavior.holdSeekSeconds * 1000L
-        val back = if (holdMs > 0) ({ pc.seekBy(-holdMs) }) else null
-        val ahead = if (holdMs > 0) ({ pc.seekBy(holdMs) }) else null
+        val back = if (holdMs > 0) ({ onSeekBy(-holdMs) }) else null
+        val ahead = if (holdMs > 0) ({ onSeekBy(holdMs) }) else null
         // A podcast episode skips within itself, as podcast players do: back 15 s, ahead 30 s.
         if (skips || episode) {
-            if (episode) SkipGlyph(EPISODE_BACK_S, ahead = false, touch = 53.dp) { pc.seekBy(-EPISODE_BACK_S * 1000L) }
+            if (episode) SkipGlyph(EPISODE_BACK_S, ahead = false, touch = 53.dp) { onSeekBy(-EPISODE_BACK_S * 1000L) }
             else PreviousGlyph(
                 prevIcon, skip, if (style == TransportStyle.GLYPHS) 0.85f else 1f, previousEnabled, holdSeek = back,
-                onPrevious = pc::previous, onPreviousSong = pc::previousSong,
-                modifier = Modifier.playerPrevAnchor().graphicsLayer { alpha = PlayerMorph.prevReveal },
+                onPrevious = onPrevious, onPreviousSong = onPreviousSong,
+                modifier = if (morph) Modifier.playerPrevAnchor().graphicsLayer { alpha = PlayerMorph.prevReveal } else Modifier,
             )
         }
         if (style == TransportStyle.GLYPHS) {
             if (isLoading) {
-                Box(Modifier.size(playTouch).then(playAnchor), contentAlignment = Alignment.Center) {
+                LoadingPause(Modifier.size(playTouch).then(playAnchor), onPlayPause) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(lerpDp(38.dp, 30.dp, c)))
                 }
             } else {
-                TransportGlyph(if (isPlaying) PrismIcons.Pause else PrismIcons.Play, if (isPlaying) tr(R.string.widget_pause) else tr(R.string.widget_play), playSize, playTouch, modifier = playAnchor) { pc.togglePlay() }
+                TransportGlyph(if (isPlaying) PrismIcons.Pause else PrismIcons.Play, if (isPlaying) tr(R.string.widget_pause) else tr(R.string.widget_play), playSize, playTouch, modifier = playAnchor) { onPlayPause() }
             }
         } else {
             Box(playAnchor) {
-                PlayDisc(isPlaying, isLoading, filled = style == TransportStyle.BUTTON, size = lerpDp(78.dp, 64.dp, c)) { pc.togglePlay() }
+                PlayDisc(isPlaying, isLoading, filled = style == TransportStyle.BUTTON, size = if (snug) 52.dp else lerpDp(78.dp, 64.dp, c)) { onPlayPause() }
             }
         }
         if (skips || episode) {
-            if (episode) SkipGlyph(EPISODE_AHEAD_S, ahead = true, touch = 53.dp) { pc.seekBy(EPISODE_AHEAD_S * 1000L) }
+            if (episode) SkipGlyph(EPISODE_AHEAD_S, ahead = true, touch = 53.dp) { onSeekBy(EPISODE_AHEAD_S * 1000L) }
             else TransportGlyph(
                 nextIcon, tr(R.string.widget_next), skip, 53.dp, if (style == TransportStyle.GLYPHS) 0.85f else 1f, nextEnabled, onHold = ahead,
-                modifier = Modifier.playerNextAnchor().graphicsLayer { alpha = PlayerMorph.nextReveal },
-            ) { pc.next() }
+                modifier = if (morph) Modifier.playerNextAnchor().graphicsLayer { alpha = PlayerMorph.nextReveal } else Modifier,
+            ) { onNext() }
         }
-        if (modes) ModeGlyph(
-            PrismIcons.Repeat,
-            when (repeat) { Player.REPEAT_MODE_ALL -> tr(R.string.repeat_all); Player.REPEAT_MODE_ONE -> tr(R.string.repeat_one); else -> tr(R.string.repeat_off) },
-            repeat != Player.REPEAT_MODE_OFF,
-            badge = if (repeat == Player.REPEAT_MODE_ONE) "1" else null,
-        ) { pc.cycleRepeat() }
+        if (modes) repeat()
     }
 }
+
+/** The bare spinner in play's place: a tap stops what loads, as on the round buttons. */
+@Composable
+private fun LoadingPause(modifier: Modifier, onPause: () -> Unit, spinner: @Composable () -> Unit) = Box(
+    modifier.clip(CircleShape).clickable(onClickLabel = tr(R.string.widget_pause), role = androidx.compose.ui.semantics.Role.Button, onClick = onPause),
+    contentAlignment = Alignment.Center,
+) { spinner() }
 
 /** The Minimal player's one control (1.7.4): play / pause, large, in the Controls style picked; gestures do the rest. */
 @Composable
@@ -759,9 +838,9 @@ fun MinimalPlay(isPlaying: Boolean, isLoading: Boolean) {
     val style = LocalAppSettings.current.transportStyle
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (style == TransportStyle.GLYPHS) {
-            if (isLoading) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.padding(26.dp).size(40.dp))
+            if (isLoading) LoadingPause(Modifier, { pc.togglePlay(loadingCounts = true) }) { CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.padding(26.dp).size(40.dp)) }
             else TransportGlyph(if (isPlaying) PrismIcons.Pause else PrismIcons.Play, if (isPlaying) tr(R.string.widget_pause) else tr(R.string.widget_play), 84.dp, 100.dp) { pc.togglePlay() }
-        } else PlayDisc(isPlaying, isLoading, filled = style == TransportStyle.BUTTON, size = 88.dp) { pc.togglePlay() }
+        } else PlayDisc(isPlaying, isLoading, filled = style == TransportStyle.BUTTON, size = 88.dp) { pc.togglePlay(loadingCounts = true) }
     }
 }
 
@@ -1045,15 +1124,19 @@ fun rememberPlayerVolume(): PlayerVolume {
     val context = LocalContext.current
     val cast = LocalContainer.current.cast
     val prefs = LocalContainer.current.settings
-    val v = remember { PlayerVolume(context, cast, prefs) }
+    return remember { PlayerVolume(context, cast, prefs) }
+}
+
+/** Keeps [v] at the volume as it is while this is composed and on screen: only where a volume bar shows. */
+@Composable
+fun FollowVolume(v: PlayerVolume) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, v) {
         // Asked of Android off the main thread: a binder call twice a second showed in a slow phone's stalls (#103).
         lifecycle.tickWhileShown(500) {
             if (!v.dragging) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { v.read() }.let { if (!v.dragging) v.level = it }
         }
     }
-    return v
 }
 
 val VOLUME_ROW_HEIGHT = 32.dp
@@ -1068,15 +1151,22 @@ fun barHeights(style: ScrubberStyle, thick: Float): Pair<Dp, Dp> = when (style) 
 
 @Composable
 fun VolumeRow(volume: PlayerVolume) {
+    FollowVolume(volume)
     // Like the progress bar, its color can come from the cover: the song's art, read only when it's asked for.
     val cover = if (LocalAppSettings.current.volumeMatchesProgress) {
         val current by LocalContainer.current.player.currentSong.collectAsState()
         current?.let { com.prism.music.data.PlaylistCovers.artOf(it) }
     } else null
+    VolumeBar(volume.level, volume::drag, volume::release, cover)
+}
+
+/** The volume bar between its two glyphs: this phone's ([VolumeRow]) or another device's (1.9.1, the live view). */
+@Composable
+internal fun VolumeBar(level: Float, onDrag: (Float) -> Unit, onRelease: () -> Unit, cover: String?) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(PrismIcons.VolumeDown, null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
-        VolumeSlider(volume.level, volume::drag, volume::release, cover, Modifier.weight(1f).testTag("volumeBar"))
+        VolumeSlider(level, onDrag, onRelease, cover, Modifier.weight(1f).testTag("volumeBar"))
         Spacer(Modifier.width(10.dp))
         Icon(PrismIcons.VolumeUp, null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(20.dp))
     }
@@ -1120,7 +1210,7 @@ fun PlayerActionRow(
 ) {
     val c = LocalContainer.current
     val pc = c.player
-    if (episode) { EpisodeActionRow(queueOpen, onToggleQueue); return }
+    if (episode) { EpisodeActionRow(queueOpen, videoMode, videoAvailable, onToggleQueue, onVideoMode); return }
     val shuffle by pc.shuffle.collectAsState()
     val smart by c.queue.smartShuffle.collectAsState()
     val repeat by pc.repeatMode.collectAsState()
@@ -1132,52 +1222,59 @@ fun PlayerActionRow(
     val glyph = when { chosen.size >= 6 -> 46.dp; chosen.size == 5 -> 50.dp; else -> 56.dp }
     // In one glass capsule (1.7), or (1.7.8, #155) as separate buttons spread across the row, as Prism 1.6 had them.
     val pill = settings.view.buttonsPill
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    ButtonsCapsule(pill) {
+        AnimatedContent(
+            queueOpen,
+            transitionSpec = {
+                // I221 (#752): the old and new buttons cross-fade together (no empty pill between), and the pill's size
+                // follows the cover's own 420 ms curve. Reduce motion swaps them at once.
+                val fade = UpNextPillMotion.fadeMs(settings.reduceMotion)
+                val size = UpNextPillMotion.sizeMs(settings.reduceMotion)
+                (fadeIn(tween(fade, delayMillis = UpNextPillMotion.FADE_DELAY_MS, easing = UpNextPillMotion.EASING)) togetherWith
+                    fadeOut(tween(fade, easing = UpNextPillMotion.EASING)))
+                    .using(SizeTransform(clip = false) { _, _ -> tween(size, easing = UpNextPillMotion.EASING) })
+            },
+            // Both rows centered while they cross-fade, so the narrower one isn't left-aligned over the wider.
+            contentAlignment = Alignment.Center,
+            label = "pill",
+        ) { modes ->
+            if (modes) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (PlayerButton.LYRICS in chosen) BottomGlyph(PrismIcons.Lyrics, tr(R.string.lyrics), false, onToggleLyrics)
+                Pill {
+                    PillSegment(
+                        if (smart) PrismIcons.SmartShuffle else PrismIcons.Shuffle, tr(R.string.shuffle), shuffle,
+                        width = PILL_SEGMENT_WIDTH_TRIPLE, state = shuffleState(shuffle, smart),
+                    ) { pc.toggleShuffle() }
+                    PillDivider()
+                    PillSegment(
+                        if (repeat == Player.REPEAT_MODE_ONE) null else PrismIcons.Repeat, tr(R.string.repeat),
+                        repeat != Player.REPEAT_MODE_OFF, label = if (repeat == Player.REPEAT_MODE_ONE) "1" else null, width = PILL_SEGMENT_WIDTH_TRIPLE,
+                    ) { pc.cycleRepeat() }
+                    PillDivider()
+                    PillSegment(PrismIcons.Autoplay, tr(R.string.autoplay), settings.autoplay, width = PILL_SEGMENT_WIDTH_TRIPLE) { c.settings.setAutoplay(!settings.autoplay) }
+                }
+                // #294: "Tidier queue": Back or pulling its title down closes it.
+                if (!settings.view.queueTidy) BottomGlyph(PrismIcons.Queue, tr(R.string.up_next), true, onToggleQueue)
+            } else Row(
+                if (pill) Modifier else Modifier.fillMaxWidth(),
+                horizontalArrangement = if (pill) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (b in chosen) PlayerButtonGlyph(b, glyph, lyricsOpen, videoMode, videoAvailable, videoLoading, onToggleLyrics, onToggleQueue, onVideoMode, onButton, onSnoozeMenu)
+            }
+        }
+    }
+}
+
+/** The bottom row's buttons in one glass capsule ([pill]), or spread across the row. */
+@Composable
+internal fun ButtonsCapsule(pill: Boolean, content: @Composable RowScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().testTag("playerActionRow"), contentAlignment = Alignment.Center) {
         Row(
             if (pill) Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape).padding(5.dp)
             else Modifier.fillMaxWidth(),
             horizontalArrangement = if (pill) Arrangement.spacedBy(4.dp) else Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AnimatedContent(
-                queueOpen,
-                transitionSpec = {
-                    // I221 (#752): the old and new buttons cross-fade together (no empty pill between), and the pill's size
-                    // follows the cover's own 420 ms curve. Reduce motion swaps them at once.
-                    val fade = UpNextPillMotion.fadeMs(settings.reduceMotion)
-                    val size = UpNextPillMotion.sizeMs(settings.reduceMotion)
-                    (fadeIn(tween(fade, delayMillis = UpNextPillMotion.FADE_DELAY_MS, easing = UpNextPillMotion.EASING)) togetherWith
-                        fadeOut(tween(fade, easing = UpNextPillMotion.EASING)))
-                        .using(SizeTransform(clip = false) { _, _ -> tween(size, easing = UpNextPillMotion.EASING) })
-                },
-                // Both rows centered while they cross-fade, so the narrower one isn't left-aligned over the wider.
-                contentAlignment = Alignment.Center,
-                label = "pill",
-            ) { modes ->
-                if (modes) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (PlayerButton.LYRICS in chosen) BottomGlyph(PrismIcons.Lyrics, tr(R.string.lyrics), false, onToggleLyrics)
-                    Pill {
-                        PillSegment(
-                            if (smart) PrismIcons.SmartShuffle else PrismIcons.Shuffle, tr(R.string.shuffle), shuffle,
-                            width = PILL_SEGMENT_WIDTH_TRIPLE, state = shuffleState(shuffle, smart),
-                        ) { pc.toggleShuffle() }
-                        PillDivider()
-                        PillSegment(
-                            if (repeat == Player.REPEAT_MODE_ONE) null else PrismIcons.Repeat, tr(R.string.repeat),
-                            repeat != Player.REPEAT_MODE_OFF, label = if (repeat == Player.REPEAT_MODE_ONE) "1" else null, width = PILL_SEGMENT_WIDTH_TRIPLE,
-                        ) { pc.cycleRepeat() }
-                        PillDivider()
-                        PillSegment(PrismIcons.Autoplay, tr(R.string.autoplay), settings.autoplay, width = PILL_SEGMENT_WIDTH_TRIPLE) { c.settings.setAutoplay(!settings.autoplay) }
-                    }
-                    // #294: "Tidier queue": Back or pulling its title down closes it.
-                    if (!settings.view.queueTidy) BottomGlyph(PrismIcons.Queue, tr(R.string.up_next), true, onToggleQueue)
-                } else Row(
-                    if (pill) Modifier else Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (pill) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (b in chosen) PlayerButtonGlyph(b, glyph, lyricsOpen, videoMode, videoAvailable, videoLoading, onToggleLyrics, onToggleQueue, onVideoMode, onButton, onSnoozeMenu)
-                }
-            }
-        }
+            content = content,
+        )
     }
 }
 
@@ -1229,12 +1326,13 @@ private fun PlayerButtonGlyph(
         }
         PlayerButton.DOWNLOAD -> {
             val downloads by c.downloadState.collectAsState()
-            val d = downloads[s.id]
+            // A failed one is offered again, not shown as still coming.
+            val d = downloads[s.id]?.takeIf { it.state != androidx.media3.exoplayer.offline.Download.STATE_FAILED }
             val done = d?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
             BottomGlyph(
                 if (done) PrismIcons.DownloadDone else PrismIcons.Download,
                 when { done -> tr(R.string.downloaded); d != null -> tr(R.string.downloading_2); else -> tr(R.string.download) }, done || d != null,
-                { if (d != null) c.downloads.remove(s.id) else c.downloads.download(s) }, width, enabled = !s.isLocal && !s.isLive,
+                { if (d != null) c.downloads.remove(s.id) else c.downloads.downloadFromTap(s) }, width, enabled = !s.isLocal && !s.isLive,
             )
         }
         PlayerButton.RADIO -> BottomGlyph(PrismIcons.Radio, tr(R.string.start_radio), false, { pc.playRadio(s, announce = true) }, width)
@@ -1306,63 +1404,49 @@ private fun PlayerButtonGlyph(
             PrismIcons.Comment, tr(R.string.comments), false, { onButton(b) }, width, enabled = !s.isLocal && !s.isRss,
         )
         PlayerButton.EQUALIZER -> BottomGlyph(PrismIcons.Equalizer, tr(R.string.equalizer), false, { onButton(b) }, width)
-        // Play on a PC: a tap disconnects from the PC or connects again (turns the bridge on when it's off; the settings
-        // first when no PC is picked yet); held, its settings. The bridge stays on: only the connection comes and goes.
-        PlayerButton.PC -> {
-            val settings = com.prism.music.ui.theme.LocalAppSettings.current
-            val bridge = settings.sound.pcBridge
-            val state by c.pcBridge.link.state.collectAsState()
-            val pcName = (state as? com.prism.music.bridge.BridgeLink.State.Connected)?.pcName ?: bridge.name
-            // Android 12+ asks for Bluetooth the first time (as the settings page and the output picker do).
-            val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
-                if (ok) c.settings.setPcBridgeOn(true)
-            }
-            val connected = bridge.on && state is com.prism.music.bridge.BridgeLink.State.Connected
-            val trying = bridge.on && state is com.prism.music.bridge.BridgeLink.State.Connecting
-            // What a tap asked for shows at once: connecting takes a few seconds over Bluetooth, and the icon used to stay
-            // as it was until then (as if the tap hadn't taken). Back to the link's own state when it gets there, or
-            // after a while if it doesn't.
-            var asked by remember { mutableStateOf<Boolean?>(null) }
-            val linked = connected || trying
-            LaunchedEffect(asked, linked) {
-                if (asked == null) return@LaunchedEffect
-                if (asked == linked) { asked = null; return@LaunchedEffect }
-                kotlinx.coroutines.delay(15_000)
-                asked = null
-            }
-            val shownOn = asked ?: linked
-            BottomGlyph(
-                PrismIcons.Laptop,
-                when {
-                    connected && asked != false -> tr(R.string.pc_bridge_connected, pcName)
-                    shownOn -> tr(R.string.disconnect)
-                    bridge.on -> tr(R.string.spot_reconnect)
-                    else -> tr(R.string.play_on_a_pc)
-                },
-                shownOn,
-                {
-                    when {
-                        shownOn -> { asked = false; c.pcBridge.disconnect() }
-                        bridge.on && bridge.address.isNotBlank() -> { asked = true; c.pcBridge.reconnect() }
-                        bridge.address.isBlank() -> onButton(b)
-                        !c.pcBridge.permitted() -> ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-                        else -> c.settings.setPcBridgeOn(true)
-                    }
-                },
-                width, onLongClick = { onButton(b) }, longPressLabel = tr(R.string.speakers_tvs_browser),
-            )
-        }
     }
 }
 
 /**
- * A podcast episode's capsule: no lyrics or music video (episodes have neither), but its playback speed, a tap away
- * (1× → 1.25× → … → 2× → 0.75×), and the queue.
+ * A podcast episode's capsule: no lyrics (episodes have none), but its playback speed, a tap away (1× → 1.25× → … →
+ * 2× → 0.75×), the Video button (a YouTube episode is a video already; I307) and the queue. Video follows the songs'
+ * rules: Settings → Player → "Song / Video switch" off hides it, and it shows only when the episode has a video (an
+ * RSS episode has one only when its feed publishes a video file, I307b; nor is there one on mobile data with videos off).
  */
 @Composable
-private fun EpisodeActionRow(queueOpen: Boolean, onToggleQueue: () -> Unit) {
-    val pc = LocalContainer.current.player
+private fun EpisodeActionRow(
+    queueOpen: Boolean,
+    videoMode: Boolean,
+    videoAvailable: Boolean,
+    onToggleQueue: () -> Unit,
+    onVideoMode: (Boolean) -> Unit,
+) {
+    val c = LocalContainer.current
+    val pc = c.player
     val speed by pc.episodeSpeed.collectAsState()
+    val videoLoading by pc.videoLoading.collectAsState()
+    val switchOn = c.settings.flow.collectAsState().value.showVideoSwitch
+    EpisodeCapsule(
+        queueOpen, speed, episodeVideoShown(switchOn, videoAvailable, videoMode), videoMode, videoLoading,
+        onSpeed = { pc.setEpisodeSpeed(EPISODE_SPEEDS[(EPISODE_SPEEDS.indexOf(speed) + 1).mod(EPISODE_SPEEDS.size)]) },
+        onToggleQueue = onToggleQueue, onVideoMode = onVideoMode,
+    )
+}
+
+/** Whether an episode's capsule has the Video button: the switch is on, and the episode has a video (or is showing it). */
+internal fun episodeVideoShown(switchOn: Boolean, videoAvailable: Boolean, videoMode: Boolean) = switchOn && (videoAvailable || videoMode)
+
+@Composable
+internal fun EpisodeCapsule(
+    queueOpen: Boolean,
+    speed: Float,
+    videoShown: Boolean,
+    videoMode: Boolean,
+    videoLoading: Boolean,
+    onSpeed: () -> Unit,
+    onToggleQueue: () -> Unit,
+    onVideoMode: (Boolean) -> Unit,
+) {
     val haptics = rememberHaptics()
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(
@@ -1373,15 +1457,17 @@ private fun EpisodeActionRow(queueOpen: Boolean, onToggleQueue: () -> Unit) {
             Box(
                 Modifier.height(BOTTOM_ACTION_SIZE).clip(CircleShape)
                     .background(if (speed != 1f) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                    .clickable(onClickLabel = tr(R.string.playback_speed, label)) {
-                        haptics.tick()
-                        pc.setEpisodeSpeed(EPISODE_SPEEDS[(EPISODE_SPEEDS.indexOf(speed) + 1).mod(EPISODE_SPEEDS.size)])
-                    }
+                    .clickable(onClickLabel = tr(R.string.playback_speed, label)) { haptics.tick(); onSpeed() }
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
+            // The songs' toggle: on (marked) plays the video, tapping again goes back to sound.
+            if (videoShown) PillSegment(
+                PrismIcons.Video, if (videoMode) tr(R.string.back_to_the_song) else tr(R.string.music_video_3),
+                videoMode || videoLoading, loading = videoLoading, width = 56.dp,
+            ) { onVideoMode(!(videoMode || videoLoading)) }
             BottomGlyph(PrismIcons.Queue, tr(R.string.up_next), queueOpen, onToggleQueue)
         }
     }
@@ -1540,9 +1626,18 @@ fun OutputCaption() {
     val profile by c.account.profile.collectAsState()
     val phoneName = (profile?.name ?: settings.accountName).trim().split(" ").firstOrNull()?.takeIf { it.isNotBlank() }?.let { tr(R.string.s_phone, it) } ?: tr(R.string.this_phone)
     var current by remember { mutableStateOf(currentOutput(context, preferred)) }
+    // #846: with the icon picked, whether this is a car too (asked only then).
+    val iconOnly = settings.view.outputIcon
+    var inCar by remember { mutableStateOf(false) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(preferred, lifecycle) {
-        lifecycle.tickWhileShown(1500) { current = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { currentOutput(context, preferred) } }
+    LaunchedEffect(preferred, lifecycle, iconOnly) {
+        lifecycle.tickWhileShown(1500) {
+            val (out, car) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                currentOutput(context, preferred) to (iconOnly && com.prism.music.playback.CarState.isInCar(context))
+            }
+            current = out
+            inCar = car
+        }
     }
     var picking by remember { mutableStateOf(false) }
     val castState by c.cast.state.collectAsState()
@@ -1563,10 +1658,19 @@ fun OutputCaption() {
         if (away) Icon(PrismIcons.Cast, null, Modifier.size(14.dp), tint = Color.White)
         else Box(Modifier.size(6.dp).clip(CircleShape).background(com.prism.music.ui.theme.PrismTokens.spectrumRing()))
         Spacer(Modifier.width(7.dp))
-        Text(
-            castLabel ?: current?.let { outputLabel(it, phoneName) } ?: phoneName,
+        val name = castLabel ?: current?.let { outputLabel(it, phoneName) } ?: phoneName
+        val ink = Color.White.copy(alpha = if (away) 0.95f else 0.62f)
+        val casting = (castState as? com.prism.music.connect.CastState.Casting)?.renderer
+            ?: (castState as? com.prism.music.connect.CastState.Connecting)?.renderer
+        if (iconOnly) OutputKindIcon(
+            casting?.let { outputKindOf(it) }
+                ?: current?.let { outputKindOf(it.type, it.productName?.toString(), inCar) }
+                ?: outputKindOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, null, inCar),
+            name, ink,
+        ) else Text(
+            name,
             style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = if (away) 0.95f else 0.62f),
+            color = ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -1655,16 +1759,11 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
     val castingTo = (castState as? com.prism.music.connect.CastState.Casting)?.renderer?.id
         ?: (castState as? com.prism.music.connect.CastState.Connecting)?.renderer?.id
     val castingName = (castState as? com.prism.music.connect.CastState.Casting)?.renderer?.name
-    // Play on a PC: while it plays there, none of the phone's own outputs is the one playing.
-    val settings = com.prism.music.ui.theme.LocalAppSettings.current
-    val bridgeState by c.pcBridge.link.state.collectAsState()
-    val onPc = settings.sound.pcBridge.on && bridgeState is com.prism.music.bridge.BridgeLink.State.Connected
-    val pcName = (bridgeState as? com.prism.music.bridge.BridgeLink.State.Connected)?.pcName ?: settings.sound.pcBridge.name
-    com.prism.music.ui.components.ActionSheet(song?.thumbnail, onDismiss) { _ ->
+    com.prism.music.ui.components.ActionSheet(song?.let { c.covers.art(it) }, onDismiss) { _ ->
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)) {
             Text(tr(R.string.play_on), style = MaterialTheme.typography.titleLarge)
             Text(
-                castingName?.let { tr(R.string.playing_on, it) } ?: pcName.takeIf { onPc }?.let { tr(R.string.playing_on, it) } ?: current?.let { tr(R.string.playing_on, outputLabel(it, phoneName)) } ?: tr(R.string.pick_where_the_music_plays),
+                castingName?.let { tr(R.string.playing_on, it) } ?: current?.let { tr(R.string.playing_on, outputLabel(it, phoneName)) } ?: tr(R.string.pick_where_the_music_plays),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1673,7 +1772,7 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
         Column(Modifier.padding(bottom = 24.dp)) {
             OutputGroup(tr(R.string.this_phone_2)) {
                 options.forEach { d ->
-                    val selected = castingTo == null && !onPc && current?.id == d.id
+                    val selected = castingTo == null && current?.id == d.id
                     DeviceRow(
                         outputIcon(d), outputLabel(d, phoneName),
                         when {
@@ -1684,8 +1783,6 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
                         },
                         selected = selected,
                     ) {
-                        // Picking the phone's own output brings the music back from the PC.
-                        if (settings.sound.pcBridge.on) c.settings.setPcBridgeOn(false)
                         pc.setOutput(d)
                     }
                 }
@@ -1693,7 +1790,6 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
                     if (MediaRouter2.getInstance(context).showSystemOutputSwitcher()) onDismiss()
                 }
             }
-            if (settings.sound.pcBridge.address.isNotBlank()) PcRow(pcName, bridgeState, settings.sound.pcBridge.on)
             // Prism devices first: a TV with Prism on it plays there in the app, rather than in its own Cast player.
             PrismDevices()
             SpeakersAndTvs(castState, castingTo)
@@ -1749,38 +1845,6 @@ internal fun DeviceRow(
             )
         }
         trailing?.invoke()
-    }
-}
-
-/**
- * Play on a PC in the output picker (once a PC has been picked in Settings → Speakers, TVs & browser): a tap plays
- * there or comes back; its line says how the connection is going.
- */
-@Composable
-private fun PcRow(name: String, state: com.prism.music.bridge.BridgeLink.State, on: Boolean) {
-    val c = LocalContainer.current
-    val connecting = on && state is com.prism.music.bridge.BridgeLink.State.Connecting
-    val connected = on && state is com.prism.music.bridge.BridgeLink.State.Connected
-    // Android 12+ asks for Bluetooth the first time (as the settings page does).
-    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) c.settings.setPcBridgeOn(true)
-    }
-    OutputGroup(tr(R.string.pc_audio)) {
-        DeviceRow(
-            PrismIcons.Laptop, name,
-            when {
-                !on -> tr(R.string.play_on_a_pc)
-                else -> com.prism.music.ui.screens.settings.pcBridgeStatus(state, null, c.pcBridge.permitted(), c.pcBridge.bluetoothOn()) ?: ""
-            },
-            selected = connected, busy = connecting,
-        ) {
-            when {
-                !on && !c.pcBridge.permitted() -> ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-                !on -> c.settings.setPcBridgeOn(true)
-                connected -> c.settings.setPcBridgeOn(false)
-                else -> c.pcBridge.connectNow()
-            }
-        }
     }
 }
 
@@ -1893,6 +1957,33 @@ private fun SpeakersAndTvs(castState: com.prism.music.connect.CastState, casting
 /** The address a Cast or DLNA player answers on (its location's host), to tell when it's a TV with Prism on it. */
 internal fun rendererHost(r: com.prism.music.connect.Renderer): String? =
     runCatching { java.net.URI(r.location.replace("googlecast://", "http://")).host }.getOrNull()
+
+/**
+ * I321 (#622): when the queue was started from a playlist (or a Prism mix/blend with its own page), the title and route
+ * for the "Playing from <playlist>" line on the player and in the queue; null for albums, radios, single songs, or
+ * lists without a page to open.
+ */
+internal data class PlayingFromTarget(val title: String, val route: String)
+
+internal fun playingFromPlaylist(source: com.prism.music.playback.QueueSource): PlayingFromTarget? {
+    if (source.kind != com.prism.music.playback.QueueKind.PLAYLIST) return null
+    val title = source.title.trim().takeIf { it.isNotEmpty() } ?: return null
+    val page = source.page
+    if (page is com.prism.music.data.model.PlaylistItem) {
+        if (page.isMix) return null
+        return PlayingFromTarget(title, com.prism.music.ui.Routes.playlist(page.id))
+    }
+    val id = source.originId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val route = when {
+        id.startsWith("blend:") -> com.prism.music.ui.Routes.blend(id.removePrefix("blend:"))
+        id == "liked" -> com.prism.music.ui.Routes.liked()
+        id == "downloads" -> com.prism.music.ui.Routes.DOWNLOADS
+        com.prism.music.data.foryou.ForYou.isMixId(id) || com.prism.music.data.seasonal.HolidayMixes.byId(id) != null -> com.prism.music.ui.Routes.mix(id)
+        com.prism.music.data.PrismLibrary.isMix(id) -> return null
+        else -> com.prism.music.ui.Routes.playlist(id)
+    }
+    return PlayingFromTarget(title, route)
+}
 
 @Composable
 fun PlaybackOriginCaption(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -2037,6 +2128,7 @@ fun QualityLabel(modifier: Modifier = Modifier, selected: Boolean = false, onCli
     Text(
         text,
         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         color = Color.White.copy(alpha = if (selected) 0.95f else 0.55f),
         modifier = modifier.clip(CircleShape)
             .background(Color.White.copy(alpha = if (selected) 0.14f else 0f))

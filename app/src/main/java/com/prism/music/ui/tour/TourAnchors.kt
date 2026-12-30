@@ -43,6 +43,12 @@ enum class TourAnchor {
     ADD_TO_QUEUE,
     /** Settings → Lyrics & Sing → Sources and timing: the "Where lyrics show" row (1.8.9.5's Show me). */
     WHERE_LYRICS_SHOW,
+    /** Settings → Speakers & TVs → Sync: the "Pair a device" row (phone/desktop sync's Show me). */
+    SYNC,
+    /** Settings → Accounts & sharing: the "Keep Prism's playlists in your YouTube account" row (1.9.0's Show me). */
+    PLAYLIST_MIRROR,
+    /** Listen together: the "Party by link" row (1.9.1's Show me). */
+    PARTY_LINK,
     ;
 
     /** `Modifier.tourAnchor(this)`, for a file that would rather not import it (one line to merge). */
@@ -98,6 +104,24 @@ object TourAnchors {
             requesters.getValue(anchor).bringIntoView()
             kotlinx.coroutines.delay(150)
             tries++
+        }
+    }
+
+    /**
+     * Prism's bar lies over the foot of the page, so a control can be in the window and still half under it (Show me on
+     * Party by link, in large text). Scrolled up until it is clear of the bar, [bar] pixels up from [foot]; one that
+     * doesn't scroll (a tab) stays where it is.
+     */
+    suspend fun liftClearOf(anchor: TourAnchor, bar: () -> Float, foot: () -> Float?) {
+        repeat(6) {
+            val at = marks[anchor]?.bounds ?: return
+            if (!running || bar() <= 0f) return
+            // (The layer isn't placed yet on the first frame.)
+            foot()?.let { bottom ->
+                if (at.bottom <= bottom - bar() + 1f) return
+                requesters.getValue(anchor).bringIntoView(Rect(0f, 0f, at.width, at.height + bar()))
+            }
+            kotlinx.coroutines.delay(150)
         }
     }
 }

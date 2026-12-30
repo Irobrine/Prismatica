@@ -442,7 +442,7 @@ internal fun Modifier.playerMorphHeader(
     centerHorizontally: Boolean = true,
 ): Modifier = graphicsLayer {
     val t = PlayerMorph.progress.sanely(1f)
-    if (PlayerMorph.animationsOff || t >= 1f) {
+    if (PlayerMorph.animationsOff || t >= 1f || (t <= 0f && !PlayerMorph.dragging)) {
         translationX = 0f
         translationY = 0f
         scaleX = 1f

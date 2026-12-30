@@ -80,6 +80,7 @@ class SongVersions(private val prefs: SharedPreferences) {
         _picks.value = read(if (pick == null || pick.id == songId) _picks.value - songId else _picks.value + (songId to pick))
         shownPicks.value = _picks.value
         _revision.intValue++
+        com.prism.music.sync.SyncSignal.changed()
     }
 
     /**
@@ -198,10 +199,12 @@ class SongVersions(private val prefs: SharedPreferences) {
 
         private val BRACKETS = Regex("\\s*[(\\[][^)\\]]*[)\\]]")
         private val DASH = Regex("\\s+[-–—]\\s+.*$")
+        private val NOT_LETTERS = Regex("[^\\p{L}\\p{N}]")
+        private val SLASHES = Regex("[/|]+")
 
         /** A title without its brackets and " - Remastered"-style tails, letters and digits only. */
         fun bare(title: String): String =
-            title.replace(BRACKETS, " ").replace(DASH, "").lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+            title.replace(BRACKETS, " ").replace(DASH, "").lowercase().replace(NOT_LETTERS, "")
 
         /**
          * The songs and videos a Top search (the app's own Search results) offers, best first: its top card when it is
@@ -215,6 +218,27 @@ class SongVersions(private val prefs: SharedPreferences) {
                     .flatMap { (_, items) -> items.filterIsInstance<SongItem>() })
                 .map { it.song }
                 .distinctBy { it.id }
+
+        /**
+         * The other recordings of [song] among search [results]: the same title (brackets and tails aside), not the song
+         * itself, one of each; the song's own artist first, slowed / sped-up / karaoke edits last, songs before videos.
+         * At most [max].
+         */
+        fun candidates(song: Song, results: List<Song>, max: Int = 12): List<Song> {
+            val want = bare(song.title)
+            if (want.isEmpty()) return emptyList()
+            val mine = song.artists.map { it.name.lowercase() }.filter { it.isNotBlank() }.toSet()
+            fun byArtist(s: Song) = s.artists.any { a -> a.name.lowercase().let { n -> mine.any { it in n || n in it } } }
+            val asked = com.prism.music.data.innertube.SearchRank.norm(song.title)
+            // "sped up//nightcore": slashes would join the words, so they part them first.
+            fun knockoff(s: Song) = com.prism.music.data.innertube.SearchRank.knockoffMarks(s.title.replace(SLASHES, " "), asked).isNotEmpty()
+            return results.asSequence()
+                .filter { it.id != song.id && !it.isLive && !it.isEpisode && bare(it.title) == want }
+                .distinctBy { it.id }
+                .sortedWith(compareBy({ knockoff(it) }, { !byArtist(it) }, { it.isVideo }))
+                .take(max)
+                .toList()
+        }
 
         /**
          * [songs] as [filter] offers them: Top results keep songs and videos, Songs only songs, Videos only videos; a
@@ -249,6 +273,34 @@ class SongVersions(private val prefs: SharedPreferences) {
          */
         fun searched(song: Song, results: List<Song>, max: Int = 20): List<Song> =
             results.asSequence().filter { it.id != song.id && !it.isLive && !it.isEpisode }.distinctBy { it.id }.take(max).toList()
+
+        /**
+         * I294 (1.8.9.6, #810): the explicit copy of the clean [song] among search [results]: marked explicit, a song (not a
+         * video), the same recording ([candidates]' title and artist match, [sameRecording]'s album and length). Null when
+         * [song] is itself explicit, or YouTube has no such sibling.
+         */
+        fun explicitSibling(song: Song, results: List<Song>): Song? {
+            if (song.explicit || song.isVideo || song.isLive || song.isEpisode) return null
+            return candidates(song, results).firstOrNull { it.explicit && sameRecording(song, it) }
+        }
+
+        /**
+         * I294: whether a look for [song]'s explicit copy is made at all: the switch is on, explicit songs may play
+         * ([ExplicitContent.SHOW], so never with Skip or Hide), there's a network, and the clean song isn't already on the
+         * phone (its file plays as it is).
+         */
+        fun looksForExplicit(song: Song, prefer: Boolean, mode: com.prism.music.data.prefs.ExplicitContent, online: Boolean, onPhone: Boolean): Boolean =
+            prefer && mode == com.prism.music.data.prefs.ExplicitContent.SHOW && online && !onPhone &&
+                !song.explicit && !song.isVideo && !song.isLive && !song.isEpisode && !song.isLocal && !song.isUpload && !song.isRss
+
+        /** [song], or its explicit copy when the switch is on and [lookup] (the search for it, null when it failed) finds one. */
+        suspend fun preferringExplicit(
+            song: Song, prefer: Boolean, mode: com.prism.music.data.prefs.ExplicitContent, online: Boolean, onPhone: Boolean,
+            lookup: suspend (Song) -> List<Song>?,
+        ): Song {
+            if (!looksForExplicit(song, prefer, mode, online, onPhone)) return song
+            return lookup(song)?.let { explicitSibling(song, it) } ?: song
+        }
 
         /** [v] is [song]'s own recording put up again (same album and length): "Another upload" in the list. */
         fun sameRecording(song: Song, v: Song): Boolean =

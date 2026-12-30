@@ -44,6 +44,8 @@ import com.prism.music.connect.RemoteNow
 import com.prism.music.tr
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.PrismIcons
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -75,18 +77,16 @@ fun TvRemoteSheet(tv: PrismDevice, onDismiss: () -> Unit) {
     LaunchedEffect(tv.key, tries, lifecycle) {
         // A missed answer (the Wi-Fi blinked, the TV was busy) is said once, and the sheet keeps asking.
         var failing = false
-        var done = false
-        // Asked only while Prism is on screen: left open with the screen off, the sheet woke the phone and its Wi-Fi
-        // every second and a half for a TV nobody was looking at. Back on screen, it asks again at once.
+        // Only while the sheet is on screen: a phone in a pocket doesn't keep asking the TV.
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            while (!done) {
+            while (true) {
                 when (val r = handoff.ask(tv, HandoffRequest.Now)) {
                     is HandoffResult.Playing -> { now = r.now; failing = false; failed = null }
                     is HandoffResult.Failed -> { if (!failing && now != null) say(r.reason); failing = true; failed = r.reason }
-                    HandoffResult.Cancelled -> { done = true; onDismiss() }
+                    HandoffResult.Cancelled -> { onDismiss(); awaitCancellation() }
                     else -> Unit
                 }
-                if (!done) delay(if (failing) POLL_MS * 2 else POLL_MS)
+                delay(if (failing) POLL_MS * 2 else POLL_MS)
             }
         }
     }

@@ -1,6 +1,9 @@
 package com.prism.music.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -79,8 +82,11 @@ fun ExploreScreen(bottomPadding: Dp) {
             .flatMap { s -> s.items.filterIsInstance<SongItem>().map { it.song }.take(SONG_ROWS) }
             .distinctBy { it.id }
     }
+    val feedOn = com.prism.music.ui.theme.LocalAppSettings.current.behavior.swipeFeed
 
     SubPage(tr(R.string.explore), bottomPadding, Modifier.testTag("explore"), selectableSongs = pickSongs) {
+        // 1.9.0: the swipe feed (preview), when it's turned on: its one way in.
+        if (feedOn) item("feed") { FeedEntryCard { nav.go(Routes.FEED) } }
         if (failedBoth) {
             item("failed") { ErrorState((charts.state as Load.Err).message) { charts.reload(false); explore.reload(false) } }
             return@SubPage
@@ -118,6 +124,29 @@ fun ExploreScreen(bottomPadding: Dp) {
     }
 }
 
+/** The swipe feed's card at the top of Explore (1.9.0 preview, only while its switch is on). */
+@Composable
+internal fun FeedEntryCard(onOpen: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainerHigh)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("feedEntry"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PrismIcons.SwapVertical, null, tint = scheme.primary)
+        Spacer(Modifier.width(14.dp))
+        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+            Text(tr(R.string.feed_title), style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+            Text(tr(R.string.feed_card_line), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        }
+        Icon(PrismIcons.ChevronRight, null, tint = scheme.onSurfaceVariant)
+    }
+}
+
 /** Each shelf as what it holds: mood tiles, song rows, or a row of cards. Keys go by place, as titles can repeat (#346). */
 private fun LazyListScope.exploreShelves(shelves: List<Shelf>, name: String, open: (BrowseItem) -> Unit) {
     shelves.forEachIndexed { place, shelf ->
@@ -140,9 +169,7 @@ private fun LazyListScope.exploreShelves(shelves: List<Shelf>, name: String, ope
         }
         item(key = "$name:$place:h") {
             val nav = LocalNavigator.current
-            SectionHeader(shelf.title, strapline = shelf.strapline, onMore = shelf.moreBrowseId?.let { id ->
-                { if (id.startsWith("VL")) nav.go(Routes.playlist(id)) else nav.go(Routes.browse(id, shelf.moreParams, shelf.title)) }
-            })
+            SectionHeader(shelf.title, strapline = shelf.strapline, onMore = shelfMoreRoute(shelf)?.let { route -> { nav.go(route) } })
         }
         val songs = shelf.items.filterIsInstance<SongItem>().map { it.song }
         if (songs.size == shelf.items.size && songs.none { it.isVideo }) {

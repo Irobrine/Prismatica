@@ -6,7 +6,10 @@ import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.CarLyricsLines
 import com.prism.music.data.prefs.CarLyricsStyle
 import com.prism.music.data.prefs.ThemeMode
+import com.prism.music.playback.MediaTree
 import com.prism.music.playback.carLyricText
+import com.prism.music.ui.screens.settings.carFoldersAfter
+import com.prism.music.ui.screens.settings.carFoldersValue
 import com.prism.music.ui.Routes
 import com.prism.music.ui.screens.SettingsIndex
 import com.prism.music.ui.screens.settings.SettingsMap
@@ -45,6 +48,8 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
     private val longLines = t(R.string.car_long_lines)
     private val grid = t(R.string.covers_in_a_grid)
     private val carButtons = t(R.string.buttons_in_the_car)
+    private val buttons = t(R.string.buttons)
+    private val carHold = t(R.string.gb_car_hold_seeks)
     private val bluetoothCar = t(R.string.car_bluetooth_group)
     private val screenOn = t(R.string.car_screen_on)
     private val mark = t(R.string.car_mark)
@@ -59,8 +64,8 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
         show()
         assertBudgets("defaults")
         // The ledger's five: Lyrics in the car, Style, Long lines, Covers in a grid, Buttons in the car.
-        assertEquals(listOf(auto, bluetoothCar), groupTitles())
-        assertEquals(listOf(5, 1), groupSizes())
+        assertEquals(listOf(auto, buttons, bluetoothCar), groupTitles())
+        assertEquals(listOf(5, 2, 1), groupSizes())
         assertEquals(0, changedRows())
         assertTrue(groupTitles().none { it == SettingsPageId.CAR.title })
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(lyrics))
@@ -106,7 +111,7 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
         tap(lyrics)
         until("car_lyrics") { !it.carLyrics }
         assertFalse("its rows go with it (the notification's lyrics are off too)", hasRow(style) || hasRow(keepTitle) || hasRow(longLines))
-        assertEquals(listOf(3, 1), groupSizes())
+        assertEquals(listOf(3, 2, 1), groupSizes())
         // The root's line is live.
         assertEquals(auto, SettingsPageId.CAR.value(stored))
         tap(lyrics)
@@ -124,7 +129,7 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
                 it.behavior.carLyricsLines == d.behavior.carLyricsLines && it.autoGrid == d.autoGrid
         }
         assertEquals(0, changedRows())
-        assertEquals(listOf(5, 1), groupSizes())
+        assertEquals(listOf(5, 2, 1), groupSizes())
     }
 
     /**
@@ -141,14 +146,14 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
         assertTrue("Style", hasRow(style))
         assertTrue("Long lines", hasRow(longLines))
         assertBudgets("only the notification's lyrics")
-        assertEquals(listOf(5, 1), groupSizes())
+        assertEquals(listOf(5, 2, 1), groupSizes())
         // And they work from here.
         pick(style, CarLyricsStyle.LINES.label)
         until("car_lyrics_style") { it.carLyricsStyle == CarLyricsStyle.LINES }
         assertTrue("Keep the song title", hasRow(keepTitle))
         tap(keepTitle)
         until("car_lyrics_keep_title") { it.carLyricsKeepTitle }
-        assertEquals(listOf(6, 1), groupSizes())
+        assertEquals(listOf(6, 2, 1), groupSizes())
 
         // Search says what to turn on, and either switch is enough.
         val off = AppSettings(carLyrics = false, carLyricsOnPhone = false)
@@ -160,6 +165,33 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
             assertTrue("$title: the notification's switch", needs.on(off.copy(carLyricsOnPhone = true)))
         }
         for (title in listOf(lyrics, grid, carButtons)) assertEquals(title, null, SettingsIndex.entries.single { it.page == SettingsPageId.CAR && it.title == title }.needs)
+    }
+
+    /**
+     * I297 (1.8.9.6, #812): "Hold next or previous in the car to seek", a switch in Car's Buttons (since 1.9.1; on Gestures & buttons before), off until switched
+     * on, its words behind the ⓘ (which says a fast double tap can't be told from a hold), found by search.
+     */
+    @Test fun carHoldSeekIsASwitchOffByDefault() {
+        show()
+        assertEquals("Hold next or previous in the car to seek", carHold)
+        assertEquals(SettingsTags.ROW_SWITCH, typeOf(carHold))
+        assertFalse(stored.behavior.carHoldSeeks)
+        val e = SettingsIndex.entries.single { it.title == carHold }
+        assertEquals(SettingsPageId.CAR, e.page)
+        assertEquals(buttons, e.group)
+        assertEquals(null, e.needs)
+        assertTrue(SettingsIndex.search("fast forward").any { it.title == carHold })
+        val info = t(R.string.gb_car_hold_seeks_info)
+        assertTrue(info, "double press counts as a hold" in info && "single press still skips" in info)
+        assertEquals(0, compose.onAllNodes(androidx.compose.ui.test.hasText(info)).fetchSemanticsNodes().size)
+        tap(carHold)
+        until("car_hold_seeks") { it.behavior.carHoldSeeks }
+        assertEquals(1, changedRows())
+        // Reset this page lists it and turns it off.
+        val lines = resetLines(confirm = true)
+        assertTrue(lines.toString(), lines.any { it.startsWith(carHold) })
+        until("car_hold_seeks off") { !it.behavior.carHoldSeeks }
+        assertEquals(0, changedRows())
     }
 
     /** PR #400: "Long lines" is new, One line as Prism was, and greyed while the song's own title is kept. */
@@ -225,8 +257,9 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
         // Every line of the page's search names the group the page draws.
         show()
         val mine = SettingsIndex.entries.filter { it.page == SettingsPageId.CAR && !it.isPage }
-        assertTrue(mine.all { it.group == auto || it.group == bluetoothCar })
+        assertTrue(mine.all { it.group == auto || it.group == buttons || it.group == bluetoothCar })
         assertEquals(7, mine.count { it.group == auto })
+        assertEquals(2, mine.count { it.group == buttons })
         assertEquals(3, mine.count { it.group == bluetoothCar })
     }
 
@@ -250,7 +283,7 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
         assertEquals(SettingsTags.ROW_LINK, typeOf(mark))
         assertEquals(t(R.string.car_mark_none), valueOf(mark))
         assertFalse("nothing to forget yet", hasRow(forget))
-        assertEquals(listOf(5, 2), groupSizes())
+        assertEquals(listOf(5, 2, 2), groupSizes())
         // The test's phone plays through no Bluetooth device: it says so and marks nothing.
         tap(mark)
         compose.waitForIdle()
@@ -262,7 +295,7 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
         compose.waitForIdle()
         assertEquals(tr(R.string.car_marked, "My Car"), valueOf(mark))
         assertTrue(hasRow(forget))
-        assertEquals(listOf(5, 3), groupSizes())
+        assertEquals(listOf(5, 2, 3), groupSizes())
         assertBudgets("a car marked")
         tap(forget)
         until("forgotten") { it.behavior.carDeviceKey.isEmpty() && it.behavior.carDeviceName.isEmpty() }
@@ -285,7 +318,7 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
         until("karaoke") { it.carLyricsStyle == CarLyricsStyle.KARAOKE }
         show(fontScale = 1.5f)
         assertBudgets("large text")
-        assertEquals(listOf(6, 1), groupSizes())
+        assertEquals(listOf(6, 2, 1), groupSizes())
         assertNoTextCutOff("font scale 1.5")
     }
 
@@ -304,6 +337,33 @@ class CarPageTest : ListeningPageHarness(SettingsPageId.CAR) {
     /** The page's longest state: a card style with the song's title kept (Long lines greyed). */
     @Test @Config(qualifiers = "w360dp-h900dp-xxhdpi") fun drawnWithTheTitleKept() =
         drawn("car-dark-title-kept", true) { it.copy(themeMode = ThemeMode.DARK, carLyricsStyle = CarLyricsStyle.KARAOKE, carLyricsKeepTitle = true) }
+
+    /** I262 (#791): "Folders in the car" is a chips row of the four root folders, all ticked by default; ticking keeps the order. */
+    @Test fun foldersInTheCarAreChosenWithChips() {
+        val folders = t(R.string.car_folders)
+        show()
+        assertEquals("", stored.behavior.carFolders)
+        assertEquals(SettingsTags.ROW_CHOICE, typeOf(folders))
+        assertEquals(carFoldersValue(""), valueOf(folders))
+        assertTrue("not part of a Look", "car_folders" in container.settings.notLookNames)
+        assertTrue("found by search", SettingsIndex.search("android auto folders home").any { it.title == folders })
+
+        choose(folders, t(R.string.recents))
+        until("recent unticked") { it.behavior.carFolders == "home,foryou,library" }
+        assertEquals(1, changedRows())
+        choose(folders, t(R.string.recents))
+        until("recent ticked again") { it.behavior.carFolders == "home,foryou,library,recent" }
+    }
+
+    @Test fun theFoldersListKeepsTheOrderTickedAndTheLastOneStays() {
+        assertEquals("home,foryou,library", carFoldersAfter("", MediaTree.RECENT, false))
+        assertEquals("library,home", carFoldersAfter("library", MediaTree.HOME, true))
+        // The last one can't be unticked (nothing left would mean the usual four).
+        assertEquals("library", carFoldersAfter("library", MediaTree.LIBRARY, false))
+        // Ticked on in the usual order, all four are the usual root again: nothing is stored.
+        assertEquals("home,foryou,recent", carFoldersAfter("home,foryou", MediaTree.RECENT, true))
+        assertEquals("", carFoldersAfter("home,foryou,recent", MediaTree.LIBRARY, true))
+    }
 
     /** L3 (1.8.9.5, #700): "Translated line" is off by default, shows only while lyric translation is on, and resets. */
     @Test fun translatedLineShowsOnlyWhileLyricTranslationIsOn() {

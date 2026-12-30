@@ -6,4 +6,3 @@
 *.m4a binary
 *.mp3 binary
 *.ogg binary
-pc-bridge/tests/fixtures/fingerprint/*.bin binary

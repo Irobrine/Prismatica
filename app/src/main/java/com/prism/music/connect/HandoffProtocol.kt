@@ -29,19 +29,30 @@ data class HandoffSnapshot(
     /**
      * Made safe to play here: only YouTube songs ([fromPeer]; files on the other phone can't come along), with the
      * index and play order moved to match. Null when there's nothing left, or the song playing was one that can't come.
+     * Never more than [MAX_SONGS] songs: of a longer queue, the ones around the song playing, mostly what's next. Places
+     * and lengths up to a week, covers' addresses of a real length.
      */
     fun cleaned(): HandoffSnapshot? {
-        val keep = songs.mapIndexedNotNull { i, s -> s.fromPeer()?.let { i to it } }.take(MAX_SONGS)
+        if (index !in songs.indices) return null
+        var keep = songs.mapIndexedNotNull { i, s -> s.fromPeer()?.let { i to it.bounded() } }
+        if (keep.size > MAX_SONGS) {
+            val can = keep.mapTo(HashSet()) { it.first }
+            // As they play: shuffled, what's next isn't what's beside it in the queue.
+            val plays = order.takeIf { shuffle && it.size <= songs.size }?.filter { it in can }?.distinct()?.takeIf { it.size == keep.size } ?: keep.map { it.first }
+            val from = (plays.indexOf(index) - KEEP_BEFORE).coerceIn(0, plays.size - MAX_SONGS)
+            val window = plays.subList(from, from + MAX_SONGS).toHashSet()
+            keep = keep.filter { it.first in window }
+        }
         val newIndex = HashMap<Int, Int>()
         keep.forEachIndexed { n, (old, _) -> newIndex[old] = n }
         val at = newIndex[index] ?: return null
-        val playOrder = if (shuffle) order.mapNotNull { newIndex[it] }.distinct() else emptyList()
+        val playOrder = if (shuffle && order.size <= songs.size) order.mapNotNull { newIndex[it] }.distinct() else emptyList()
         // The order has to cover the whole queue exactly once; if it doesn't (an older Prism, a bad message), queue order.
         val orderOk = playOrder.size == keep.size
         return copy(
             songs = keep.map { it.second },
             index = at,
-            positionMs = positionMs.coerceAtLeast(0),
+            positionMs = positionMs.coerceIn(0, MAX_MS),
             shuffle = shuffle && orderOk,
             order = if (shuffle && orderOk) playOrder else emptyList(),
             repeat = repeat.coerceIn(0, 2),
@@ -52,7 +63,19 @@ data class HandoffSnapshot(
     /** How many songs the queue had that couldn't come (files on the other phone). */
     fun leftOut(cleaned: HandoffSnapshot): Int = songs.size - cleaned.songs.size + left.coerceIn(0, 100_000)
 
-    companion object { const val MAX_SONGS = 2_000 }
+    private fun Song.bounded(): Song = copy(
+        durationSec = durationSec.coerceIn(0, (MAX_MS / 1000).toInt()), thumbnail = thumbnail?.takeIf { it.length <= MAX_COVER },
+    )
+
+    companion object {
+        const val MAX_SONGS = 2_000
+        /** Of a longer queue: how many of the songs already played come along. */
+        private const val KEEP_BEFORE = 200
+        /** The longest song or place: a week. */
+        const val MAX_MS = 7 * 24 * 3_600_000L
+        /** The longest address of a cover (YouTube's are under 200). */
+        const val MAX_COVER = 600
+    }
 }
 
 /** What a TV is playing, for a phone being its remote. */
@@ -137,11 +160,11 @@ data class TvAct(
 @Serializable
 sealed class HMsg {
     @Serializable @SerialName("hello")
-    data class Hello(val name: String, val device: String, val version: Int = Handoff.VERSION, val key: String = "", val nonce: String = "", val tv: Boolean = false) : HMsg()
+    data class Hello(val name: String, val device: String, val version: Int = Handoff.VERSION, val key: String = "", val nonce: String = "", val tv: Boolean = false, val kind: String = "") : HMsg()
 
     /** The receiving side's answer: who it is, its own fresh key and number. */
     @Serializable @SerialName("challenge")
-    data class Challenge(val name: String, val device: String, val nonce: String, val key: String = "", val tv: Boolean = false) : HMsg()
+    data class Challenge(val name: String, val device: String, val nonce: String, val key: String = "", val tv: Boolean = false, val kind: String = "") : HMsg()
 
     /** The caller's proof that it holds the pairing's key, for this connection. */
     @Serializable @SerialName("auth")
@@ -208,7 +231,27 @@ sealed class HMsg {
 
     /** The phone's YouTube Music sign-in, for the TV (sent only after the listener said so on the phone). */
     @Serializable @SerialName("sign_in")
-    data class SignIn(val values: Map<String, String>, val account: String) : HMsg()
+    data class SignIn(
+        val values: Map<String, String>, val account: String,
+        /** Phone/desktop sync: the link asked for sync (`y=1`), so the computer marks the pairing once the sign-in is kept. */
+        val sync: Boolean = false,
+        /** The phone answers the computer's Ok with one of its own, so the computer knows it was heard ([SyncMark.ack]). */
+        val ack: Boolean = false,
+    ) : HMsg()
+
+    /**
+     * Phone/desktop sync (sealed, after a pairing confirmed with the code): "mark this pairing for sync". [acct] is
+     * SyncAccountCheck.prove for this session (no account in the clear). The receiver answers [SyncMarked] once it has
+     * marked its side, or Denied with why; the caller marks its side only on [SyncMarked].
+     *
+     * [ack]: the caller says [Ok] back once it has the answer. A receiver that never hears it takes its mark off again,
+     * so a lost answer doesn't leave one side alone counting the two as paired for sync. False: a Prism that doesn't.
+     */
+    @Serializable @SerialName("sync_mark")
+    data class SyncMark(val acct: String = "", val ack: Boolean = false) : HMsg()
+
+    @Serializable @SerialName("sync_marked")
+    data object SyncMarked : HMsg()
 
     /** A Look, as its code, to use on the other side. */
     @Serializable @SerialName("look")

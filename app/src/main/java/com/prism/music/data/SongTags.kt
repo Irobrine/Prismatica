@@ -4,7 +4,6 @@ import com.prism.music.data.db.PrismDatabase
 import com.prism.music.data.db.SongEntity
 import com.prism.music.data.db.SongTagEntity
 import com.prism.music.data.db.TagSummary
-import com.prism.music.data.db.toEntity
 import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.model.Song
 import kotlinx.coroutines.CoroutineScope
@@ -63,19 +62,22 @@ class TagStore(private val db: PrismDatabase, scope: CoroutineScope, private val
         val now = System.currentTimeMillis()
         // Newest first in the tag, in the order given: the first song gets the latest time.
         list.mapIndexed { i, s -> SongTagEntity(name, s.id, now + list.size - i) }.chunked(500).sumOf { rows -> dao.add(rows).count { it != -1L } }
+            .also { com.prism.music.sync.SyncSignal.changed() }
     }
 
-    suspend fun remove(tag: String, ids: List<String>): Int = withContext(Dispatchers.IO) { ids.distinct().chunked(500).sumOf { dao.remove(tag, it) } }
+    suspend fun remove(tag: String, ids: List<String>): Int =
+        withContext(Dispatchers.IO) { ids.distinct().chunked(500).sumOf { dao.remove(tag, it) }.also { com.prism.music.sync.SyncSignal.changed() } }
 
     /** [from] renamed to [to] (joining that tag if there is one); the name it went under, or null for an empty name. */
     suspend fun rename(from: String, to: String): String? = withContext(Dispatchers.IO) {
         val name = clean(to) ?: return@withContext null
         val target = dao.names().firstOrNull { it != from && it.equals(name, ignoreCase = true) } ?: name
         dao.rename(from, target)
+        com.prism.music.sync.SyncSignal.changed()
         target
     }
 
-    suspend fun delete(tag: String) = withContext(Dispatchers.IO) { dao.delete(tag) }
+    suspend fun delete(tag: String) = withContext(Dispatchers.IO) { dao.delete(tag); com.prism.music.sync.SyncSignal.changed() }
 
     /** Every tag with its songs, for a backup. */
     suspend fun export(): TagsFile = withContext(Dispatchers.IO) {
@@ -95,17 +97,17 @@ class TagStore(private val db: PrismDatabase, scope: CoroutineScope, private val
     suspend fun readPending() = withContext(Dispatchers.IO) {
         val f = File(libraryDir, PENDING)
         if (!f.isFile) return@withContext
-        runCatching { replaceWith(InnerTube.json.decodeFromString(TagsFile.serializer(), f.readText())) }
-            .onFailure { android.util.Log.w("PrismTags", "the restored tags didn't read", it) }
-        f.delete()
+        val tags = runCatching { InnerTube.json.decodeFromString(TagsFile.serializer(), f.readText()) }
+            .onFailure { android.util.Log.w("PrismTags", "the restored tags didn't read", it) }.getOrNull()
+        // Not written (a full phone): kept, and tried again at the next start.
+        val done = tags == null || runCatching { replaceWith(tags) }
+            .onFailure { android.util.Log.w("PrismTags", "the restored tags weren't written", it) }.isSuccess
+        if (done) f.delete()
     }
 
     /** Songs a tag shows come from the songs table: each tagged one goes in (keeping what's known of one there). */
     private suspend fun keepSongs(songs: List<Song>) {
-        songs.chunked(500).forEach { part ->
-            val have = db.songs().getAll(part.map { it.id }).associateBy { it.id }
-            db.songs().upsertAll(part.map { it.toEntity(have[it.id]) })
-        }
+        songs.chunked(500).forEach { db.songs().putAll(it) }
     }
 
     companion object {

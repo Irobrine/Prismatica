@@ -68,6 +68,9 @@ import com.prism.music.ui.tour.TourAnchor
 import com.prism.music.ui.tour.tourAnchor
 import kotlin.math.roundToInt
 
+/** How far the mini player is swiped sideways before letting go changes anything. */
+private val MINI_SWIPE_MARK = 56.dp
+
 @Composable
 fun MiniPlayer(
     modifier: Modifier = Modifier,
@@ -77,30 +80,19 @@ fun MiniPlayer(
 ) {
     val pc = LocalContainer.current.player
     val song by pc.currentSong.collectAsState()
-    val playing by pc.isPlaying.collectAsState()
+    val sounds by pc.isPlaying.collectAsState()
+    val loading by pc.buffering.collectAsState()
+    val asked by pc.playAsked.collectAsState()
+    // (Loading counts as playing on its button: a tap stops it.)
+    val playing = sounds || loading && asked
     // Stopping clears the song at once. The card still has to be there to slide away, so it keeps the last one for its
     // exit (it used to go blank on that frame and vanish without the animation the rest of the chrome has).
     val last = remember { mutableStateOf<com.prism.music.data.model.Song?>(null) }
     LaunchedEffect(song) { if (song != null) last.value = song }
     val s = song ?: last.value ?: return
-    val settings = LocalAppSettings.current
-    val ui = LocalUi.current
     // Read only in the progress drawing below, so the playhead moving redraws that line, not the whole mini player.
     // Hidden under the full player, it holds still: nobody sees its line then, and the player keeps its own clock.
     val position = rememberPositionState(fast = false, hold = com.prism.music.ui.components.LocalHiddenByPlayer.current())
-    val drag = remember { DragOffset() }
-    // Pulled down far enough, it stops the music and goes (#59).
-    val pull = remember { DragOffset() }
-    val scope = rememberCoroutineScope()
-    val scheme = MaterialTheme.colorScheme
-    val haptics = com.prism.music.ui.theme.rememberHaptics()
-    val style = settings.miniPlayerStyle
-    // A swipe up is a share of the window's height (PlayerMorph), not of the card's: the card is small, the player whole.
-    val screenPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    // How far a sideways swipe goes before it counts: 48 dp on every phone, not 140 raw pixels (which was half as far
-    // on a dense screen as on a coarse one, for the same gesture).
-    val swipePx = with(LocalDensity.current) { 48.dp.toPx() }
-    val morphSpan = screenPx * PlayerMorph.TRAVEL
     var menu by remember { mutableStateOf(false) }
     if (menu) com.prism.music.ui.components.SongActionsSheet(s) { menu = false }
     val container = LocalContainer.current
@@ -113,7 +105,7 @@ fun MiniPlayer(
             PlayerGesture.PREVIOUS -> pc.previous()
             PlayerGesture.SEEK_BACK -> pc.seekBy(-10_000L)
             PlayerGesture.SEEK_AHEAD -> pc.seekBy(10_000L)
-            PlayerGesture.PLAY_PAUSE -> pc.togglePlay()
+            PlayerGesture.PLAY_PAUSE -> pc.togglePlay(loadingCounts = true)
             PlayerGesture.LIKE -> container.library.toggleLike(s)
             PlayerGesture.SLEEP -> sleep = true
             PlayerGesture.MENU -> menu = true
@@ -126,6 +118,71 @@ fun MiniPlayer(
             PlayerGesture.SEEK_SIDES, PlayerGesture.NONE -> {}
         }
     }
+    MiniPlayerCard(
+        s, playing, position, length = { pc.shownDuration }, modifier = modifier, bare = bare,
+        mark = Modifier.testTag("miniPlayer").tourAnchor(TourAnchor.MINI_PLAYER),
+        // #328: as the version picked to play in its place, if any.
+        shownAs = com.prism.music.data.SongVersions::shownOf,
+        onOpen = onOpen, onMenu = { menu = true },
+        onPlayPause = { pc.togglePlay(loadingCounts = true) }, onPrevious = { pc.previous() }, onNext = { pc.next() },
+        onGesture = ::runMiniGesture, onStop = { pc.stop() }, morph = true,
+    )
+}
+
+/**
+ * The mini player as it's drawn, in the listener's own style (card, slim or pill, its colors, progress and buttons), for
+ * this phone's song ([MiniPlayer]) and for the one on another device (1.9.1, [com.prism.music.ui.player.live.LiveMiniPlayer]):
+ * what it shows and what its buttons and swipes do is the caller's.
+ */
+@Composable
+internal fun MiniPlayerCard(
+    s: com.prism.music.data.model.Song,
+    playing: Boolean,
+    /** Read only where the progress is drawn. */
+    position: androidx.compose.runtime.State<Long>,
+    /** The song's length, read there too. */
+    length: () -> Long,
+    onOpen: () -> Unit,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onGesture: (PlayerGesture) -> Unit,
+    modifier: Modifier = Modifier,
+    bare: Boolean = false,
+    /** Its test tag and the tour's mark. */
+    mark: Modifier = Modifier,
+    /** The song as its title and artist are written. */
+    shownAs: (com.prism.music.data.model.Song) -> com.prism.music.data.model.Song = { it },
+    /** In the artist line's place. */
+    line: (@Composable () -> Unit)? = null,
+    /** Held: the song's actions. Null: holding it does nothing. */
+    onMenu: (() -> Unit)? = null,
+    /** Pulled down with "Stop" set (#59): the card goes as it does. */
+    onStop: () -> Unit = {},
+    /** A swipe set to what this doesn't do is as one set to Nothing: the card stays put (#222). */
+    does: (PlayerGesture) -> Boolean = { true },
+    /** True on this phone's mini player, where swiping up morphs into the full player. */
+    morph: Boolean = false,
+) {
+    val settings = LocalAppSettings.current
+    val ui = LocalUi.current
+    val container = LocalContainer.current
+    val drag = remember { DragOffset() }
+    // Pulled down far enough, it stops the music and goes (#59).
+    val pull = remember { DragOffset() }
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    val haptics = com.prism.music.ui.theme.rememberHaptics()
+    val style = settings.miniPlayerStyle
+    // A swipe up is a share of the window's height (PlayerMorph), not of the card's: the card is small, the player whole.
+    val screenPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val swipePx = with(LocalDensity.current) { MINI_SWIPE_MARK.toPx() }
+    val morphSpan = screenPx * PlayerMorph.TRAVEL
+    // The swipes outlive a recomposition: they call what's passed now.
+    val act by androidx.compose.runtime.rememberUpdatedState(onGesture)
+    val stop by androidx.compose.runtime.rememberUpdatedState(onStop)
+    val can by androidx.compose.runtime.rememberUpdatedState(does)
+    fun set(g: PlayerGesture) = if (can(g)) g else PlayerGesture.NONE
 
     // Card: the full-width piece of glass over the tab bar, its progress line along the bottom.
     val bar = style == MiniPlayerStyle.CARD
@@ -138,7 +195,7 @@ fun MiniPlayer(
     val artSize = miniArtSize(style, settings.view.miniLargeCover)
     val artShape = if (style == MiniPlayerStyle.PILL) CircleShape else if (bar) ui.smallArt else ui.shape(9.dp)
     // The shown song's length with its shown place (the chosen song's during a skip-blend, Q0), not the one fading out's.
-    fun fraction() = (position.value.toFloat() / pc.shownDuration.coerceAtLeast(1)).coerceIn(0f, 1f)
+    fun fraction() = (position.value.toFloat() / length().coerceAtLeast(1)).coerceIn(0f, 1f)
     val dark = com.prism.music.ui.theme.LocalIsDark.current
     val material = ui.material
     // #231 (1.7.9.2): the progress in your accent, plain ink or the cover's color instead of the split light.
@@ -154,12 +211,11 @@ fun MiniPlayer(
         modifier
             .fillMaxWidth()
             .height(height)
-            .testTag("miniPlayer")
-            .miniCardAnchor()
-            .tourAnchor(TourAnchor.MINI_PLAYER)
+            .then(mark)
+            .then(if (morph) Modifier.miniCardAnchor() else Modifier)
             .offset { IntOffset(drag.value.roundToInt(), pull.value.roundToInt()) }
             .graphicsLayer { alpha = 1f - (pull.value / (height.toPx() * 1.6f)).coerceIn(0f, 0.85f) }
-            .pointerInput(morphSpan) {
+            .pointerInput(morphSpan, morph) {
                 val slop = viewConfiguration.touchSlop
                 val stopAt = height.toPx() * 0.9f
                 val goneAt = height.toPx() * 1.6f
@@ -188,11 +244,12 @@ fun MiniPlayer(
                     tracker.addPosition(change.uptimeMillis, change.position)
                     raw += d
                     val now = container.settings.current
-                    if (raw < 0f && PlayerMorph.opensPlayer(now.gestures.miniSwipeUp)) {
+                    val up = set(now.gestures.miniSwipeUp)
+                    if (morph && raw < 0f && PlayerMorph.opensPlayer(up)) {
                         if (!morphing) {
                             morphing = true
                             // The page the action names (the queue, the lyrics), or the cover.
-                            PlayerMorph.request(PlayerMorph.pageOf(now.gestures.miniSwipeUp))
+                            PlayerMorph.request(PlayerMorph.pageOf(up))
                             base = PlayerMorph.progress
                             PlayerMorph.beginDrag(towardPlayer = true)
                         }
@@ -208,8 +265,8 @@ fun MiniPlayer(
                         }
                         // #222: a way with no gesture set (Settings → Player → Gestures: Nothing) doesn't move the card at all.
                         val after = when {
-                            raw >= 0f -> if (now.gestures.miniSwipeDown == PlayerGesture.NONE) 0f else raw
-                            now.gestures.miniSwipeUp == PlayerGesture.NONE -> 0f
+                            raw >= 0f -> if (set(now.gestures.miniSwipeDown) == PlayerGesture.NONE) 0f else raw
+                            up == PlayerGesture.NONE -> 0f
                             else -> (raw / 3f).coerceAtLeast(upMost)
                         }
                         if ((pull.value < stopAt) != (after < stopAt) || (pull.value > upAt) != (after > upAt)) haptics.threshold()
@@ -231,13 +288,13 @@ fun MiniPlayer(
                         pull.settle(scope, 0f)
                         return
                     }
-                    val up = now.gestures.miniSwipeUp
+                    val up = set(now.gestures.miniSwipeUp)
                     // Pulled down: stop (#59) or whatever's set in Settings → Player → Gestures (1.7.4).
-                    val down = now.gestures.miniSwipeDown
+                    val down = set(now.gestures.miniSwipeDown)
                     when {
                         pull.value <= upAt && up != PlayerGesture.NONE -> {
                             haptics.gestureEnd()
-                            runMiniGesture(up)
+                            act(up)
                             pull.settle(scope, 0f)
                         }
                         pull.value > stopAt && down != PlayerGesture.NONE -> {
@@ -247,12 +304,12 @@ fun MiniPlayer(
                                 // The offset comes home only after that (or never: the card is gone) so the song
                                 // kept for the exit doesn't flash back up at the top for a frame.
                                 pull.settle(scope, goneAt, tween(160, easing = com.prism.music.ui.theme.PrismTokens.Motion.Ease)) {
-                                    pc.stop()
+                                    stop()
                                     kotlinx.coroutines.delay(400)
                                     pull.reset(0f)
                                 }
                             } else {
-                                runMiniGesture(down)
+                                act(down)
                                 pull.settle(scope, 0f)
                             }
                         }
@@ -277,18 +334,18 @@ fun MiniPlayer(
                     rawX += d
                     // #222: nor sideways, toward a swipe set to Nothing.
                     val now = container.settings.current
-                    val after = if ((if (rawX < 0f) now.gestures.miniSwipeLeft else now.gestures.miniSwipeRight) == PlayerGesture.NONE) 0f else rawX
+                    val after = if (set(if (rawX < 0f) now.gestures.miniSwipeLeft else now.gestures.miniSwipeRight) == PlayerGesture.NONE) 0f else rawX
                     if ((kotlin.math.abs(before) < swipePx) != (kotlin.math.abs(after) < swipePx)) haptics.threshold()
                     drag.set(after)
                 }
                 fun sidewaysEnd() {
                     val now = container.settings.current
                     val g = when {
-                        drag.value < -swipePx -> now.gestures.miniSwipeLeft
-                        drag.value > swipePx -> now.gestures.miniSwipeRight
+                        drag.value < -swipePx -> set(now.gestures.miniSwipeLeft)
+                        drag.value > swipePx -> set(now.gestures.miniSwipeRight)
                         else -> PlayerGesture.NONE
                     }
-                    if (g != PlayerGesture.NONE) { haptics.gestureEnd(); runMiniGesture(g) }
+                    if (g != PlayerGesture.NONE) { haptics.gestureEnd(); act(g) }
                     drag.settle(scope, 0f)
                 }
 
@@ -344,6 +401,11 @@ fun MiniPlayer(
                                 sidewaysDrag(totalX - kotlin.math.sign(totalX) * slop)
                             }
                         } else {
+                            if (change.isConsumed) {
+                                if (axis == 1) verticalCancel() else drag.settle(scope, 0f)
+                                finished = true
+                                break
+                            }
                             change.consume()
                             if (axis == 1) verticalDrag(change, dy) else sidewaysDrag(dx)
                         }
@@ -355,7 +417,7 @@ fun MiniPlayer(
                     }
                     // The pointer was taken away mid-drag (the system or a sheet): put the card back.
                     if (!finished) {
-                        if (axis == 1) verticalCancel()
+                        if (axis == 1) verticalCancel() else if (axis == 2) drag.settle(scope, 0f)
                     }
                 }
             },
@@ -383,7 +445,10 @@ fun MiniPlayer(
         )
         Row(
             // Holding it brings up the song's actions (like, add to playlist, share…) without opening the player.
-            Modifier.fillMaxSize().combinedClickable(onClick = { PlayerMorph.request(null); onOpen() }, onLongClick = { haptics.click(); menu = true })
+            Modifier.fillMaxSize().combinedClickable(
+                onClick = { if (morph) PlayerMorph.request(null); onOpen() },
+                onLongClick = onMenu?.let { open -> { haptics.click(); open() } },
+            )
                 .padding(start = if (style == MiniPlayerStyle.PILL) 6.dp else if (bar) (if (settings.view.miniLargeCover) 8.dp else 16.dp) else 8.dp, end = if (style == MiniPlayerStyle.PILL) 8.dp else if (bar) 8.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -417,24 +482,24 @@ fun MiniPlayer(
                 modifier = Modifier.weight(1f),
                 label = "mini",
             ) { playing ->
-                // #328: as the version picked to play in its place, if any.
-                val song = com.prism.music.data.SongVersions.shownOf(playing)
+                val song = shownAs(playing)
                 Column {
                     Text(
                         song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = marqueeTextStyle(song.title, MaterialTheme.typography.titleSmall),
-                        modifier = Modifier.miniTitleAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesTitle) 0f else 1f },
+                        modifier = if (morph) Modifier.miniTitleAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesTitle) 0f else 1f } else Modifier,
                     )
-                    if (style != MiniPlayerStyle.SLIM || song.artistText.isNotBlank()) Text(
+                    if (line != null) line()
+                    else if (style != MiniPlayerStyle.SLIM || song.artistText.isNotBlank()) Text(
                         song.artistText, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                        modifier = Modifier.miniArtistAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesArtist) 0f else 1f },
+                        modifier = if (morph) Modifier.miniArtistAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesArtist) 0f else 1f } else Modifier,
                     )
                 }
             }
             if (settings.miniPrevButton) {
                 IconButton(
-                    onClick = { haptics.click(); pc.previous() },
-                    modifier = Modifier.size(40.dp).miniPrevAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesPrev) 0f else 1f },
+                    onClick = { haptics.click(); onPrevious() },
+                    modifier = Modifier.size(40.dp).then(if (morph) Modifier.miniPrevAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesPrev) 0f else 1f } else Modifier),
                 ) { Icon(PrismIcons.Previous, tr(R.string.widget_previous)) }
             }
             // Play / pause can be left off (Reddit, 1.8.1): a tap still opens the player.
@@ -443,17 +508,18 @@ fun MiniPlayer(
             } else {
                 // The morph's moving copy starts on exactly these two (PlayerMorph.MorphPlay).
                 val (playDisc, playTint) = miniPlayColors(style)
+                val playMorph = if (morph) Modifier.miniPlayAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesPlay) 0f else 1f } else Modifier
                 if (style == MiniPlayerStyle.PILL) {
                     Box(
                         Modifier.size(40.dp).clip(CircleShape).background(playDisc)
-                            .miniPlayAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesPlay) 0f else 1f }
-                            .clickable { haptics.click(); pc.togglePlay() },
+                            .then(playMorph)
+                            .clickable { haptics.click(); onPlayPause() },
                         contentAlignment = Alignment.Center,
                     ) { MiniPlayPause(playing, 24.dp, tint = playTint) }
                 } else {
                     IconButton(
-                        onClick = { haptics.click(); pc.togglePlay() },
-                        modifier = Modifier.size(44.dp).miniPlayAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesPlay) 0f else 1f },
+                        onClick = { haptics.click(); onPlayPause() },
+                        modifier = Modifier.size(44.dp).then(playMorph),
                     ) {
                         MiniPlayPause(playing, if (style == MiniPlayerStyle.SLIM) 26.dp else 28.dp, tint = playTint)
                     }
@@ -461,8 +527,8 @@ fun MiniPlayer(
             }
             if (settings.miniSkipButtons) {
                 IconButton(
-                    onClick = { haptics.click(); pc.next() },
-                    modifier = Modifier.size(40.dp).miniNextAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesNext) 0f else 1f },
+                    onClick = { haptics.click(); onNext() },
+                    modifier = Modifier.size(40.dp).then(if (morph) Modifier.miniNextAnchor().graphicsLayer { alpha = if (PlayerMorph.hidesNext) 0f else 1f } else Modifier),
                 ) { Icon(PrismIcons.Next, tr(R.string.widget_next)) }
             }
         }

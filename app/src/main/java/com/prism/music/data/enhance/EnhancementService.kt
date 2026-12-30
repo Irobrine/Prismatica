@@ -144,7 +144,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
      * The PC's engine over the cable (docs/pc-bridge.md, "Lyrics enhancement on the PC"): while the bridge is on the
      * USB link and the PC offers it, it does the work instead of the phone's engines, which needn't be downloaded.
      */
-    private fun pc(): com.prism.music.bridge.PcEnhance? = runCatching { c.pcBridge.enhance }.getOrNull()
+    private fun pc(): com.prism.music.sync.EnhanceOffloadClient? = runCatching { c.enhanceOffload }.getOrNull()
     fun pcAligns(): Boolean = pc()?.canAlign() == true
     fun pcSeparates(): Boolean = pc()?.canSeparate() == true
 
@@ -273,9 +273,9 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             it.modelVersion.startsWith(PC_VERSION) && it.settingsKey == settingsKey && recordCurrent(it, song, lyricsHash)
         } == true
         val wants = when {
-            have -> com.prism.music.bridge.BridgeLibraryProtocol.WANTS_NO
-            withVocals -> com.prism.music.bridge.BridgeLibraryProtocol.WANTS_ALIGN_ON_VOCALS
-            else -> com.prism.music.bridge.BridgeLibraryProtocol.WANTS_ALIGN
+            have -> 0
+            withVocals -> 2
+            else -> 1
         }
         // Wants 0 (a current `pc:` record is here): nothing to time, so no plan is kept for it.
         val planHash = if (have) PcAlignFinish.planHash(plan) else store.putPcPlan(song.id, plan, song)
@@ -489,7 +489,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         cancel: AtomicBoolean,
         report: (Float) -> Unit,
     ): SeparationRecord {
-        val engine = pc()?.engine ?: throw IOException(tr(R.string.enhance_failed))
+        val engine = pc()?.engine?.value ?: throw IOException(tr(R.string.enhance_failed))
         val started = android.os.SystemClock.elapsedRealtime()
         val frames44 = if (adoptPrefetched(song.id, stereo44 = true, source = uri.toString(), target = src44)) src44.length() / 4
         else {
@@ -506,7 +506,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
                 pc()!!.separate(src44, HtDemucs.RATE, 2, jobTitle(song), { cancel.get() }, { f -> report(0.05f + f * 0.9f) }, ::setStage) { stem, _, pcm ->
                     // The link's reader thread: each piece in order, vocals whole first.
                     val floats = FloatArray(pcm.remaining() / 2) { pcm.short / 32768f }
-                    if (stem == com.prism.music.bridge.BridgeProtocol.STEM_VOCALS) writeSamples(vResample.push(floats), 2, vOut)
+                    if (stem == com.prism.music.sync.EnhanceOffloadClient.STEM_VOCALS) writeSamples(vResample.push(floats), 2, vOut)
                     else writeSamples(iResample.push(floats), 2, iOut)
                 }
                 writeSamples(vResample.finish(), 2, vOut)
@@ -524,7 +524,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         store.generated.writeMeta(song.id, com.prism.music.playback.sing.StemStore.Meta(songRate, songFrames, complete = true, method = PC_METHOD))
         val record = SeparationRecord(
             songId = song.id, audioKey = EnhanceKeys.audioKey(song), audioFingerprint = fingerprint,
-            modelVersion = PC_VERSION + engine.separator, createdAt = System.currentTimeMillis(),
+            modelVersion = PC_VERSION + engine.separatorVersion, createdAt = System.currentTimeMillis(),
             rate = songRate, frames = songFrames, vocalsFrames = songFrames, instrumentalFrames = songFrames, method = PC_METHOD,
         )
         store.putSeparation(record)
@@ -535,7 +535,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         store.trim(room, keepForTrim(song.id))
         report(1f)
         val ms = android.os.SystemClock.elapsedRealtime() - started
-        Log.i("PrismEnhance", "separated ${song.id} on the PC (${engine.separator}, ${engine.detail}): ${"%.1f".format(frames44 / HtDemucs.RATE.toDouble())} s of audio in $ms ms, decode and transfer included")
+        Log.i("PrismEnhance", "separated ${song.id} on the PC (${engine.separatorVersion}, ${engine.gpuSummary}): ${"%.1f".format(frames44 / HtDemucs.RATE.toDouble())} s of audio in $ms ms, decode and transfer included")
         return record
     }
 
@@ -560,7 +560,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         ruby: List<List<com.prism.music.data.lyrics.RubySpan>>?,
     ): AlignmentRecord {
         val pc = pc() ?: throw IOException(tr(R.string.enhance_failed))
-        val engine = pc.engine ?: throw IOException(tr(R.string.enhance_failed))
+        val engine = pc.engine.value ?: throw IOException(tr(R.string.enhance_failed))
         val durationMs = if (song.durationSec > 0) song.durationSec * 1000L else audio.size.toLong() * 1000 / 16_000
         // The same plan the PC gets for timing while the phone is away (pcLyricsAsk).
         val plan = PcAlignFinish.plan(lyrics.lines, durationMs, language, ruby) ?: throw EnhanceNoLyrics()
@@ -579,14 +579,14 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         val quality = done.quality
         Log.i(
             "PrismEnhance",
-            "aligned ${song.id} on the PC (${engine.aligner}, ${engine.detail}): ${done.units.size} units in ${pieces.size} piece(s), " +
+            "aligned ${song.id} on the PC (${engine.alignerVersion}, ${engine.gpuSummary}): ${done.units.size} units in ${pieces.size} piece(s), " +
                 "${android.os.SystemClock.elapsedRealtime() - started} ms with the transfer, score ${"%.2f".format(quality.score)}, " +
                 "confidence ${"%.2f".format(done.averageConfidence)}, reliable ${quality.reliable}${if (quality.reasons.isEmpty()) "" else " ${quality.reasons}"}",
         )
         report(1f)
         return AlignmentRecord(
             songId = song.id, lyricsHash = lyricsHash, audioKey = audioKey, audioFingerprint = fingerprint,
-            modelVersion = PC_VERSION + engine.aligner, settingsKey = settingsKey, createdAt = System.currentTimeMillis(),
+            modelVersion = PC_VERSION + engine.alignerVersion, settingsKey = settingsKey, createdAt = System.currentTimeMillis(),
             language = language.name, usedVocals = usedVocals, quality = quality, lines = done.lines,
         )
     }
@@ -827,7 +827,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
         _waitingForPc.value = true
         pcWait?.cancel()
         pcWait = io.launch {
-            c.pcBridge.link.engine.first { it?.ready == true }
+            c.enhanceOffload.engine.first { it?.ready == true }
             Log.i("PrismEnhance", "the PC's engine is back: the queue carries on")
             _waitingForPc.value = false
             if (!_paused.value && _tasks.value.any { it.state == "queued" }) startWorker()
@@ -880,7 +880,7 @@ class EnhancementService(private val c: AppContainer, val store: EnhanceStore) {
             // The separator's own way of stopping mid-song: the listener's Cancel, not a failure.
             cancelledRun = true
             setState(task, "cancelled", 0f, null)
-        } catch (e: com.prism.music.bridge.PcEnhance.PcGone) {
+        } catch (e: com.prism.music.sync.EnhanceOffloadClient.PcGone) {
             // The PC went away mid-job (the cable out, the bridge closed): not a failure. The job goes back to the
             // front of the queue and the queue waits for the PC (rather than trying the rest on the phone), carrying
             // on by itself once the PC's engine is back.

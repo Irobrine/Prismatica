@@ -120,7 +120,8 @@ internal fun uploadArtistCount(artist: ArtistItem, songs: List<Song>): Int =
 
 internal fun sortUploadedArtists(artists: List<ArtistItem>, songs: List<Song>, by: String): List<ArtistItem> = when (by) {
     "NAME" -> artists.sortedBy { it.title.lowercase().removePrefix("the ") }
-    "MOST" -> artists.sortedByDescending { uploadArtistCount(it, songs) }
+    // Counted once each: a count can read every uploaded song.
+    "MOST" -> artists.associateWith { uploadArtistCount(it, songs) }.let { n -> artists.sortedByDescending { n.getValue(it) } }
     else -> artists
 }
 

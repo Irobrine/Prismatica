@@ -125,7 +125,7 @@ private fun CataloguePage(bottomPadding: Dp, find: String?) {
     val layout = settings.home.layout
     // Every section Prism can show (built-in and every shelf YouTube Music has offered) that isn't on Home yet.
     val picks = ytShelves.quickPicks(settings.accountName)
-    val available = (HomeSections.defaults + ytShelves.filterNot { it === picks }.map { HomeSectionConfig(shelfKey(it.title), it.title) })
+    val available = (HomeSections.defaults.map(HomeSections::inYourLanguage) + ytShelves.filterNot { it === picks }.map { HomeSectionConfig(shelfKey(it.title), it.title) })
         .filter { cfg -> layout.none { it.key == cfg.key } }
         .distinctBy { it.key }
     var adding by remember { mutableStateOf(false) }
@@ -161,6 +161,7 @@ private fun CataloguePage(bottomPadding: Dp, find: String?) {
     val picksRadioChanged = reset.add(tr(R.string.quick_picks_start_a_radio), settings.quickPicksRadio, d.quickPicksRadio, onOff) { prefs.setQuickPicksRadio(it) }
     val youTubeOnlyChanged = reset.add(tr(R.string.speed_dial_youtube_music_s_only), settings.speedDialYouTubeOnly, d.speedDialYouTubeOnly, onOff) { prefs.setSpeedDialYouTubeOnly(it) }
     val yoursFirstChanged = reset.add(tr(R.string.speed_dial_your_plays_first), settings.behavior.speedDialYoursFirst, d.behavior.speedDialYoursFirst, onOff) { prefs.setSpeedDialYoursFirst(it) }
+    val youtubeOnlyHomeChanged = reset.add(tr(R.string.youtube_s_home_only), settings.home.youtubeOnly, d.home.youtubeOnly, onOff) { prefs.setHomeYouTubeOnly(it) }
     val buttonChanged = reset.add(tr(R.string.customize_button_on_home), settings.home.customizeButton, d.home.customizeButton, onOff) { prefs.setHomeCustomizeButton(it) }
 
     SettingsPageScaffold(tr(R.string.customize_home), bottomPadding, find = find, reset = reset.pageReset()) {
@@ -185,6 +186,11 @@ private fun CataloguePage(bottomPadding: Dp, find: String?) {
             if (header == HomeHeader.PICTURE) HeaderPictureRow(pictureChanged)
         }
         group(tr(R.string.sections), info = tr(R.string.hold_a_section_or_drag_its)) {
+            // I316 (#826): one switch for what the listener can already do section by section; their own choices stay below.
+            SwitchRow(
+                tr(R.string.youtube_s_home_only), settings.home.youtubeOnly,
+                info = tr(R.string.youtube_s_home_only_info), changed = youtubeOnlyHomeChanged,
+            ) { prefs.setHomeYouTubeOnly(it) }
             SectionsList(layout, sectionsChanged, ::save) { adding = true }
         }
         // Faint (still editable) while the Shortcut tiles section is hidden or removed; the group's ⓘ says why.
@@ -266,10 +272,6 @@ enum class HomeHiddenKind(val key: String) {
 
 /** The stored set ([com.prism.music.data.prefs.AppSettings.homeHideKinds]) as the chips that are ticked. */
 fun hideKindsToMerged(stored: Set<String>): Set<HomeHiddenKind> = HomeHiddenKind.entries.filter { it.key in stored }.toSet()
-
-/** What the chips are stored as; anything else already in the stored set ([before]) stays in it. */
-fun hideKindsToStored(kinds: Set<HomeHiddenKind>, before: Set<String> = emptySet()): Set<String> =
-    before - HomeHiddenKind.entries.map { it.key }.toSet() + kinds.map { it.key }
 
 // ---------------------------------------------------------------------------- The rows the kit has no type for
 
@@ -366,7 +368,14 @@ private fun HeaderPictureRow(changed: Boolean) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { savePhoto(context, uri, "home-header") }
-            if (file != null) c.settings.setHomeHeaderPicture(com.prism.music.ui.theme.Backdrop.photoValue(file.absolutePath))
+            if (file == null) {
+                android.widget.Toast.makeText(context, tr(R.string.couldn_t_use_that_picture), android.widget.Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val value = com.prism.music.ui.theme.Backdrop.photoValue(file.absolutePath)
+            c.settings.setHomeHeaderPicture(value)
+            val kept = c.settings.stored.value.backdrops.values + value
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dropOldPhotos(context, "home-header", kept) }
         }
     }
     val current = com.prism.music.ui.theme.Backdrop.parse(settings.home.headerPicture).first
@@ -514,14 +523,14 @@ private fun SectionNameDialog(cfg: HomeSectionConfig, onDismiss: () -> Unit, onS
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddSectionSheet(available: List<HomeSectionConfig>, notLoaded: Boolean, onDismiss: () -> Unit, onAdd: (HomeSectionConfig) -> Unit) {
+internal fun AddSectionSheet(available: List<HomeSectionConfig>, notLoaded: Boolean, onDismiss: () -> Unit, onAdd: (HomeSectionConfig) -> Unit) {
     val c = LocalContainer.current
     val settings = LocalAppSettings.current
     // Sections from your own listening (1.7.6), not on Home yet.
     val rules by androidx.compose.runtime.produceState(emptyList<HomeSectionConfig>()) {
         value = OwnSections.rules(c).filter { r -> settings.home.layout.none { it.key == r.key } }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    com.prism.music.ui.components.PrismSheet(onDismiss = onDismiss) { _ ->
         Text(tr(R.string.add_a_section), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
         val (prism, youtube) = available.partition { !it.key.startsWith(HomeSections.YT_PREFIX) }
         LazyColumn(Modifier.padding(bottom = 24.dp)) {
@@ -551,7 +560,7 @@ private fun AddSectionSheet(available: List<HomeSectionConfig>, notLoaded: Boole
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PinPlaylistsSheet(onDismiss: () -> Unit) {
+internal fun PinPlaylistsSheet(onDismiss: () -> Unit) {
     val c = LocalContainer.current
     val settings = LocalAppSettings.current
     val library by c.library.playlists.collectAsState()
@@ -565,7 +574,7 @@ private fun PinPlaylistsSheet(onDismiss: () -> Unit) {
     val prismOptions = mine.filter { it.id !in pinnedIds }.map { it.id to it.title }
     val youtubeOptions = playlists.filter { it.id !in pinnedIds && mine.none { m -> m.id == it.id } }.map { it.id to it.title }
     val options = pinned + prismOptions + youtubeOptions
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    com.prism.music.ui.components.PrismSheet(onDismiss = onDismiss) { _ ->
         Text(tr(R.string.pinned_playlists), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
         Text(
             tr(R.string.shown_as_tiles_after_the_shortcuts), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

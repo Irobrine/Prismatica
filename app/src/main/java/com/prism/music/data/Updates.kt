@@ -80,11 +80,15 @@ class UpdateChecker(
     val progress: StateFlow<UpdateProgress> = _progress
     @Volatile private var checking = false
     private var job: Job? = null
+    private var cleanup: Job? = null
     private val dir get() = File(context.cacheDir, "updates")
 
     init {
         // A finished update leaves its APK behind; it's no use once that version is running.
-        if (_available.value == null) scope.launch(Dispatchers.IO) { dir.deleteRecursively() }
+        if (_available.value == null) cleanup = scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(500)
+            if (job == null && _available.value == null) dir.deleteRecursively()
+        }
     }
 
     private fun saved(): AppUpdate? {
@@ -186,18 +190,20 @@ class UpdateChecker(
             InstallStep.START -> Unit
         }
         if (!canInstall()) { _progress.value = UpdateProgress.NeedsPermission; return }
+        cleanup?.cancel()
         _progress.value = UpdateProgress.Downloading(null)
         job = scope.launch(Dispatchers.IO) {
             val result = runCatching {
                 val apk = download(update)
-                verify(apk)
+                // A file that doesn't check out would be taken as downloaded on every later try; another key's is kept for [UpdateProgress.NewSignature].
+                runCatching { verify(apk) }.onFailure { if (it !is SignatureChanged) apk.delete() }.getOrThrow()
                 _progress.value = UpdateProgress.Installing
                 startSession(apk)
             }
             result.exceptionOrNull()?.let { e ->
                 if (!isActive) return@let
                 _progress.value = if (e is SignatureChanged) UpdateProgress.NewSignature(update.version, File(dir, "Prism-${update.version}.apk"))
-                else UpdateProgress.Failed(e.friendlyMessage(tr(R.string.the_update_didn_t_download)))
+                else UpdateProgress.Failed(runCatching { e.friendlyMessage(tr(R.string.the_update_didn_t_download)) }.getOrDefault(e.message ?: ""))
             }
         }
     }

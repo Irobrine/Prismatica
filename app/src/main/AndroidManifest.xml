@@ -27,12 +27,6 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <!-- Play on a PC (docs/pc-bridge.md): an RFCOMM connection to a paired PC. Android 12+ asks for BLUETOOTH_CONNECT;
-         before that, BLUETOOTH (and ADMIN, to stop another app's scan slowing the connection) come with the app. -->
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <!-- Installing Prism's own updates from GitHub (the listener confirms each in Android's installer). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
@@ -68,6 +62,10 @@
              see it to accept them as a known controller. -->
         <package android:name="com.google.android.apps.wear.companion" />
         <package android:name="com.google.android.wearable.app" />
+        <!-- Other Prism apps, found by their family door (com.prism.family). -->
+        <intent>
+            <action android:name="com.prism.family.DOOR" />
+        </intent>
     </queries>
 
     <application
@@ -122,6 +120,24 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
                 <data android:host="music.youtube.com" />
+            </intent-filter>
+            <!-- A public Spotify playlist link opened with Prism (#800): Import playlist loads it. Playlists only: a track or
+                 album link is not offered to Prism. (Shared links of any kind come in through the SEND filter below.) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="open.spotify.com" />
+                <data android:pathPrefix="/playlist/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="open.spotify.com" />
+                <data android:pathPattern="/intl-.*/playlist/.*" />
             </intent-filter>
             <!-- YouTube / YouTube Music links shared from other apps ("Play in Prism"). -->
             <intent-filter android:label="@string/open_in_prism">
@@ -453,6 +469,20 @@
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
 
+        <!-- The family door (1.9.1): other Prism apps ask what's playing, share a look and so on. It answers no one else:
+             FamilyDoorProvider checks the caller's family card on every call. -->
+        <provider
+            android:name=".family.MusicDoor"
+            android:authorities="${applicationId}.family"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider">
+            <intent-filter>
+                <action android:name="com.prism.family.DOOR" />
+            </intent-filter>
+        </provider>
+        <!-- Says this app, with this signing key, is one of the Prism family. Not a secret: it fits no other app. -->
+        <meta-data android:name="com.prism.family.CARD" android:value="${familyCard}" />
+
         <!-- Sharing Replay cards (images saved to the app's cache). -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -556,6 +586,10 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <receiver
             android:name=".widget.WidgetActionReceiver"
+            android:exported="false" />
+        <!-- A tap on a song or list in another Prism app (the family door): Prism's own, never anyone else's. -->
+        <receiver
+            android:name=".family.DoorTapReceiver"
             android:exported="false" />
 
         <!-- The downloads notification's Cancel (1.7.8). -->

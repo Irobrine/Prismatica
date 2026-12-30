@@ -150,6 +150,7 @@ internal fun previewVeil(show: Float): Float {
 @Composable
 fun MiniPlayerScreen(c: ThemeColors, song: Song?) {
     val s = LocalAppSettings.current
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val palette = rememberArtPalette(song?.thumbnail)
     val hues = palette?.let { listOf(it.dominant, it.vibrant) } ?: standIns[0]
     val light = Brush.horizontalGradient(*c.run.toTypedArray())
@@ -157,7 +158,8 @@ fun MiniPlayerScreen(c: ThemeColors, song: Song?) {
     val quiet = if (c.material) c.scheme.onSurfaceVariant else Color.White.copy(alpha = 0.7f)
     val faint = if (c.material) c.scheme.onSurface.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.8f)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        when (s.player.background) {
+        val bgPick = s.player.background.resolve(dark)
+        when (bgPick) {
             PlayerBackground.MESH -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(hues[0].copy(alpha = 0.85f), hues[1].copy(alpha = 0.55f), Color.Black))))
             PlayerBackground.BLUR -> {
                 StandIn(song, Modifier.fillMaxSize().blur(60.dp), RoundedCornerShape(0.dp), hues)
@@ -168,7 +170,7 @@ fun MiniPlayerScreen(c: ThemeColors, song: Song?) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = previewVeil(s.player.backdropShow))))
             }
             PlayerBackground.THEME -> Box(Modifier.fillMaxSize().background(c.scheme.background))
-            PlayerBackground.BLACK -> {}
+            PlayerBackground.BLACK, PlayerBackground.FOLLOW_PHONE -> {}
             PlayerBackground.WHITE -> Box(Modifier.fillMaxSize().background(com.prism.music.ui.player.PlayerWhiteBackdrop))
             PlayerBackground.GRADIENT -> com.prism.music.ui.player.CoverGradientBackdrop(
                 com.prism.music.ui.player.rememberCoverGradient(song?.thumbnail)
@@ -233,7 +235,7 @@ fun MiniPlayerScreen(c: ThemeColors, song: Song?) {
                 }
             } else StandIn(song, Modifier.padding(horizontal = side.coerceAtLeast(0.dp)).fillMaxWidth().aspectRatio(1f), coverShape, hues)
             // #320: the title and controls dark over the White background, as the player draws them.
-            val inked = with(com.prism.music.ui.player.PlayerInk) { Modifier.inked { s.player.background == PlayerBackground.WHITE } }
+            val inked = with(com.prism.music.ui.player.PlayerInk) { Modifier.inked { s.player.background.resolve(dark) == PlayerBackground.WHITE } }
             Column(Modifier.padding(horizontal = 28.dp).padding(top = 28.dp).then(inked)) {
                 title()
                 when (layout) {
@@ -375,10 +377,8 @@ fun MiniLyrics(c: ThemeColors, song: Song?) {
     val ground = when (s.lyricsPageBackground()) {
         com.prism.music.data.prefs.LyricsBackground.PLAYER -> Brush.verticalGradient(listOf(standIns[0][0], Color.Black))
         com.prism.music.data.prefs.LyricsBackground.DARK -> Brush.verticalGradient(listOf(Color(0xFF0C0C10), Color(0xFF0C0C10)))
-        com.prism.music.data.prefs.LyricsBackground.COLOR -> com.prism.music.ui.player.cardColor(Color(s.lyricsBgColor)).let { top ->
-            Brush.verticalGradient(listOf(top, if (s.lyricsBgColor2 == 0) androidx.compose.ui.graphics.lerp(top, Color.Black, 0.3f) else com.prism.music.ui.player.cardColor(Color(s.lyricsBgColor2))))
-        }
-        com.prism.music.data.prefs.LyricsBackground.COVER_COLOR -> (look.card ?: com.prism.music.ui.player.cardColor(standIns[0][0])).let { Brush.verticalGradient(listOf(it, androidx.compose.ui.graphics.lerp(it, Color.Black, 0.35f))) }
+        com.prism.music.data.prefs.LyricsBackground.COLOR -> pickedColorGround(s.lyricsBgColor, s.lyricsBgColor2)
+        com.prism.music.data.prefs.LyricsBackground.COVER_COLOR -> coverColorGround(look.card ?: com.prism.music.ui.player.cardColor(standIns[0][0]))
         else -> Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(standIns[0][0], Color.Black, 0.45f), Color(0xFF0E0E12)))
     }
     Box(Modifier.fillMaxSize().background(ground)) {

@@ -68,6 +68,8 @@ import com.prism.music.ui.theme.PrismIcons
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.LocalUi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -332,6 +334,16 @@ private suspend fun searchVersions(c: com.prism.music.AppContainer, query: Strin
     }
 }
 
+/** YouTube's songs and then its videos for [query]; throws when neither search answered (offline, or refused). */
+private suspend fun searchBoth(ytm: com.prism.music.data.innertube.YouTubeMusic, query: String): List<Song> = coroutineScope {
+    val songs = async { runCatching { ytm.search(query, SearchFilter.SONGS).items }.getOrDefault(emptyList()) }
+    val videos = async { runCatching { ytm.search(query, SearchFilter.VIDEOS).items }.getOrDefault(emptyList()) }
+    (songs.await() + videos.await()).filterIsInstance<SongItem>().map { it.song }.ifEmpty { throw java.io.IOException() }
+}
+
+/** The picked YouTube version that none of [listed] holds (found through a search since gone): it gets its own row. */
+internal fun unlistedPick(pick: Song?, listed: List<Song>): Song? = pick?.takeIf { p -> !p.isLocal && listed.none { it.id == p.id } }
+
 /** Test tags of the versions sheet's filter field and its "Search YouTube" row (#393). */
 internal const val VERSIONS_FILTER = "versions:filter"
 internal const val VERSIONS_SEARCH = "versions:search"
@@ -354,11 +366,13 @@ private fun fileLabel(f: Song): String = listOf(tr(R.string.your_file), versionL
 internal fun PhoneFilePicker(files: List<Song>, prefill: String, onPick: (Song?) -> Unit) {
     var query by androidx.compose.runtime.saveable.rememberSaveable(prefill) { mutableStateOf(prefill) }
     var searchFocused by remember { mutableStateOf(false) }
-    val shown = remember(files, query) {
+    // Prepared once for the list, not again for every letter typed.
+    val hays = remember(files) { files.map { f -> f to com.prism.music.data.LibrarySearch.norm("${f.title} ${f.artistText} ${f.album?.title.orEmpty()}") } }
+    val shown = remember(hays, query) {
         if (query.isBlank()) files.take(300)
         else {
             val words = com.prism.music.data.LibrarySearch.norm(query).split(' ').filter { it.isNotBlank() }
-            files.filter { f -> com.prism.music.data.LibrarySearch.norm("${f.title} ${f.artistText} ${f.album?.title.orEmpty()}").let { hay -> words.all { it in hay } } }.take(300)
+            hays.asSequence().filter { (_, hay) -> words.all { it in hay } }.map { it.first }.take(300).toList()
         }
     }
     ExpandableSheet({ onPick(null) }, "filePickerHandle") { cap, _ ->

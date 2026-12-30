@@ -14,7 +14,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.prism.music.container
 import com.prism.music.data.db.PlayEventEntity
-import com.prism.music.data.db.toEntity
 import com.prism.music.data.model.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -94,7 +93,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val c = applicationContext.container
         val s = c.settings.current
-        if (!runs(s.smartDownloads, c.isTv)) return Result.success()
+        if (!runs(s.smartDownloads, c.isTv) || c.network.isOfflineMode()) return Result.success()
         fun enqueueResume() {
             val net = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
             WorkManager.getInstance(applicationContext).enqueueUniqueWork(
@@ -107,8 +106,10 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             enqueueResume()
             return Result.success()
         }
-        val quality = s.audioQuality
+        val quality = s.behavior.downloadQuality.effective(s.audioQuality)
         val now = System.currentTimeMillis()
+        // Woken by itself, Prism has only just started: without this, everything kept looked like it was missing.
+        c.downloads.awaitLoaded()
         val downloads = c.downloads.downloads.value
 
         // A run adds at most a slice — about an eighth of the space (150 MB – 1.5 GB), best first —
@@ -199,7 +200,7 @@ class SmartDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 enqueueResume()
                 return Result.success()
             }
-            c.db.songs().upsert(song.toEntity(c.db.songs().get(song.id)).copy(smartDownload = true))
+            c.db.songs().put(song) { it.copy(smartDownload = true) }
             c.downloads.download(song)
         }
         prefs.edit().apply { if (toAdd.isNotEmpty()) putLong("last_added", now) }.putLong(LAST_RUN, now).apply()

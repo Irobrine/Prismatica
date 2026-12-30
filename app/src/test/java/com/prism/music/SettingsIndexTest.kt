@@ -50,7 +50,9 @@ class SettingsIndexTest {
     fun everyRowIsSearchable() {
         val rows = rows(rowCalls)
         assertTrue("the pages' rows were read (${rows.size})", rows.size > 250)
-        val missing = rows.filter { row -> SettingsIndex.entries.none { it.title == row || row.startsWith(it.title) } }
+        // Shown in the scan row's place while the phone's permission is off: found by that row's line.
+        val instead = strings.getValue("allow_access_to_music_files")
+        val missing = (rows - instead).filter { row -> SettingsIndex.entries.none { it.title == row || row.startsWith(it.title) } }
         assertTrue("Not in SettingsIndex: $missing", missing.isEmpty())
         // The kit's rows are read, and the pages' own rows built on them.
         for (id in listOf(R.string.content_country, R.string.performance_mode, R.string.what_s_on_the_player, R.string.songs_covers)) {
@@ -185,6 +187,24 @@ class SettingsIndexTest {
         org.junit.Assert.assertEquals(null, SettingsIndex.entries.first { it.page == null }.opens)
     }
 
+    /** 1.9.1 (settings walk B2): whole words in titles come first; a short word is never buried under "main" and "again". */
+    @Test
+    fun theTitleThatSaysItComesFirst() {
+        fun titles(q: String) = SettingsIndex.search(q).map { it.title }
+        val ai = titles("ai")
+        assertTrue("ai: $ai", Regex("\\bAI\\b").containsMatchIn(ai.first()))
+        for (q in listOf("ai", "sync", "eq", "car", "mix", "wi-fi", "lyrics")) {
+            val word = Regex("\\b" + Regex.escape(q) + "\\b", RegexOption.IGNORE_CASE)
+            val found = titles(q)
+            val last = found.indexOfLast { word.containsMatchIn(it) }
+            val buried = found.take(last + 1).filterNot { word.containsMatchIn(it) }
+            assertTrue("$q: $buried come before a title with the word itself: $found", buried.isEmpty())
+        }
+        // Several words, in any order, all in the title: before those only found by their page or search words.
+        val several = titles("grid covers")
+        org.junit.Assert.assertEquals(com.prism.music.tr(R.string.covers_in_a_grid), several.first())
+    }
+
     /**
      * 1.8.4: no setting is listed twice. A double is two entries that make the same result: the same page, the same
      * group and the same words shown ("Buttons in the row" was there twice, so a search showed two identical rows).
@@ -206,5 +226,13 @@ class SettingsIndexTest {
         assertTrue(SettingsIndex.search("crossfade").first().title.startsWith("Crossfade"))
         assertTrue(SettingsIndex.search("eq").any { it.title == "Equalizer" })
         assertTrue(SettingsIndex.search("zzzz").isEmpty())
+    }
+
+    /** 1.9.0 settings walk: "AI artists" (what the ⓘ calls them) found nothing but Last.fm's "First artist only". */
+    @Test
+    fun aiArtistsFindsSkipAiMadeSongs() {
+        for (q in listOf("ai artists", "ai channels", "ai list")) {
+            assertTrue(q, SettingsIndex.search(q).any { it.title == "Skip AI-made songs" })
+        }
     }
 }

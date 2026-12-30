@@ -3,7 +3,6 @@ package com.prism.music.data
 import com.prism.music.R
 import com.prism.music.tr
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import com.prism.music.AppContainer
 import com.prism.music.BuildConfig
@@ -29,6 +28,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import com.prism.music.AppLanguage
 
 /** The parts a backup can hold (1.7.8, #149: settings can be shared without your listening or your sign-in). */
 enum class BackupPart(val label: String, val detail: String) {
@@ -192,6 +192,7 @@ class Backup(private val c: AppContainer) {
                 sums[VIDEO_SONGS_ENTRY] = putStreamedEntry(zip, VIDEO_SONGS_ENTRY) { dst -> writeVideoSongs(dst) }
             }
             filesToBackUp(parts).forEach { f ->
+                if (!f.isFile) return@forEach
                 val name = f.relativeTo(data).invariantSeparatorsPath
                 val digest = MessageDigest.getInstance("SHA-256")
                 zip.putNextEntry(ZipEntry(name))
@@ -458,6 +459,9 @@ class Backup(private val c: AppContainer) {
             // Only what this backup says it holds: a file of another part (or one that never travels) isn't taken.
             val whole = m.parts == null
             val parts = m.partSet()
+            // Room empties a database newer than the one it knows: the history here would go, and the backup's with it.
+            val theirs = if (BackupPart.HISTORY in parts) databaseVersion(File(staging, "databases/$DB")) else null
+            if (theirs != null && theirs > c.db.openHelper.readableDatabase.version) error(tr(R.string.that_backup_is_from_a_newer))
             // A backup from before Scan results was a part of its own is read with the parts it was written with.
             val split = m.scans >= BackupScans.VERSION
             if (m.integrity > 1) error(tr(R.string.that_file_isn_t_a_prism_2))
@@ -503,9 +507,7 @@ class Backup(private val c: AppContainer) {
 
     /** Starts Prism again, so a staged restore is put in place before anything opens its files ([applyPending]). */
     fun restartNow() {
-        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
-        ctx.startActivity(Intent.makeRestartActivityTask(launch.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        Runtime.getRuntime().exit(0)
+        AppLanguage.restart(ctx)
     }
 
     /** After a restore: puts the backup's settings in place (a backup since 1.7.8 holds them as values; see [export]). */
@@ -599,6 +601,8 @@ class Backup(private val c: AppContainer) {
         private const val MANIFEST = "prism-backup.json"
         private const val SETTINGS_ENTRY = "settings.json"
         private const val STAGING = "restore_pending"
+        /** In the staging folder once what the backup replaces is gone: a restore cut short after that only goes on. */
+        private const val CLEARED = "cleared"
         private const val REDOWNLOAD = "restore_downloads.json"
         /** A restored backup's settings, waiting for the settings store to open after the restart. */
         private const val RESTORED_SETTINGS = "restore_settings.json"
@@ -624,15 +628,39 @@ class Backup(private val c: AppContainer) {
             File(data, "databases").listFiles()?.forEach { f ->
                 if (!f.name.endsWith("-shm") && ((BackupPart.HISTORY in parts && f.name.startsWith(DB)) || (BackupPart.DOWNLOADS in parts && f.name.startsWith(EXO_DB)))) keep += f
             }
-            File(data, "shared_prefs").listFiles()?.forEach { f -> if (prefsPart(f.name.removeSuffix(".xml")) in parts) keep += f }
+            File(data, "shared_prefs").listFiles()?.forEach { f -> if (prefsPart(prefsName(f)) in parts) keep += f }
             filesDir.walkTopDown()
                 .onEnter { dir -> dir == filesDir || filePart(dir.relativeTo(filesDir).invariantSeparatorsPath.substringBefore('/')) in parts }
                 .filter { it.isFile && (it.parentFile != filesDir || filePart(it.name) in parts) }
                 // A restore's tags and transitions not read in yet: the database's are written above instead.
                 .filter { ("files/" + it.relativeTo(filesDir).invariantSeparatorsPath).let { p -> p != TAGS_ENTRY && p != TRANSITIONS_ENTRY } }
+                // Files half written, and a damaged library kept aside ([PrismLibrary]): nothing to restore.
+                .filterNot { it.name.endsWith(".tmp") || it.name.endsWith(".part") || it.name == PrismLibrary.DAMAGED }
                 .forEach { keep += it }
             return keep
         }
+
+        /** A preferences file's name. "x.xml.bak" is Android's good copy of "x.xml" while that one is being written. */
+        private fun prefsName(f: File) = f.name.removeSuffix(".bak").removeSuffix(".xml")
+
+        /** Writes [f] into the backup as [name]; one that went away since the files were listed is left out. */
+        internal fun addFile(zip: ZipOutputStream, name: String, f: File) {
+            val input = try { f.inputStream() } catch (e: java.io.FileNotFoundException) { if (f.exists()) throw e else return }
+            input.use {
+                zip.putNextEntry(ZipEntry(name))
+                it.copyTo(zip)
+                zip.closeEntry()
+            }
+        }
+
+        /** The version Room gave the database in [f] (SQLite's user_version, in the file's header); null when it isn't one. */
+        internal fun databaseVersion(f: File): Int? = runCatching {
+            java.io.DataInputStream(f.inputStream()).use { s ->
+                val header = ByteArray(64).also { s.readFully(it) }
+                if (header.decodeToString(0, 15) != "SQLite format 3") null else java.nio.ByteBuffer.wrap(header).getInt(60)
+            }
+        }.getOrNull()
+
         private val SETTINGS_MAP = MapSerializer(String.serializer(), String.serializer())
         private val VIDEO_SONG_LIST = ListSerializer(VideoSongEntity.serializer())
 
@@ -786,6 +814,8 @@ class Backup(private val c: AppContainer) {
 
         /** Saved preferences by part; anything not named here counts as Settings. Some never go in a backup (null). */
         private val PREFS_PARTS: Map<String, BackupPart?> = buildMap {
+            // The look shared with other Prism apps: a restored one would be older than theirs.
+            put(com.prism.music.family.FamilyLooks.PREFS, null)
             // playlist_covers (with files/covers below) holds songs' and albums' own covers too (#305, 1.8.1).
             listOf(
                 "artist_prefs", "artist_thumbs", "playlist_covers", "library_order", "blend", "liked_playlist", "recent_collections",
@@ -836,6 +866,11 @@ class Backup(private val c: AppContainer) {
             put(com.prism.music.data.spotify.SpotifyStore.AUTH_PREFS, null)
             // The Discord sign-in is a key to the whole Discord account; Prism Connect's pairings belong to this phone.
             listOf("discord", "connect_remote", "connect_handoff").forEach { put(it, null) }
+            // 1.9.0: sync's computers' last addresses on this phone's home network.
+            put(com.prism.music.AppContainer.SYNC_ADDRESSES, null)
+            // Likes not on the account yet, and the ones sync brought: songs, not settings. Restored by someone else (or
+            // much later), they'd be sent to that account.
+            listOf("like_waiting", "sync_received_likes").forEach { put(it, null) }
             // The song cache's formats describe this phone's cache, which a backup doesn't carry.
             put("cache_formats", null)
             // What this sitting's mixes have played (1.8.2): over within hours, nothing a restored phone would want.
@@ -894,9 +929,17 @@ class Backup(private val c: AppContainer) {
             // 1.8.7 §3.2: the music videos' songs as YouTube and Prism's matches paired them, learned again when missing.
             // (The listener's picks go with the Library, download stand-ins with the Downloads, in their own files.)
             put(com.prism.music.data.meta.PlaysAs.DIR, null)
-            // Scratch/checkpoint/pairing/cache folders and files that belong to this device or are re-fetched on demand.
-            listOf("dedup", "scan_checkpoints", "pc-library", "home", "seasonal", "autoeq", "spotify_canvas.json", "prism".replaceFirstChar { it.uppercase() }).forEach { put(it, null) }
+            // Sync's own data (plan-sync.md): never in a backup. A restore starts it afresh ([applyPending]).
+            put(SYNC_DIR, null)
+            // Scratch/checkpoint/pairing/cache folders and files that belong to this device or are re-fetched on demand (I341 #831).
+            listOf("dedup", "scan_checkpoints", "pc-library", "home", "lyrics-tags", "seasonal", "autoeq", "karaoke", "spotify_canvas.json", "prism".replaceFirstChar { it.uppercase() }).forEach { put(it, null) }
+            // What the listener chose is a setting: their own Looks (and the photos and fonts those use), the font picked
+            // in Settings, and the photos picked as backgrounds.
+            listOf("looks", "fonts", "backdrops").forEach { put(it, BackupPart.SETTINGS) }
         }
+
+        /** Sync's folder under files/ (com.prism.music.sync.PhoneSync). */
+        const val SYNC_DIR = "sync"
 
         /**
          * The part saved preferences [name] belong to; [split] false reads a backup made before Scan results was a part
@@ -1230,6 +1273,8 @@ class Backup(private val c: AppContainer) {
                 // A backup by parts never brings the settings store's own file. One made by 1.7.8 to 1.8.6 with
                 // "Settings" ticked did (#498): restored, it would sign this phone in as whoever made the backup.
                 if (!whole) File(staging, "files/datastore").deleteRecursively()
+                // Nor the likes waiting in one made up to 1.9.0: they'd go to the account signed in here.
+                if (!whole) listOf("like_waiting", "sync_received_likes").forEach { File(staging, "shared_prefs/$it.xml").delete() }
                 // The settings wait for the store to open ([applyRestoredSettings]); "Settings" or "Accounts" without
                 // any values still clears what they replace.
                 val settingsFile = File(staging, SETTINGS_ENTRY)
@@ -1244,7 +1289,7 @@ class Backup(private val c: AppContainer) {
                 // A pending offer from an earlier restore is this one's to replace.
                 File(files, RESTORE_DATA_DOWNLOADS).delete()
 
-                val old = oldPaths(data, files, m, whole, parts, staged, split)
+                val old = if (File(staging, "cleared").exists()) emptyList() else oldPaths(data, files, m, whole, parts, staged, split)
                 val new = staged.toMutableList().apply {
                     if (settingsText != null) add("files/$RESTORED_SETTINGS")
                     if (redownload) add("files/$REDOWNLOAD")
@@ -1259,6 +1304,9 @@ class Backup(private val c: AppContainer) {
                     settingsText?.let { File(files, RESTORED_SETTINGS).writeText(it) }
                     if (redownload) manifestFile.copyTo(File(files, REDOWNLOAD), overwrite = true)
                     if (dataOffer.isNotEmpty()) File(files, RESTORE_DATA_DOWNLOADS).writeText(InnerTube.json.encodeToString(STRING_LIST, dataOffer))
+                    // Sync starts afresh, as a new device: it never reuses its old change numbers, and its first exchange with
+                    // each other device only adds (the restored copy deletes nothing there).
+                    File(files, SYNC_DIR).deleteRecursively()
                     // Everything is in place: from here a restart keeps it rather than rolling it back.
                     File(data, APPLIED).createNewFile()
                 } catch (e: Throwable) {
@@ -1288,7 +1336,7 @@ class Backup(private val c: AppContainer) {
             val rels = mutableListOf<String>()
             staging.walkTopDown().filter { it.isFile }.forEach { f ->
                 val rel = f.relativeTo(staging).invariantSeparatorsPath
-                if (rel == MANIFEST || rel == INTEGRITY || rel == COMPLETE || rel == REUSED || rel == APPLYING) return@forEach
+                if (rel == MANIFEST || rel == INTEGRITY || rel == COMPLETE || rel == REUSED || rel == APPLYING || rel == "cleared") return@forEach
                 names += rel
                 // A backup made before this version's part map may carry files it now keeps off a phone (the settings
                 // store, crash and diagnostic logs, migration marks): those are skipped, not a reason to refuse the
@@ -1334,7 +1382,7 @@ class Backup(private val c: AppContainer) {
                 ) old += "databases/${it.name}"
             }
             File(data, "shared_prefs").listFiles()?.forEach {
-                val part = prefsPart(it.name.removeSuffix(".xml"), split)
+                val part = prefsPart(prefsName(it), split)
                 // A prefs file this version never restores stays this phone's (1.1.1: 1.8.5's lastfm and crashlog).
                 if (part != null && (whole || part in parts)) old += "shared_prefs/${it.name}"
             }

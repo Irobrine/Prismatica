@@ -179,7 +179,6 @@ class SettingsKitAdoptionTest {
             "DownloadsDataPage.kt" to "Keep playlists downloaded: a searchable list of playlists with their checks, not rows",
             "TextIconsParts.kt" to "the font's sheet: the font cards and three rows under them, and it closes before opening a file or the installed fonts",
             "ThemeColorsPage.kt" to "Your own colors: the light's colour stops to edit and reorder, not rows",
-            "PlayerParts.kt" to "UntitledSheet: RowsSheet without its title, for the buttons editor that heads itself",
             "PlaybackPage.kt" to "Headphones: a list of the phone's Bluetooth outputs with checks, not rows",
         )
         val dir = File("src/main/java/com/prism/music/ui/screens/settings")

@@ -8,6 +8,7 @@ import com.prism.music.ui.theme.lit
 import com.prism.music.ui.components.PrismButton
 import com.prism.music.ui.components.PrismFilledTonalButton
 import com.prism.music.ui.theme.PrismIcons
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -56,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.data.db.ArtistPlays
+import com.prism.music.AppContainer
 import com.prism.music.data.db.MonthTotal
 import com.prism.music.data.db.SongPlays
 import com.prism.music.data.model.AlbumRef
@@ -81,6 +84,7 @@ import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalContainer
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.foundation.layout.heightIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import java.util.Calendar
@@ -96,6 +100,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -273,10 +278,10 @@ private fun ReplayDatesSheet(onPick: (Period) -> Unit, onDismiss: () -> Unit) {
     }
     var calendar by remember { mutableStateOf(false) }
     if (calendar) {
-        val now = System.currentTimeMillis()
+        val today = java.time.LocalDate.now()
         val state = androidx.compose.material3.rememberDateRangePickerState(
             selectableDates = object : androidx.compose.material3.SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= now
+                override fun isSelectableDate(utcTimeMillis: Long) = replayDaySelectable(utcTimeMillis, today)
             },
         )
         androidx.compose.material3.DatePickerDialog(
@@ -360,7 +365,7 @@ internal fun ReplayContent(
             .toList().sortedByDescending { it.second }.take(6)
         value = ReplayData(
             totalMs = dao.totalMs(from, to), plays = dao.count(from, to), activeDays = dao.activeDays(from, to),
-            songCount = dao.songCount(from, to), songs = songs, artists = dao.topArtists(from, to, 12), months = dao.monthly(from, to), genres = genres,
+            songCount = dao.songCount(from, to), songs = songs, artists = dao.topArtists(from, to, 20), months = dao.monthly(from, to), genres = genres,
             top250 = top, timeline = runCatching { loadTimeline(dao, period, from, to) }.getOrNull(),
         )
         // Fill in genres for the top tracks in the background so the next visit is richer.
@@ -375,11 +380,17 @@ internal fun ReplayContent(
         if (!storyLoading) scope.launch {
             storyLoading = true
             val t0 = android.os.SystemClock.elapsedRealtime()
-            story = runCatching { loadReplayStory(c, p) }.onFailure { android.util.Log.w("PrismRewind", "story failed", it) }.getOrNull()
+            // A page left while it loads is no failure: nothing to say.
+            story = runCatching { loadReplayStory(c, p) }.onFailure {
+                if (it is kotlin.coroutines.cancellation.CancellationException) throw it
+                android.util.Log.w("PrismRewind", "story failed", it)
+            }.getOrNull()
             // I83: how long a story takes to open (the A16 timings in the release check read this line).
             android.util.Log.i("PrismRewind", "story ${p.key} ready in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
             // I83: what a year's story takes after it opened (the #1 song's line, a slow top artist's photo).
             story?.let { opened -> launch { fillRewindLater(c, opened) } }
+            // A year's story was watched: the family door stops saying it's waiting.
+            if (story != null && p.isYear) c.rewind.opened(p.year)
             if (story == null) Toast.makeText(context, if (p.isYear) tr(R.string.couldn_t_build_your_rewind) else tr(R.string.couldn_t_build_your_replay), Toast.LENGTH_SHORT).show()
             storyLoading = false
         }
@@ -407,6 +418,7 @@ internal fun ReplayContent(
     // The 1.8.5 sections' data, read once a period (and when the counted histories change), when the section first shows.
     val clockHeld = remember(period, counted) { mutableStateOf<ClockData?>(null) }
     val calendarHeld = remember(period, counted) { mutableStateOf<CalendarData?>(null) }
+    val hidesMilestones = c.settings.flow.collectAsState().value.behavior.replayHidesMilestones
     val milestonesHeld = remember(counted) { mutableStateOf<List<ShownMilestone>?>(null) }
     val still = LocalAppSettings.current.let { it.performanceMode || it.reduceMotion }
     var pickingDates by remember { mutableStateOf(false) }
@@ -458,15 +470,7 @@ internal fun ReplayContent(
                 }
                 if (c.settings.current.isLoggedIn) androidx.compose.material3.FilledTonalIconButton(
                     onClick = {
-                        scope.launch {
-                            val name = if (period.isYear) tr(R.string.top_songs_of, period.year) else tr(R.string.replay_3, period.label)
-                            val id = runCatching { c.ytm.createPlaylist(name, songs.take(100).map { it.id }, tr(R.string.made_with_prism_replay)) }.getOrNull()
-                            Toast.makeText(context, if (id != null) tr(R.string.saved_to_youtube_music, name) else tr(R.string.couldn_t_create_playlist), Toast.LENGTH_SHORT).show()
-                            if (id != null) {
-                                c.library.created(id, name, minOf(songs.size, 100))
-                                nav.go(Routes.playlist(id))
-                            }
-                        }
+                        saveReplayPlaylist(c, context.applicationContext, period, songs) { id -> if (scope.isActive) nav.go(Routes.playlist(id)) }
                     },
                     modifier = Modifier.size(48.dp),
                 ) { Icon(PrismIcons.PlaylistAdd, tr(R.string.save_as_a_playlist)) }
@@ -478,9 +482,10 @@ internal fun ReplayContent(
             SectionHeader(timeline.heading())
             TimelineChart(timeline, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(196.dp))
         } else if (d.months.size > 1) item {
-            SectionHeader(if (LocalAppSettings.current.replayHours) tr(R.string.hours_by_month) else tr(R.string.minutes_by_month))
+            val bars = remember(d.months) { monthBars(d.months) }
+            SectionHeader(if (bars !== d.months) tr(R.string.listening) else if (LocalAppSettings.current.replayHours) tr(R.string.hours_by_month) else tr(R.string.minutes_by_month))
             // 176 dp since 1.8.6 (160 before): the 16 more are the numbers' line, the bars keep their height.
-            MonthChart(d.months, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(176.dp))
+            MonthChart(bars, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(176.dp))
             // The busiest month, as the shorter graphs say theirs.
             d.months.maxByOrNull { it.ms }?.takeIf { it.ms > 0 }?.let { m ->
                 val (y, mo) = m.month.split("-").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return@let
@@ -500,7 +505,7 @@ internal fun ReplayContent(
             val thumbs by c.library.artistThumbs.collectAsState()
             LaunchedEffect(d.artists) { c.library.fetchArtistPhotos(d.artists.map { it.artistId to it.artistName }) }
             SectionHeader(tr(R.string.top_artists))
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyRow(Modifier.testTag(ReplayTags.ARTISTS), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 itemsIndexed(d.artists) { i, a ->
                     Column(
                         Modifier.width(112.dp).clip(RoundedCornerShape(16.dp)).clickable(enabled = a.artistId != null) { a.artistId?.let { nav.go(Routes.artist(it)) } },
@@ -527,37 +532,26 @@ internal fun ReplayContent(
         if (d.genres.isNotEmpty()) item {
             SectionHeader(tr(R.string.top_genres))
             val max = d.genres.maxOf { it.second }.coerceAtLeast(1)
-            // The bar runs primary → tertiary; with a pale accent (white) its labels go dark.
-            val barInk = inkOn(MaterialTheme.colorScheme.primary)
-            val endInk = inkOn(MaterialTheme.colorScheme.tertiary)
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 d.genres.forEachIndexed { i, (g, ms) ->
                     val anim = remember(g, period) { Animatable(0f) }
                     LaunchedEffect(g, period) { anim.animateTo(ms / max.toFloat(), tween(900, delayMillis = i * 90)) }
-                    Box(Modifier.fillMaxWidth().height(40.dp).clip(com.prism.music.ui.theme.LocalUi.current.shape(12.dp)).background(com.prism.music.ui.components.quietFill())) {
-                        Box(Modifier.fillMaxWidth(anim.value).height(40.dp).background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))))
-                        // The labels twice: in the page's ink, then in the bar's ink clipped to the bar, so a name
-                        // that runs past the end of a short bar changes color where the bar stops.
-                        GenreLabels(com.prism.music.data.meta.Genres.shown(g), listenTime(ms), Color.Unspecified, Color.Unspecified, Modifier)
-                        GenreLabels(
-                            com.prism.music.data.meta.Genres.shown(g), listenTime(ms), barInk, endInk,
-                            Modifier.drawWithContent { clipRect(right = size.width * anim.value) { this@drawWithContent.drawContent() } },
-                        )
-                    }
+                    GenreBarRow(com.prism.music.data.meta.Genres.shown(g), listenTime(ms), anim.value)
                 }
             }
         }
         // 1.8.5: milestones (of all your listening, not the period's); nothing at all when there are none.
-        item(key = "milestones") { MilestonesSection(milestonesHeld) }
+        if (!hidesMilestones) item(key = "milestones") { MilestonesSection(milestonesHeld) }
         // "Finish the lyric" (1.8.5): draws nothing unless its setting is on and enough songs have saved lyrics.
         item(key = "finish_lyric") { FinishLyricCard() }
         item { SectionHeader(tr(R.string.top_songs_3)) }
         // #495 (L13): the top 100, then "Show all" for every song of the period, read only when asked for.
         val listed = allSongs ?: d.songs
+        // Made once for all the rows, on the first one shown: "Show all" can list thousands.
+        val listedSongs by lazy { listed.map { it.toSong() } }
         itemsIndexed(listed, key = { _, s -> s.songId }) { i, s ->
-            val songs = remember(listed) { listed.map { it.toSong() } }
             SwipeToQueue(s.toSong()) {
-                ReplaySongRow(i, s) { c.player.playTapped(songs, i, QueueSource(QueueKind.REPLAY, tr(R.string.replay_2))) }
+                ReplaySongRow(i, s) { c.player.playTapped(listedSongs, i, QueueSource(QueueKind.REPLAY, tr(R.string.replay_2))) }
             }
         }
         if (listed === d.songs && ReplaySections.hasMoreSongs(d.songs.size, d.songCount)) item(key = "show_all_songs") {
@@ -607,7 +601,11 @@ private fun HeroCard(d: ReplayData, period: Period, notYet: Boolean, loading: Bo
             )
             Spacer(Modifier.height(4.dp))
             Column(Modifier.toggleListenUnit()) {
-                Text(total.text(anim.value.toLong()), color = Color.White, style = MaterialTheme.typography.displayLarge, maxLines = 1)
+                // Sized to fit: "82 Std. 37 Min." lost its "Min." on a phone's width (German, 1.9.1's check).
+                FitText(
+                    total.text(anim.value.toLong()), MaterialTheme.typography.displayLarge.copy(color = Color.White),
+                    Modifier.testTag(ReplayTags.HERO_TIME), widest = total.text(total.value),
+                )
                 Text(tr(R.string.listened_2, total.unit).trim(),color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.height(18.dp))
@@ -718,7 +716,68 @@ fun replayGradient(): List<Color> {
  * White text on [bg], or near-black when that reads better. 0.18 is where the two contrasts cross; the
  * old 0.5 cut put white on mid greys (the white accent's tertiary, g 0.70), which was hard to read.
  */
-private fun inkOn(bg: Color): Color = if (bg.luminance() > 0.18f) Color(0xFF111111) else Color.White
+internal fun inkOn(bg: Color): Color = if (bg.luminance() > 0.18f) Color(0xFF111111) else Color.White
+
+/**
+ * One bar in Replay's "Top genres" list: [fraction] filled with [fillStart] → [fillEnd] over the
+ * card's [trackBg]. Both label copies are cleanly partitioned at the fill edge (outside, the page's
+ * own [outsideInk], which follows the look's backdrop; over the fill, ink chosen from the fill's
+ * luminance) and cleared from semantics so TalkBack reads each genre once.
+ */
+@Composable
+internal fun GenreBarRow(
+    name: String,
+    time: String,
+    fraction: Float,
+    modifier: Modifier = Modifier,
+    fillStart: Color = MaterialTheme.colorScheme.primary,
+    fillEnd: Color = MaterialTheme.colorScheme.tertiary,
+    trackBg: Color = com.prism.music.ui.components.quietFill(),
+    surfaceBg: Color = MaterialTheme.colorScheme.surface,
+    outsideInk: Color = androidx.compose.material3.LocalContentColor.current,
+) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    val cardBg = trackBg.compositeOver(surfaceBg)
+    val barInk = inkOn(fillStart.compositeOver(cardBg))
+    val endInk = inkOn(fillEnd.compositeOver(cardBg))
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(com.prism.music.ui.theme.LocalUi.current.shape(12.dp))
+            .background(trackBg)
+            .semantics { contentDescription = "$name, $time" },
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(clamped)
+                .height(40.dp)
+                .background(Brush.horizontalGradient(if (rtl) listOf(fillEnd, fillStart) else listOf(fillStart, fillEnd))),
+        )
+        // Partitioned at the fill edge: outside ink only over the card, bar ink only over the fill.
+        GenreLabels(
+            name, time, outsideInk, outsideInk,
+            Modifier
+                .clearAndSetSemantics {}
+                .drawWithContent {
+                    val split = size.width * clamped
+                    if (rtl) clipRect(right = size.width - split) { this@drawWithContent.drawContent() }
+                    else clipRect(left = split) { this@drawWithContent.drawContent() }
+                },
+        )
+        GenreLabels(
+            name, time, barInk, endInk,
+            Modifier
+                .clearAndSetSemantics {}
+                .drawWithContent {
+                    val split = size.width * clamped
+                    if (rtl) clipRect(left = size.width - split) { this@drawWithContent.drawContent() }
+                    else clipRect(right = split) { this@drawWithContent.drawContent() }
+                },
+        )
+    }
+}
 
 /** Darkens a color towards black by [amount] (0 = as is), so white sits on it comfortably. */
 private fun Color.compositeDark(amount: Float = 0.7f): Color = Color(red * (1 - amount), green * (1 - amount), blue * (1 - amount), 1f)
@@ -771,7 +830,9 @@ internal fun ReplaySongRow(i: Int, s: SongPlays, modifier: Modifier = Modifier, 
 /** Test tags of Replay's 1.8.5 sections. */
 internal object ReplayTags {
     const val HERO_LABEL = "replay.hero.label"
+    const val HERO_TIME = "replay.hero.time"
     const val SHOW_ALL_SONGS = "replay.songs.showAll"
+    const val ARTISTS = "replay.artists"
     const val CLOCK = "replay.clock"
     const val CLOCK_GRID = "replay.clock.grid"
     const val CLOCK_DAY = "replay.clock.day"
@@ -1321,6 +1382,29 @@ private fun MilestoneRow(m: ShownMilestone) {
     }
 }
 
+/** The calendar's days are UTC midnights: a day can be picked up to today on the phone's own calendar. */
+internal fun replayDaySelectable(utcTimeMillis: Long, today: java.time.LocalDate): Boolean = utcTimeMillis <= today.toEpochDay() * 86_400_000
+
+/** Saves Replay's top songs as a playlist, on the app's scope: it finishes (and says so) even when Replay is left. */
+internal fun saveReplayPlaylist(c: AppContainer, app: Context, period: Period, songs: List<Song>, open: (String) -> Unit) {
+    c.scope.launch(Dispatchers.Main) {
+        val name = if (period.isYear) tr(R.string.top_songs_of, period.year) else tr(R.string.replay_3, period.label)
+        val id = runCatching { c.ytm.createPlaylist(name, songs.take(100).map { it.id }, tr(R.string.made_with_prism_replay)) }.getOrNull()
+        Toast.makeText(app, if (id != null) tr(R.string.saved_to_youtube_music, name) else tr(R.string.couldn_t_create_playlist), Toast.LENGTH_SHORT).show()
+        if (id != null) {
+            c.library.created(id, name, minOf(songs.size, 100))
+            open(id)
+        }
+    }
+}
+
+/**
+ * The graph's bars: the months themselves, or past two years one bar a year (that many months leave a bar no width).
+ */
+internal fun monthBars(months: List<MonthTotal>): List<MonthTotal> =
+    if (months.size <= 24) months
+    else months.groupBy { it.month.substringBefore("-") }.map { (year, m) -> MonthTotal(year, m.sumOf { it.ms }) }
+
 /**
  * The number over a bar of "Hours by month" (1.8.6): the whole hours listened ("116h", "<1h" under one), or with Replay counting in
  * minutes the minutes alone ("940", "7.0k" from a thousand, "120k" from a hundred thousand). Nothing for an empty month.
@@ -1360,24 +1444,32 @@ private fun MonthChart(months: List<MonthTotal>, modifier: Modifier) {
             // The tallest bar stops short of the top: its number sits there.
             val room = (values.maxOfOrNull { it.size.height } ?: 0) + 4.dp.toPx()
             val full = (size.height - room).coerceAtLeast(0f)
+            // Right to left, the first month is the rightmost, over its letter.
+            fun barX(i: Int) = (i * (w + gap)).let { if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - it - w else it }
+            // Many years leave no room for a number over each.
+            val years = months.any { "-" !in it.month }
+            val numbers = !years || (values.maxOfOrNull { it.size.width } ?: 0) <= w + gap
             months.forEachIndexed { i, m ->
                 val h = full * (m.ms / max.toFloat()) * anim.value
                 drawRoundRect(
                     Brush.verticalGradient(listOf(tertiary, primary)),
-                    topLeft = Offset(i * (w + gap), size.height - h),
+                    topLeft = Offset(barX(i), size.height - h),
                     size = Size(w, h),
                     cornerRadius = CornerRadius(6.dp.toPx()),
                 )
+                if (!numbers) return@forEachIndexed
                 val text = values[i]
                 // Centred over its bar; a number wider than the bar runs over the gaps, kept inside the graph's edges.
-                val x = (i * (w + gap) + (w - text.size.width) / 2).coerceIn(0f, (size.width - text.size.width).coerceAtLeast(0f))
+                val x = (barX(i) + (w - text.size.width) / 2).coerceIn(0f, (size.width - text.size.width).coerceAtLeast(0f))
                 drawText(text, topLeft = Offset(x, size.height - h - text.size.height - 3.dp.toPx()), alpha = anim.value)
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
             months.forEach { m ->
                 val idx = m.month.substringAfter("-").toIntOrNull()?.minus(1) ?: 0
-                Text(names[idx.coerceIn(0, 11)], Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = label, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                // A bar that is a year says which ("2024", or "’24" when there are many).
+                val name = if ("-" in m.month) names[idx.coerceIn(0, 11)] else if (months.size > 7) "’" + m.month.takeLast(2) else m.month
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1, softWrap = false)
             }
         }
     }

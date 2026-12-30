@@ -47,10 +47,15 @@ class DiscordPresence(
     private val gatewayUrl: String = GATEWAY,
     /** How long to wait before try number n + 1 (n from 0). */
     private val backoffMs: (Int) -> Long = { n -> (5_000L shl n.coerceAtMost(6)).coerceAtMost(300_000L) },
+    /** Discord's REST address (a test points it at its own computer). */
+    private val apiBase: String = API,
+    /**
+     * Seals the sign-in before it's written (1.9.0, I368): the Android Keystore under its own key, as Spotify's tokens are, so
+     * the `discord` file holds nothing usable on its own. The tests pass a plain one.
+     */
+    private val box: com.prism.music.data.spotify.TokenBox = com.prism.music.data.spotify.KeystoreBox(com.prism.music.data.spotify.KeystoreBox.DISCORD_ALIAS),
 ) {
     private val prefs = context.getSharedPreferences("discord", Context.MODE_PRIVATE)
-    /** The token is a key to the whole account: sealed under a key only this phone has, never written in the clear. */
-    private val box = com.prism.music.data.spotify.KeystoreBox(DISCORD_KEY)
     private val http = http.newBuilder().pingInterval(java.time.Duration.ZERO).build()
 
     /** FAILED: [MAX_TRIES] tries in a row didn't get through; [failure] says why, until Try again (#597). */
@@ -75,26 +80,59 @@ class DiscordPresence(
     /** The signed-in Discord user's name, for Settings. */
     val userName = MutableStateFlow(prefs.getString("user", null))
 
-    val signedIn: Boolean get() = !prefs.getString("token", null).isNullOrBlank()
+    /** Signed in: a sealed sign-in is kept (or an older Prism's plain one, sealed at its first read). Nothing is unsealed here. */
+    val signedIn: Boolean get() = !prefs.getString(SEALED, null).isNullOrBlank() || !prefs.getString(PLAIN, null).isNullOrBlank()
 
-    /** The token as sign-in saved it, unsealed; a token from before it was sealed is sealed now. */
-    private fun storedToken(): String? {
-        val stored = prefs.getString("token", null)?.takeIf { it.isNotBlank() } ?: return null
-        if (stored.startsWith(com.prism.music.data.spotify.KeystoreBox.SEALED)) return box.open(stored)
-        runCatching { prefs.edit().putString("token", box.seal(stored)).apply() }
-        return stored
+    /** Guards the sign-in's reads and writes: one seal at a time, so two first reads can't both make a key (review of I368). */
+    private val tokenLock = Any()
+
+    /** The sign-in once unsealed, so the Keystore is asked once per run, not on every song or reconnect. */
+    @Volatile private var cached: String? = null
+
+    init {
+        // An older Prism's plain sign-in is sealed now: with presence off nothing else would ever read it (1.9.0 check, P4).
+        if (prefs.contains(PLAIN)) scope.launch(kotlinx.coroutines.Dispatchers.IO) { token() }
     }
 
     fun signIn(token: String) {
-        prefs.edit().putString("token", runCatching { box.seal(token) }.getOrDefault(token)).apply()
-        idle = false
+        synchronized(tokenLock) {
+            // Sealed before it's written; if it can't be sealed it isn't kept at all (never written plain).
+            val sealed = runCatching { box.seal(token) }.getOrNull()
+            if (sealed == null) AudioDiagnostics.log("discord", "the sign-in couldn't be sealed, so it wasn't kept")
+            prefs.edit().remove(PLAIN).apply { if (sealed != null) putString(SEALED, sealed) else remove(SEALED) }.apply()
+            cached = if (sealed != null) token else null
+        }
         tryAgain()
         if (enabled && pending == null) goIdleLater()
     }
 
+    /**
+     * The sign-in, unsealed. An older Prism's plain one (before 1.9.0) is sealed here, and the plain copy removed once the
+     * sealed one has been seen to open; until then it stays, so a Keystore that fails can't lose the sign-in. A sealed one
+     * that doesn't open is left as it is (a passing Keystore error mustn't sign anyone out); the next try reads it again.
+     */
+    private fun token(): String? {
+        cached?.let { return it }
+        synchronized(tokenLock) {
+            cached?.let { return it }
+            prefs.getString(SEALED, null)?.let { sealed ->
+                val open = runCatching { box.open(sealed) }.getOrNull()?.ifBlank { null }
+                cached = open
+                return open
+            }
+            val plain = prefs.getString(PLAIN, null)?.ifBlank { null } ?: return null
+            runCatching { box.seal(plain).takeIf { box.open(it) == plain } }.getOrNull()?.let { prefs.edit().putString(SEALED, it).remove(PLAIN).apply() }
+            cached = plain
+            return plain
+        }
+    }
+
     fun signOut() {
-        prefs.edit().clear().apply()
-        box.forget()
+        synchronized(tokenLock) {
+            cached = null
+            prefs.edit().clear().apply()
+            (box as? com.prism.music.data.spotify.KeystoreBox)?.forget()
+        }
         userName.value = null
         stop()
         _state.value = State.SIGNED_OUT
@@ -191,10 +229,11 @@ class DiscordPresence(
             put("application_id", APP_ID)
             val cover = song.thumbnail?.let { coverUrl(it) }
             val asset = cover?.let { art[it] }
+            val coverText = (song.album?.title ?: song.title).take(128)
             if (asset != null) putJsonObject("assets") {
                 put("large_image", asset)
-                put("large_text", (song.album?.title ?: song.title).take(128))
-            } else if (cover != null) fetchArt(song.id, cover)
+                put("large_text", coverText)
+            } else if (cover != null) fetchArt(song.id, cover, coverText)
         }
         put("details", song.title.take(128))
         put("state", (if (song.isEpisode) song.primaryArtist else tr(R.string.by_2, song.artists.joinToString(", ") { it.name })).take(128).ifBlank { tr(R.string.app_name) })
@@ -214,30 +253,48 @@ class DiscordPresence(
     }
 
     /** Asks Discord to take in [cover] for Prism's application, then sends the presence again with it (same song). */
-    private fun fetchArt(songId: String, cover: String) {
-        val token = storedToken() ?: return
+    private fun fetchArt(songId: String, cover: String, coverText: String) {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val path = runCatching {
+            // Read here, off the main thread: the first read asks the Keystore.
+            val token = token() ?: return@launch
+            val path = try {
                 val body = buildJsonObject { put("urls", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(cover)) }) }.toString()
-                val req = Request.Builder().url("https://discord.com/api/v9/applications/$APP_ID/external-assets")
+                val req = Request.Builder().url("$apiBase/applications/$APP_ID/external-assets")
                     .header("Authorization", token)
                     .post(body.toRequestBody("application/json".toMediaTypeOrNull()))
                     .build()
                 http.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) { Log.w("PrismDiscord", "cover: HTTP ${r.code}"); return@use null }
+                    if (!r.isSuccessful) {
+                        Log.w("PrismDiscord", "cover: HTTP ${r.code}")
+                        // I286 (1.8.9.6): the playback log says why a cover never showed: the code only, never the token or the URL.
+                        AudioDiagnostics.log("discord", "cover: Discord answered HTTP ${r.code}")
+                        return@use null
+                    }
                     InnerTube.json.parseToJsonElement(r.body.string()).let { it as? kotlinx.serialization.json.JsonArray }
                         ?.firstOrNull()?.jsonObject?.get("external_asset_path")?.jsonPrimitive?.contentOrNull
                 }
-            }.getOrNull() ?: return@launch
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The class only: an exception's own words can carry the address.
+                AudioDiagnostics.log("discord", "cover: ${e.javaClass.simpleName}")
+                null
+            } ?: return@launch
             art[cover] = "mp:$path"
-            // Still the same song: send it again, now with its cover.
-            if (lastKey?.startsWith("$songId|") == true) {
-                val now = pending ?: return@launch
-                pending = buildJsonObject {
-                    now.forEach { (k, v) -> put(k, v) }
-                    putJsonObject("assets") { put("large_image", "mp:$path") }
+            // On the main thread, where [show] changes what's pending.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                // Still the same song: send it again, now with its cover.
+                if (lastKey?.startsWith("$songId|") == true) {
+                    val now = pending ?: return@withContext
+                    pending = buildJsonObject {
+                        now.forEach { (k, v) -> put(k, v) }
+                        putJsonObject("assets") {
+                            put("large_image", "mp:$path")
+                            put("large_text", coverText)
+                        }
+                    }
+                    if (ready) sendPresence()
                 }
-                if (ready) sendPresence()
             }
         }
     }
@@ -271,8 +328,13 @@ class DiscordPresence(
         // A backoff retry still waiting would drop the connection made here to make another.
         retryJob?.cancel()
         stop()
-        val token = storedToken()
-        if (!enabled || token.isNullOrBlank()) return
+        if (!enabled) return
+        val token = token()
+        if (token.isNullOrBlank()) {
+            // A sealed sign-in that doesn't open (its key is gone): said, or the switch is on and nothing ever shows. It's kept.
+            if (signedIn) { AudioDiagnostics.log("discord", "the sign-in kept doesn't open"); _state.value = State.SIGNED_OUT }
+            return
+        }
         _state.value = State.CONNECTING
         AudioDiagnostics.log("discord", "connecting (try ${failures + 1} of $MAX_TRIES)")
         val req = Request.Builder().url(gatewayUrl).build()
@@ -334,6 +396,9 @@ class DiscordPresence(
             }
         }
 
+        // Answered, or a close Discord starts never finishes and [onClosed] isn't called.
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = run {
             if (webSocket === socket) AudioDiagnostics.log("discord", "closed by Discord: code $code${reason.take(80).let { if (it.isBlank()) "" else " ($it)" }}")
             closed(webSocket, code, null)
@@ -358,7 +423,12 @@ class DiscordPresence(
     }
 
     companion object {
+        private const val API = "https://discord.com/api/v9"
         private const val GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
+
+        /** The sealed sign-in (1.9.0, I368), and where Prism before 1.9.0 kept it plain (read once, then sealed). */
+        const val SEALED = "token_sealed"
+        const val PLAIN = "token"
 
         /** Tries in a row before Prism stops and says it can't reach Discord (#597). */
         const val MAX_TRIES = 3

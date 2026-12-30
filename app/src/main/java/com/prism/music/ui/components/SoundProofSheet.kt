@@ -200,7 +200,7 @@ fun SoundProofVoteSheet(
                         }
                     }
                     Text(
-                        text = "SoundProof",
+                        text = tr(R.string.soundproof_title),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

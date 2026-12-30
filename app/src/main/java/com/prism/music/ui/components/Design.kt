@@ -336,7 +336,17 @@ fun <T> ChipRow(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
     onSelect: (T) -> Unit,
 ) {
-    LazyRow(modifier, contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val state = rememberLazyListState()
+    val picked = options.indexOfFirst(selected)
+    androidx.compose.runtime.LaunchedEffect(picked) {
+        if (picked < 0) return@LaunchedEffect
+        val info = state.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == picked }
+        if (item == null || item.offset < info.viewportStartOffset || item.offset + item.size > info.viewportEndOffset) {
+            state.animateScrollToItem(picked)
+        }
+    }
+    LazyRow(modifier, state = state, contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(options.size) { i -> val o = options[i]; PrismChip(selected(o), { onSelect(o) }, label(o)) }
     }
 }
@@ -387,9 +397,9 @@ fun <T> ChoiceFlow(options: List<T>, selected: (T) -> Boolean, label: (T) -> Str
 
 /** A small uppercase label over a group: the overline style, widely spaced, quiet. */
 @Composable
-fun Eyebrow(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+fun Eyebrow(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines: Int = 1) {
     Text(
         text.uppercase(), modifier, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.em),
-        color = color, maxLines = 1,
+        color = color, maxLines = maxLines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
     )
 }

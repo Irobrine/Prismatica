@@ -145,7 +145,8 @@ class GesturesButtonsPageTest : ListeningPageHarness(SettingsPageId.GESTURES_BUT
     @Test fun fiveGroupsWithinTheBudgets() {
         show()
         budgets("defaults")
-        // The ledger's layout with a fresh install's settings: 7 · 4 · 7 · 2 · 2 (I37 cover tap in On the cover; Gestures work in Swipes and touch).
+        // The ledger's layout with a fresh install's settings: 7 · 4 · 7 · 2 · 2 (I37 cover tap in On the cover; Gestures work in
+        // Swipes and touch; I297's car switch is on Car since 1.9.1).
         assertEquals(listOf(cover, mini, touch, outside, screen), groupTitles())
         assertEquals(listOf(7, 4, 8, 3, 2, 1, 2), sizes())
         assertEquals("nothing differs from how Prism comes", 0, changedRows())

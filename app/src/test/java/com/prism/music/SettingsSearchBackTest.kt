@@ -25,7 +25,9 @@ import com.prism.music.ui.Navigator
 import com.prism.music.ui.screens.SettingsIndex
 import com.prism.music.ui.screens.settings.SettingsRootContent
 import com.prism.music.ui.screens.settings.SettingsSearchOverlay
+import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.PrismTheme
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +41,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w360dp-h640dp-xhdpi")
 class SettingsSearchBackTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val made = lazy { AppContainer(RuntimeEnvironment.getApplication()) }
+    private val container by made
+    @After fun close() = made.closeAfterTest()
 
     private val settings = AppSettings(themeMode = ThemeMode.LIGHT, reduceMotion = true)
     private val query = "playback"
@@ -61,7 +67,7 @@ class SettingsSearchBackTest {
         compose.setContent {
             unfocusRequester = remember { FocusRequester() }
             val navigator = Navigator(rememberNavController(), openPlayer = {})
-            CompositionLocalProvider(LocalNavigator provides navigator) {
+            CompositionLocalProvider(LocalContainer provides container, LocalNavigator provides navigator) {
                 PrismTheme(settings, artworkColor = null) {
                     Box(Modifier.size(1.dp).focusRequester(unfocusRequester).focusable())
                     content()

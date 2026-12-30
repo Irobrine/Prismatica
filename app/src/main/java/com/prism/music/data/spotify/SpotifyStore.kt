@@ -40,8 +40,15 @@ interface TokenBox {
  *
  * Each kind of secret gets its own key, so signing out of one doesn't lose another.
  */
-class KeystoreBox(private val alias: String = ALIAS) : TokenBox {
-    private fun key(): SecretKey {
+class KeystoreBox(
+    /** The key's name: Spotify's tokens by default; Discord's sign-in has its own ([DISCORD_ALIAS]), so one forgets alone. */
+    private val alias: String = ALIAS,
+) : TokenBox {
+    // One at a time: making a key under a name that exists replaces it, so two first seals at once could leave a token
+    // sealed with a key that's gone (review of I368).
+    private fun key(): SecretKey = synchronized(KEY_LOCK) { keyLocked() }
+
+    private fun keyLocked(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
         val gen = KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -75,6 +82,10 @@ class KeystoreBox(private val alias: String = ALIAS) : TokenBox {
         const val ALIAS = "prism_spotify_tokens"
         /** What a sealed value starts with: a value without it is one from before it was sealed. */
         const val SEALED = "k1:"
+        private val KEY_LOCK = Any()
+
+        /** 1.9.0 (I368): the Discord sign-in, sealed the same way under a key of its own. */
+        const val DISCORD_ALIAS = "prism_discord_token"
         private const val IV = 12
     }
 }
@@ -102,6 +113,9 @@ class SpotifyStore(private val auth: SharedPreferences, val prefs: SharedPrefere
             if (t.refresh != null) putString(REFRESH, box.seal(t.refresh))
         }.putLong(EXPIRES, t.expiresAt).putString(SCOPE, t.scope).putBoolean(REVOKED, false).commit()
     }
+
+    /** Own-key tokens are stored, whether or not they can still be unsealed. */
+    val keptTokens: Boolean get() = auth.contains(ACCESS)
 
     var userId: String?
         get() = auth.getString(USER_ID, null)
@@ -142,6 +156,21 @@ class SpotifyStore(private val auth: SharedPreferences, val prefs: SharedPrefere
 
     /** Only the tokens and the account go (a sign-in that didn't finish): the switches and the Client ID stay. */
     fun clearTokens() { auth.edit().clear().commit() }
+
+    /** What a developer-app sign-in writes, as it is now, to put back if it doesn't finish (the other sign-in's keys are left alone). */
+    fun keepOwnApp(): () -> Unit {
+        val before = auth.all
+        return {
+            auth.edit().apply {
+                for (k in listOf(ACCESS, REFRESH, EXPIRES, SCOPE, REVOKED, USER_ID, USER_NAME)) when (val v = before[k]) {
+                    is String -> putString(k, v)
+                    is Long -> putLong(k, v)
+                    is Boolean -> putBoolean(k, v)
+                    else -> remove(k)
+                }
+            }.commit()
+        }
+    }
 
     /** Everything about the connection goes; the Client ID only when [clientIdToo]. */
     fun wipe(clientIdToo: Boolean) {

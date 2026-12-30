@@ -175,7 +175,7 @@ class RemoteServer(
     /** A quiet live stream gets a comment line this often, so the connection stays open and a gone browser is noticed. */
     private val pingMs: Long = PING_MS,
 ) {
-    private val http = HttpServer("prism-remote", port, maxBody = 16 * 1024, handler = ::handle)
+    private val http = HttpServer("prism-remote", port, maxBody = 16 * 1024, closeOnStop = true, handler = ::handle)
     private val streams = AtomicInteger()
     /** YouTube searches and lyric fetches use the listener's account and network: only a couple at a time. */
     private val searches = java.util.concurrent.Semaphore(2)
@@ -216,7 +216,7 @@ class RemoteServer(
         val body = if (change) runCatching { json.parseToJsonElement(req.bodyText) as? JsonObject }.getOrNull() ?: JsonObject(emptyMap()) else null
         when {
             path == "/api/state" && !change -> res.json(200, api.state(), security)
-            path == "/api/events" && !change -> events(res)
+            path == "/api/events" && !change -> events(req, res)
             path == "/api/lyrics" && !change -> {
                 if (!lyricFetches.tryAcquire()) { res.json(429, """{"error":"busy"}""", security); return }
                 try { res.json(200, api.lyrics(), security) } finally { lyricFetches.release() }
@@ -272,7 +272,7 @@ class RemoteServer(
      * playhead on by itself, and only a comment line, which the browser ignores, goes now and then to keep the
      * connection open and to find out when the browser has gone.
      */
-    private fun events(res: HttpResponse) {
+    private fun events(req: HttpRequest, res: HttpResponse) {
         if (streams.incrementAndGet() > MAX_STREAMS) {
             streams.decrementAndGet()
             res.json(503, """{"error":"busy"}""", security)
@@ -285,6 +285,8 @@ class RemoteServer(
             var wroteAt = System.nanoTime()
             while (true) {
                 val now = api.awaitChange(seen, if (seen < 0) 0 else checkMs)
+                // Switched off, or this browser taken off the list, while its page was open: it hears nothing more.
+                if (!http.running || auth.check(req.cookie(COOKIE)) == null) return
                 if (now == seen) {
                     if (System.nanoTime() - wroteAt >= pingMs * 1_000_000L) {
                         out.write(PING)

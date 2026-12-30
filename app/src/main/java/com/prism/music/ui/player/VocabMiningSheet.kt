@@ -686,7 +686,7 @@ fun VocabWordSheet(
                     normalizedForm = word,
                     reading = reading,
                     lemmaReading = reading,
-                    pos = "名詞",
+                    pos = "",
                 )
             },
         )
@@ -991,7 +991,7 @@ fun KanjiPopupDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                k.jlpt?.let { VocabBadge("JLPT N$it", scheme.primaryContainer, scheme.onPrimaryContainer) }
+                                k.jlpt?.let { VocabBadge(buildString { append("JLPT"); append(' '); append('N'); append(it) }, scheme.primaryContainer, scheme.onPrimaryContainer) }
                                 k.strokeCount?.let { VocabBadge(tr(R.string.vocab_kanji_strokes, it), scheme.secondaryContainer, scheme.onSecondaryContainer) }
                                 k.grade?.let { g ->
                                     val gText = if (g in 1..6) tr(R.string.vocab_kanji_grade, g) else tr(R.string.vocab_kanji_grade_joyo)
@@ -1674,6 +1674,6 @@ private fun VocabBadge(text: String, bg: Color, fg: Color) {
 
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("Japanese Vocab", text))
+    cm.setPrimaryClip(ClipData.newPlainText(tr(R.string.vocab_mining), text))
     Toast.makeText(context, tr(R.string.vocab_copied), Toast.LENGTH_SHORT).show()
 }

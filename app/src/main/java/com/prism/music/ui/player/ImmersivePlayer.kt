@@ -195,10 +195,9 @@ fun ImmersivePlayer(
             com.prism.music.ui.components.SystemBars.apply(ctl, com.prism.music.ui.components.SystemBars.hidden(c.settings.current))
         }
     }
-    // The screen stays on while the song plays, so the lyrics can be followed; paused, the phone may sleep as usual
-    // rather than lighting a still page until the battery runs down.
-    val buffering by c.player.buffering.collectAsState()
-    KeepScreenOnWhile(isPlaying || buffering)
+    // The screen stays on in immersive mode (by window flag, held by name so leaving immersive mode
+    // doesn't switch off the player's own keep-screen-on).
+    com.prism.music.ui.KeepScreenOnWhile(true, "immersive")
 
     // Pulled down, the player itself follows the finger, as it does on the normal player: the card's morph number is
     // written as the hand moves, so letting go settles it from wherever it was left, at the speed the hand left it.
@@ -294,21 +293,23 @@ fun ImmersivePlayer(
         if (!coverShown && !video) LyricsBackdrop(ground, settings, com.prism.music.data.PlaylistCovers.artOf(song), blurred, null, canvasSaved, isPlaying, Modifier.fillMaxSize())
 
         // ---- Behind a zoomed-out cover, the cover blurred, so it still fills the screen.
-        if (coverShown && art != ImmersiveArt.FILL) FullArtworkBlurBackdrop(blurred, scrim = 0.8f)
+        val fullScreen = art == ImmersiveArt.FILL || art == ImmersiveArt.STRETCH
+        val stretch = art == ImmersiveArt.STRETCH
+        if (coverShown && !fullScreen) FullArtworkBlurBackdrop(blurred, scrim = 0.8f)
 
         // ---- The cover; the animated one over it once its first frame is in.
         if (coverShown) BoxWithConstraints(Modifier.fillMaxSize()) {
-            val fill = art == ImmersiveArt.FILL
             // Zoomed out, a square from the top: as wide as the screen at most (the whole cover), as tall at least.
             val side = lerp(minOf(maxWidth, maxHeight), maxOf(maxWidth, maxHeight), art.zoom)
-            val fade = if (fill) 0f else 0.3f
+            val fade = if (fullScreen) 0f else 0.3f
             var canvasCover by remember(canvas) { mutableFloatStateOf(0f) }
             Box(
-                (if (fill) Modifier.fillMaxSize() else Modifier.align(Alignment.TopCenter).requiredSize(side))
+                (if (fullScreen) Modifier.fillMaxSize() else Modifier.align(Alignment.TopCenter).requiredSize(side))
                     .graphicsLayer { translationX = swipe.value * 0.35f },
             ) {
                 AsyncImage(
-                    hiRes(com.prism.music.data.PlaylistCovers.artOf(song), 1200), null, contentScale = ContentScale.Crop,
+                    hiRes(com.prism.music.data.PlaylistCovers.artOf(song), 1200), null,
+                    contentScale = if (stretch) ContentScale.FillBounds else ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = 1f - canvasCover; compositingStrategy = CompositingStrategy.Offscreen }
@@ -321,11 +322,11 @@ fun ImmersivePlayer(
                         },
                 )
                 // Filling a phone held upright, a tall version of the clip (when there is one) fits better than the square one.
-                val clip = remember(canvas, fill) {
-                    canvas?.let { cv -> if (fill) cv.fallbackUrl?.let { tall -> cv.copy(url = tall, fallbackUrl = cv.url) } ?: cv else cv }
+                val clip = remember(canvas, fullScreen) {
+                    canvas?.let { cv -> if (fullScreen) cv.fallbackUrl?.let { tall -> cv.copy(url = tall, fallbackUrl = cv.url) } ?: cv else cv }
                 }
                 clip?.let {
-                    CanvasPlayer(it, canvasSaved, isPlaying, Modifier.fillMaxSize(), bottomFade = fade, onCoverChanged = { v -> canvasCover = v })
+                    CanvasPlayer(it, canvasSaved, isPlaying, Modifier.fillMaxSize(), bottomFade = fade, stretch = stretch, onCoverChanged = { v -> canvasCover = v })
                 }
             }
         }
@@ -378,7 +379,7 @@ fun ImmersivePlayer(
         val dark = true
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).drawBehind {
-                val duration = c.player.duration.coerceAtLeast(1L)
+                val duration = c.player.shownDuration.coerceAtLeast(1L)
                 drawRect(Color.White.copy(alpha = 0.12f))
                 drawRect(
                     com.prism.music.ui.theme.PrismTokens.spectrum(dark, 0f, size.width),
@@ -441,8 +442,8 @@ fun ImmersivePlayer(
         }
     }
 
-    if (menu) ActionSheet(song.thumbnail, { menu = false; button = false }) { close ->
-        ActionHeader(song.thumbnail, song.title, song.artistText)
+    if (menu) ActionSheet(c.covers.art(song), { menu = false; button = false }) { close ->
+        ActionHeader(c.covers.art(song), song.title, song.artistText)
         ActionGroup(
             tr(R.string.immersive_mode),
             listOf(
@@ -499,21 +500,39 @@ private fun LineAtATime(song: Song, state: LyricsState, translation: com.prism.m
     val instead = romanizeMode(song.id) == com.prism.music.data.prefs.RomanizeMode.INSTEAD
     val furigana = rememberFurigana(state)
     val look = immersiveLook(song)
-    val lines = remember(state.lines, roman, instead, look.uppercase) {
-        (if (instead && roman != null) state.lines.mapIndexed { i, l -> roman.getOrNull(i) ?: l } else state.lines).map(look::shown)
-    }
-    val synced = lines.any { it.timeMs >= 0 }
-    val lineStyle = MaterialTheme.typography.headlineMedium.copy(
-        fontSize = 31.sp * look.sizeScale, lineHeight = 38.sp * look.sizeScale, fontWeight = FontWeight(look.weight),
-        textAlign = TextAlign.Center, textDirection = TextDirection.Content, shadow = lineShadow,
-    ).withLyricsFont()
     val axis = lyricsAxis()
-    if (lines.isEmpty() || !synced) {
+    if (state.lines.isEmpty() || state.lines.none { it.timeMs >= 0 }) {
         // Plain lyrics can't be followed along: the song's name stays up, as at the start of a lyric video.
         TitleCard(song)
         return
     }
     val clock = rememberLyricClock(active)
+    ImmersiveLineAtATimeBody(song, state.lines, roman, instead, translation, clock, look, axis, align, furigana)
+}
+
+@Composable
+internal fun ImmersiveLineAtATimeBody(
+    song: Song,
+    rawLines: List<LyricLine>,
+    roman: List<LyricLine?>?,
+    romanInstead: Boolean,
+    translation: com.prism.music.data.lyrics.LyricsTranslator.Translation?,
+    clock: androidx.compose.runtime.State<Long>,
+    look: LyricsLook,
+    axis: androidx.compose.ui.text.font.FontFamily?,
+    align: Alignment,
+    furigana: List<List<RubySpan>>? = null,
+) {
+    val settings = com.prism.music.ui.theme.LocalAppSettings.current
+    val translateOnly = settings.lyrics.translate && settings.lyrics.translateOnly
+    val displayed = remember(rawLines, roman, romanInstead, translation, translateOnly, look.uppercase) {
+        displayedLyricLines(rawLines, roman, romanInstead, translation, translateOnly, look)
+    }
+    val lines = remember(displayed) { displayed.map { it.line } }
+    val lineStyle = MaterialTheme.typography.headlineMedium.copy(
+        fontSize = 31.sp * look.sizeScale, lineHeight = 38.sp * look.sizeScale, fontWeight = FontWeight(look.weight),
+        textAlign = TextAlign.Center, textDirection = TextDirection.Content, shadow = lineShadow,
+    ).withLyricsFont()
     val index by remember(lines) { derivedStateOf { lines.indexAtOrBefore(clock.value) } }
     val firstSung = remember(lines) { lines.indexOfFirst { !it.isGap } }
     AnimatedContent(
@@ -525,11 +544,15 @@ private fun LineAtATime(song: Song, state: LyricsState, translation: com.prism.m
         contentAlignment = align,
         label = "immersiveLine",
     ) { i ->
-        val line = lines.getOrNull(i)?.takeIf { !it.isGap }
+        val item = displayed.getOrNull(i)?.takeIf { !it.line.isGap }
+        val line = item?.line
+        val showsTranslationOnly = item?.showsTranslationOnly == true
+        val lineLook = if (showsTranslationOnly) look.copy(wordByWord = false) else look
         val next = remember(lines, i) { lines.drop(i + 1).firstOrNull { !it.isGap } }
         val arrange = when (align) { Alignment.TopCenter -> Arrangement.Top; Alignment.Center -> Arrangement.Center; else -> Arrangement.Bottom }
-        // #358: the line in the listener's language, as the lyrics page has it (under it, or over it as picked), smaller.
-        val translated = line?.let { translatedLine(translation, i, it.text) }
+        // #358: the line in the listener's language, as the lyrics page has it (under it, or over it as picked), smaller
+        // (omitted when "Show only the translation" already replaced the main line, #816).
+        val translated = if (showsTranslationOnly) null else rawLines.getOrNull(i)?.takeIf { !it.isGap }?.let { translatedLine(translation, i, it.text) }
         val translationLine = @Composable { padTop: Boolean ->
             translated?.let { t ->
                 Text(
@@ -545,19 +568,19 @@ private fun LineAtATime(song: Song, state: LyricsState, translation: com.prism.m
                 line == null && i < firstSung -> TitleCard(song)
                 line == null -> Text("♪", style = lineStyle, color = Color.White.copy(alpha = 0.7f))
                 // Prism's line-timed lines stay as they were here (Normal, white); every animation else draws its own.
-                !line.isWordSynced && look.plainWhenLineTimed -> TextWithFurigana(
-                    line.text, if (instead) null else furigana?.getOrNull(i), lineStyle.copy(fontWeight = FontWeight(look.weight + 100)),
+                !line.isWordSynced && lineLook.plainWhenLineTimed -> TextWithFurigana(
+                    line.text, if (showsTranslationOnly || romanInstead) null else furigana?.getOrNull(i), lineStyle.copy(fontWeight = FontWeight(lineLook.weight + 100)),
                     Color.White, Modifier.fillMaxWidth(), maxLines = 4,
                 )
                 else -> SungLine(
-                    line, clock, lineStyle, look, axis, Modifier.fillMaxWidth(), maxLines = 4, dimAlpha = 0.45f,
-                    ruby = if (instead) null else furigana?.getOrNull(i),
+                    line, clock, lineStyle, lineLook, axis, Modifier.fillMaxWidth(), maxLines = 4, dimAlpha = 0.45f,
+                    ruby = if (showsTranslationOnly || romanInstead) null else furigana?.getOrNull(i),
                 )
             }
             // How far through the line the song is: the split light, growing from the middle.
             if (line != null && line.endMs > line.timeMs) LyricProgress(line.timeMs, line.endMs, clock, 0.5f, Modifier.fillMaxWidth().padding(top = 12.dp))
             // Romanized "under each line": the Latin spelling, smaller, under the big line.
-            if (!instead && line != null) roman?.getOrNull(i)?.let { r ->
+            if (!showsTranslationOnly && !romanInstead && line != null) roman?.getOrNull(i)?.let { r ->
                 val romanStyle = lineStyle.copy(fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Normal, textDirection = TextDirection.Ltr)
                 Spacer(Modifier.height(6.dp))
                 if (r.isWordSynced) SweptLine(r, clock, romanStyle, Modifier.fillMaxWidth(), maxLines = 3, dimAlpha = 0.45f)
@@ -683,21 +706,39 @@ private fun LyricsOverAll(song: Song, state: LyricsState, translation: com.prism
     val instead = romanizeMode(song.id) == com.prism.music.data.prefs.RomanizeMode.INSTEAD
     val furigana = rememberFurigana(state)
     val look = immersiveLook(song)
-    val lines = remember(state.lines, roman, instead, look.uppercase) {
-        (if (instead && roman != null) state.lines.mapIndexed { i, l -> roman.getOrNull(i) ?: l } else state.lines).map(look::shown)
-    }
-    if (lines.isEmpty() || lines.none { it.timeMs >= 0 }) {
+    if (state.lines.isEmpty() || state.lines.none { it.timeMs >= 0 }) {
         Box(modifier, contentAlignment = Alignment.Center) { TitleCard(song) }
         return
     }
     val clock = rememberLyricClock(active)
+    val axis = lyricsAxis()
+    ImmersiveLyricsOverAllBody(state.lines, roman, instead, translation, clock, look, axis, modifier, furigana)
+}
+
+@Composable
+internal fun ImmersiveLyricsOverAllBody(
+    rawLines: List<LyricLine>,
+    roman: List<LyricLine?>?,
+    romanInstead: Boolean,
+    translation: com.prism.music.data.lyrics.LyricsTranslator.Translation?,
+    clock: androidx.compose.runtime.State<Long>,
+    look: LyricsLook,
+    axis: androidx.compose.ui.text.font.FontFamily?,
+    modifier: Modifier,
+    furigana: List<List<RubySpan>>? = null,
+) {
+    val settings = com.prism.music.ui.theme.LocalAppSettings.current
+    val translateOnly = settings.lyrics.translate && settings.lyrics.translateOnly
+    val displayed = remember(rawLines, roman, romanInstead, translation, translateOnly, look.uppercase) {
+        displayedLyricLines(rawLines, roman, romanInstead, translation, translateOnly, look)
+    }
+    val lines = remember(displayed) { displayed.map { it.line } }
     val index by remember(lines) { derivedStateOf { lines.indexAtOrBefore(clock.value) } }
     val list = rememberLazyListState()
     val style = MaterialTheme.typography.headlineMedium.copy(
         fontSize = 28.sp * look.sizeScale, lineHeight = 34.sp * look.sizeScale, fontWeight = FontWeight(look.weight),
         textAlign = TextAlign.Center, textDirection = TextDirection.Content, shadow = lineShadow,
     ).withLyricsFont()
-    val axis = lyricsAxis()
     LaunchedEffect(lines, index) {
         val target = index.coerceAtLeast(0)
         // Glide to a line on screen; jump to one further off (a seek).
@@ -733,7 +774,9 @@ private fun LyricsOverAll(song: Song, state: LyricsState, translation: com.prism
             contentPadding = PaddingValues(top = maxHeight * 0.36f, bottom = maxHeight * 0.6f),
             userScrollEnabled = false,
         ) {
-            itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
+            itemsIndexed(displayed, key = { i, _ -> i }) { i, item ->
+                val line = item.line
+                val lineLook = if (item.showsTranslationOnly) look.copy(wordByWord = false) else look
                 val current = i == index
                 val away = abs(i - index).coerceAtMost(4)
                 val alpha by animateFloatAsState(if (current) 1f else 0.5f - 0.07f * away, tween(500), label = "lineAlpha")
@@ -743,8 +786,9 @@ private fun LyricsOverAll(song: Song, state: LyricsState, translation: com.prism
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(Modifier.fillMaxWidth()) {
-                        // #358: as the lyrics page has it (under each line, or over it as picked), smaller.
-                        val translated = if (line.isGap) null else translatedLine(translation, i, line.text)
+                        // #358: as the lyrics page has it (under each line, or over it as picked), smaller
+                        // (omitted when "Show only the translation" already replaced the main line, #816).
+                        val translated = if (line.isGap || item.showsTranslationOnly) null else rawLines.getOrNull(i)?.let { translatedLine(translation, i, it.text) }
                         val translationLine = @Composable { padTop: Boolean ->
                             translated?.let { t ->
                                 Text(
@@ -754,8 +798,8 @@ private fun LyricsOverAll(song: Song, state: LyricsState, translation: com.prism
                             }
                         }
                         if (look.extraAbove) translationLine(false)
-                        ImmersiveListWords(line, current, clock, style, look, axis, ruby = if (instead) null else furigana?.getOrNull(i))
-                        if (!instead && !line.isGap) roman?.getOrNull(i)?.let { r ->
+                        ImmersiveListWords(line, current, clock, style, lineLook, axis, ruby = if (item.showsTranslationOnly || romanInstead) null else furigana?.getOrNull(i))
+                        if (!item.showsTranslationOnly && !romanInstead && !line.isGap) roman?.getOrNull(i)?.let { r ->
                             val romanStyle = style.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, textDirection = TextDirection.Ltr)
                             if (current && r.isWordSynced) SweptLine(r, clock, romanStyle, Modifier.fillMaxWidth().padding(top = 3.dp), dimAlpha = 0.45f)
                             else Text(r.text, style = romanStyle, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.fillMaxWidth().padding(top = 3.dp))

@@ -8,8 +8,8 @@ import java.io.StringReader
 import java.net.URI
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** One of a renderer's UPnP services: its type and the URLs its actions go to. */
-data class UpnpService(val type: String, val controlUrl: String, val eventUrl: String? = null, val scpdUrl: String? = null)
+/** One of a renderer's UPnP services: its type and the URL its actions go to. */
+data class UpnpService(val type: String, val controlUrl: String)
 
 /**
  * How a device is spoken to: UPnP / DLNA, Google Cast (Chromecast, Google TV, speakers with Cast built in), or a TV
@@ -49,6 +49,9 @@ data class Renderer(
 
     /** The port a Google Cast device listens on (8009 for most; speaker groups have their own). */
     val port: Int get() = runCatching { URI(location).port }.getOrDefault(-1)
+
+    /** 1.8.9.6 I269 (#793): a Google speaker group (Google Home's "Google Cast Group"), not one speaker. */
+    val isCastGroup: Boolean get() = kind == RendererKind.GOOGLE_CAST && model.equals(GoogleCastDevices.GROUP_MODEL, ignoreCase = true)
 }
 
 /** XML as UPnP devices write it, read with the platform's DOM parser (the same on the phone and in tests). */
@@ -203,8 +206,6 @@ object Description {
                 UpnpService(
                     type = s.text("serviceType")!!,
                     controlUrl = onDevice(control) ?: return@let null,
-                    eventUrl = s.text("eventSubURL")?.takeIf { it.isNotBlank() }?.let { onDevice(it) },
-                    scpdUrl = s.text("SCPDURL")?.takeIf { it.isNotBlank() }?.let { onDevice(it) },
                 )
             }
             val av = service("AVTransport") ?: return null

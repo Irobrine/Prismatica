@@ -59,12 +59,16 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,6 +128,10 @@ import com.prism.music.ui.theme.ArtistTypography
 import com.prism.music.ui.theme.LocalContainer
 import com.prism.music.ui.theme.LocalIsDark
 import com.prism.music.ui.theme.LocalUi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.prism.music.ui.reloadWhenBackOnline
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -132,6 +140,8 @@ fun ArtistScreen(id: String, bottomPadding: Dp) {
     val c = LocalContainer.current
     // Without a network: the copy kept when it last opened, or a page made from what's on the phone (1.8.2).
     val load = rememberLoad("artist:$id") { c.openArtist(id) }
+    val connected by c.network.online.collectAsState()
+    load.reloadWhenBackOnline(connected)
     when (val s = load.state) {
         Load.Loading -> Box(Modifier.fillMaxSize().statusBarsPadding()) { LoadingState(Modifier.align(Alignment.Center)) }
         is Load.Err -> Box(Modifier.fillMaxSize().statusBarsPadding()) { ErrorState(s.message) { load.reload(false) } }
@@ -144,13 +154,42 @@ fun ArtistScreen(id: String, bottomPadding: Dp) {
     }
 }
 
+/**
+ * What [block] answers, asked once per page and kept in its ViewModel, so scrolling back or returning to the page doesn't
+ * ask again. A failure is asked again next time.
+ */
+@Composable
+internal fun <T> askedOnce(key: String, block: suspend () -> T): T? {
+    val load = rememberLoad(key, block)
+    LaunchedEffect(key) { if (load.state is Load.Err) load.reload(false) }
+    return (load.state as? Load.Ok)?.value
+}
+
+/**
+ * One section of the page and whether it was really read: a failed read is asked for again next time, and leaving the page
+ * part-way is no answer at all (the empty section was kept for as long as the page lived).
+ */
+internal suspend fun <T> readSection(fallback: T, read: suspend () -> T): Pair<T, Boolean> {
+    val answer = try {
+        read() to true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        fallback to false
+    }
+    // Reads that swallow the cancellation themselves mustn't pass as an answer either.
+    currentCoroutineContext().ensureActive()
+    return answer
+}
+
 /** An artist page's shelves, sorted into Apple Music's sections. */
-private class ArtistSections(page: ArtistPage) {
+internal class ArtistSections(page: ArtistPage) {
     private val rest = page.shelves.toMutableList()
     private fun take(match: (Shelf) -> Boolean): Shelf? = rest.firstOrNull(match)?.also { rest.remove(it) }
     private fun Shelf.t() = title.lowercase()
 
-    val topSongs = take { s -> s.items.isNotEmpty() && s.items.all { it is SongItem && !it.song.isVideo } && s.t().contains("song") }
+    private fun Shelf.songsOnly() = items.isNotEmpty() && items.all { it is SongItem && !it.song.isVideo }
+    private val namedSongs = take { it.songsOnly() && it.t().contains("song") }
     val albums = take { it.t() == "albums" }?.newestFirst()
     val singles = take { it.t().contains("single") || it.t() == "eps" }?.newestFirst()
     val videos = take { it.t() == "videos" || it.t().contains("music video") }
@@ -158,6 +197,8 @@ private class ArtistSections(page: ArtistPage) {
     val featured = take { it.t().contains("featured on") || it.t().contains("appears on") }
     val playlists = take { it.t().startsWith("playlists") }
     val similar = take { s -> s.items.all { it is ArtistItem } && (s.t().contains("like") || s.t().contains("similar") || s.t().contains("related")) }
+    // By its name in English; in other languages (#872: "Brani") the first shelf left of nothing but songs is it.
+    val topSongs = namedSongs ?: take { it.songsOnly() }
     val others: List<Shelf> = rest.toList()
 }
 
@@ -168,13 +209,42 @@ private fun yearOf(item: BrowseItem): Int = Releases.yearOf(item)
 private fun Shelf.newestFirst() = copy(items = Releases.newestFirst(items))
 
 /**
+ * Keeps an artist page's asynchronously loaded sections and scroll position across Back navigation (I328), so returning
+ * to the page draws the same LazyColumn items on frame 1 without shifting or jumping the scroll position.
+ */
+internal class ArtistExtrasViewModel : androidx.lifecycle.ViewModel() {
+    var onPhone by mutableStateOf(emptyList<Song>())
+    var onPhoneKey: Any? = null
+    var reachable by mutableStateOf(emptySet<String>())
+    var reachableKey: Any? = null
+    var typeInfo by mutableStateOf<Pair<Boolean, String?>>(false to null)
+    var typeInfoKey: Any? = null
+    var fullTop by mutableStateOf<List<Song>?>(null)
+    var fullTopKey: Any? = null
+    var you by mutableStateOf<com.prism.music.data.ArtistYou?>(null)
+    var youKey: Any? = null
+    var essentials by mutableStateOf(emptyList<Song>())
+    var essentialsKey: Any? = null
+    var bio by mutableStateOf<com.prism.music.data.ArtistBio?>(null)
+    var bioKey: Any? = null
+    var streams by mutableStateOf(emptyList<SongItem>())
+    var streamsKey: Any? = null
+    var scrollIndex = 0
+    var scrollOffset = 0
+}
+
+/**
  * An artist's page after Apple Music's (iOS 27): their photo fills the top and frosts over into
  * a backdrop made of its colors, with their name set in a signature typeface, centred, and the
  * Info, Play, Shuffle and Favourite buttons beneath it. Their latest release gets a card of its
  * own; the rest of the page sits on the frosted glass.
  */
 @Composable
-private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
+internal fun ArtistContent(
+    opened: ArtistOpened,
+    bottomPadding: Dp,
+    onListState: (androidx.compose.foundation.lazy.LazyListState) -> Unit = {},
+) {
     val c = LocalContainer.current
     val fromYouTube = opened.page
     // The listener's own photo of the artist (1.7.6), everywhere on the page, when they've picked one.
@@ -183,35 +253,58 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val onSong: (SongItem) -> Unit = { c.player.playTappedSingle(it.song) }
+    val extras: ArtistExtrasViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "artist-extras:${page.id}")
     // Without a network (1.8.2): what's on the phone plays and opens; the rest is dimmed, as on album pages.
     val online by c.network.online.collectAsState()
     val metered by c.network.metered.collectAsState()
     val artistSettings by c.settings.flow.collectAsState()
     val offline = !online || opened.kept || com.prism.music.playback.OfflineQueue.isOfflineFirst(artistSettings.offlineFirstMobile, online, metered)
     val dls by c.downloadState.collectAsState()
-    val onPhone by produceState(emptyList<Song>(), page.id, offline) { value = if (offline) c.artistSongsOnPhone(page.id, page.name) else emptyList() }
+    val onPhoneKey = page.id to offline
+    LaunchedEffect(onPhoneKey) {
+        if (extras.onPhoneKey == onPhoneKey) return@LaunchedEffect
+        extras.onPhone = if (offline) c.artistSongsOnPhone(page.id, page.name) else emptyList()
+        extras.onPhoneKey = onPhoneKey
+    }
+    val onPhone = extras.onPhone
     val phoneReady = remember(onPhone, dls) { onPhone.filter { c.availableOffline(it.id) } }
-    val reachable by produceState(emptySet<String>(), page, offline, onPhone) {
-        value = if (!offline) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val reachableKey = Triple(page, offline, onPhone)
+    LaunchedEffect(reachableKey) {
+        if (extras.reachableKey == reachableKey) return@LaunchedEffect
+        extras.reachable = if (!offline) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             page.shelves.flatMap { it.items }.filter { c.opensOffline(it, onPhone) }.map { it.id }.toSet()
         }
+        extras.reachableKey = reachableKey
     }
+    val reachable = extras.reachable
     val notHere = { android.widget.Toast.makeText(context, tr(R.string.offline_not_on_phone), android.widget.Toast.LENGTH_SHORT).show() }
     val open: (BrowseItem) -> Unit = { if (offline && it.id !in reachable) notHere() else nav.open(it, onSong) }
     val dimmed: (BrowseItem) -> Boolean = { offline && it.id !in reachable }
     val sections = remember(page) { ArtistSections(page) }
     // An uploaded artist's page (#332) has no mixes, shuffles or links of YouTube's: what plays is what it lists.
     val uploads = com.prism.music.data.innertube.Parser.isUploadArtist(page.id)
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(
+        initialFirstVisibleItemIndex = extras.scrollIndex,
+        initialFirstVisibleItemScrollOffset = extras.scrollOffset,
+    )
+    androidx.compose.runtime.DisposableEffect(list) {
+        onDispose {
+            extras.scrollIndex = list.firstVisibleItemIndex
+            extras.scrollOffset = list.firstVisibleItemScrollOffset
+        }
+    }
+    onListState(list)
     val palette = rememberArtPalette(page.thumbnail)
     val frost = rememberFrost(page.thumbnail)
     val dark = LocalIsDark.current
 
     // The name's typeface depends on the artist's genre; it's written on once that's known (cached after the first visit).
-    val typeInfo by produceState<Pair<Boolean, String?>>(false to null, page.id) {
-        value = true to withTimeoutOrNull(1_500) { runCatching { c.meta.artistGenre(page.name) }.getOrNull() }
+    LaunchedEffect(page.id) {
+        if (extras.typeInfoKey == page.id) return@LaunchedEffect
+        extras.typeInfo = true to withTimeoutOrNull(1_500) { runCatching { c.meta.artistGenre(page.name) }.getOrNull() }
+        extras.typeInfoKey = page.id
     }
-    val (typeReady, genre) = typeInfo
+    val (typeReady, genre) = extras.typeInfo
     val signatures by c.artistPrefs.signatures.collectAsState()
     val type = remember(page.id, genre, signatures[page.id]) {
         ArtistTypography.forArtist(page.id, genre, ArtistTypography.parseAudience(page.subscribers), signatures[page.id])
@@ -231,21 +324,32 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
     var showSignature by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
 
-    fun playList(playlistId: String?, title: String, videoId: String? = null, params: String? = null) {
-        if (playlistId == null) return
+    fun playList(playlistId: String?, title: String, videoId: String? = null, params: String? = null, without: () -> Unit) {
+        // An artist with no list of YouTube's: the songs on the page, so the button isn't dead.
+        if (playlistId == null) return without()
         scope.launch {
-            runCatching { c.radio(videoId, playlistId, params) }.onSuccess { r ->
+            try {
+                val r = c.radio(videoId, playlistId, params)
                 c.player.playQueue(r.songs, 0, QueueSource(QueueKind.RADIO, title))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(context, tr(R.string.couldn_t_start_the_radio), android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
     // The page itself only carries five top songs; the list behind "See all" has the rest.
     val quickTop = remember(sections) { sections.topSongs?.items?.filterIsInstance<SongItem>()?.map { it.song }.orEmpty() }
-    val fullTop by produceState<List<Song>?>(null, page.id, offline) {
-        val id = sections.topSongs?.moreBrowseId?.takeIf { it.startsWith("VL") } ?: return@produceState
-        if (offline) return@produceState
-        value = runCatching { c.ytm.playlist(id).songs }.getOrNull()?.filter { !it.isVideo }
+    val fullTopKey = page.id to offline
+    LaunchedEffect(fullTopKey) {
+        if (extras.fullTopKey == fullTopKey) return@LaunchedEffect
+        val id = sections.topSongs?.moreBrowseId?.takeIf { it.startsWith("VL") }
+        if (id == null || offline) { extras.fullTopKey = fullTopKey; return@LaunchedEffect }
+        val (all, ok) = readSection<List<Song>?>(null) { c.ytm.playlist(id).songs.filter { !it.isVideo } }
+        extras.fullTop = all
+        if (ok) extras.fullTopKey = fullTopKey
     }
+    val fullTop = extras.fullTop
     val topSongs = fullTop?.takeIf { it.size > quickTop.size }?.take(TOP_SONGS) ?: quickTop
     // Which of the page's songs play right now (null: all of them).
     val ready = if (!offline) null else remember(topSongs, dls) { topSongs.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
@@ -258,8 +362,8 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
     fun playOwn(pool: List<Song>, shuffled: Boolean) {
         if (pool.isEmpty()) notHere() else c.player.playQueue(pool, 0, QueueSource(QueueKind.OTHER, page.name), shuffle = shuffled)
     }
-    val shuffle = { if (ownPool != null) playOwn(ownPool, true) else playList(page.shufflePlaylistId, page.name, page.shuffleVideoId, page.shuffleParams) }
-    val mix = { playList(page.radioPlaylistId, tr(R.string.mix, page.name), page.radioVideoId, page.radioParams) }
+    val shuffle = { if (ownPool != null) playOwn(ownPool, true) else playList(page.shufflePlaylistId, page.name, page.shuffleVideoId, page.shuffleParams) { playOwn(topSongs, true) } }
+    val mix = { playList(page.radioPlaylistId, tr(R.string.mix, page.name), page.radioVideoId, page.radioParams) { playOwn(topSongs, true) } }
     // Kept (with the whole top songs list, once it's in), to open offline later.
     if (!opened.kept) LaunchedEffect(fromYouTube, fullTop) {
         val top = fullTop?.takeIf { it.size > quickTop.size }?.take(TOP_SONGS)
@@ -270,13 +374,25 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
     }
     // The page's own extras (1.8.2), each with its switch: from the plays on this phone, and Wikipedia's bio.
     val behavior = com.prism.music.ui.theme.LocalAppSettings.current.behavior
-    val you by produceState<com.prism.music.data.ArtistYou?>(null, page.id, page.name, behavior.artistYou) {
-        value = if (behavior.artistYou) runCatching { c.artistYou(page.id, page.name) }.getOrNull() else null
+    val youKey = Triple(page.id, page.name, behavior.artistYou)
+    LaunchedEffect(youKey) {
+        if (extras.youKey == youKey) return@LaunchedEffect
+        val (mine, ok) = readSection(null) { if (behavior.artistYou) c.artistYou(page.id, page.name) else null }
+        extras.you = mine
+        if (ok) extras.youKey = youKey
     }
-    val essentials by produceState(emptyList<Song>(), page.id, page.name, topSongs, behavior.artistEssentials) {
-        value = if (!behavior.artistEssentials || opened.fromPhone || uploads) emptyList()
-        else runCatching { c.artistEssentials(page.id, page.name, topSongs) }.getOrDefault(emptyList())
+    val you = extras.you
+    val essentialsKey = listOf(page.id, page.name, topSongs, behavior.artistEssentials)
+    LaunchedEffect(essentialsKey) {
+        if (extras.essentialsKey == essentialsKey) return@LaunchedEffect
+        val (found, ok) = readSection(emptyList()) {
+            if (!behavior.artistEssentials || opened.fromPhone || uploads) emptyList()
+            else c.artistEssentials(page.id, page.name, topSongs)
+        }
+        extras.essentials = found
+        if (ok) extras.essentialsKey = essentialsKey
     }
+    val essentials = extras.essentials
     val essentialsReady = if (!offline) null else remember(essentials, dls) { essentials.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
     // I23 (1.8.8.5): the listener's liked songs by them (Home & Library → Show on artist pages).
     val likedAll by c.library.likedShown.collectAsState()
@@ -284,23 +400,33 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
         if (!behavior.artistLiked) emptyList() else com.prism.music.data.ArtistLiked.of(likedAll, page.id, page.name)
     }
     val likedReady = if (!offline) null else remember(likedHere, dls) { likedHere.filter { c.availableOffline(it.id) }.map { it.id }.toSet() }
-    val bio by produceState<com.prism.music.data.ArtistBio?>(null, page.id, behavior.artistBio, offline) {
+    val bioKey = Triple(page.id, behavior.artistBio, offline)
+    LaunchedEffect(bioKey) {
+        if (extras.bioKey == bioKey) return@LaunchedEffect
         val lang = com.prism.music.data.ArtistBioCheck.wikiLanguage(java.util.Locale.getDefault())
         // YouTube's own description being Wikipedia's text, the page already has it (with its credit), so nothing's asked.
-        value = if (!behavior.artistBio || lang == null || uploads || com.prism.music.data.ArtistBioCheck.youTubeQuotesIt(page.description)) null
-        else runCatching {
+        val (told, ok) = readSection(null) { if (!behavior.artistBio || lang == null || uploads || com.prism.music.data.ArtistBioCheck.youTubeQuotesIt(page.description)) null
+        else {
             // A page made from the phone can't be told apart well enough to ask with, but what was kept still shows.
             val mayAsk = !offline && !opened.kept && !c.dataSaving()
             c.artistBios.bio(page.id, page.name, com.prism.music.data.ArtistBioCheck.titlesOf(page), lang, mayAsk)
-        }.getOrNull()
+        } }
+        extras.bio = told
+        if (ok) extras.bioKey = bioKey
     }
+    val bio = extras.bio
     // Streams on air on the artist's channel (YouTube Music doesn't show them; youtube.com's Live tab does).
-    val streams by produceState(emptyList<SongItem>(), page.id, offline) {
-        if (offline || uploads) { value = emptyList(); return@produceState }
-        value = runCatching {
-            c.ytm.liveStreams(page.channelId ?: page.id, com.prism.music.data.model.ArtistRef(page.name, page.id))
-        }.getOrDefault(emptyList()).map { SongItem(it) }
+    val streamsKey = page.id to offline
+    LaunchedEffect(streamsKey) {
+        if (extras.streamsKey == streamsKey) return@LaunchedEffect
+        val (live, ok) = readSection(emptyList()) {
+            if (offline || uploads) emptyList()
+            else c.ytm.liveStreams(page.channelId ?: page.id, com.prism.music.data.model.ArtistRef(page.name, page.id))
+        }
+        extras.streams = live.map { SongItem(it) }
+        if (ok) extras.streamsKey = streamsKey
     }
+    val streams = extras.streams
     // Play: their top songs in order (the whole list behind "See all" when it loads quickly).
     val playTop: () -> Unit = {
         val shelf = sections.topSongs
@@ -314,8 +440,8 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
             else shuffle()
         }
     }
-    fun more(shelf: Shelf): (() -> Unit)? = shelf.moreBrowseId?.takeIf { !offline }?.let { id ->
-        { if (id.startsWith("VL")) nav.go(Routes.playlist(id)) else nav.go(Routes.browse(id, shelf.moreParams, shelf.title)) }
+    fun more(shelf: Shelf): (() -> Unit)? = shelfMoreRoute(shelf)?.takeIf { !offline }?.let { route ->
+        { nav.go(route) }
     }
 
     val config = LocalConfiguration.current
@@ -352,7 +478,7 @@ private fun ArtistContent(opened: ArtistOpened, bottomPadding: Dp) {
         Box(Modifier.fillMaxSize().onSizeChanged { with(density) { pageHeight = it.height.toDp(); pageWidth = it.width.toDp() } }) {
             FrostedBackdrop(frost, palette, heroHeight, heroScroll, bleed = true)
             com.prism.music.ui.components.SelectableSongs(pageSongs) {
-            LazyColumn(state = list, contentPadding = PaddingValues(bottom = bottomPadding + 32.dp)) {
+            LazyColumn(state = list, modifier = Modifier.testTag("artistList"), contentPadding = PaddingValues(bottom = bottomPadding + 32.dp)) {
                 item("hero") {
                     Hero(
                         page, type, typeReady, heroHeight, { if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0 },
@@ -643,6 +769,24 @@ internal fun ArtistTopBar(
                             { menu = false; showSoundProof = true },
                             leadingIcon = { Icon(PrismIcons.CheckCircle, null) },
                         )
+                        val speedDialPinned by c.library.speedDialPinned.collectAsState()
+                        val onDial = speedDialPinned.any { it.id == page.id }
+                        DropdownMenuItem(
+                            { Text(if (onDial) tr(R.string.remove_from_speed_dial) else tr(R.string.add_to_speed_dial)) },
+                            {
+                                menu = false
+                                if (onDial) {
+                                    c.library.removeFromSpeedDial(page.id)
+                                    android.widget.Toast.makeText(context, tr(R.string.removed_from_speed_dial), android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val max = speedDialMaxTiles(c.settings.current.home.speedDialRows)
+                                    val pin = com.prism.music.data.SpeedDialPin("artist", page.id, page.name, tr(R.string.artist), page.thumbnail)
+                                    if (c.library.pinToSpeedDial(pin, max)) android.widget.Toast.makeText(context, tr(R.string.added_to_speed_dial), android.widget.Toast.LENGTH_SHORT).show()
+                                    else android.widget.Toast.makeText(context, tr(R.string.speed_dial_is_full), android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            leadingIcon = { Icon(if (onDial) PrismIcons.PinFilled else PrismIcons.Pin, null) },
+                        )
                         DropdownMenuItem({ Text(tr(R.string.signature_style)) }, { menu = false; onSignature() }, leadingIcon = { Icon(PrismIcons.Signature, null) })
                         DropdownMenuItem({ Text(tr(R.string.page_color)) }, { menu = false; onColor() }, leadingIcon = { Icon(PrismIcons.Palette, null) })
                         // Never in radios, autoplay, Smart Shuffle, mixes or Smart Downloads (Settings → Library & Replay → Exclusions).
@@ -662,6 +806,17 @@ internal fun ArtistTopBar(
                             { menu = false; c.exclusions.setArtist(com.prism.music.data.foryou.Excluded(page.id, page.name, page.thumbnail), !out) },
                             leadingIcon = { Icon(PrismIcons.Block, null) },
                         )
+                        // I335: a wrong flag on the AI list (only with "Skip AI-made songs" on and the artist on the list).
+                        val aiSongs = c.exclusions.aiSongs
+                        val aiAllowed by c.exclusions.aiAllowed.collectAsState()
+                        if (aiSongs != null && com.prism.music.ui.theme.LocalAppSettings.current.behavior.skipAiSongs && aiSongs.offersAllow(page.id)) {
+                            val allowed = aiAllowed.any { it.id == page.id }
+                            DropdownMenuItem(
+                                { Text(if (allowed) tr(R.string.skip_this_artist_again) else tr(R.string.allow_this_artist)) },
+                                { menu = false; c.exclusions.setAiAllowed(com.prism.music.data.foryou.Excluded(page.id, page.name, page.thumbnail), !allowed) },
+                                leadingIcon = { Icon(PrismIcons.Check, null) },
+                            )
+                        }
                     }
                 }
             }
@@ -689,12 +844,13 @@ private fun Spotlight(item: AlbumItem, offline: Boolean, onOpen: () -> Unit) {
     val c = LocalContainer.current
     val scope = rememberCoroutineScope()
     // Track count and running time come from the release itself (offline, its kept copy or its songs on the phone).
-    val release by produceState<List<Song>?>(null, item.id, offline) {
-        value = runCatching {
-            if (!offline) c.ytm.album(item.id).songs
-            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (c.offline.page(item.id) ?: c.albumFromPhone(item.id))?.songs?.filter { c.availableOffline(it.id) } }
+    val asked = if (offline) null else askedOnce("release:${item.id}") { c.ytm.album(item.id).songs }
+    val onPhone by produceState<List<Song>?>(null, item.id, offline) {
+        value = if (!offline) null else runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (c.offline.page(item.id) ?: c.albumFromPhone(item.id))?.songs?.filter { c.availableOffline(it.id) } }
         }.getOrNull()
     }
+    val release = if (offline) onPhone else asked
     val details = release?.takeIf { it.isNotEmpty() }?.let { songs ->
         val min = (songs.sumOf { it.durationSec } + 30) / 60
         listOfNotNull(com.prism.music.data.model.songCount(songs.size), min.takeIf { it > 0 }?.let { tr(R.string.min, it) }).joinToString(" · ")
@@ -733,13 +889,19 @@ private fun Spotlight(item: AlbumItem, offline: Boolean, onOpen: () -> Unit) {
 
 /** Apple's Top Songs: columns of four that page sideways, the next column peeking in. */
 @Composable
-private fun TopSongsGrid(songs: List<Song>, title: String, ready: Set<String>? = null) {
+internal fun TopSongsGrid(songs: List<Song>, title: String, ready: Set<String>? = null) {
     val c = LocalContainer.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val current by c.player.currentSong.collectAsState()
+    val playingVideo = current?.id?.let { c.queue.counterparts[it] }
     val columns = remember(songs) { songs.chunked(4) }
     val state = rememberLazyListState()
     var menuFor by remember { mutableStateOf<Song?>(null) }
+    val scheme = MaterialTheme.colorScheme
+    val lightPage = scheme.background.luminance() > 0.5f
+    val dark = LocalIsDark.current
+    val view = com.prism.music.ui.theme.LocalAppSettings.current.view
+    val pageMark = if (view.playingInPageColor) com.prism.music.ui.components.LocalPageColor.current else null
     androidx.compose.foundation.layout.BoxWithConstraints {
     // A column nearly the page's width, the next peeking in; on a wide window several fit side by side.
     val width = (maxWidth - 20.dp - if (columns.size > 1) 36.dp else 20.dp).coerceAtMost(420.dp)
@@ -753,6 +915,7 @@ private fun TopSongsGrid(songs: List<Song>, title: String, ready: Set<String>? =
             Column(Modifier.width(width)) {
                 columns[col].forEachIndexed { i, s ->
                     val index = col * 4 + i
+                    val playing = current?.id == s.id || playingVideo == s.id
                     // Offline: only what's on the phone plays, and only that goes in the queue; the rest is dimmed.
                     val out = ready != null && s.id !in ready
                     val play: () -> Unit = {
@@ -768,6 +931,7 @@ private fun TopSongsGrid(songs: List<Song>, title: String, ready: Set<String>? =
                                 onClick = { if (pick != null) pick.tap() else play() },
                                 onLongClick = { if (pick != null) pick.hold() else menuFor = s },
                             )
+                            .then(if (playing) Modifier.semantics { stateDescription = tr(R.string.now_playing) } else Modifier)
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -775,14 +939,25 @@ private fun TopSongsGrid(songs: List<Song>, title: String, ready: Set<String>? =
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
-                                color = if (current?.id == s.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                s.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = when {
+                                    !playing -> MaterialTheme.typography.bodyLarge
+                                    pageMark != null -> MaterialTheme.typography.bodyLarge.copy(color = pageMark, fontWeight = FontWeight.Medium)
+                                    else -> MaterialTheme.typography.bodyLarge.copy(brush = com.prism.music.ui.theme.PrismTokens.spectrum(dark), fontWeight = FontWeight.Medium)
+                                },
+                                color = if (playing && pageMark != null) pageMark else scheme.onSurface,
                             )
                             Text(
                                 s.album?.title ?: s.artistText, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (playing) com.prism.music.ui.components.PlayingBars(
+                            Modifier.padding(start = 8.dp).size(13.dp, 14.dp).then(if (pageMark != null) Modifier.testTag("pageColorBars") else Modifier),
+                            color = pageMark ?: com.prism.music.ui.components.songRowBarColor(lightPage, scheme.onSurface),
+                            spectrum = pageMark == null,
+                            deep = lightPage,
+                        )
                         if (pick?.picked != null) com.prism.music.ui.components.SongPickMark(pick.picked, Modifier.size(36.dp))
                         else IconButton(onClick = { menuFor = s }, Modifier.size(36.dp)) {
                             Icon(PrismIcons.More, tr(R.string.more), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1011,6 +1186,14 @@ private fun SignatureOption(name: String, label: String, type: com.prism.music.u
 }
 
 /**
+ * Destination route for a shelf's "See all" arrow ([Shelf.moreBrowseId]): YouTube Music's `VL…` ids are playlists
+ * (e.g. an artist's top songs or Videos) and open on the playlist screen; every other id opens [BrowseScreen] (I410).
+ */
+internal fun shelfMoreRoute(shelf: Shelf): String? = shelf.moreBrowseId?.let { id ->
+    if (id.startsWith("VL")) Routes.playlist(id) else Routes.browse(id, shelf.moreParams, shelf.title)
+}
+
+/**
  * A shelf as a few song rows (or a carousel of cards). [whole]: the shelf is the page's only content (a "See all"
  * page), so every song is listed and the page's own title stands for the heading (#69: it showed the first six under
  * an empty heading).
@@ -1022,9 +1205,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.shelfItems(shelf: Shelf, whol
     if (songs.size == shelf.items.size && songs.none { it.isVideo }) {
         if (!whole) item(key = "h:$place:" + shelf.title) {
             val nav = LocalNavigator.current
-            SectionHeader(shelf.title, onMore = shelf.moreBrowseId?.let { id ->
-                { if (id.startsWith("VL")) nav.go(Routes.playlist(id)) else nav.go(Routes.browse(id, shelf.moreParams, shelf.title)) }
-            })
+            SectionHeader(shelf.title, onMore = shelfMoreRoute(shelf)?.let { route -> { nav.go(route) } })
         }
         val shown = if (whole) songs else songs.take(6)
         items(shown.size, key = { i -> "s:$place:$i:" + shown[i].id }) { i ->
@@ -1034,7 +1215,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.shelfItems(shelf: Shelf, whol
     } else {
         item(key = "c:$place:" + shelf.title) {
             val nav = LocalNavigator.current
-            SectionHeader(shelf.title, strapline = shelf.strapline, onMore = shelf.moreBrowseId?.let { id -> { nav.go(Routes.browse(id, shelf.moreParams, shelf.title)) } })
+            SectionHeader(shelf.title, strapline = shelf.strapline, onMore = shelfMoreRoute(shelf)?.let { route -> { nav.go(route) } })
             ItemCarousel(shelf.items, open)
         }
     }
@@ -1062,6 +1243,8 @@ fun BrowseScreen(id: String, params: String?, title: String, bottomPadding: Dp) 
     }
     val onSong: (SongItem) -> Unit = { c.player.playTappedSingle(it.song) }
     var sort by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ReleaseSort.NEWEST) }
+    val online by c.network.online.collectAsState()
+    load.reloadWhenBackOnline(online)
     // Select many: the song rows this page draws (a shelf of songs, up to its six, or all of it when it's the page).
     val shelves = (load.state as? Load.Ok)?.value.orEmpty()
     val pickSongs = remember(shelves) {

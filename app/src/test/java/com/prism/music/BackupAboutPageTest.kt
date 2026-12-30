@@ -119,7 +119,7 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
     private val restore = t(R.string.restore_from_a_backup)
     private val check = t(R.string.check_for_updates)
     private val source = t(R.string.source_code)
-    private val tour = t(R.string.take_the_tour)
+    private val tour = t(R.string.guide)
     private val licenses = t(R.string.open_source_licenses)
     private val diagnostics = t(R.string.playback_diagnostics)
     private val lastCrash = t(R.string.last_crash)
@@ -131,7 +131,7 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
     private val installed = tr(R.string.prism, BuildConfig.VERSION_NAME)
 
     /** Debug builds (as the tests are) also have the design gallery's row. */
-    private val aboutRows = if (BuildConfig.DEBUG) 4 else 3
+    private val aboutRows = if (BuildConfig.DEBUG) 3 else 2
 
     private fun groupTitles() = compose.onAllNodes(hasTestTag(SettingsTags.GROUP)).fetchSemanticsNodes()
         .map { g -> g.children.first().config[SemanticsProperties.Text].first().text }
@@ -180,7 +180,7 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
         // Diagnostics is a group like the others: the "More options" fold is gone.
         assertEquals(0, shown(t(R.string.more_options)))
         // Actions and other screens are Link rows; the one setting is a Switch.
-        for (title in listOf(backUp, restore, check, source, tour, licenses)) assertEquals(title, SettingsTags.ROW_LINK, typeOf(title))
+        for (title in listOf(backUp, restore, check, source, licenses)) assertEquals(title, SettingsTags.ROW_LINK, typeOf(title))
         assertEquals(SettingsTags.ROW_SWITCH, typeOf(diagnostics))
         // What each says of itself.
         assertEquals("before any check: the Prism that is installed", installed, valueOf(check))
@@ -216,7 +216,7 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
         // The old second lines are no longer prose on the page.
         for (id in listOf(
             R.string.settings_library_replay_sign_in_you, R.string.replaces_what_the_backup_holds_then, R.string.prism_also_checks_on_its_own,
-            R.string.a_minute_s_walk_through_prism, R.string.a_log_for_tracking_down_stutters, R.string.keeps_a_log_on_this_phone,
+            R.string.a_log_for_tracking_down_stutters, R.string.keeps_a_log_on_this_phone,
         )) assertEquals(t(id), 0, shown(t(id)))
         // One tap away: Back up's.
         compose.onNodeWithContentDescription(tr(R.string.more_about, backUp)).performClick()
@@ -438,15 +438,21 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
 
     // ------------------------------------------------------------------ About
 
+    /** Source code opens GitHub, the licenses their screen. The Guide is on the Settings root since 1.8.9.6 (S6). */
     @Test fun aboutsLinksGoWhereTheyDid() {
         showContent()
         tap(source)
         assertEquals(listOf(SOURCE_URL), opened)
+        assertEquals("the old name is gone", 0, shown(t(R.string.take_the_tour)))
+        assertEquals("the Guide is not on this page any more", 0, shown(tour))
         tap(licenses)
         compose.waitForIdle()
         assertEquals("settings/{section}", navController!!.currentDestination?.route)
         assertEquals("licenses", navController!!.currentBackStackEntry?.arguments?.getString("section"))
         assertTrue(SettingsMap.resolve("licenses")!!.licenses)
+        // Search still finds the Guide by its old name, as a line of the root that opens the Guide itself.
+        assertTrue(SettingsIndex.entries.none { it.page == SettingsPageId.BACKUP_ABOUT && it.title == tour })
+        assertTrue(SettingsIndex.search(t(R.string.take_the_tour)).any { it.page == null && it.title == tour && it.route == Routes.GUIDE })
     }
 
     // ------------------------------------------------------------------ Search and old links
@@ -460,7 +466,7 @@ class BackupAboutPageTest : ListeningPageHarness(SettingsPageId.BACKUP_ABOUT) {
         assertTrue("search lines in groups the page doesn't have: ${lost.map { it.group + " › " + it.title }}", lost.isEmpty())
         fun line(title: String) = lines.single { it.title == title }
         // Every row of the page with default settings has its line, in the group it is drawn in.
-        for ((group, titles) in listOf(backupGroup to listOf(backUp, restore), updatesGroup to listOf(check), aboutGroup to listOf(source, tour, licenses), diagnosticsGroup to listOf(diagnostics, selfTest))) {
+        for ((group, titles) in listOf(backupGroup to listOf(backUp, restore), updatesGroup to listOf(check), aboutGroup to listOf(source, licenses), diagnosticsGroup to listOf(diagnostics, selfTest))) {
             for (title in titles) assertEquals(title, group, line(title).group)
         }
         // The rows that follow the log say what to turn on, and stop saying it once that's on.

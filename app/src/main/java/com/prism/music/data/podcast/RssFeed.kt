@@ -27,7 +27,10 @@ data class ParsedItem(
     /** What the feed calls this episode for good: its guid or Atom id, else its audio link. */
     val key: String,
     val title: String?,
+    /** The sound's link; a feed that publishes only a video file has that file here too (its sound plays by default). */
     val audioUrl: String,
+    /** The video file's link, when the feed publishes one (a video type of enclosure, or `.mp4`, `.m4v`, `.mov`). */
+    val videoUrl: String? = null,
     val description: String?,
     val publishedAt: Long?,
     val durationSec: Int,
@@ -247,14 +250,20 @@ object RssFeed {
         }
     }
 
-    /** The finished item, or null when it has no audio Prism may play (that's what an episode is here). */
+    /**
+     * The finished item, or null when it has nothing Prism may play (that's what an episode is here). An item with both
+     * kinds of file keeps the audio as its sound and the video as its picture; one with only a video file plays that
+     * file's sound, and shows its picture when the listener asks (I307b).
+     */
     private fun build(item: ItemParts, base: HttpUrl, dates: DateReader): ParsedItem? {
-        val audio = audioLink(item, base) ?: return null
+        val video = videoLink(item, base)
+        val audio = audioLink(item, base) ?: video ?: return null
         val key = item.guid?.takeIf { it.length <= MAX_KEY } ?: audio
         return ParsedItem(
             key = key,
             title = plain(item.title ?: item.itunesTitle, MAX_TITLE) ?: fileName(audio),
             audioUrl = audio,
+            videoUrl = video,
             description = plain(item.description ?: item.summary ?: item.content, MAX_EPISODE_DESCRIPTION),
             publishedAt = dates.read(item.date),
             durationSec = durationOf(item.duration),
@@ -266,6 +275,23 @@ object RssFeed {
         (item.enclosures + item.media + listOfNotNull(item.link?.let { it to null })).firstNotNullOfOrNull { (raw, type) ->
             RssGuard.link(raw, base)?.takeIf { isAudio(type, it) }
         }
+
+    private fun videoLink(item: ItemParts, base: HttpUrl): String? =
+        (item.enclosures + item.media + listOfNotNull(item.link?.let { it to null })).firstNotNullOfOrNull { (raw, type) ->
+            RssGuard.link(raw, base)?.takeIf { isVideo(type, it) }
+        }
+
+    /** A video file by its declared type, or by the file's name when the type says nothing useful (never a streaming playlist). */
+    internal fun isVideo(type: String?, url: String): Boolean {
+        val t = type?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext in PLAYLISTS || "mpegurl" in t) return false
+        return when {
+            t.startsWith("video/") -> true
+            t.isEmpty() || t in VAGUE_TYPES -> ext in VIDEO_FILES
+            else -> false
+        }
+    }
 
     /** Audio by its declared type, or by the file's name when the type says nothing useful. Streaming playlists aren't files. */
     internal fun isAudio(type: String?, url: String): Boolean {
@@ -281,6 +307,7 @@ object RssFeed {
 
     private val PLAYLISTS = setOf("m3u", "m3u8", "pls", "asx")
     private val VAGUE_TYPES = setOf("application/octet-stream", "binary/octet-stream", "application/x-download", "application/download")
+    private val VIDEO_FILES = setOf("mp4", "m4v", "mov")
     private val AUDIO_FILES = setOf("mp3", "m4a", "m4b", "aac", "ogg", "oga", "opus", "flac", "wav", "mpga")
 
     /** An episode with no title goes by its file's name. */
@@ -407,6 +434,12 @@ object RssFeed {
 
     /** One feed's dates. Keeps its formats (slow to make, not to be shared between threads). */
     internal class DateReader {
+        private companion object {
+            val spaces = Regex("\\s+")
+            val fraction = Regex("(:\\d{2})\\.\\d+")
+            val plainUt = Regex(" UT$")
+        }
+
         private val utc = TimeZone.getTimeZone("UTC")
         private val formats = listOf(
             "EEE, dd MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm:ss z", "dd MMM yyyy HH:mm:ss Z", "dd MMM yyyy HH:mm:ss z",
@@ -418,10 +451,10 @@ object RssFeed {
         private val earliest = Calendar.getInstance(utc).apply { clear(); set(1990, Calendar.JANUARY, 1) }.timeInMillis
 
         fun read(raw: String?): Long? {
-            val s = raw?.trim()?.replace(Regex("\\s+"), " ")?.take(64) ?: return null
+            val s = raw?.trim()?.replace(spaces, " ")?.take(64) ?: return null
             if (s.isEmpty()) return null
             // Fractions of a second aren't worth a format of their own, and "UT" is RFC 822's "UTC".
-            val text = s.replace(Regex("(:\\d{2})\\.\\d+"), "$1").replace(Regex(" UT$"), " UTC")
+            val text = s.replace(fraction, "$1").replace(plainUt, " UTC")
             for (f in formats) {
                 val at: Date = runCatching { f.parse(text) }.getOrNull() ?: continue
                 return at.time.takeIf { it in earliest..latest } ?: continue

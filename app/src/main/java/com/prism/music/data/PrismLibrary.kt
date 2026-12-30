@@ -10,9 +10,10 @@ import com.prism.music.data.model.songCount
 import com.prism.music.playback.together.fromPeer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /** A playlist kept on the phone, made in Prism without a YouTube Music account. */
@@ -36,6 +37,7 @@ data class PrismList(
         id, title,
         if (smart != null) tr(R.string.smart_playlist_n, songCount(songs.size)) else tr(R.string.prism_playlist, songCount(songs.size)),
         songs.firstOrNull()?.thumbnail,
+        owned = true,
     )
 }
 
@@ -85,7 +87,21 @@ private data class PrismLibraryFile(
  * Playlists' ids start with [PREFIX], which is how the playlist page knows one.
  */
 class PrismLibrary(private val dir: File) {
+    /**
+     * Whether the file could be read (or there was none yet). False: sync leaves the library alone this run, so a file
+     * that didn't read never deletes the other devices' playlists. Declared before [data], which reads the file.
+     */
+    @Volatile var readable: Boolean = true
+        private set
     private val file = File(dir, "prism.json")
+    private val damaged = File(dir, DAMAGED)
+    /**
+     * Every change is read, applied once and written under this lock (review B1, 1.9.0): home sync and the YouTube
+     * mirror write from background threads while the UI writes too. Without it a change could be applied twice (a
+     * retry of the update), a check say it wrote when it didn't, a stale copy be written over a newer one, or two
+     * writers' temporary files meet and take prism.json away.
+     */
+    private val lock = Any()
     private val data = MutableStateFlow(read())
     private val _lists = MutableStateFlow(data.value.lists)
     private val _albums = MutableStateFlow(data.value.albums)
@@ -122,6 +138,12 @@ class PrismLibrary(private val dir: File) {
         })
     }
 
+    private fun List<PlaylistFolder>.without(ids: Set<String>): List<PlaylistFolder> =
+        map { f -> f.copy(playlists = f.playlists.filterNot { p -> ids.any { samePlaylist(it, p) } }) }
+
+    /** A YouTube playlist was deleted: out of its folder, which would go on counting it. */
+    fun leaveFolder(playlistId: String) { if (folderOf(playlistId) != null) moveToFolder(playlistId, null) }
+
     /** Newest change first. */
     val lists: StateFlow<List<PrismList>> = _lists
     /** Newest saved first. */
@@ -134,24 +156,23 @@ class PrismLibrary(private val dir: File) {
     fun isPlaylistSaved(id: String) = _playlists.value.any { samePlaylist(it.id, id) }
 
     /** A new playlist named [title] (with [songs] in it); its id. */
-    fun create(title: String, songs: List<Song> = emptyList(), description: String = ""): String {
-        val now = System.currentTimeMillis()
-        val id = PREFIX + UUID.randomUUID().toString().replace("-", "").take(12)
-        val unique = songs.distinctBy { s -> s.id }
-        change {
-            it.copy(lists = listOf(
-                PrismList(id, title.trim().ifBlank { tr(R.string.my_playlist) }, description, unique, now, now,
-                    addedAt = unique.associate { s -> s.id to now }),
-            ) + it.lists)
-        }
-        return id
-    }
+    fun create(title: String, songs: List<Song> = emptyList(), description: String = ""): String =
+        add(title.trim().ifBlank { tr(R.string.my_playlist) }, description, songs.distinctBy { it.id })
 
     /** A new smart playlist (1.8.3); its id. Its songs come when it's first worked out. */
-    fun createSmart(title: String, rules: SmartRules): String {
+    fun createSmart(title: String, rules: SmartRules): String =
+        add(title.trim().ifBlank { tr(R.string.smart_playlist) }, "", emptyList(), rules)
+
+    private fun add(title: String, description: String, songs: List<Song>, smart: SmartRules? = null): String {
         val now = System.currentTimeMillis()
         val id = PREFIX + UUID.randomUUID().toString().replace("-", "").take(12)
-        change { it.copy(lists = listOf(PrismList(id, title.trim().ifBlank { tr(R.string.smart_playlist) }, "", emptyList(), now, now, smart = rules)) + it.lists) }
+        change {
+            it.copy(
+                lists = listOf(
+                    PrismList(id, title, description, songs, now, now, addedAt = songs.associate { s -> s.id to now }, smart = smart),
+                ) + it.lists,
+            )
+        }
         return id
     }
 
@@ -175,12 +196,43 @@ class PrismLibrary(private val dir: File) {
     fun rename(id: String, title: String, description: String) = edit(id) { it.copy(title = title.trim().ifBlank { it.title }, description = description.trim()) }
 
     fun delete(id: String) {
-        change { it.copy(lists = it.lists.filterNot { l -> l.id == id }) }
+        change { it.copy(lists = it.lists.filterNot { l -> l.id == id }, folders = it.folders.without(setOf(id))) }
         onDeleted(id)
+        deleteListeners.forEach { runCatching { it(id) } }
     }
 
     /** A playlist of Prism's own was deleted (1.8.8: its saved transitions go with it, [TransitionStore.forgetPlaylist]). */
     @Volatile var onDeleted: (String) -> Unit = {}
+
+    /** More to tell when a playlist is deleted (sync 1b: its YouTube mirror goes too, [PrismPlaylistMirror]). */
+    private val deleteListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+
+    fun addDeleteListener(f: (String) -> Unit) { deleteListeners += f }
+
+    /**
+     * Sync 1b: the playlist as its YouTube mirror has it, changed elsewhere (title, description and songs in one change).
+     * A smart playlist's songs are its rules', so it's never taken from a mirror. Only if the playlist still passes
+     * [still] at the moment it's written (checked and written under the file's own lock): an edit made while a sync ran
+     * is never written over. Whether it was written.
+     */
+    fun fromMirrorIf(id: String, still: (PrismList) -> Boolean, title: String, description: String, songs: List<Song>): Boolean {
+        var wrote = false
+        change { lib ->
+            val l = lib.lists.firstOrNull { it.id == id } ?: return@change lib
+            if (l.smart != null || !still(l)) return@change lib
+            // [change] runs this once, under the lock, and writes what it returns: true means it was written.
+            wrote = true
+            val now = System.currentTimeMillis()
+            val unique = songs.distinctBy { s -> s.id }
+            val changed = l.copy(
+                title = title.trim().ifBlank { l.title }.take(200), description = description.trim().take(2_000),
+                songs = unique, updatedAt = now,
+                addedAt = unique.associate { s -> s.id to (l.addedAt[s.id] ?: now) },
+            )
+            lib.copy(lists = listOf(changed) + lib.lists.filterNot { it.id == id })
+        }
+        return wrote
+    }
 
     /** Adds the songs not in it yet, at the end; how many were added. */
     fun add(id: String, songs: List<Song>): Int {
@@ -221,6 +273,14 @@ class PrismLibrary(private val dir: File) {
     }
 
     fun saveAlbum(album: SavedAlbum) = change { it.copy(albums = listOf(album) + it.albums.filterNot { a -> a.id == album.id }) }
+
+    /** Saves [albums] in one write, the last one first (as when they're saved one by one). */
+    fun saveAlbums(albums: List<SavedAlbum>) {
+        if (albums.isEmpty()) return
+        val ids = albums.mapTo(HashSet()) { it.id }
+        change { it.copy(albums = albums.asReversed().distinctBy { a -> a.id } + it.albums.filterNot { a -> a.id in ids }) }
+    }
+
     fun unsaveAlbum(id: String) = change { it.copy(albums = it.albums.filterNot { a -> a.id == id }) }
 
     fun savePlaylist(p: SavedPlaylist) = change { it.copy(playlists = listOf(p) + it.playlists.filterNot { s -> samePlaylist(s.id, p.id) }) }
@@ -291,27 +351,154 @@ class PrismLibrary(private val dir: File) {
         return lists to albums
     }
 
+    // ------------------------------------------------------------ Sync (plan-sync.md, Part 2: com.prism.music.sync.LibraryKinds)
+
+    /**
+     * Other devices' playlist changes, in one write: id → its new title, description, created time and smart rules (its
+     * songs stay as they are; a new one starts empty, its songs come with [syncSongs]), or null: it was deleted.
+     */
+    fun syncLists(changed: Map<String, PrismList?>) {
+        if (changed.isEmpty()) return
+        checkReadable()
+        val gone = ArrayList<String>()
+        change { lib ->
+            val now = System.currentTimeMillis()
+            val byId = LinkedHashMap<String, PrismList>()
+            lib.lists.forEach { byId[it.id] = it }
+            val front = ArrayList<PrismList>()
+            for ((id, l) in changed) {
+                if (!isPrismList(id)) continue
+                if (l == null) { if (byId.remove(id) != null) gone += id; continue }
+                val title = l.title.take(200)
+                val description = l.description.take(2_000)
+                val have = byId[id]
+                // The same details again (a retry, an echo): the list stays as it is, where it is.
+                if (have != null && have.title == title && have.description == description && have.createdAt == l.createdAt && have.smart == l.smart) continue
+                byId.remove(id)
+                // When the details last changed, as the other device says (now, if it doesn't).
+                val at = l.updatedAt.takeIf { it > 0 } ?: now
+                front += (have ?: PrismList(id, title, createdAt = l.createdAt, updatedAt = at)).copy(
+                    title = title, description = description, createdAt = l.createdAt, smart = l.smart, updatedAt = at,
+                )
+            }
+            lib.copy(lists = front + byId.values, folders = if (gone.isEmpty()) lib.folders else lib.folders.without(gone.toSet()))
+        }
+        gone.forEach { onDeleted(it) }
+    }
+
+    /** Other devices' changes to playlists' songs: each list made exactly these songs (smart ones and unknown ids left alone). */
+    fun syncSongs(changed: Map<String, List<Song>>) {
+        if (changed.isEmpty()) return
+        checkReadable()
+        change { lib ->
+            val now = System.currentTimeMillis()
+            var moved = false
+            val out = lib.lists.map { l ->
+                val songs = changed[l.id]
+                val next = songs?.distinctBy { it.id }?.take(MAX_SONGS)
+                // The same songs again (a retry, an echo): the list stays as it is.
+                if (next == null || l.smart != null || next == l.songs) l
+                else { moved = true; l.copy(songs = next, updatedAt = now, addedAt = next.associate { it.id to (l.addedAt[it.id] ?: now) }) }
+            }
+            if (!moved) lib else lib.copy(lists = out.sortedByDescending { it.updatedAt })
+        }
+    }
+
+    /** Other devices' saved albums: id → the album, or null: unsaved. */
+    fun syncAlbums(changed: Map<String, SavedAlbum?>) {
+        if (changed.isEmpty()) return
+        checkReadable()
+        change { lib ->
+            val out = lib.albums.filterNot { it.id in changed }.toMutableList()
+            changed.values.filterNotNull().forEach { out += it }
+            lib.copy(albums = out.sortedByDescending { it.savedAt })
+        }
+    }
+
+    /** Other devices' saved YouTube playlists: id (either form, [samePlaylist]) → the bookmark, or null: unsaved. */
+    fun syncSavedPlaylists(changed: Map<String, SavedPlaylist?>) {
+        if (changed.isEmpty()) return
+        checkReadable()
+        change { lib ->
+            val out = lib.playlists.filterNot { p -> changed.keys.any { samePlaylist(it, p.id) } }.toMutableList()
+            changed.values.filterNotNull().forEach { out += it }
+            lib.copy(playlists = out.sortedByDescending { it.savedAt })
+        }
+    }
+
+    /** Other devices' folders: id → its name and created time (the playlists in it stay as they are), or null: deleted. */
+    fun syncFolders(changed: Map<String, PlaylistFolder?>) {
+        if (changed.isEmpty()) return
+        checkReadable()
+        change { lib ->
+            val out = lib.folders.filter { f -> f.id !in changed || changed[f.id] != null }
+                .map { f -> changed[f.id]?.let { c -> f.copy(name = c.name.take(100), createdAt = c.createdAt) } ?: f }
+                .toMutableList()
+            for ((id, f) in changed) if (f != null && out.none { it.id == id }) out += f.copy(name = f.name.take(100), playlists = emptyList())
+            lib.copy(folders = out.sortedBy { it.createdAt })
+        }
+    }
+
+    /**
+     * Other devices' placings: playlist id → the folder it is in, or null: in none. A folder this library doesn't have is
+     * left alone (it was deleted here; the placing goes with it).
+     */
+    fun syncFolderOf(changed: Map<String, String?>, comesLater: (String) -> Boolean = { false }) {
+        if (changed.isEmpty()) return
+        checkReadable()
+        // A folder that's on its way (sync has it, the library not yet): the placing waits for it rather than being lost.
+        changed.values.filterNotNull().firstOrNull { f -> _folders.value.none { it.id == f } && comesLater(f) }
+            ?.let { throw IllegalStateException("the folder $it isn't here yet") }
+        change { lib ->
+            var folders = lib.folders
+            for ((playlist, folder) in changed) {
+                if (folder != null && folders.none { it.id == folder }) continue
+                folders = folders.map { f ->
+                    val without = f.playlists.filterNot { samePlaylist(it, playlist) }
+                    if (f.id == folder) f.copy(playlists = without + (f.playlists.firstOrNull { samePlaylist(it, playlist) } ?: playlist)) else f.copy(playlists = without)
+                }
+            }
+            lib.copy(folders = folders)
+        }
+    }
+
+    /** The saved albums, YouTube playlists and folders as they are now (sync reads them with the playlists). */
+    fun savedPlaylists(): List<SavedPlaylist> = _playlists.value
+
     private fun edit(id: String, f: (PrismList) -> PrismList) = change { lib ->
         val l = lib.lists.firstOrNull { it.id == id } ?: return@change lib
         val changed = f(l).copy(updatedAt = System.currentTimeMillis())
         lib.copy(lists = listOf(changed) + lib.lists.filterNot { it.id == id })
     }
 
-    @Synchronized
+    /** Sync never writes a library file that didn't read (it would replace the listener's playlists with nothing). */
+    private fun checkReadable() = check(readable) { "the library file couldn't be read" }
+
+    /**
+     * One change: read, [f] applied once, the new library set and written, all under [lock] (so [f] may count or note
+     * what it did; it runs exactly once). [f] must be quick and must not call back into this library.
+     */
     private fun change(f: (PrismLibraryFile) -> PrismLibraryFile) {
-        data.update(f)
-        _lists.value = data.value.lists
-        _albums.value = data.value.albums
-        _playlists.value = data.value.playlists
-        _folders.value = data.value.folders
-        write(data.value)
+        synchronized(lock) {
+            val next = f(data.value)
+            data.value = next
+            _lists.value = next.lists
+            _albums.value = next.albums
+            _playlists.value = next.playlists
+            _folders.value = next.folders
+            write(next)
+        }
+        com.prism.music.sync.SyncSignal.changed()
     }
 
     private fun read(): PrismLibraryFile {
+        // A library that didn't read was put aside in an earlier run ([write]): what was made since isn't all of it, and
+        // sync would send the rest out as deleted.
+        if (damaged.isFile) readable = false
         val lib = runCatching {
             if (!file.isFile) PrismLibraryFile()
             else InnerTube.json.decodeFromString(PrismLibraryFile.serializer(), file.readText())
-        }.getOrElse { PrismLibraryFile() }
+        }.getOrElse { readable = false; PrismLibraryFile() }
         // Libraries from before entry times: the app first sees these songs in a playlist now. (Songs since then keep
         // the moment they were added.)
         val now = System.currentTimeMillis()
@@ -320,22 +507,34 @@ class PrismLibrary(private val dir: File) {
             if (times == l.addedAt) l else l.copy(addedAt = times)
         }
         val out = if (lists == lib.lists) lib else lib.copy(lists = lists)
-        if (out !== lib) write(out)
+        if (out !== lib && readable) write(out)
         return out
     }
 
+    /**
+     * The whole library to prism.json, through a temporary file beside it moved over it in one step (called under
+     * [lock]). Only the atomic move: a plain one may delete the old file first. If it fails, prism.json stays as it was
+     * and the next change writes it again. The new file is on the disk before the move: a power cut right after it left
+     * an empty one. A file that didn't read is kept as [DAMAGED], not written over.
+     */
     private fun write(lib: PrismLibraryFile) {
         runCatching {
             dir.mkdirs()
             val tmp = File(dir, "prism.json.tmp")
-            tmp.writeText(InnerTube.json.encodeToString(PrismLibraryFile.serializer(), lib))
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+            java.io.FileOutputStream(tmp).use {
+                it.write(InnerTube.json.encodeToString(PrismLibraryFile.serializer(), lib).toByteArray())
+                it.fd.sync()
+            }
+            if (!readable && file.isFile && !damaged.isFile) Files.move(file.toPath(), damaged.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }
     }
 
     companion object {
         /** Prism playlists' ids start with this. */
         const val PREFIX = "prism:"
+        /** A library file that didn't read, kept beside the new one. While it's there, sync leaves the library alone. */
+        const val DAMAGED = "prism.json.bad"
         /** The most playlists, albums or folders, and songs in one playlist, another device's library brings. */
         private const val MAX_BROUGHT = 5_000
         private const val MAX_SONGS = 20_000

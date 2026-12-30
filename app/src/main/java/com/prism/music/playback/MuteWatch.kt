@@ -13,7 +13,14 @@ import androidx.media3.common.Player
  * music, turning it back up plays on, but only when it was the mute that paused it (a pause of your own stays).
  * Android announces volume changes through its settings, which this watches while the setting is on.
  */
-class MuteWatch(private val context: Context, private val player: Player, private val on: () -> Boolean, private val onPausedByMute: () -> Unit = {}) {
+class MuteWatch(
+    private val context: Context,
+    private val player: Player,
+    /** The music plays on a speaker or TV: this phone's volume doesn't mute it. */
+    private val casting: () -> Boolean = { false },
+    private val on: () -> Boolean,
+    private val onPausedByMute: () -> Unit = {},
+) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var pausedByMute = false
     private var last = -1
@@ -54,7 +61,7 @@ class MuteWatch(private val context: Context, private val player: Player, privat
         val was = last
         last = now
         when {
-            now == 0 && was > 0 && player.playWhenReady -> {
+            now == 0 && was > 0 && player.playWhenReady && !casting() -> {
                 pausedByMute = true
                 player.pause()
                 onPausedByMute()

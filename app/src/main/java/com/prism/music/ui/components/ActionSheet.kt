@@ -95,7 +95,7 @@ fun ActionSheet(
     val black = dark && settings.pureBlack
     val frosted = settings.frostedPages && !com.prism.music.ui.theme.LocalUi.current.material && !black
     val palette = rememberArtPalette(art)
-    val frost = rememberFrost(art)
+    val frost = rememberFrost(if (frosted) art else null)
     val scheme = MaterialTheme.colorScheme
     ArtworkAccent(palette) {
         PrismSheet(

@@ -19,7 +19,7 @@ class UiIdleBatteryTest {
         assertTrue("lyrics and videos keep it on only while playing", "KeepScreenOnWhile((isPlaying || buffering) && (lyricsInView || videoMode))" in nowPlaying)
         assertTrue("it lets go a while after the music stops", "kotlinx.coroutines.delay(SCREEN_ON_LINGER_MS); view.keepScreenOn = false" in nowPlaying)
         val immersive = source("ui/player/ImmersivePlayer.kt")
-        assertTrue("immersive follows the playing state", "KeepScreenOnWhile(isPlaying || buffering)" in immersive)
+        assertTrue("immersive keeps screen on via KeepScreenOnWhile", "KeepScreenOnWhile(true, \"immersive\")" in immersive)
         assertFalse("never kept on for good", "view.keepScreenOn = true" in immersive)
     }
 

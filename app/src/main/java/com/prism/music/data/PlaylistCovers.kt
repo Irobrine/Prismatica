@@ -2,10 +2,7 @@ package com.prism.music.data
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import androidx.compose.runtime.mutableStateMapOf
 import com.prism.music.data.model.BrowseItem
 import com.prism.music.data.model.PlaylistItem
@@ -100,6 +97,7 @@ class PlaylistCovers(private val context: Context) {
         covers[id] = value
         prefs.edit().putString(id, value).apply()
         old?.let(::deleteIfOurs)
+        com.prism.music.sync.SyncSignal.changed()
     }
 
     /** One of the playlist's own songs' covers (a web address). */
@@ -115,15 +113,14 @@ class PlaylistCovers(private val context: Context) {
     suspend fun usePhoto(ids: List<String>, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val keys = ids.distinct()
         if (keys.isEmpty()) return@withContext false
-        val bmp = runCatching { decode(uri) }.getOrNull() ?: return@withContext false
-        val side = minOf(bmp.width, bmp.height)
-        val square = Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
-        val out = if (side > 1200) Bitmap.createScaledBitmap(square, 1200, 1200, true) else square
         dir.mkdirs()
         // A fresh name each time, so the new picture isn't served from the image cache.
         val safe = keys.first().replace(Regex("[^A-Za-z0-9_-]"), "_")
         val file = File(dir, "$safe-${System.currentTimeMillis()}.jpg")
-        runCatching { file.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 90, it) } }.getOrElse { return@withContext false }
+        if (!Pictures.saveSquare(context, uri, file, 1200)) {
+            File(dir, file.name + ".tmp").delete()
+            return@withContext false
+        }
         withContext(Dispatchers.Main) { keys.forEach { put(it, Uri.fromFile(file).toString()) } }
         true
     }
@@ -145,6 +142,23 @@ class PlaylistCovers(private val context: Context) {
         val old = covers.remove(id) ?: return
         prefs.edit().remove(id).apply()
         deleteIfOurs(old)
+        com.prism.music.sync.SyncSignal.changed()
+    }
+
+    /**
+     * Phone/desktop sync's view of these covers (only web addresses go; a photo kept on this phone stays here). Other
+     * devices' covers come in through it as if picked here.
+     */
+    val syncBook: com.prism.music.sync.PrefsKinds.CoverBook = object : com.prism.music.sync.PrefsKinds.CoverBook {
+        override fun kept(): Map<String, String> = prefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+        override fun applySynced(changed: Map<String, String?>) {
+            for ((k, v) in changed) {
+                // A photo picked on this phone is never replaced or deleted by sync (its file would go with it).
+                val here = covers[k]
+                if (here != null && !here.startsWith("https://")) continue
+                if (v == null) reset(k) else if (here != v) put(k, v)
+            }
+        }
     }
 
     private fun deleteIfOurs(value: String) {
@@ -153,23 +167,5 @@ class PlaylistCovers(private val context: Context) {
         if (!value.startsWith("file:")) return
         val f = File(Uri.parse(value).path ?: return)
         if (f.canonicalPath.startsWith(dir.canonicalPath)) f.delete()
-    }
-
-    /** Decoded at a sensible size, the right way up (phone photos often carry a rotation). */
-    private fun decode(uri: Uri): Bitmap? {
-        if (Build.VERSION.SDK_INT >= 28) {
-            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
-                val longest = maxOf(info.size.width, info.size.height)
-                if (longest > 2400) d.setTargetSampleSize(longest / 2400 + 1)
-                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
-        }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1200) sample *= 2
-        return context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        }
     }
 }

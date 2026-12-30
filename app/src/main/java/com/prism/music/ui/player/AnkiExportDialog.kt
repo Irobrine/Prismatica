@@ -78,8 +78,8 @@ fun AnkiExportDialog(
 
     val defaultDeck = remember(source) {
         when (source) {
-            is AnkiExportSource.Bookmarks -> "Prismatica::Bookmarks"
-            is AnkiExportSource.SongVocab -> "Prismatica::${source.song.title.ifBlank { "Song" }}"
+            is AnkiExportSource.Bookmarks -> listOf(tr(R.string.app_name), tr(R.string.vocab_saved_words)).joinToString("::")
+            is AnkiExportSource.SongVocab -> listOf(tr(R.string.app_name), source.song.title.ifBlank { tr(R.string.song) }).joinToString("::")
         }
     }
     val subtitle = remember(source) {

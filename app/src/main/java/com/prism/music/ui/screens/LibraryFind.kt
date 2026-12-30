@@ -6,7 +6,8 @@ internal const val LIBRARY_SEARCH_FROM = 8
 /**
  * Whether what's typed is in these names, for filtering a Library tab as you type (#357): every word, anywhere, in any
  * order, without minding capitals or accents ("beyonce" finds "Beyoncé", "ac dc" finds "AC/DC"). A search of only
- * punctuation ("!!!" is a band) goes by the characters themselves.
+ * punctuation ("!!!" is a band) goes by the characters themselves. A name that writes letters as digits
+ * ("SON6FORMYD3ATH", #835) is also found by the word it spells, when the name as written doesn't match.
  */
 internal fun libraryMatches(query: String, vararg names: String): Boolean =
     libraryMatches(query, emptyMap(), names)
@@ -23,7 +24,11 @@ internal fun libraryMatches(query: String, spellings: Map<String, String>, names
     }
     // The names as written first: a Latin search of Latin names costs nothing extra (the Roman spellings are only read
     // when they're needed, which is where the work is).
-    if (words.all { it in names.joinToString(" ") { name -> phoneNorm(name) } }) return true
+    val normed = names.map(::phoneNorm)
+    val direct = normed.joinToString(" ")
+    if (words.all { it in direct }) return true
+    val spelled = normed.mapNotNull(com.prism.music.data.LibrarySearch::lettered).joinToString(" ")
+    if (spelled.isNotEmpty() && words.all { it in spelled || it in direct }) return true
     return words.all { it in libraryHaystack(names.asIterable(), spellings) }
 }
 
@@ -46,7 +51,9 @@ internal fun libraryHaystack(names: Iterable<String>, spellings: Map<String, Str
     }
     for (name in names) {
         if (name.isEmpty()) continue
-        addPart(phoneNorm(name))
+        val n = phoneNorm(name)
+        addPart(n)
+        com.prism.music.data.LibrarySearch.lettered(n)?.let(::addPart)
         spellings[name]?.let { spelled ->
             val sp = phoneNorm(spelled)
             if (sp.isNotEmpty()) {
@@ -163,6 +170,11 @@ internal fun artistSortKey(name: String): String {
     } else core
 }
 
+/** Letters first (primary), then accents and case (tertiary), in [locale]'s order. */
+private fun collators(locale: java.util.Locale): Pair<java.text.Collator, java.text.Collator> =
+    java.text.Collator.getInstance(locale).apply { strength = java.text.Collator.PRIMARY } to
+        java.text.Collator.getInstance(locale).apply { strength = java.text.Collator.TERTIARY }
+
 /**
  * Library → Artists by Name (#703): favorites first, then locale-aware A–Z by [artistSortKey] (primary strength so
  * case and accents sort together, tertiary tie-breaker for stability).
@@ -173,8 +185,7 @@ internal fun <T> sortArtistsByName(
     title: (T) -> String,
     locale: java.util.Locale = java.util.Locale.getDefault(),
 ): List<T> {
-    val primary = java.text.Collator.getInstance(locale).apply { strength = java.text.Collator.PRIMARY }
-    val tertiary = java.text.Collator.getInstance(locale).apply { strength = java.text.Collator.TERTIARY }
+    val (primary, tertiary) = collators(locale)
     return artists.sortedWith(
         compareByDescending<T> { isFavorite(it) }
             .then { a, b -> primary.compare(artistSortKey(title(a)), artistSortKey(title(b))) }
@@ -195,8 +206,7 @@ internal fun <T> sortByNameAZ(
     title: (T) -> String,
     locale: java.util.Locale = java.util.Locale.getDefault(),
 ): List<T> {
-    val primary = java.text.Collator.getInstance(locale).apply { strength = java.text.Collator.PRIMARY }
-    val tertiary = java.text.Collator.getInstance(locale).apply { strength = java.text.Collator.TERTIARY }
+    val (primary, tertiary) = collators(locale)
     return items.sortedWith(
         Comparator<T> { a, b -> primary.compare(nameSortKey(title(a)), nameSortKey(title(b))) }
             .then { a, b -> tertiary.compare(title(a).trim(), title(b).trim()) },

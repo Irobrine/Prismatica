@@ -269,20 +269,20 @@ class DataUsageTracker(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    context.getString(R.string.data_usage),
+                    com.prism.music.tr(R.string.data_usage),
                     NotificationManager.IMPORTANCE_DEFAULT,
                 )
                 nm.createNotificationChannel(ch)
             }
             val title = if (isReached) {
-                context.getString(R.string.cap_reached_notif_title)
+                com.prism.music.tr(R.string.cap_reached_notif_title)
             } else {
-                context.getString(R.string.cap_90_notif_title)
+                com.prism.music.tr(R.string.cap_90_notif_title)
             }
             val body = if (isReached) {
-                context.getString(R.string.cap_reached_notif_body)
+                com.prism.music.tr(R.string.cap_reached_notif_body)
             } else {
-                context.getString(R.string.cap_90_notif_body, getCapMb())
+                com.prism.music.tr(R.string.cap_90_notif_body, getCapMb())
             }
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
