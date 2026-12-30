@@ -6,6 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -86,6 +89,7 @@ object BlendTags {
  * Blend hub (B42): shows this computer's taste code as a scannable QR code (for a phone) and copyable text,
  * lets the listener paste a friend's code to make a Blend, and lists saved Blends.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BlendScreen(
     blends: DesktopBlends,
@@ -154,17 +158,12 @@ fun BlendScreen(
         }
 
         item(key = "cards") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
+            val codeCard: @Composable (Modifier) -> Unit = { at ->
                 // Left card: Your QR code + name + copy.
                 Surface(
                     shape = shapes.card,
                     color = scheme.surfaceContainer,
-                    modifier = Modifier
-                        .weight(1f)
+                    modifier = at
                         .border(1.dp, scheme.outlineVariant, shapes.card),
                 ) {
                     Column(
@@ -176,15 +175,14 @@ fun BlendScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = scheme.onSurface,
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        val qrCode: @Composable () -> Unit = {
                             if (qr != null) {
                                 BlendQrCode(qr, Modifier.size(168.dp).testTag(BlendTags.QR))
                             }
+                        }
+                        val nameAndButtons: @Composable (Modifier) -> Unit = { at ->
                             Column(
-                                modifier = Modifier.weight(1f),
+                                modifier = at,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 OutlinedTextField(
@@ -198,7 +196,8 @@ fun BlendScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().testTag(BlendTags.NAME_INPUT),
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // "What you share" goes on its own line where it doesn't fit beside the button.
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
                                             if (myCodeText.isNotEmpty()) {
@@ -218,6 +217,19 @@ fun BlendScreen(
                                         Text(if (showPreview) tr(R.string.hide_what_you_share) else tr(R.string.what_you_share))
                                     }
                                 }
+                            }
+                        }
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            // Beside the QR code only while about 200 dp are left for the name box.
+                            if (maxWidth < 384.dp) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                qrCode()
+                                nameAndButtons(Modifier.fillMaxWidth())
+                            } else Row(
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                qrCode()
+                                nameAndButtons(Modifier.weight(1f))
                             }
                         }
                         if (showPreview && myTaste != null) {
@@ -244,13 +256,13 @@ fun BlendScreen(
                         }
                     }
                 }
-
+            }
+            val pasteCard: @Composable (Modifier) -> Unit = { at ->
                 // Right card: Paste a friend's code.
                 Surface(
                     shape = shapes.card,
                     color = scheme.surfaceContainer,
-                    modifier = Modifier
-                        .weight(1f)
+                    modifier = at
                         .border(1.dp, scheme.outlineVariant, shapes.card),
                 ) {
                     Column(
@@ -303,6 +315,14 @@ fun BlendScreen(
                         }
                     }
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                codeCard(Modifier.weight(1f))
+                pasteCard(Modifier.weight(1f))
             }
         }
 
