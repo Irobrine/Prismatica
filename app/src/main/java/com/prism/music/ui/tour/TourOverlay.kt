@@ -203,6 +203,8 @@ internal enum class WhatsNewClose { SKIP, DONE, BACK, SHOW_ME, GUIDE }
 internal fun secondsSince(at: Long): String =
     "%.1f s".format(java.util.Locale.US, (android.os.SystemClock.elapsedRealtime() - at) / 1000f)
 
+internal const val WHATS_NEW_NEXT_TAG = "whats-new-next"
+
 /** A quiet button on What's new's dark page: the light theme's own is light gray, and its words are white here. */
 @Composable
 private fun TourButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
@@ -211,6 +213,17 @@ private fun TourButton(onClick: () -> Unit, modifier: Modifier = Modifier, conte
         colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = Color.White.copy(alpha = 0.10f), contentColor = Color.White),
         border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)), content = content,
     )
+
+/** Start, Next and Done on What's new's dark page: white in a light Look, whose own main button is near black. */
+@Composable
+private fun TourMainButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    if (com.prism.music.ui.theme.LocalIsDark.current) { PrismButton(onClick, modifier, content = content); return }
+    androidx.compose.material3.Button(
+        onClick, modifier.defaultMinSize(minHeight = 46.dp), shape = com.prism.music.ui.theme.LocalUi.current.button,
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = TOUR_BACK),
+        elevation = null, content = content,
+    )
+}
 
 /**
  * What's new: a page at a time over the app, swiped or stepped through with Next, skippable at any point. Finishing or
@@ -291,7 +304,7 @@ fun TourOverlay(plan: TourPlan, onOpen: (String) -> Unit, onDone: () -> Unit) {
                 Dots(pages, pager.currentPage)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     val last = pager.currentPage == pages - 1
-                    PrismButton(onClick = { if (last) finish(WhatsNewClose.DONE) else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) {
+                    TourMainButton(onClick = { if (last) finish(WhatsNewClose.DONE) else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, modifier = Modifier.testTag(WHATS_NEW_NEXT_TAG)) {
                         Text(if (last) tr(R.string.done) else if (pager.currentPage == 0) tr(R.string.start) else tr(R.string.widget_next))
                     }
                 }

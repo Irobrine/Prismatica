@@ -124,6 +124,10 @@ class HandsOnFaultsTest {
         val b = compose.onNodeWithTag(WHATS_NEW_SHOW_ME_TAG).captureToImage().asAndroidBitmap()
         val inside = b.getPixel(b.width / 6, b.height / 2)
         assertTrue("its color: ${Integer.toHexString(inside)}", android.graphics.Color.luminance(inside) < 0.1f)
+        // Next (Start on the first page) stands out from the dark page: the light theme's own is near black (1.9.2's check).
+        val next = compose.onNodeWithTag(com.prism.music.ui.tour.WHATS_NEW_NEXT_TAG).captureToImage().asAndroidBitmap()
+        val fill = next.getPixel(next.width / 8, next.height / 2)
+        assertTrue("Next's color: ${Integer.toHexString(fill)}", android.graphics.Color.luminance(fill) > 0.5f)
         val page = compose.onRoot().captureToImage().asAndroidBitmap()
         java.io.File("build/hands-on").apply { mkdirs() }.resolve("whats-new-light.png").outputStream().use { page.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
