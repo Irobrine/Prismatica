@@ -873,6 +873,8 @@ private fun PrismRoot(deepLink: MutableStateFlow<Uri?>, launchFresh: Boolean) {
             c.library.likedIds, c.downloadState, c.downloadStandIns, c.videoState,
             disliked = c.library.dislikedIds,
         ) { s -> c.downloads.playsFromPhone(s) }
+        // Back never exits Prism: when nothing on the back stack or current screen consumes it, stay in the app.
+        androidx.activity.compose.BackHandler(enabled = true) {}
         // Select many (1.8.3): the songs picked in a list, one selection for the app; Back ends it.
         val selection = remember { com.prism.music.ui.components.SongSelection() }
         androidx.activity.compose.BackHandler(selection.selecting && !playerOpen) { selection.clear() }
