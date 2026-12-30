@@ -484,6 +484,8 @@ data class BehaviorPrefs(
     val lyricsFurigana: Boolean = true,
     /** A number and its counter get their own readings (20分: にじゅっ + ぷん) instead of one over both. */
     val lyricsFuriganaParts: Boolean = false,
+    /** Japanese vocabulary mining: underline tappable words in Japanese lyrics for definitions, kanji info, and bookmarks. */
+    val lyricsVocabMining: Boolean = false,
     /** #207, #249 (1.8.2): folders Local files leaves out ([com.prism.music.data.local.LocalMusic.folderOf]). The files stay as they are. */
     val localSkipFolders: Set<String> = emptySet(),
     /** #298 (1.8.2): playlists whose new songs download by themselves, by [com.prism.music.download.PlaylistDownloads.keepKey]. */
@@ -1270,6 +1272,8 @@ enum class MenuAction(val group: MenuGroup, val fromPlayer: Boolean = false, val
     ENHANCE(MenuGroup.LYRICS), ROMANIZE(MenuGroup.LYRICS), LYRICS_AGAIN(MenuGroup.LYRICS), LYRICS_INTO_FILE(MenuGroup.LYRICS),
     /** 1.8.9.5 (L1): "Lyrics on music videos", on or off, shown while a music video plays. */
     LYRICS_ON_VIDEOS(MenuGroup.LYRICS),
+    /** Japanese vocabulary mining toggle (shown on Japanese songs). */
+    VOCAB_MINING(MenuGroup.LYRICS),
     /** #345: "Show lyrics" can be folded away while the current lyric (or a cover gesture) opens them too. */
     OPEN_LYRICS(MenuGroup.PLAYING, true, foldable = true), OPEN_QUEUE(MenuGroup.PLAYING, true), VIDEO_SWITCH(MenuGroup.PLAYING, true),
     PREVIOUS(MenuGroup.PLAYING, true), NEXT(MenuGroup.PLAYING, true), DJ(MenuGroup.PLAYING, true), EQUALIZER(MenuGroup.PLAYING, true),
@@ -2518,6 +2522,7 @@ data class AppSettings(
     // The furigana switch lives in [behavior] (the constructor is near the JVM's limit); it reads as before.
     val lyricsFurigana: Boolean get() = behavior.lyricsFurigana
     val lyricsFuriganaParts: Boolean get() = behavior.lyricsFuriganaParts
+    val lyricsVocabMining: Boolean get() = behavior.lyricsVocabMining
 
     /**
      * What Prism draws with: these settings, or with [performanceMode] the lighter look. Blurred glass, frosted pages
@@ -2705,6 +2710,7 @@ class SettingsRepository(
         val romanizeAll = booleanPreferencesKey("romanize_all")
         val lyricsFurigana = booleanPreferencesKey("lyrics_furigana")
         val lyricsFuriganaParts = booleanPreferencesKey("lyrics_furigana_parts")
+        val lyricsVocabMining = booleanPreferencesKey("lyrics_vocab_mining")
         val singOnCellular = booleanPreferencesKey("sing_cellular")
         val singAlwaysReady = booleanPreferencesKey("sing_always_ready")
         val singCacheMb = intPreferencesKey("sing_cache_mb")
@@ -3684,6 +3690,7 @@ class SettingsRepository(
                 embeddedLyrics = p[K.embeddedLyrics] ?: d.behavior.embeddedLyrics,
                 lyricsFurigana = p[K.lyricsFurigana] ?: d.behavior.lyricsFurigana,
                 lyricsFuriganaParts = p[K.lyricsFuriganaParts] ?: d.behavior.lyricsFuriganaParts,
+                lyricsVocabMining = p[K.lyricsVocabMining] ?: d.behavior.lyricsVocabMining,
                 localSkipFolders = p[K.localSkipFolders]?.split('\n')?.filter { it.isNotBlank() }?.toSet() ?: d.behavior.localSkipFolders,
                 keptPlaylists = p[K.keptPlaylists]?.split('\n')?.filter { it.isNotBlank() }?.toSet() ?: d.behavior.keptPlaylists,
                 songSwipeLeft = p.enum(K.songSwipeLeft, d.behavior.songSwipeLeft),
@@ -4391,6 +4398,7 @@ class SettingsRepository(
     fun setLyricsFurigana(v: Boolean) = edit { it[K.lyricsFurigana] = v }
 
     fun setLyricsFuriganaParts(v: Boolean) = edit { it[K.lyricsFuriganaParts] = v }
+    fun setLyricsVocabMining(v: Boolean) = edit { it[K.lyricsVocabMining] = v }
     fun setSingOnCellular(v: Boolean) = edit { it[K.singOnCellular] = v }
     fun setSingAlwaysReady(v: Boolean) = edit { it[K.singAlwaysReady] = v }
     fun setSingCacheMb(v: Int) = edit { it[K.singCacheMb] = v }

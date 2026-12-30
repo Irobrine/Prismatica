@@ -53,6 +53,9 @@ object Routes {
     const val NEW_RELEASES = "new_releases"
     /** "Pick artists you like" (after the welcome screen, or Settings → Home screen → Your artists). */
     const val PICK_ARTISTS = "pick_artists"
+    /** Customizable genre playlists in Made for you. */
+    const val GENRE_PLAYLISTS = "genre_playlists"
+    fun genrePlaylists(editId: String? = null) = if (editId != null) "$GENRE_PLAYLISTS?edit=${Uri.encode(editId)}" else GENRE_PLAYLISTS
     /** The Prism Account: make one (after the welcome screen, or from Settings) or change it. */
     const val ACCOUNT = "prism_account"
     const val EXCLUSIONS = "exclusions"
@@ -129,7 +132,12 @@ fun filledRoute(pattern: String, arg: (String) -> String?): String =
     normalizedRoute(ROUTE_ARGUMENT.replace(pattern) { m -> arg(m.groupValues[1])?.let(Uri::encode) ?: "" })
 
 /** Everything a screen needs to move around the app. */
-class Navigator(val nav: NavController, val openPlayer: () -> Unit, private val playMix: (PlaylistItem) -> Unit = {}) {
+class Navigator(
+    val nav: NavController,
+    val openPlayer: () -> Unit,
+    private val playMix: (PlaylistItem) -> Unit = {},
+    val closePlayer: () -> Unit = {},
+) {
     /**
      * Search's keyboard (#71, 1.8.6), asked for from outside Search's own screen: Search opened from somewhere other than
      * its tab (the persistent media controls, a shortcut, a link), or its tab tapped while Search is showing. A count so
@@ -150,6 +158,9 @@ class Navigator(val nav: NavController, val openPlayer: () -> Unit, private val 
     fun go(route: String) {
         // Search opened from anywhere but its tab comes up ready to type (1.8.6), even when it is already showing.
         if (route == Routes.SEARCH) requestSearchKeyboard()
+        // Any navigation to a screen behind the full-screen player (including "Go to …" from the queue's song menu,
+        // SnoozeSheet, or deep links, even when that page is already showing underneath) collapses the player.
+        closePlayer()
         if (currentRoute() == normalized(route)) return
         nav.navigate(route)
     }

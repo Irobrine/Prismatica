@@ -132,6 +132,35 @@ class SudachiJapanese private constructor(
         return out
     }
 
+    override fun tokenizeForMining(text: String): List<com.prism.music.data.lyrics.vocab.JapaneseMorpheme> {
+        if (text.isEmpty()) return emptyList()
+        val tokens = synchronized(lock) {
+            runCatching { tokenizer.tokenize(Tokenizer.SplitMode.C, text) }.getOrElse {
+                android.util.Log.w("PrismVocab", "Sudachi couldn't tokenize line for mining: $it")
+                return emptyList()
+            }
+        }
+        return tokens.mapNotNull { t ->
+            val at = t.begin()
+            val end = t.end()
+            if (at < 0 || end > text.length || at >= end) return@mapNotNull null
+            val pos = t.partOfSpeech()
+            val rawReading = t.readingForm().takeIf { it.isNotBlank() && it != "*" } ?: t.surface()
+            com.prism.music.data.lyrics.vocab.JapaneseMorpheme(
+                surface = t.surface(),
+                start = at,
+                end = end,
+                dictionaryForm = t.dictionaryForm(),
+                normalizedForm = t.normalizedForm(),
+                reading = toHiragana(Kana.toKatakana(rawReading)),
+                pos1 = pos.getOrNull(0).orEmpty(),
+                pos2 = pos.getOrNull(1).orEmpty(),
+                conjugationType = pos.getOrNull(4).orEmpty(),
+                conjugationForm = pos.getOrNull(5).orEmpty(),
+            )
+        }
+    }
+
     /** The word's reading spelled out, or null when it isn't Japanese. */
     private fun romaji(t: Morpheme): String? {
         val surface = t.surface()

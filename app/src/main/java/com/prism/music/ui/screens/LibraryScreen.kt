@@ -108,6 +108,21 @@ internal fun visibleLibraryTabs(hiddenTabs: Set<String>, hasTags: Boolean): List
 internal fun libraryStartPage(tabs: List<LibTab>, startTab: String): Int =
     tabs.indexOfFirst { it.name == startTab && it != LibTab.TAGS }.coerceAtLeast(0)
 
+/** Back from a non-default Library pill returns to the default pill first; already there, Back falls through. */
+@Composable
+internal fun LibraryPillBackHandler(
+    pager: androidx.compose.foundation.pager.PagerState,
+    defaultPage: Int,
+    reduceMotion: Boolean,
+) {
+    val scope = rememberCoroutineScope()
+    androidx.activity.compose.BackHandler(enabled = pager.currentPage != defaultPage) {
+        scope.launch {
+            if (reduceMotion) pager.scrollToPage(defaultPage) else pager.animateScrollToPage(defaultPage)
+        }
+    }
+}
+
 /** One row of History (#118): a play, or a run of plays of the same song one after another. */
 private data class HistoryEntry(val song: com.prism.music.data.model.Song, val at: Long, val times: Int, val ids: List<Long> = emptyList())
 
@@ -255,7 +270,8 @@ fun LibraryScreen(bottomPadding: Dp) {
     if (newSmart) com.prism.music.ui.components.SmartEditorSheet(null) { newSmart = false }
     val tagList by c.tags.summaries.collectAsState()
     val tabs = remember(settings.library.hiddenTabs, tagList.isNotEmpty()) { visibleLibraryTabs(settings.library.hiddenTabs, tagList.isNotEmpty()) }
-    val startPage = remember { libraryStartPage(tabs, settings.library.startTab) }
+    val defaultPage = remember(tabs, settings.library.startTab) { libraryStartPage(tabs, settings.library.startTab) }
+    val startPage = remember { defaultPage }
     val pager = rememberPagerState(initialPage = startPage) { tabs.size }
     // The tab, not its place (I167): hiding tabs while Library waits in the back stack moves the places. Back to that tab,
     // or to Playlists when it is hidden now.
@@ -265,6 +281,7 @@ fun LibraryScreen(bottomPadding: Dp) {
         if (pager.currentPage != target) pager.scrollToPage(target)
         androidx.compose.runtime.snapshotFlow { pager.settledPage }.collect { page -> tabs.getOrNull(page)?.let { activeTab = it.name } }
     }
+    LibraryPillBackHandler(pager, defaultPage, settings.reduceMotion)
     // Each of Playlists, Albums and Artists can be a list or a grid of its own (1.7.6).
     fun listFor(tab: LibTab) = (settings.library.views[tab.name] ?: settings.library.view) == com.prism.music.data.prefs.LibraryView.LIST
     val viewTab = tabs.getOrNull(pager.currentPage)?.takeIf { it == LibTab.PLAYLISTS || it == LibTab.ALBUMS || it == LibTab.ARTISTS }

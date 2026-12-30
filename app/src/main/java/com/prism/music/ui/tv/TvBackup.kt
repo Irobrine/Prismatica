@@ -21,8 +21,8 @@ import java.io.File
  * TV's restores on a phone too, and the other way round.
  */
 object TvBackup {
-    /** The backups a TV offers: everything but the sign-in, then with the downloaded audio, the sign-in, or both. */
-    val PLAIN: Set<BackupPart> = BackupPart.entries.toSet() - setOf(BackupPart.ACCOUNTS, BackupPart.DOWNLOADS)
+    /** The backups a TV offers: everything but the sign-in and large audio, then with the downloaded audio, the sign-in, or everything. */
+    val PLAIN: Set<BackupPart> = BackupPart.entries.toSet() - setOf(BackupPart.ACCOUNTS, BackupPart.DOWNLOADS, BackupPart.VOCAL_STEMS)
     val WITH_DOWNLOADS: Set<BackupPart> = PLAIN + BackupPart.DOWNLOADS
     val WITH_SIGN_IN: Set<BackupPart> = PLAIN + BackupPart.ACCOUNTS
     val EVERYTHING: Set<BackupPart> = BackupPart.entries.toSet()

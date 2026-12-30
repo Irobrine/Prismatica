@@ -1103,6 +1103,14 @@ class AppContainer(val app: Application) {
         // Furigana's number+counter setting.
         furiganaParts = { settings.current.lyricsFuriganaParts },
     )
+    /** Offline JMdict + online Jisho word dictionary for Japanese vocabulary mining in lyrics. */
+    val japaneseWordDict by lazy { com.prism.music.data.lyrics.vocab.JapaneseWordDictionary(models, http) }
+    /** Offline KANJIDIC2 + online KanjiAPI kanji dictionary for tappable kanji popups. */
+    val kanjiDict by lazy { com.prism.music.data.lyrics.vocab.KanjiDictionary(models, http, japaneseWordDict) }
+    /** Offline Kanjium pitch accent dictionary for Tokyo pitch contour graphs. */
+    val pitchAccentDict by lazy { com.prism.music.data.lyrics.vocab.PitchAccentDictionary(models) }
+    /** Bookmarked Japanese vocabulary words mined from lyrics. */
+    val vocabBookmarks get() = db.vocabBookmarks()
     /** Titles in other scripts in Latin letters, for searching the library (1.8.3, #363); spelled when a search wants them. */
     val titleSpellings by lazy {
         com.prism.music.data.TitleSpellings(db.romanized(), scope, { romanizer.readingKey }) { romanizer.spellTitle(it) }
@@ -1323,6 +1331,8 @@ class AppContainer(val app: Application) {
     val dj = com.prism.music.playback.DjMode()
     val exclusions by lazy { com.prism.music.data.foryou.Exclusions(app) }
     val soundProof by lazy { com.prism.music.data.soundproof.SoundProofRepository(this) }
+    val genreCatalog by lazy { com.prism.music.data.meta.GenreCatalog(app, http) }
+    val customGenrePlaylists by lazy { com.prism.music.data.foryou.CustomGenrePlaylists(app) }
     val forYou by lazy { com.prism.music.data.foryou.ForYou(this) }
     /** What the listener made of Prism's recommendations: served, skipped, heard through (1.7.9). */
     val recFeedback by lazy { com.prism.music.data.foryou.RecFeedback(app) }

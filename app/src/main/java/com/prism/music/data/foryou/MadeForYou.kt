@@ -12,7 +12,10 @@ import kotlin.math.exp
 object MadeForYou {
     const val RADAR = "radar"
     const val TIME = "time"
+    const val CUSTOM_GENRE_PREFIX = "cgenre:"
     fun daily(n: Int) = "daily:$n"
+    fun customGenre(id: String) = "$CUSTOM_GENRE_PREFIX$id"
+    fun isCustomGenre(id: String) = id.startsWith(CUSTOM_GENRE_PREFIX)
     const val MAX_DAILY = 6
 
     /**

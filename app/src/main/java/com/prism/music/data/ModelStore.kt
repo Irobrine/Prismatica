@@ -54,6 +54,34 @@ class ModelStore(private val context: Context, private val http: OkHttpClient) {
             "b38318ca26a444cd713a5a377a353308ef38c733c64cc0be905122527516c793", 137_444_817, tr(R.string.japanese_kanji_readings), 330_523_734,
             "https://github.com/WorksApplications/SudachiDict/releases/download/v20261015/sudachi-dictionary-20261015-full.zip",
         ),
+        /**
+         * JMdict English dictionary with Tanaka Corpus example sentences (CC BY-SA 4.0, EDRDG / jmdict-simplified):
+         * ~210,000 Japanese word definitions and example sentences for offline vocabulary mining.
+         */
+        JMDICT(
+            "ja-jmdict", "jmdict-examples-eng-3.6.2+20261221203755.json.zip",
+            "984e0af9579e6523272e10025dcb56544f294025fcd0421890a79315809fc1f0", 14_976_669, tr(R.string.vocab_dict_jmdict), 132_862_026,
+            "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261221203755/jmdict-examples-eng-3.6.2%2B20261221203755.json.zip",
+        ),
+        /**
+         * KANJIDIC2 English kanji dictionary (CC BY-SA 4.0, EDRDG / jmdict-simplified):
+         * ~13,100 kanji with on'yomi, kun'yomi, nanori, meanings, stroke count, grade, JLPT, and frequency.
+         */
+        KANJIDIC2(
+            "ja-kanjidic2", "kanjidic2-en-3.6.2+20261221203755.json.zip",
+            "5017ea93c0f911ad5b7b4b143d3415973aad5b87eb3af09700a78d43197e2c9c", 1_253_440, tr(R.string.vocab_dict_kanjidic2), 14_830_710,
+            "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261221203755/kanjidic2-en-3.6.2%2B20261221203755.json.zip",
+        ),
+        /**
+         * Kanjium Japanese pitch accent dataset (CC BY-SA 4.0, pinned commit): ~120,000 Tokyo standard pitch accent
+         * downstep entries for mora-by-mora pitch contour visualization.
+         */
+        PITCH_ACCENT(
+            "ja-pitch-accent", "accents.txt",
+            "8bd0dd127dab32ceec94cb03ab1ba6b68858ea73421dfa1731af2f373deb4f20", 3_226_405, tr(R.string.vocab_dict_pitch), 3_226_405,
+            "https://raw.githubusercontent.com/mifunetoshiro/kanjium/685d4d723d6d20bf9beb169103aeac188eb067ad/data/source_files/raw/accents.txt",
+            raw = true,
+        ),
         /** Deezer's Spleeter, 2 stems, as sherpa-onnx exported it (fp16): Sing's vocal separation. */
         SING_MODEL(
             "sing-spleeter", "sing-spleeter-2stems-fp16.zip",

@@ -1335,6 +1335,19 @@ internal fun CollectionContent(type: CollectionType, live: LiveCollection, initi
                 if (type == CollectionType.ALBUM) add(SheetItem(PrismIcons.Photo, tr(R.string.change_cover)) { albumCover = true })
                 // A holiday mix: pinned to Home on its own, or kept as a Prism playlist (1.8.0).
                 if (type == CollectionType.MIX) com.prism.music.data.seasonal.HolidayMixes.byId(page.id)?.let { addAll(holidayActions(c, context, it)) }
+                // A custom genre playlist: edit its genres/settings or rebuild it now.
+                if (type == CollectionType.MIX) c.customGenrePlaylists.byMixId(page.id)?.let { customPl ->
+                    add(SheetItem(PrismIcons.Edit, tr(R.string.genre_playlists_edit)) {
+                        nav.go(com.prism.music.ui.Routes.genrePlaylists(customPl.id))
+                    })
+                    add(SheetItem(PrismIcons.Refresh, tr(R.string.genre_playlists_refresh)) {
+                        c.scope.launch {
+                            c.forYou.refreshCustomGenre(customPl.id, freshDraw = true)
+                            reload()
+                        }
+                        Toast.makeText(context, tr(R.string.genre_playlists_building), Toast.LENGTH_SHORT).show()
+                    })
+                }
                 if (smartRules != null) {
                     add(SheetItem(PrismIcons.Edit, tr(R.string.edit_rules)) { editing = true })
                     add(SheetItem(PrismIcons.PlaylistAdd, tr(R.string.save_a_copy_as_a_playlist)) {

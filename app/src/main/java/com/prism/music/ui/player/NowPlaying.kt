@@ -981,6 +981,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
             onSpeedPitch = { showSpeed = true },
             onCollapse = onCollapse,
             romanizable = hasForeignScript(lyricsState),
+            japaneseLyrics = isJapaneseLyrics(lyricsState, c.romanizer),
             // Sing from the menu: the lyrics open with Sing on and its controls up (the download sheet the first time).
             // ⋯ → Sing: its sheet (Sing on or off, the voice, the key; the one-time download first).
             onSing = { showSing = true },

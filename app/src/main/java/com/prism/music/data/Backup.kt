@@ -39,6 +39,8 @@ enum class BackupPart(val label: String, val detail: String) {
     SCANS(tr(R.string.backup_scan_results), tr(R.string.backup_scan_results_detail)),
     ACCOUNTS(tr(R.string.accounts), tr(R.string.your_youtube_music_sign_in_and)),
     DOWNLOADS(tr(R.string.downloaded_songs), tr(R.string.the_audio_itself_otherwise_they_re)),
+    /** Full-quality separated Sing vocal stems (files/stems): large PCM audio, opt-in as its own category. */
+    VOCAL_STEMS(tr(R.string.backup_vocal_stems), tr(R.string.backup_vocal_stems_detail)),
 }
 
 /** What's written first in every backup. */
@@ -872,8 +874,10 @@ class Backup(private val c: AppContainer) {
             // Generated vocals and instrumentals (and an external instrumental's decoded copy) travel with Downloads:
             // they are audio made from the song, and the metadata beside them names the song, lyrics and model.
             listOf("enhance-vocals", "enhance-instrumentals", "enhance-external").forEach { put(it, BackupPart.DOWNLOADS) }
-            // Downloaded data files (models/) can always be downloaded again; stems are made again; staging is a restore's.
-            listOf(STAGING, "models", "stems", "stems-quick", "enhance-models", REDOWNLOAD, RESTORED_SETTINGS, RESTORE_DATA_DOWNLOADS).forEach { put(it, null) }
+            // Full-quality separated Sing vocal stems travel only when the separate Sing full vocals part is picked.
+            put("stems", BackupPart.VOCAL_STEMS)
+            // Downloaded data files (models/) can always be downloaded again; quick-pass stems are temporary previews; staging is a restore's.
+            listOf(STAGING, "models", "stems-quick", "enhance-models", REDOWNLOAD, RESTORED_SETTINGS, RESTORE_DATA_DOWNLOADS).forEach { put(it, null) }
             // The settings store's own file holds the sign-in too: settings travel as values (settings.json), never as
             // this file, or a "Looks only" backup would carry the YouTube session. Android's backup may bring it, and
             // RestoredInstall signs a restored copy out.
@@ -1127,7 +1131,7 @@ class Backup(private val c: AppContainer) {
 
         private fun BackupManifest.partSet(): Set<BackupPart> =
             parts?.mapNotNull { n -> BackupPart.entries.firstOrNull { it.name == n } }?.toSet()
-                ?: (BackupPart.entries.toSet() - if (withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
+                ?: (BackupPart.entries.toSet() - setOf(BackupPart.VOCAL_STEMS) - if (withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
 
         /**
          * Puts a staged restore in place. Runs first thing at launch, before Room, DataStore or any
@@ -1343,7 +1347,7 @@ class Backup(private val c: AppContainer) {
                 val part = filePart(f.name)
                 // Never-travel files (logs, caches, the settings store) are not the backup's to replace.
                 if (part == null) return@forEach
-                if (whole) { if (m.withDownloads || part != BackupPart.DOWNLOADS) old += "files/${f.name}" }
+                if (whole) { if (part != BackupPart.VOCAL_STEMS && (m.withDownloads || part != BackupPart.DOWNLOADS)) old += "files/${f.name}" }
                 else if (part in parts) old += "files/${f.name}"
             }
             return old
