@@ -11,6 +11,7 @@ captures/
 *.aab
 *.jks
 *.keystore
+keys/
 .claude/settings.local.json
 .opencode/
 .commandcode/

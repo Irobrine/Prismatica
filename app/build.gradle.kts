@@ -49,14 +49,23 @@ android {
         buildConfigField("String", "LASTFM_SECRET", "\"${localProps.getProperty("lastfm.secret", "")}\"")
     }
 
-    // Releases are signed with the key in keystore.properties (gitignored, with the .jks beside it).
-    // Without it — or with -PdebugSign — they fall back to the debug key so anyone can build.
+    // Releases are signed with the key in SIGNING_KEYSTORE_PATH (CI env vars) or keystore.properties (gitignored,
+    // with the .jks beside it). Without either — or with -PdebugSign — they fall back to the debug key so anyone
+    // can build.
+    val envKeystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
     val keyProps = Properties().apply {
         rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
     }
-    val useReleaseKey = keyProps.isNotEmpty() && !project.hasProperty("debugSign")
+    val useEnvReleaseKey = !envKeystorePath.isNullOrBlank() && !project.hasProperty("debugSign")
+    val usePropsReleaseKey = !useEnvReleaseKey && keyProps.isNotEmpty() && !project.hasProperty("debugSign")
+    val useReleaseKey = useEnvReleaseKey || usePropsReleaseKey
     signingConfigs {
-        if (useReleaseKey) create("release") {
+        if (useEnvReleaseKey) create("release") {
+            storeFile = file(envKeystorePath)
+            storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+            keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+            keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+        } else if (usePropsReleaseKey) create("release") {
             storeFile = rootProject.file(keyProps.getProperty("storeFile"))
             storePassword = keyProps.getProperty("storePassword")
             keyAlias = keyProps.getProperty("keyAlias")
@@ -135,7 +144,10 @@ android {
 
     // The translations' MissingTranslation would flag every string (they're assets now); TranslationsTest checks them.
     lint {
+        abortOnError = true
+        warningsAsErrors = false
         disable += "MissingTranslation"
+        baseline = file("lint-baseline.xml")
     }
 
     testOptions {
