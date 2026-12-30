@@ -117,6 +117,7 @@ object PlayerMorph {
         private set
 
     private var settleJob: Job? = null
+    private var settleTarget = 0f
 
     /**
      * The speed a hand let go at, [progress] a second, waiting for the transition it asked for (see [released]): the way
@@ -270,6 +271,7 @@ object PlayerMorph {
 
     /** Closed by Back, a button or a swipe that went far enough: the same morph, reversed. */
     fun close(scope: CoroutineScope, reduceMotion: Boolean, then: (() -> Unit)? = null) {
+        if (then == null && !dragging && settleJob?.isActive == true && settleTarget == 0f) return
         dragging = false
         opening = false
         animateTo(scope, 0f, reduceMotion, takeHandOff(), then)
@@ -277,6 +279,7 @@ object PlayerMorph {
 
     private fun animateTo(scope: CoroutineScope, to: Float, reduceMotion: Boolean, velocity: Float, then: (() -> Unit)?) {
         settleJob?.cancel()
+        settleTarget = to
         val from = progress
         if (from == to) {
             // Nothing to move: the place is already the one asked for (a tap on an open player, say).
@@ -313,7 +316,9 @@ object PlayerMorph {
         settleJob = null
         handOff = 0f
         dragging = false
-        progress = if (value.isFinite()) value.coerceIn(0f, 1f) else 1f
+        val clamped = if (value.isFinite()) value.coerceIn(0f, 1f) else 1f
+        settleTarget = clamped
+        progress = clamped
     }
 
     // ---------------------------------------------------------------- the two ends of the morph, in the window

@@ -280,8 +280,8 @@ fun PlayerOptionsSheet(
             items[MenuAction.ARTIST] = listOf(ActionItem(PrismIcons.Person, tr(R.string.go_to, name)) { onCollapse(); com.prism.music.ui.screens.localArtistRoute(c, shown)?.let { nav.go(it) } })
         }
     } else {
-        put(MenuAction.ALBUM, song.shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album)) { onCollapse(); nav.go(Routes.album(id)) } })
-        com.prism.music.ui.components.goToArtists(song) { route -> onCollapse(); nav.go(route) }.takeIf { it.isNotEmpty() }?.let { items[MenuAction.ARTIST] = it }
+        put(MenuAction.ALBUM, shown.album?.id?.let { id -> ActionItem(PrismIcons.Album, tr(R.string.go_to_album)) { onCollapse(); nav.go(Routes.album(id)) } })
+        com.prism.music.ui.components.goToArtists(shown) { route -> onCollapse(); nav.go(route) }.takeIf { it.isNotEmpty() }?.let { items[MenuAction.ARTIST] = it }
     }
     // 1.8.6: a shuffled handful of the artist's or the album's songs, right after this one. Holding either asks how many.
     val moreFromCount = settings.view.parts.moreFromCount
