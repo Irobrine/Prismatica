@@ -123,9 +123,36 @@ class Backup(private val c: AppContainer) {
     suspend fun export(
         uri: Uri, parts: Set<BackupPart>, password: CharArray? = null, progress: (done: Long, total: Long) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
+        val out = ctx.contentResolver.openOutputStream(uri, "wt") ?: error(tr(R.string.couldn_t_open_that_file))
+        try {
+            exportTo(out, parts, password, progress)
+        } catch (t: Throwable) {
+            runCatching { out.close() }
+            throw t
+        }
+    }
+
+    /**
+     * Writes the phone's compatible data for the desktop over USB ([TRANSFER_PARTS], never Accounts, models or the
+     * phone's own media index). [names] null writes every entry (the first transfer); a set writes the backup manifest
+     * and only those entries (the entries the desktop does not have yet or whose fingerprint changed).
+     */
+    internal suspend fun exportTransfer(out: OutputStream, names: Set<String>?) = withContext(Dispatchers.IO) {
+        exportTo(out, TRANSFER_PARTS, null, { _, _ -> }, only = names, integrity = false, transfer = true)
+    }
+
+    private suspend fun exportTo(
+        out: OutputStream,
+        parts: Set<BackupPart>,
+        password: CharArray?,
+        progress: (done: Long, total: Long) -> Unit,
+        only: Set<String>? = null,
+        integrity: Boolean = true,
+        transfer: Boolean = false,
+    ) {
         // A backup that carries the sign-in is never left in the clear, whatever the caller passed.
         if (BackupPart.ACCOUNTS in parts && (password == null || password.isEmpty())) error(tr(R.string.backup_accounts_need_password))
-        val job = coroutineContext[kotlinx.coroutines.Job]
+        val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
         val total = estimateNow(parts)
         var done = 0L
         val count: (Int) -> Unit = { n ->
@@ -133,6 +160,7 @@ class Backup(private val c: AppContainer) {
             done += n
             progress(done, maxOf(total, done))
         }
+        fun want(name: String) = only == null || name in only
         progress(0, total)
         // Fold Room's write-ahead log into the main file so the copy is complete.
         runCatching { c.db.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA wal_checkpoint(FULL)")).close() }
@@ -144,12 +172,11 @@ class Backup(private val c: AppContainer) {
             createdAt = System.currentTimeMillis(), withDownloads = withDownloads,
             downloads = if (BackupPart.LIBRARY in parts || withDownloads) c.downloads.completedSongs() else emptyList(),
             parts = parts.map { it.name },
-            integrity = 1,
-            dataDownloads = runCatching { DataDownloads.readyIds(c) }.getOrDefault(emptyList()),
+            integrity = if (integrity) 1 else 0,
+            dataDownloads = if (transfer) emptyList() else runCatching { DataDownloads.readyIds(c) }.getOrDefault(emptyList()),
             scans = BackupScans.VERSION,
         )
         val settings = c.settings.forBackup(settings = BackupPart.SETTINGS in parts, accounts = BackupPart.ACCOUNTS in parts)
-        val out = ctx.contentResolver.openOutputStream(uri, "wt") ?: error(tr(R.string.couldn_t_open_that_file))
         val manifestBytes = InnerTube.json.encodeToString(BackupManifest.serializer(), manifest).toByteArray()
         // Every entry written after the manifest, so a restore can tell a whole file from a cut-short or altered one.
         val sums = LinkedHashMap<String, String>()
@@ -165,35 +192,44 @@ class Backup(private val c: AppContainer) {
             zip.write(manifestBytes)
             zip.closeEntry()
             // Settings as values, not the store's own file: it also holds the sign-in, which only "Accounts" brings.
-            if (settings.isNotEmpty()) {
+            if (settings.isNotEmpty() && want(SETTINGS_ENTRY)) {
                 val bytes = InnerTube.json.encodeToString(SETTINGS_MAP, settings).toByteArray()
                 putEntry(zip, SETTINGS_ENTRY, bytes)
                 sums[SETTINGS_ENTRY] = sha256(bytes)
             }
             // Tags (1.8.3) live in the database (History) but belong to the library: they go as a file of their own.
             if (BackupPart.LIBRARY in parts) {
-                // Read once: export() walks every tag and song; doing it again for the JSON was a second library's worth.
-                val tags = c.tags.export()
-                val bytes = c.tags.exportJson(tags).toByteArray()
-                putEntry(zip, TAGS_ENTRY, bytes)
-                sums[TAGS_ENTRY] = sha256(bytes)
-                // So do the playlists' own transitions (1.8.8, Mix it yourself).
-                val transBytes = TransitionStore.exportJson(c.transitions.export()).toByteArray()
-                putEntry(zip, TRANSITIONS_ENTRY, transBytes)
-                sums[TRANSITIONS_ENTRY] = sha256(transBytes)
-                // So do Blends (their covers and identity live in Library, while the rows live in the database).
-                val blendsBytes = com.prism.music.data.blend.Blends.exportJson(c.blends.export()).toByteArray()
-                putEntry(zip, BLENDS_ENTRY, blendsBytes)
-                sums[BLENDS_ENTRY] = sha256(blendsBytes)
-                // Which song each music video is of (1.8.5): the library's too, so a restore without the history keeps
-                // the matches (and a video's own sound, for one of none) rather than looking them all up again. Written
-                // a row at a time: a library's worth built as one string is a single huge allocation, and a backup then
-                // failed on a phone with the storage but not the memory for it.
-                sums[VIDEO_SONGS_ENTRY] = putStreamedEntry(zip, VIDEO_SONGS_ENTRY) { dst -> writeVideoSongs(dst) }
+                if (want(TAGS_ENTRY)) {
+                    // Read once: export() walks every tag and song; doing it again for the JSON was a second library's worth.
+                    val tags = c.tags.export()
+                    val bytes = c.tags.exportJson(tags).toByteArray()
+                    putEntry(zip, TAGS_ENTRY, bytes)
+                    sums[TAGS_ENTRY] = sha256(bytes)
+                }
+                if (want(TRANSITIONS_ENTRY)) {
+                    // So do the playlists' own transitions (1.8.8, Mix it yourself).
+                    val transBytes = TransitionStore.exportJson(c.transitions.export()).toByteArray()
+                    putEntry(zip, TRANSITIONS_ENTRY, transBytes)
+                    sums[TRANSITIONS_ENTRY] = sha256(transBytes)
+                }
+                if (want(BLENDS_ENTRY)) {
+                    // So do Blends (their covers and identity live in Library, while the rows live in the database).
+                    val blendsBytes = com.prism.music.data.blend.Blends.exportJson(c.blends.export()).toByteArray()
+                    putEntry(zip, BLENDS_ENTRY, blendsBytes)
+                    sums[BLENDS_ENTRY] = sha256(blendsBytes)
+                }
+                if (want(VIDEO_SONGS_ENTRY)) {
+                    // Which song each music video is of (1.8.5): the library's too, so a restore without the history keeps
+                    // the matches (and a video's own sound, for one of none) rather than looking them all up again. Written
+                    // a row at a time: a library's worth built as one string is a single huge allocation, and a backup then
+                    // failed on a phone with the storage but not the memory for it.
+                    sums[VIDEO_SONGS_ENTRY] = putStreamedEntry(zip, VIDEO_SONGS_ENTRY) { dst -> writeVideoSongs(dst) }
+                }
             }
             filesToBackUp(parts).forEach { f ->
                 if (!f.isFile) return@forEach
                 val name = f.relativeTo(data).invariantSeparatorsPath
+                if (!want(name)) return@forEach
                 val digest = MessageDigest.getInstance("SHA-256")
                 zip.putNextEntry(ZipEntry(name))
                 f.inputStream().use { input ->
@@ -212,10 +248,11 @@ class Backup(private val c: AppContainer) {
             // Snapshot databases cleanly (main + -wal folded into one DELETE-mode file, no -shm).
             val dbsToSnapshot = buildList {
                 if (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) {
-                    add(DB)
-                    add(DEDUP_DB)
+                    if (want("databases/$DB")) add(DB)
+                    // The duplicate-fingerprint cache is this phone's own; a computer doesn't restore it.
+                    if (!transfer) add(DEDUP_DB)
                 }
-                if (BackupPart.DOWNLOADS in parts) add(EXO_DB)
+                if (BackupPart.DOWNLOADS in parts && want("databases/$EXO_DB")) add(EXO_DB)
             }
             if (dbsToSnapshot.isNotEmpty()) {
                 val scratch = File(ctx.cacheDir, "backup_db").apply { deleteRecursively(); mkdirs() }
@@ -244,13 +281,16 @@ class Backup(private val c: AppContainer) {
             }
             // Which of the phone's own music files the scan results are of, so a restore keeps them only where the
             // same files are ([ScanFilesCheck]): their ids are this phone's media index's, another phone's differ.
-            if (BackupPart.SCANS in parts) {
+            // A computer's files aren't the phone's, so a USB transfer leaves this list out.
+            if (BackupPart.SCANS in parts && !transfer && want(SCAN_FILES_ENTRY)) {
                 val bytes = InnerTube.json.encodeToString(ScanFiles.serializer(), ScanFilesCheck.current(ctx)).toByteArray()
                 putEntry(zip, SCAN_FILES_ENTRY, bytes)
                 sums[SCAN_FILES_ENTRY] = sha256(bytes)
             }
-            val integrity = BackupIntegrity(entries = sums, manifest = sha256(manifestBytes))
-            putEntry(zip, INTEGRITY, InnerTube.json.encodeToString(BackupIntegrity.serializer(), integrity).toByteArray())
+            if (integrity) {
+                val list = BackupIntegrity(entries = sums, manifest = sha256(manifestBytes))
+                putEntry(zip, INTEGRITY, InnerTube.json.encodeToString(BackupIntegrity.serializer(), list).toByteArray())
+            }
         }
     }
 
@@ -295,6 +335,56 @@ class Backup(private val c: AppContainer) {
             }.sumOf { it.length() }
         } else 0L
         return filesToBackUp(parts).sumOf { it.length() } + copies
+    }
+
+    /**
+     * The list of entries [exportTransfer] can send, with a fingerprint for each: the desktop compares it with what
+     * it already has and asks only for the entries that changed. Settings are fingerprinted by their actual values;
+     * generated entries by their source files; plain files by size and modification time.
+     */
+    suspend fun transferManifest(): TransferManifest = withContext(Dispatchers.IO) {
+        val parts = TRANSFER_PARTS
+        // The same checkpoints export does, so the fingerprints describe the snapshots that will be sent and an
+        // unchanged phone reads as unchanged on the next transfer.
+        runCatching { c.db.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA wal_checkpoint(FULL)")).close() }
+        c.checkpointDedup()
+        if (BackupPart.DOWNLOADS in parts) c.checkpointExoDb()
+        val entries = ArrayList<TransferEntry>()
+        fun sigOf(files: List<File>) = files.filter { it.exists() }
+            .joinToString("|") { "${it.name}:${it.length()}:${it.lastModified()}" }
+        val dbFiles = listOf(DB, "$DB-wal", "$DB-journal").map { File(data, "databases/$it") }
+        val dbSig = sigOf(dbFiles)
+        val pendingSig = listOf(TAGS_ENTRY, TRANSITIONS_ENTRY, BLENDS_ENTRY).joinToString("|") { rel ->
+            val f = File(data, rel)
+            "${f.length()}:${f.lastModified()}"
+        }
+        val librarySig = "lib:$dbSig|$pendingSig"
+        if (BackupPart.SETTINGS in parts) {
+            val settings = c.settings.forBackup(settings = true, accounts = false)
+            if (settings.isNotEmpty()) {
+                val bytes = InnerTube.json.encodeToString(SETTINGS_MAP, settings).toByteArray()
+                entries += TransferEntry(SETTINGS_ENTRY, bytes.size.toLong(), sha256(bytes))
+            }
+        }
+        if (BackupPart.LIBRARY in parts) {
+            entries += TransferEntry(TAGS_ENTRY, -1, librarySig)
+            entries += TransferEntry(TRANSITIONS_ENTRY, -1, librarySig)
+            entries += TransferEntry(BLENDS_ENTRY, -1, librarySig)
+            entries += TransferEntry(VIDEO_SONGS_ENTRY, -1, librarySig)
+        }
+        filesToBackUp(parts).forEach { f ->
+            if (!f.isFile) return@forEach
+            val name = f.relativeTo(data).invariantSeparatorsPath
+            entries += TransferEntry(name, f.length(), "f:${f.length()}:${f.lastModified()}")
+        }
+        if ((BackupPart.HISTORY in parts || BackupPart.SCANS in parts) && File(data, "databases/$DB").isFile) {
+            entries += TransferEntry("databases/$DB", -1, "db:$dbSig")
+        }
+        if (BackupPart.DOWNLOADS in parts && File(data, "databases/$EXO_DB").isFile) {
+            val exo = listOf(EXO_DB, "$EXO_DB-wal", "$EXO_DB-journal").map { File(data, "databases/$it") }
+            entries += TransferEntry("databases/$EXO_DB", -1, "db:${sigOf(exo)}")
+        }
+        TransferManifest(parts = parts.map { it.name }, entries = entries)
     }
 
     private fun filesToBackUp(parts: Set<BackupPart>): List<File> {
@@ -943,6 +1033,12 @@ class Backup(private val c: AppContainer) {
 
         /** Sync's folder under files/ (com.prism.music.sync.PhoneSync). */
         const val SYNC_DIR = "sync"
+
+        /**
+         * What a USB transfer to the desktop carries: everything compatible with a computer. Accounts stays out (the
+         * sign-in is the phone's, and the desktop signs in its own way); phone-only models never travel in any backup.
+         */
+        val TRANSFER_PARTS: Set<BackupPart> = BackupPart.entries.toSet() - BackupPart.ACCOUNTS
 
         /**
          * The part saved preferences [name] belong to; [split] false reads a backup made before Scan results was a part

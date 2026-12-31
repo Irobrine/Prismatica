@@ -318,6 +318,25 @@
     <string name="d_restore_open_again">Prism closes now. Open it again to finish restoring.</string>
     <!-- Across the top after a start where the picked restore couldn't be put in place. -->
     <string name="d_restore_undone">Your backup couldn\'t be put in place, so nothing was changed.</string>
+
+    <!-- desktop/backup: transfer from a phone over USB debugging (adb). -->
+    <string name="d_transfer_from_phone">Transfer from your phone (USB)</string>
+    <string name="d_transfer_from_phone_info">Copy your settings, library, history, downloads and Sing vocals from a phone plugged in with USB debugging on. Sign-ins and phone-only models stay on the phone. After the first transfer, only what changed is sent.</string>
+    <string name="d_transfer_ask_title">Transfer from your phone?</string>
+    <string name="d_transfer_ask_text">Prism sends everything compatible over the USB cable, skipping sign-ins and phone-only models. Only what changed since the last transfer is sent. The parts it sends replace those on this computer, then Prism restarts.</string>
+    <string name="d_transfer_button">Transfer</string>
+    <string name="d_transfer_working">Transferring from your phone…</string>
+    <string name="d_transfer_up_to_date">Your phone and this computer are already up to date.</string>
+    <string name="d_transfer_failed">Couldn\'t transfer from your phone: %1$s</string>
+    <string name="d_transfer_failed_generic">The transfer didn\'t finish. Keep the cable connected and try again.</string>
+    <string name="d_transfer_no_adb">Prism couldn\'t find adb. Install Android platform-tools or turn on USB debugging on your phone.</string>
+    <string name="d_transfer_adb_failed">adb didn\'t answer. Check that USB debugging is on and the phone is plugged in.</string>
+    <string name="d_transfer_no_phone">No phone is connected. Plug it in with a cable and turn on USB debugging.</string>
+    <string name="d_transfer_unauthorized">Allow USB debugging on your phone, then try again.</string>
+    <string name="d_transfer_no_app">This computer couldn\'t reach Prism on your phone. Update Prism on the phone and keep it installed.</string>
+    <string name="d_transfer_phone_newer">Your phone\'s Prism is from a newer version; update Prism on this computer first.</string>
+    <string name="d_transfer_bad_data">Your phone sent something Prism couldn\'t read. Try again with the latest Prism on both devices.</string>
+    <string name="d_transfer_incomplete">The transfer from your phone didn\'t finish. Keep the cable connected and try again.</string>
     <!-- Bring your history (B8): its page's subtitle, and its row in Accounts & sharing. -->
     <string name="d_imp_subtitle">From Spotify and YouTube Music, read on this computer</string>
     <string name="d_imp_row_detail">From Spotify or YouTube Music</string>

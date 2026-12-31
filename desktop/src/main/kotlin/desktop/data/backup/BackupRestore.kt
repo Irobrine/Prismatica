@@ -2,6 +2,7 @@ package desktop.data.backup
 
 import com.prism.music.R
 import com.prism.music.data.BackupCrypto
+import com.prism.music.data.TransferEntry
 import com.prism.music.data.db.PrismDatabase
 import com.prism.music.tr
 import desktop.data.DesktopDatabase
@@ -127,6 +128,77 @@ object BackupRestore {
             } finally {
                 if (plain !== zip) plain.delete()
             }
+        } catch (e: Throwable) {
+            incoming.deleteRecursively()
+            throw e
+        }
+    }
+
+    /**
+     * Stages a USB transfer from the desktop's synced cache ([entriesDir] and [manifestFile]): the entries [entries]
+     * are the phone's current ones (already unpacked from its transfer bundles), and the cache's `prism-backup.json` is
+     * the backup manifest. Same validation and staging as [stage], without building a zip of the whole cache again.
+     * The sign-in part is never restored from a USB transfer, even if a manifest named it.
+     */
+    fun stageTransfer(
+        entriesDir: File,
+        manifestFile: File,
+        entries: List<TransferEntry>,
+        dataDir: File,
+        limits: Limits = Limits(),
+    ): Staged {
+        val incoming = File(dataDir, INCOMING)
+        incoming.deleteRecursively()
+        try {
+            if (!manifestFile.isFile || manifestFile.length() > limits.manifest) throw refused()
+            val read = readManifestText(manifestFile.readText(), limits)
+            val manifest = read.manifest
+            if (manifest.integrity != 0) throw refused()
+            val split = manifest.scans >= 1
+            // Logins are never part of a computer transfer: drop Accounts even if an older or odd manifest names it.
+            val parts = read.parts - BackupPart.ACCOUNTS
+            val zipDir = File(incoming, "zip").apply { mkdirs() }
+            var total = 0L
+            val names = HashSet<String>()
+            for (e in entries) {
+                if (!safeName(e.name) || !takes(e.name, parts, split)) continue
+                if (!names.add(e.name)) throw refused()
+                val src = File(entriesDir, e.name)
+                if (!src.isFile) throw refused()
+                val max = when (e.name) {
+                    PhoneBackup.SETTINGS_ENTRY -> limits.settings
+                    PhoneBackup.DB_ENTRY -> limits.database
+                    PhoneBackup.WAL_ENTRY -> limits.wal
+                    PhoneDownloads.EXO_DB -> limits.database
+                    PhoneDownloads.EXO_DB_WAL, PhoneDownloads.EXO_DB_JOURNAL -> limits.wal
+                    else -> limits.file
+                }
+                if (src.length() > max) throw refused()
+                if (e.size >= 0 && src.length() != e.size) throw refused()
+                total += src.length()
+                if (total > limits.total) throw refused()
+                val target = safeFile(zipDir, e.name) ?: throw refused()
+                target.parentFile.mkdirs()
+                src.inputStream().use { input ->
+                    target.outputStream().buffered().use { out -> copyLimited(input, out, max) }
+                }
+            }
+            val staged = Staged(
+                parts = BackupPart.entries.filter { it in parts }.map { it.name },
+                desktopMade = false,
+                database = (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) && File(zipDir, PhoneBackup.DB_ENTRY).isFile,
+                accounts = false,
+                createdAt = manifest.createdAt, versionName = manifest.versionName.take(40),
+                splitScans = split,
+            )
+            build(zipDir, incoming, staged, manifest.downloads)
+            zipDir.deleteRecursively()
+            File(incoming, STAGED_MANIFEST).writeText(JSON.encodeToString(Staged.serializer(), staged))
+            val pending = File(dataDir, PENDING)
+            pending.deleteRecursively()
+            if (pending.exists()) throw IOException("couldn't clear the restore waiting before")
+            Files.move(incoming.toPath(), pending.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            return staged
         } catch (e: Throwable) {
             incoming.deleteRecursively()
             throw e
@@ -430,6 +502,10 @@ object BackupRestore {
         val manifests = z.entries().asSequence().filter { it.name == PhoneBackup.MANIFEST }.toList()
         if (manifests.size != 1 || manifests[0].isDirectory) throw refused()
         val text = java.io.ByteArrayOutputStream().also { out -> z.entryStream(manifests[0]).use { copyLimited(it, out, limits.manifest) } }.toString(Charsets.UTF_8)
+        return readManifestText(text, limits)
+    }
+
+    private fun readManifestText(text: String, @Suppress("UNUSED_PARAMETER") limits: Limits): ReadManifest {
         val hash = sha256(text.toByteArray(Charsets.UTF_8))
         val m = runCatching { JSON.decodeFromString(PhoneBackup.Manifest.serializer(), text) }.getOrElse { throw refused(it) }
         if (m.app.isBlank() || m.bring) throw refused()

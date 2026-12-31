@@ -1,0 +1,147 @@
+package desktop.data.backup
+
+import com.prism.music.data.TransferEntry
+import com.prism.music.data.TransferManifest
+import desktop.data.TestDatabases
+import desktop.sync.AdbResult
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URI
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+private val testJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+
+/** USB transfer from a phone: the first transfer sends everything compatible; later ones send only changed entries. */
+class PhoneUsbTransferTest {
+
+    private class FakePhone(val entries: MutableMap<String, ByteArray>, var parts: List<String> = listOf("SETTINGS", "LIBRARY", "HISTORY")) : PhoneTransferAdb {
+        val requested = mutableListOf<List<String>?>()
+        var deviceLine = "List of devices attached\nPHONE123\tdevice model:Pixel_9\n"
+        var authorityFound = true
+
+        private fun manifest(): TransferManifest = TransferManifest(
+            parts = parts,
+            entries = entries.filterKeys { it != PhoneBackup.MANIFEST }.map { (name, bytes) ->
+                TransferEntry(name, bytes.size.toLong(), sha(bytes))
+            },
+        )
+
+        private fun sha(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        override fun listDevices(adb: String): AdbResult = AdbResult(0, deviceLine)
+
+        override fun capture(adb: String, args: List<String>): AdbResult = AdbResult(0, "package:com.prismatica.music\n")
+
+        override fun stream(adb: String, args: List<String>, to: File, timeoutMs: Long): AdbResult {
+            val uri = URI(args[args.indexOf("--uri") + 1])
+            val path = uri.path.trim('/')
+            if (!authorityFound || uri.authority != "com.prismatica.music.transfer") return AdbResult(0, "Error: provider not found")
+            if (path == "manifest") {
+                to.writeText(testJson.encodeToString(TransferManifest.serializer(), manifest()))
+                return AdbResult(0, "")
+            }
+            val names: List<String>? = if (uri.rawQuery == "all=1") null else {
+                val q = uri.rawQuery.substringAfter("names=", "")
+                if (q.isEmpty()) emptyList() else String(Base64.getUrlDecoder().decode(q), Charsets.UTF_8).lines().filter { it.isNotEmpty() }
+            }
+            requested += names
+            val out = ByteArrayOutputStream()
+            ZipOutputStream(out).use { z ->
+                fun put(name: String, bytes: ByteArray) {
+                    z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry()
+                }
+                put(PhoneBackup.MANIFEST, entries.getValue(PhoneBackup.MANIFEST))
+                val wanted = names ?: entries.keys.filter { it != PhoneBackup.MANIFEST }
+                for (name in wanted) entries[name]?.let { put(name, it) }
+            }
+            to.writeBytes(out.toByteArray())
+            return AdbResult(0, "")
+        }
+    }
+
+    private fun phoneEntries(work: File): MutableMap<String, ByteArray> {
+        val db = TestDatabases.phoneBuilt(File(work, "phone-db/prism.db"))
+        val entries = linkedMapOf<String, ByteArray>()
+        entries[PhoneBackup.MANIFEST] = """{"format":2,"app":"com.prismatica.music","versionCode":1015,"versionName":"1.9.1","createdAt":1,"withDownloads":false,"downloads":[],"parts":["SETTINGS","LIBRARY","HISTORY"],"scans":1}""".toByteArray()
+        entries[PhoneBackup.SETTINGS_ENTRY] = """{"made_up_choice":"s:teal","made_up_switch":"b:false","made_up_count":"i:3"}""".toByteArray()
+        entries[PhoneBackup.DB_ENTRY] = db.readBytes()
+        entries["files/library/prism.json"] = """{"playlists":[{"id":"phone-made-up","name":"Phone list"}]}""".toByteArray()
+        entries["files/library/tags.json"] = """{"tags":[]}""".toByteArray()
+        entries["files/library/transitions.json"] = """{"rows":[]}""".toByteArray()
+        entries["files/library/blends.json"] = """{"rows":[]}""".toByteArray()
+        entries["files/library/video_songs.json"] = """[]""".toByteArray()
+        entries["files/rewind/2025.json"] = """{"phone":"made-up"}""".toByteArray()
+        entries["shared_prefs/looks.xml"] = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map><string name="basis">phone-look</string></map>
+""".toByteArray()
+        return entries
+    }
+
+    @Test fun firstTransferStagesEverythingThenOnlyChangedEntriesAreSent() {
+        val work = File(BackupKit.newDataDir("phone-usb-work"), "work").apply { mkdirs() }
+        val data = BackupKit.newDataDir("phone-usb-data")
+        val entries = phoneEntries(work)
+        val phone = FakePhone(entries)
+        val transfer = PhoneUsbTransfer(data, findAdb = { "adb" }, adb = phone)
+
+        val first = transfer.sync()
+        assertTrue(first is PhoneTransferOutcome.Staged)
+        assertEquals(entries.size - 1, (first as PhoneTransferOutcome.Staged).updated)
+        assertEquals(listOf<String?>(null), phone.requested)
+        assertTrue(BackupRestore.isPending(data))
+        val restored = PendingRestore.apply(data)
+        assertTrue(restored is PendingRestore.Result.Done)
+        assertEquals(setOf("SETTINGS", "LIBRARY", "HISTORY"), (restored as PendingRestore.Result.Done).staged.partSet.map { it.name }.toSet())
+        assertEquals("phone-look", DesktopBackup.readPrefs(File(data, "looks/looks.json"))?.get("basis"))
+
+        // Nothing changed on the phone: no bundle is asked for at all.
+        val second = transfer.sync()
+        assertEquals(PhoneTransferOutcome.UpToDate, second)
+        assertEquals(1, phone.requested.size)
+
+        // One file changed: only that entry (and the manifest) is transferred.
+        phone.entries["files/library/prism.json"] = """{"playlists":[{"id":"phone-made-up","name":"Changed list"}]}""".toByteArray()
+        val third = transfer.sync()
+        assertTrue(third is PhoneTransferOutcome.Staged)
+        assertEquals(1, (third as PhoneTransferOutcome.Staged).updated)
+        assertEquals(listOf(listOf("files/library/prism.json")), phone.requested.drop(1))
+        assertTrue(PendingRestore.apply(data) is PendingRestore.Result.Done)
+        assertTrue(File(data, "library/prism.json").readText().contains("Changed list"))
+    }
+
+    @Test fun noPhoneOrUnauthorizedIsSaidPlainly() {
+        val data = BackupKit.newDataDir("phone-usb-none")
+        val phone = FakePhone(mutableMapOf())
+        phone.deviceLine = "List of devices attached\n"
+        val e1 = runCatching { PhoneUsbTransfer(data, findAdb = { "adb" }, adb = phone).sync() }.exceptionOrNull()
+        assertTrue(e1 is PhoneTransferException)
+        phone.deviceLine = "List of devices attached\nPHONE123\tunauthorized\n"
+        val e2 = runCatching { PhoneUsbTransfer(data, findAdb = { "adb" }, adb = phone).sync() }.exceptionOrNull()
+        assertTrue(e2 is PhoneTransferException)
+        val e3 = runCatching { PhoneUsbTransfer(data, findAdb = { null }, adb = phone).sync() }.exceptionOrNull()
+        assertTrue(e3 is PhoneTransferException)
+    }
+
+    @Test fun aTransferManifestNeverRestoresAccountsEvenIfNamed() {
+        val work = File(BackupKit.newDataDir("phone-usb-acct-work"), "work").apply { mkdirs() }
+        val data = BackupKit.newDataDir("phone-usb-acct")
+        val entries = phoneEntries(work)
+        // A manifest naming Accounts and carrying sign-in values must not put them in place through a USB transfer.
+        entries[PhoneBackup.MANIFEST] = """{"format":2,"app":"com.prismatica.music","versionCode":1015,"versionName":"1.9.1","createdAt":1,"withDownloads":false,"downloads":[],"parts":["SETTINGS","LIBRARY","HISTORY","ACCOUNTS"],"scans":1}""".toByteArray()
+        entries[PhoneBackup.SETTINGS_ENTRY] = """{"made_up_choice":"s:teal","cookie":"s:SAPISID=secret"}""".toByteArray()
+        val phone = FakePhone(entries, parts = listOf("SETTINGS", "LIBRARY", "HISTORY", "ACCOUNTS"))
+        val transfer = PhoneUsbTransfer(data, findAdb = { "adb" }, adb = phone)
+        transfer.sync()
+        val r = PendingRestore.apply(data) as PendingRestore.Result.Done
+        assertFalse("accounts aren't restored", r.staged.accounts)
+        assertFalse("the phone's sign-in isn't restored", File(data, "shared_prefs/account.xml").exists())
+    }
+}

@@ -35,6 +35,7 @@ import com.prism.music.R
 import com.prism.music.data.looks.LookLabels
 import com.prism.music.tr
 import desktop.data.backup.BackupPart
+import desktop.data.backup.PhoneTransferOutcome
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,6 +63,8 @@ class BackupActions(
     val partsOfPassword: (File, CharArray?) -> Set<BackupPart> = { f, _ -> partsOf(f) },
     /** The phone's restore with a password (null: none needed). */
     val stagePassword: (File, CharArray?) -> Unit = { f, _ -> stage(f) },
+    /** Transfer everything compatible from a USB-connected phone; null hides the row. Blocks (run off the UI thread). */
+    val transferFromPhone: (() -> PhoneTransferOutcome)? = null,
 )
 
 /** The desktop's words for backing up (phone strings where they fit, else `d_` ones). */
@@ -115,9 +118,12 @@ object BackupWords {
 object BackupTags {
     const val BACK_UP = "backup_back_up"
     const val RESTORE = "backup_restore"
+    const val TRANSFER = "backup_transfer_from_phone"
     const val PICK_DIALOG = "backup_pick"
     const val CHOOSE_WHERE = "backup_choose_where"
     const val CONFIRM = "backup_confirm_restore"
+    const val TRANSFER_ASK = "backup_transfer_ask"
+    const val TRANSFER_CONFIRM = "backup_transfer_confirm"
     const val MESSAGE = "backup_message"
     const val OK = "backup_ok"
     const val WORKING = "backup_working"
@@ -132,12 +138,16 @@ private sealed interface BackupStep {
     data class Working(val text: String) : BackupStep
     data class AskPassword(val file: File) : BackupStep
     data class ConfirmRestore(val file: File, val parts: Set<BackupPart>, val password: CharArray?) : BackupStep
+    data object ConfirmTransfer : BackupStep
     data class Message(val text: String, val then: (() -> Unit)? = null) : BackupStep
 }
 
 /** The two flows and their dialogs: [backUp] and [restore] start them; [Dialogs] draws whichever is open. */
 class BackupFlows internal constructor(private val actions: BackupActions, private val launch: (suspend () -> Unit) -> Unit) {
     private var step by mutableStateOf<BackupStep>(BackupStep.Idle)
+
+    /** Whether this build can transfer from a phone over USB. */
+    val transferAvailable: Boolean get() = actions.transferFromPhone != null
 
     /** Back up: pick the parts, then where to save the file. */
     fun backUp() { step = BackupStep.Picking(BackupWords.DEFAULT_PARTS) }
@@ -147,6 +157,27 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
         val file = actions.pickOpen() ?: return
         if (actions.isEncrypted(file)) { step = BackupStep.AskPassword(file); return }
         readParts(file, null)
+    }
+
+    /** Transfer from a USB-connected phone: confirm, sync the changed entries, then restart into them. */
+    fun transferFromPhone() {
+        if (actions.transferFromPhone == null) return
+        step = BackupStep.ConfirmTransfer
+    }
+
+    private fun runTransfer() {
+        val transfer = actions.transferFromPhone ?: return
+        step = BackupStep.Working(tr(R.string.d_transfer_working))
+        launch {
+            val r = runCatching { withContext(actions.io) { transfer() } }
+            val e = r.exceptionOrNull()
+            step = when {
+                e != null -> BackupStep.Message(tr(R.string.d_transfer_failed, e.message ?: tr(R.string.d_transfer_bad_data)))
+                r.getOrNull() == PhoneTransferOutcome.UpToDate -> BackupStep.Message(tr(R.string.d_transfer_up_to_date))
+                actions.canRelaunch -> { actions.restart(); BackupStep.Working(tr(R.string.restoring)) }
+                else -> BackupStep.Message(tr(R.string.d_restore_open_again), then = actions.restart)
+            }
+        }
     }
 
     private fun readParts(file: File, password: CharArray?) {
@@ -230,6 +261,18 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
                 confirmButton = {
                     TextButton(onClick = { confirmRestore(s.file, s.password) }, enabled = s.parts.isNotEmpty(), modifier = Modifier.testTag(BackupTags.OK)) {
                         Text(tr(R.string.restore))
+                    }
+                },
+                dismissButton = { TextButton(onClick = { step = BackupStep.Idle }) { Text(tr(R.string.cancel)) } },
+            )
+            is BackupStep.ConfirmTransfer -> AlertDialog(
+                onDismissRequest = { step = BackupStep.Idle },
+                modifier = Modifier.testTag(BackupTags.TRANSFER_ASK),
+                title = { Text(tr(R.string.d_transfer_ask_title)) },
+                text = { Text(tr(R.string.d_transfer_ask_text)) },
+                confirmButton = {
+                    TextButton(onClick = { runTransfer() }, modifier = Modifier.testTag(BackupTags.TRANSFER_CONFIRM)) {
+                        Text(tr(R.string.d_transfer_button))
                     }
                 },
                 dismissButton = { TextButton(onClick = { step = BackupStep.Idle }) { Text(tr(R.string.cancel)) } },

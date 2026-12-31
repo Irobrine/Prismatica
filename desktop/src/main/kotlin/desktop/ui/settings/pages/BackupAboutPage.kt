@@ -99,6 +99,10 @@ object BackupAboutPage : PageSpec {
                     tr(R.string.restore_from_a_backup), Modifier.testTag(BackupTags.RESTORE), info = tr(R.string.replaces_what_the_backup_holds_then),
                     action = true, onClick = backups::restore,
                 )
+                if (backups.transferAvailable) LinkRow(
+                    tr(R.string.d_transfer_from_phone), Modifier.testTag(BackupTags.TRANSFER),
+                    info = tr(R.string.d_transfer_from_phone_info), action = true, onClick = backups::transferFromPhone,
+                )
             }
             Group(tr(R.string.about_3), info = tr(R.string.d_override_about_data_info)) {
                 ctx.actions.openGuide?.let { open ->

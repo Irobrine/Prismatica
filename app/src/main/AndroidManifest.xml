@@ -469,6 +469,14 @@
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
 
+        <!-- USB transfer to the desktop (Settings → Backup & about → Transfer from phone): adb's shell user reads
+             the phone's compatible backup entries with `content read`; other apps are refused. -->
+        <provider
+            android:name=".data.TransferProvider"
+            android:authorities="${applicationId}.transfer"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
         <!-- The family door (1.9.1): other Prism apps ask what's playing, share a look and so on. It answers no one else:
              FamilyDoorProvider checks the caller's family card on every call. -->
         <provider

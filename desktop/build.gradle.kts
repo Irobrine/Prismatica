@@ -57,6 +57,8 @@ val copyShared by tasks.registering(Sync::class) {
             "com/prism/music/data/BestPart.kt",
             // Password-sealed backups (the phone's format): opened here so a protected phone backup restores too.
             "com/prism/music/data/BackupCrypto.kt",
+            // What the phone offers over USB (desktop Backup & about → Transfer from phone): entries and fingerprints.
+            "com/prism/music/data/TransferManifest.kt",
             "com/prism/music/data/soundproof/SoundProofModels.kt",
             "com/prism/music/data/PlaylistAdded.kt",
             "com/prism/music/data/VideoListSongs.kt",

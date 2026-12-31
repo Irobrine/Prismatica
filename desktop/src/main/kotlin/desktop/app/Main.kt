@@ -531,6 +531,7 @@ fun main(args: Array<String>) {
             val libraryImporter = remember { database?.let { desktop.data.backup.LibraryImporter(it, appScope) } }
             // Backing up and restoring (Settings → Backup & about): the phone's format both ways; a restore goes in place
             // at the next start (desktop.data.backup.PendingRestore), so Prism quits (and starts again) after one is staged.
+            val phoneTransfer = remember(dataDir) { desktop.data.backup.PhoneUsbTransfer(dataDir) }
             val backups = remember {
                 val writer = desktop.data.backup.DesktopBackup(dataDir, database, settingsRepo, versionName = BuildInfo.VERSION)
                 desktop.ui.settings.pages.BackupActions(
@@ -543,6 +544,7 @@ fun main(args: Array<String>) {
                     isEncrypted = desktop.data.backup.BackupRestore::isEncrypted,
                     partsOfPassword = { f, p -> desktop.data.backup.BackupRestore.partsOf(f, p) },
                     stagePassword = { f, p -> desktop.data.backup.BackupRestore.stage(f, dataDir, p) },
+                    transferFromPhone = { phoneTransfer.sync() },
                 )
             }
             // Spotify with the listener's own developer app (B6): sealed tokens in accounts\spotify_auth.bin (DPAPI),

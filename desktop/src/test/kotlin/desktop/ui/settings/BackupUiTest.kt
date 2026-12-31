@@ -16,6 +16,8 @@ import com.prism.music.data.prefs.SettingsRepository
 import com.prism.music.ui.theme.LocalContainer
 import desktop.data.backup.BackupPart
 import desktop.data.backup.PhoneBackupException
+import desktop.data.backup.PhoneTransferException
+import desktop.data.backup.PhoneTransferOutcome
 import desktop.test.TestSettings
 import desktop.ui.settings.pages.BackupActions
 import desktop.ui.settings.pages.BackupTags
@@ -45,6 +47,7 @@ class BackupUiTest {
         parts: (File) -> Set<BackupPart> = { setOf(BackupPart.SETTINGS, BackupPart.HISTORY) },
         stage: (File) -> Unit = { staged = it },
         canRelaunch: Boolean = true,
+        transfer: (() -> PhoneTransferOutcome)? = null,
     ) = BackupActions(
         export = { f, p -> exported = f to p },
         estimate = { 3L * 1_048_576 },
@@ -55,6 +58,7 @@ class BackupUiTest {
         pickSave = { save },
         pickOpen = { open },
         io = Dispatchers.Unconfined,
+        transferFromPhone = transfer,
     )
 
     private fun show(actions: BackupActions?, repo: SettingsRepository = TestSettings.fresh()) {
@@ -154,5 +158,35 @@ class BackupUiTest {
         show(null)
         rule.onNodeWithTag(BackupTags.BACK_UP).assertDoesNotExist()
         assertTrue(true)
+    }
+
+    @Test fun transferringFromAPhoneConfirmsThenStagesAndRestarts() {
+        show(actions(transfer = { PhoneTransferOutcome.Staged(updated = 2, removed = 0, bytes = 1024) }))
+        rule.onNodeWithTag(BackupTags.TRANSFER).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(BackupTags.TRANSFER_ASK).assertIsDisplayed()
+        rule.onNodeWithTag(BackupTags.TRANSFER_CONFIRM).performClick()
+        rule.waitForIdle()
+        assertEquals(1, restarted)
+    }
+
+    @Test fun aPhoneThatIsUpToDateSaysSoAndDoesntRestart() {
+        show(actions(transfer = { PhoneTransferOutcome.UpToDate }))
+        rule.onNodeWithTag(BackupTags.TRANSFER).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(BackupTags.TRANSFER_CONFIRM).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Your phone and this computer are already up to date.").assertIsDisplayed()
+        assertEquals(0, restarted)
+    }
+
+    @Test fun aPhoneTransferThatFailsIsSaidPlainly() {
+        show(actions(transfer = { throw PhoneTransferException("No phone is connected") }))
+        rule.onNodeWithTag(BackupTags.TRANSFER).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(BackupTags.TRANSFER_CONFIRM).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Couldn't transfer from your phone: No phone is connected").assertIsDisplayed()
+        assertEquals(0, restarted)
     }
 }
