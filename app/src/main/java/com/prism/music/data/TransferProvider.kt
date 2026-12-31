@@ -46,6 +46,10 @@ class TransferProvider : ContentProvider() {
             what == "bundle" -> decodeNames(uri.getQueryParameter("names"))
             else -> error("unknown transfer resource: $what")
         }
+        val offset = uri.getQueryParameter("offset")?.toLongOrNull() ?: 0L
+        if (what == "bundle" && offset > 0 && (names == null || names.size != 1)) {
+            error("a resumed transfer needs exactly one entry")
+        }
         val pipe = ParcelFileDescriptor.createPipe()
         val read = pipe[0]
         val write = pipe[1]
@@ -57,7 +61,7 @@ class TransferProvider : ContentProvider() {
                     out.write(InnerTube.json.encodeToString(TransferManifest.serializer(), manifest).toByteArray())
                     out.flush()
                 } else {
-                    runBlocking { c.backup.exportTransfer(out, names) }
+                    runBlocking { c.backup.exportTransfer(out, names, offset) }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "transfer failed: $t")

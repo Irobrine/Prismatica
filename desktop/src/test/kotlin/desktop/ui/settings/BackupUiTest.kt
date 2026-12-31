@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,10 +19,12 @@ import desktop.data.backup.BackupPart
 import desktop.data.backup.PhoneBackupException
 import desktop.data.backup.PhoneTransferException
 import desktop.data.backup.PhoneTransferOutcome
+import desktop.data.backup.PhoneTransferProgress
 import desktop.test.TestSettings
 import desktop.ui.settings.pages.BackupActions
 import desktop.ui.settings.pages.BackupTags
 import desktop.ui.theme.PrismDesktopTheme
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,6 +33,8 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Settings → Backup & about → Backup: picking the parts, saving, restoring (with the file dialogs stood in for). */
 @OptIn(ExperimentalTestApi::class)
@@ -47,7 +52,8 @@ class BackupUiTest {
         parts: (File) -> Set<BackupPart> = { setOf(BackupPart.SETTINGS, BackupPart.HISTORY) },
         stage: (File) -> Unit = { staged = it },
         canRelaunch: Boolean = true,
-        transfer: (() -> PhoneTransferOutcome)? = null,
+        transfer: (((PhoneTransferProgress) -> Unit) -> PhoneTransferOutcome)? = null,
+        io: CoroutineDispatcher = Dispatchers.Unconfined,
     ) = BackupActions(
         export = { f, p -> exported = f to p },
         estimate = { 3L * 1_048_576 },
@@ -57,7 +63,7 @@ class BackupUiTest {
         canRelaunch = canRelaunch,
         pickSave = { save },
         pickOpen = { open },
-        io = Dispatchers.Unconfined,
+        io = io,
         transferFromPhone = transfer,
     )
 
@@ -188,5 +194,24 @@ class BackupUiTest {
         rule.waitForIdle()
         rule.onNodeWithText("Couldn't transfer from your phone: No phone is connected").assertIsDisplayed()
         assertEquals(0, restarted)
+    }
+
+    @Test fun aPhoneTransferShowsItsProgressWhileItRuns() {
+        val release = CountDownLatch(1)
+        show(actions(io = Dispatchers.Default, transfer = { onProgress ->
+            onProgress(PhoneTransferProgress(50L * 1_048_576, 100L * 1_048_576, 1, 4, "files/looks/x", false))
+            release.await(5, TimeUnit.SECONDS)
+            PhoneTransferOutcome.UpToDate
+        }))
+        rule.onNodeWithTag(BackupTags.TRANSFER).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(BackupTags.TRANSFER_CONFIRM).performClick()
+        try {
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag(BackupTags.TRANSFER_PROGRESS).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("50 MB of 100 MB (50%)").assertIsDisplayed()
+        } finally {
+            release.countDown()
+        }
+        rule.waitForIdle()
     }
 }

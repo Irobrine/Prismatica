@@ -1,21 +1,40 @@
 package desktop.data.backup
 
 import com.prism.music.R
+import com.prism.music.data.TransferEntry
 import com.prism.music.data.TransferManifest
+import com.prism.music.data.TransferWire
 import com.prism.music.tr
 import desktop.sync.Adb
 import desktop.sync.AdbDevice
 import desktop.sync.AdbResult
 import desktop.sync.ProcessAdbRunner
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Base64
 import java.util.concurrent.TimeUnit
-import java.util.zip.CRC32
-import java.util.zip.ZipException
-import java.util.zip.ZipFile
 import kotlin.concurrent.thread
+
+/** What a phone transfer is doing right now, for the progress display. */
+data class PhoneTransferProgress(
+    val bytesDone: Long,
+    val bytesTotal: Long,
+    val entriesDone: Int,
+    val entriesTotal: Int,
+    val currentName: String? = null,
+    /** True when a partly transferred entry is being continued where it stopped. */
+    val resumed: Boolean = false,
+)
 
 /** What a phone transfer did. */
 sealed interface PhoneTransferOutcome {
@@ -33,8 +52,8 @@ class PhoneTransferException(message: String, cause: Throwable? = null) : IOExce
 interface PhoneTransferAdb {
     fun listDevices(adb: String): AdbResult
     fun capture(adb: String, args: List<String>): AdbResult
-    /** Runs adb and writes its stdout bytes to [to] (binary safe); returns the exit code and stderr as output. */
-    fun stream(adb: String, args: List<String>, to: File, timeoutMs: Long): AdbResult
+    /** Runs adb and lets [read] consume its stdout as it arrives; returns the exit code and stderr as output. */
+    fun stream(adb: String, args: List<String>, timeoutMs: Long, read: (InputStream) -> Unit): AdbResult
 }
 
 /** The real `adb` process: text commands through [ProcessAdbRunner], binary reads through `exec-out`. */
@@ -43,7 +62,7 @@ object ProcessPhoneTransferAdb : PhoneTransferAdb {
 
     override fun capture(adb: String, args: List<String>): AdbResult = ProcessAdbRunner.run(adb, args, 10_000)
 
-    override fun stream(adb: String, args: List<String>, to: File, timeoutMs: Long): AdbResult {
+    override fun stream(adb: String, args: List<String>, timeoutMs: Long, read: (InputStream) -> Unit): AdbResult {
         val process = try {
             ProcessBuilder(listOf(adb) + args).start()
         } catch (e: Exception) {
@@ -69,9 +88,7 @@ object ProcessPhoneTransferAdb : PhoneTransferAdb {
             }
         }
         return try {
-            process.inputStream.use { input ->
-                to.outputStream().buffered().use { out -> input.copyTo(out, 64 * 1024) }
-            }
+            process.inputStream.use { input -> read(input) }
             if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
                 runCatching { process.destroyForcibly() }
                 AdbResult(-1, err.toString(), timedOut = true)
@@ -79,6 +96,9 @@ object ProcessPhoneTransferAdb : PhoneTransferAdb {
                 errThread.join(500)
                 AdbResult(process.exitValue(), err.toString())
             }
+        } catch (e: PhoneTransferException) {
+            runCatching { process.destroyForcibly() }
+            throw e
         } catch (e: Exception) {
             runCatching { process.destroyForcibly() }
             AdbResult(-1, err.toString(), error = e.message)
@@ -89,16 +109,26 @@ object ProcessPhoneTransferAdb : PhoneTransferAdb {
     }
 }
 
+@Serializable
+private data class CompletedLine(val name: String, val sig: String)
+
+@Serializable
+private data class PartialMeta(val sig: String)
+
+private data class FrameHeader(val name: String, val total: Long, val start: Long)
+
 /**
- * Transfers a phone's compatible data to this computer over USB debugging (`adb`), in the phone backup format:
- * Settings & Looks, Library, History, Scan results, Downloads and Sing vocal stems. Sign-ins (Accounts) and the
- * phone's own models never travel.
+ * Transfers a phone's compatible data to this computer over USB debugging (`adb`): Settings & Looks, Library,
+ * History, Scan results, Downloads and Sing vocal stems. Sign-ins (Accounts) and the phone's own models never travel.
  *
- * The phone's [TransferProvider] exposes a [TransferManifest] and streams a backup zip with only the entries the
- * computer asks for. This class keeps the entries it already has under `<data>/phone-transfer/entries`, compares
- * fingerprints, asks only for entries that changed (or appeared), removes entries the phone no longer has, and stages
- * the resulting backup with [BackupRestore.stageTransfer]. A second transfer is therefore a sync, not a second copy
- * of every download and stem.
+ * The phone's [TransferProvider] exposes a [TransferManifest] and streams a [TransferWire] bundle with only the
+ * entries the computer asks for, raw and uncompressed. This class keeps complete entries under
+ * `<data>/phone-transfer/entries`, compares fingerprints, asks only for entries that changed (or appeared), and stages
+ * the cache with [BackupRestore.stageTransfer]. A second transfer is therefore a sync, not a second copy of every
+ * download and stem.
+ *
+ * An interrupted transfer leaves complete entries in the cache and the current entry in `partials/`; the next run
+ * resumes that entry from its byte offset and skips the entries already saved, even if the phone was unplugged.
  */
 class PhoneUsbTransfer(
     private val dataDir: File,
@@ -108,12 +138,15 @@ class PhoneUsbTransfer(
 ) {
     private val cacheDir = File(dataDir, "phone-transfer")
     private val entriesDir = File(cacheDir, "entries")
+    private val partialDir = File(cacheDir, "partials")
+    private val partialMetaDir = File(cacheDir, "partial-meta")
     private val cachedManifestFile = File(cacheDir, "manifest.json")
+    private val completedLogFile = File(cacheDir, "completed.log")
     private val backupManifestFile = File(cacheDir, "prism-backup.json")
     private val authorityFile = File(cacheDir, "authority.txt")
 
     /** Runs a transfer (blocking; call off the UI thread). Throws [PhoneTransferException] in the listener's words. */
-    fun sync(): PhoneTransferOutcome {
+    fun sync(progress: (PhoneTransferProgress) -> Unit = {}): PhoneTransferOutcome {
         cacheDir.mkdirs()
         val adbPath = findAdb() ?: throw PhoneTransferException(tr(R.string.d_transfer_no_adb))
         val device = pickDevice(adbPath)
@@ -121,39 +154,118 @@ class PhoneUsbTransfer(
         validateManifest(remote)
         val remoteByName = remote.entries.associateBy { it.name }
         val cached = loadCachedManifest()
-        val cachedByName = cached?.entries?.associateBy { it.name }.orEmpty()
-        val changed = remote.entries.filter { e ->
-            val old = cachedByName[e.name]
-            val file = cacheFile(e.name)
-            old == null || old.sig != e.sig || !file.isFile || (e.size >= 0 && file.length() != e.size)
+        val logLines = readCompletedLog()
+        val hadLog = logLines.isNotEmpty()
+        val stored = LinkedHashMap<String, String>()
+        cached?.entries?.forEach { stored[it.name] = it.sig }
+        logLines.forEach { stored[it.name] = it.sig }
+        fun isComplete(e: TransferEntry): Boolean {
+            if (stored[e.name] != e.sig) return false
+            val f = cacheFile(e.name)
+            return f.isFile && (e.size < 0 || f.length() == e.size)
         }
-        val deleted = cached?.entries?.map { it.name }?.filter { it !in remoteByName }.orEmpty()
-        val first = cached == null || !backupManifestFile.isFile
-        val tempZip = File(cacheDir, "transfer.tmp.zip")
+        val changed = remote.entries.filterNot(::isComplete)
+        val deleted = stored.keys.filter { it !in remoteByName }
+        val needsStage = changed.isNotEmpty() || deleted.isNotEmpty() || cached == null || !backupManifestFile.isFile || hadLog
+        if (!needsStage) return PhoneTransferOutcome.UpToDate
+
+        // Entries that have a matching partial are continued from its length; anything stale starts over.
+        data class FetchPlan(val entry: TransferEntry, val resumeOffset: Long)
+        val plans = ArrayList<FetchPlan>()
+        for (e in changed) {
+            val partial = partialFile(e.name)
+            val meta = readPartialMeta(e.name)
+            val length = if (partial.isFile) partial.length() else 0L
+            val canResume = meta?.sig == e.sig && length > 0 && (e.size < 0 || length <= e.size)
+            if (canResume) {
+                plans += FetchPlan(e, length)
+            } else {
+                deletePartial(e.name)
+                plans += FetchPlan(e, 0L)
+            }
+        }
+        val resumed = plans.any { it.resumeOffset > 0 }
+        var totalBytes = plans.filter { it.entry.size >= 0 }.sumOf { it.entry.size }
+        val unknownTotals = HashMap<String, Long>()
+        var doneBytes = plans.sumOf { it.resumeOffset }
         var transferred = 0L
+        var entriesDone = 0
+        val entriesTotal = plans.size
+        var currentName: String? = null
+        var lastReport = 0L
+        fun report(force: Boolean = false) {
+            val now = System.nanoTime()
+            if (!force && now - lastReport < 100_000_000L) return
+            lastReport = now
+            progress(
+                PhoneTransferProgress(
+                    bytesDone = doneBytes,
+                    bytesTotal = maxOf(totalBytes, doneBytes),
+                    entriesDone = entriesDone,
+                    entriesTotal = entriesTotal,
+                    currentName = currentName,
+                    resumed = resumed,
+                ),
+            )
+        }
+        report(true)
+        val onManifest: (String) -> Unit = { text ->
+            val temp = File(cacheDir, "prism-backup.json.tmp")
+            temp.writeText(text)
+            moveReplacing(temp, backupManifestFile)
+        }
+        val onEntryStart: (TransferEntry, Long, Long) -> Unit = { e, total, _ ->
+            if (e.size < 0 && unknownTotals.put(e.name, total) == null) totalBytes += total
+            currentName = e.name
+            report(true)
+        }
+        val onBytes: (Long) -> Unit = { n ->
+            doneBytes += n
+            transferred += n
+            report(false)
+        }
+        val logWriter = if (plans.isNotEmpty()) {
+            completedLogFile.parentFile?.mkdirs()
+            FileOutputStream(completedLogFile, true).bufferedWriter(Charsets.UTF_8)
+        } else null
+        val onEntryDone: (TransferEntry) -> Unit = { e ->
+            entriesDone++
+            currentName = null
+            logWriter?.let { w ->
+                w.write(JSON.encodeToString(CompletedLine.serializer(), CompletedLine(e.name, e.sig)))
+                w.newLine()
+                w.flush()
+            }
+            report(true)
+        }
         try {
-            if (first) {
-                entriesDir.deleteRecursively()
-                entriesDir.mkdirs()
-                fetchBundle(adbPath, device.serial, authority, null, tempZip)
-                transferred += tempZip.length()
-                extractBundle(tempZip, remote.entries.map { it.name }.toSet())
-            } else if (changed.isNotEmpty() || deleted.isNotEmpty()) {
-                val batches = if (changed.isEmpty()) listOf(emptyList()) else batch(changed.map { it.name })
-                for (names in batches) {
-                    fetchBundle(adbPath, device.serial, authority, names, tempZip)
-                    transferred += tempZip.length()
-                    extractBundle(tempZip, names.toSet())
+            val allEntriesNeeded = plans.isNotEmpty() && plans.size == remote.entries.size && plans.all { it.resumeOffset == 0L }
+            if (allEntriesNeeded) {
+                // The first transfer (or every entry changed): one request for everything, as before.
+                fetchBundle(adbPath, device.serial, authority, null, 0L, remoteByName, onManifest, onEntryStart, onBytes, onEntryDone)
+            } else {
+                val fresh = plans.filter { it.resumeOffset == 0L }.map { it.entry.name }
+                for (names in batch(fresh)) {
+                    fetchBundle(adbPath, device.serial, authority, names, 0L, remoteByName, onManifest, onEntryStart, onBytes, onEntryDone)
+                }
+                for (plan in plans) {
+                    if (plan.resumeOffset <= 0L) continue
+                    fetchBundle(
+                        adbPath, device.serial, authority, listOf(plan.entry.name), plan.resumeOffset,
+                        remoteByName, onManifest, onEntryStart, onBytes, onEntryDone,
+                    )
                 }
             }
+            if (plans.isEmpty() && !backupManifestFile.isFile) {
+                fetchBundle(adbPath, device.serial, authority, emptyList(), 0L, remoteByName, onManifest, onEntryStart, onBytes, onEntryDone)
+            }
         } finally {
-            tempZip.delete()
+            runCatching { logWriter?.close() }
         }
         for (e in remote.entries) {
             val f = cacheFile(e.name)
             if (!f.isFile || (e.size >= 0 && f.length() != e.size)) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
         }
-        if (!first && changed.isEmpty() && deleted.isEmpty()) return PhoneTransferOutcome.UpToDate
         try {
             BackupRestore.stageTransfer(entriesDir, backupManifestFile, remote.entries, dataDir)
         } catch (e: PhoneBackupException) {
@@ -164,6 +276,9 @@ class PhoneUsbTransfer(
             val rel = f.relativeTo(entriesDir).invariantSeparatorsPath
             if (rel !in remoteByName) runCatching { f.delete() }
         }
+        runCatching { partialDir.deleteRecursively() }
+        runCatching { partialMetaDir.deleteRecursively() }
+        runCatching { completedLogFile.delete() }
         writeCachedManifest(remote)
         return PhoneTransferOutcome.Staged(updated = changed.size, removed = deleted.size, bytes = transferred)
     }
@@ -189,137 +304,172 @@ class PhoneUsbTransfer(
     }
 
     private fun readManifest(adbPath: String, serial: String): Pair<TransferManifest, String> {
-        val tmp = File(cacheDir, "manifest.tmp")
-        try {
-            for (authority in candidateAuthorities(adbPath, serial)) {
-                tmp.delete()
-                val uri = "content://$authority/manifest"
-                val r = adb.stream(adbPath, listOf("-s", serial, "exec-out", "content", "read", "--uri", uri), tmp, 60_000)
-                if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic))
-                val text = runCatching { tmp.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
-                val parsed = if (r.ok && text.isNotBlank()) {
-                    runCatching { JSON.decodeFromString(TransferManifest.serializer(), text) }.getOrNull()
-                } else null
-                if (parsed != null) {
-                    if (parsed.version > TransferManifest.VERSION) throw PhoneTransferException(tr(R.string.d_transfer_phone_newer))
-                    runCatching { authorityFile.writeText(authority) }
-                    return parsed to authority
+        for (authority in candidateAuthorities(adbPath, serial)) {
+            val uri = "content://$authority/manifest"
+            val out = java.io.ByteArrayOutputStream()
+            val r = adb.stream(adbPath, listOf("-s", serial, "exec-out", "content", "read", "--uri", uri), 60_000) { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (out.size() + n > MANIFEST_MAX) throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
+                    out.write(buf, 0, n)
                 }
             }
-        } finally {
-            tmp.delete()
+            if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic))
+            val text = out.toString(Charsets.UTF_8.name())
+            val parsed = if (r.ok && text.isNotBlank()) {
+                runCatching { JSON.decodeFromString(TransferManifest.serializer(), text) }.getOrNull()
+            } else null
+            if (parsed != null) {
+                if (parsed.version > TransferManifest.VERSION) throw PhoneTransferException(tr(R.string.d_transfer_phone_newer))
+                if (parsed.version < TransferManifest.VERSION) throw PhoneTransferException(tr(R.string.d_transfer_update_phone))
+                runCatching { authorityFile.writeText(authority) }
+                return parsed to authority
+            }
         }
         throw PhoneTransferException(tr(R.string.d_transfer_no_app))
     }
 
     private fun validateManifest(m: TransferManifest) {
         if (m.version > TransferManifest.VERSION) throw PhoneTransferException(tr(R.string.d_transfer_phone_newer))
+        if (m.version < TransferManifest.VERSION) throw PhoneTransferException(tr(R.string.d_transfer_update_phone))
         val names = m.entries.map { it.name }
         if (names.size != names.toSet().size || names.any { !BackupRestore.safeName(it) }) {
             throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
         }
     }
 
-    private fun fetchBundle(adbPath: String, serial: String, authority: String, names: List<String>?, to: File) {
+    private fun fetchBundle(
+        adbPath: String,
+        serial: String,
+        authority: String,
+        names: List<String>?,
+        offset: Long,
+        remoteByName: Map<String, TransferEntry>,
+        onManifest: (String) -> Unit,
+        onEntryStart: (TransferEntry, Long, Long) -> Unit,
+        onBytes: (Long) -> Unit,
+        onEntryDone: (TransferEntry) -> Unit,
+    ) {
         val query = if (names == null) "all=1" else {
             val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(names.joinToString("\n").toByteArray(Charsets.UTF_8))
-            "names=$encoded"
+            "names=$encoded" + if (offset > 0) "&offset=$offset" else ""
         }
         val uri = "content://$authority/bundle?$query"
-        val r = adb.stream(adbPath, listOf("-s", serial, "exec-out", "content", "read", "--uri", uri), to, TRANSFER_TIMEOUT_MS)
-        if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic))
-        if (!r.ok) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic))
-    }
-
-    /** Unpacks the manifest and [allowed] entries from a transfer bundle into the cache. */
-    private fun extractBundle(zip: File, allowed: Set<String>) {
-        val zf = try {
-            ZipFile(zip)
-        } catch (e: ZipException) {
-            throw PhoneTransferException(tr(R.string.d_transfer_bad_data), e)
-        } catch (e: IOException) {
-            throw PhoneTransferException(tr(R.string.d_transfer_bad_data), e)
-        }
-        zf.use { z ->
-            val seen = HashSet<String>()
-            var manifestBytes: ByteArray? = null
-            for (e in z.entries().asSequence().filter { !it.isDirectory }) {
-                if (!seen.add(e.name)) throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
-                if (e.name == PhoneBackup.MANIFEST) {
-                    manifestBytes = readEntry(z, e, MANIFEST_MAX)
+        val requested = names?.toSet()
+        val expectedStarts = names?.associateWith { if (names.size == 1) offset else 0L }.orEmpty()
+        val seen = HashSet<String>()
+        val r = adb.stream(adbPath, listOf("-s", serial, "exec-out", "content", "read", "--uri", uri), TRANSFER_TIMEOUT_MS) { raw ->
+            val input = DataInputStream(raw.buffered(256 * 1024))
+            val magic = ByteArray(TransferWire.MAGIC.length)
+            readExactly(input, magic, 0, magic.size)
+            if (!magic.contentEquals(TransferWire.MAGIC.toByteArray(Charsets.UTF_8))) throw badData()
+            var sawManifest = false
+            while (true) {
+                val header = readFrameHeader(input) ?: break
+                if (header.name == TransferWire.MANIFEST_ENTRY) {
+                    if (header.start != 0L || header.total < 0 || header.total > MANIFEST_MAX) throw badData()
+                    val bytes = ByteArray(header.total.toInt())
+                    readExactly(input, bytes, 0, bytes.size)
+                    val text = bytes.toString(Charsets.UTF_8)
+                    validateBackupManifest(text)
+                    onManifest(text)
+                    sawManifest = true
                     continue
                 }
-                if (e.name !in allowed || !BackupRestore.safeName(e.name)) continue
-                val target = cacheFile(e.name)
-                val temp = File(target.parentFile, target.name + ".tmp")
-                temp.parentFile.mkdirs()
-                try {
-                    copyChecked(z, e, temp, MAX_ENTRY)
-                    if (!temp.renameTo(target)) {
-                        temp.copyTo(target, overwrite = true)
-                        temp.delete()
-                    }
-                } finally {
-                    temp.delete()
+                val e = remoteByName[header.name] ?: throw badData()
+                if (!BackupRestore.safeName(header.name)) throw badData()
+                if (requested != null && header.name !in requested) throw badData()
+                if (!seen.add(header.name)) throw badData()
+                val expectedStart = expectedStarts[header.name] ?: 0L
+                if (header.start != expectedStart || header.total < 0 || header.total > MAX_ENTRY || header.start > header.total) throw badData()
+                if (e.size >= 0 && header.total != e.size) throw badData()
+                onEntryStart(e, header.total, header.start)
+                val partial = partialFile(header.name)
+                partial.parentFile.mkdirs()
+                if (header.start == 0L) writePartialMeta(header.name, e.sig)
+                else if (!partial.isFile || partial.length() != header.start) throw badData()
+                FileOutputStream(partial, header.start > 0L).buffered(256 * 1024).use { out ->
+                    copyFramePayload(input, out, header.total - header.start, onBytes)
                 }
+                if (partial.length() != header.total) throw badData()
+                moveReplacing(partial, cacheFile(header.name))
+                deletePartialMeta(header.name)
+                onEntryDone(e)
             }
-            val bytes = manifestBytes ?: throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
-            val text = bytes.toString(Charsets.UTF_8)
-            val manifest = runCatching { JSON.decodeFromString(PhoneBackup.Manifest.serializer(), text) }.getOrElse {
-                throw PhoneTransferException(tr(R.string.d_transfer_bad_data), it)
-            }
-            if (manifest.app.isBlank() || manifest.bring || manifest.format > PhoneBackup.FORMAT) {
-                throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
-            }
-            val temp = File(backupManifestFile.parentFile, backupManifestFile.name + ".tmp")
-            temp.writeText(text)
-            if (!temp.renameTo(backupManifestFile)) {
-                temp.copyTo(backupManifestFile, overwrite = true)
-                temp.delete()
-            }
+            if (!sawManifest) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+        }
+        if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic))
+        if (!r.ok) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+        if (names != null) for (name in names) if (name !in seen) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+    }
+
+    private fun readFrameHeader(input: DataInputStream): FrameHeader? {
+        val first = input.read()
+        if (first < 0) return null
+        val rest = ByteArray(3)
+        readExactly(input, rest, 0, 3)
+        val nameLen = (first shl 24) or
+            ((rest[0].toInt() and 0xff) shl 16) or
+            ((rest[1].toInt() and 0xff) shl 8) or
+            (rest[2].toInt() and 0xff)
+        if (nameLen < 0 || nameLen > MAX_NAME_BYTES) throw badData()
+        val nameBytes = ByteArray(nameLen)
+        readExactly(input, nameBytes, 0, nameLen)
+        val total = readLongExact(input)
+        val start = readLongExact(input)
+        return FrameHeader(String(nameBytes, Charsets.UTF_8), total, start)
+    }
+
+    private fun readLongExact(input: DataInputStream): Long {
+        val b = ByteArray(8)
+        readExactly(input, b, 0, 8)
+        var v = 0L
+        for (i in 0 until 8) v = (v shl 8) or (b[i].toLong() and 0xff)
+        return v
+    }
+
+    private fun readExactly(input: InputStream, buf: ByteArray, off: Int, len: Int) {
+        var pos = off
+        val end = off + len
+        while (pos < end) {
+            val n = input.read(buf, pos, end - pos)
+            if (n < 0) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+            pos += n
         }
     }
 
-    private fun readEntry(z: ZipFile, e: java.util.zip.ZipEntry, max: Long): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        copyChecked(z, e, out, max)
-        return out.toByteArray()
-    }
-
-    private fun copyChecked(z: ZipFile, e: java.util.zip.ZipEntry, to: File, max: Long) {
-        to.outputStream().buffered().use { out -> copyChecked(z, e, out, max) }
-    }
-
-    private fun copyChecked(z: ZipFile, e: java.util.zip.ZipEntry, out: java.io.OutputStream, max: Long) {
-        val input = try {
-            z.getInputStream(e)
-        } catch (x: IOException) {
-            throw PhoneTransferException(tr(R.string.d_transfer_bad_data), x)
-        }
-        input.use { src ->
-            val crc = CRC32()
-            val buf = ByteArray(64 * 1024)
-            var total = 0L
-            while (true) {
-                val n = src.read(buf)
-                if (n < 0) break
-                total += n
-                if (total > max) throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
-                crc.update(buf, 0, n)
-                out.write(buf, 0, n)
-            }
-            if (e.size >= 0 && e.size != total) throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
-            if (e.crc >= 0 && e.crc != crc.value) throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
+    private fun copyFramePayload(input: InputStream, out: OutputStream, length: Long, onBytes: (Long) -> Unit) {
+        val buf = ByteArray(256 * 1024)
+        var remaining = length
+        while (remaining > 0) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+            if (n < 0) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+            out.write(buf, 0, n)
+            remaining -= n
+            onBytes(n.toLong())
         }
     }
+
+    private fun validateBackupManifest(text: String) {
+        val manifest = runCatching { JSON.decodeFromString(PhoneBackup.Manifest.serializer(), text) }.getOrElse {
+            throw PhoneTransferException(tr(R.string.d_transfer_bad_data), it)
+        }
+        if (manifest.app.isBlank() || manifest.bring || manifest.format > PhoneBackup.FORMAT || manifest.integrity != 0) {
+            throw badData()
+        }
+    }
+
+    private fun badData() = PhoneTransferException(tr(R.string.d_transfer_bad_data))
 
     private fun batch(names: List<String>): List<List<String>> {
         val out = ArrayList<List<String>>()
         var cur = ArrayList<String>()
         var bytes = 0
         for (name in names) {
-            val add = name.toByteArray(Charsets.UTF_8).size + 1
-            if (cur.isNotEmpty() && (cur.size >= 25 || bytes + add > 1500)) {
+            val add = ((name.toByteArray(Charsets.UTF_8).size + 1) * 4 / 3) + 1
+            if (cur.isNotEmpty() && (cur.size >= 200 || bytes + add > 6000)) {
                 out += cur
                 cur = ArrayList()
                 bytes = 0
@@ -333,6 +483,53 @@ class PhoneUsbTransfer(
 
     private fun cacheFile(name: String): File = File(entriesDir, name)
 
+    private fun partialFile(name: String): File = File(partialDir, name)
+
+    private fun partialMetaFile(name: String): File = File(partialMetaDir, name)
+
+    private fun readPartialMeta(name: String): PartialMeta? = runCatching {
+        val f = partialMetaFile(name)
+        if (!f.isFile) null else JSON.decodeFromString(PartialMeta.serializer(), f.readText())
+    }.getOrNull()
+
+    private fun writePartialMeta(name: String, sig: String) {
+        val f = partialMetaFile(name)
+        f.parentFile?.mkdirs()
+        runCatching { f.writeText(JSON.encodeToString(PartialMeta.serializer(), PartialMeta(sig))) }
+    }
+
+    private fun deletePartialMeta(name: String) {
+        runCatching { partialMetaFile(name).delete() }
+    }
+
+    private fun deletePartial(name: String) {
+        runCatching { partialFile(name).delete() }
+        deletePartialMeta(name)
+    }
+
+    private fun readCompletedLog(): List<CompletedLine> {
+        if (!completedLogFile.isFile) return emptyList()
+        return runCatching {
+            completedLogFile.readLines().mapNotNull { line ->
+                line.takeIf { it.isNotBlank() }?.let {
+                    runCatching { JSON.decodeFromString(CompletedLine.serializer(), it) }.getOrNull()
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun moveReplacing(from: File, to: File) {
+        to.parentFile?.mkdirs()
+        try {
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: IOException) {
+            from.copyTo(to, overwrite = true)
+            from.delete()
+        }
+    }
+
     private fun loadCachedManifest(): TransferManifest? = runCatching {
         cachedManifestFile.takeIf { it.isFile }?.let { JSON.decodeFromString(TransferManifest.serializer(), it.readText()) }
     }.getOrNull()
@@ -340,16 +537,14 @@ class PhoneUsbTransfer(
     private fun writeCachedManifest(m: TransferManifest) {
         val temp = File(cacheDir, "manifest.json.tmp")
         temp.writeText(JSON.encodeToString(TransferManifest.serializer(), m))
-        if (!temp.renameTo(cachedManifestFile)) {
-            temp.copyTo(cachedManifestFile, overwrite = true)
-            temp.delete()
-        }
+        moveReplacing(temp, cachedManifestFile)
     }
 
     companion object {
         val DEFAULT_AUTHORITIES = listOf("com.prismatica.music.transfer", "com.prism.music.transfer", "com.prismatica.music.dev.transfer")
         private const val MANIFEST_MAX = 32L * 1024 * 1024
         private const val MAX_ENTRY = 4L * 1024 * 1024 * 1024
+        private const val MAX_NAME_BYTES = 4096
         private const val TRANSFER_TIMEOUT_MS = 60 * 60_000L
         private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
     }

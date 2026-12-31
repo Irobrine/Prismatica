@@ -1,7 +1,9 @@
 package com.prism.music
 
 import com.prism.music.data.Backup
+import com.prism.music.data.TransferWire
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -11,9 +13,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.File
-import java.util.zip.ZipInputStream
 
 /** USB transfer to the desktop: everything compatible, never Accounts or phone-only models, and only changed entries. */
 @RunWith(RobolectricTestRunner::class)
@@ -23,16 +26,29 @@ class TransferBackupTest {
     private val files = app.filesDir
     private val data = files.parentFile!!
 
+    private data class Frame(val total: Long, val start: Long, val bytes: ByteArray)
+
     private fun put(rel: String, text: String) = File(data, rel).apply { parentFile?.mkdirs(); writeText(text) }
     private fun xml(body: String) = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n$body</map>\n"
 
-    private fun zipEntries(bytes: ByteArray): Map<String, ByteArray> {
-        val out = LinkedHashMap<String, ByteArray>()
-        ZipInputStream(bytes.inputStream()).use { z ->
-            while (true) {
-                val e = z.nextEntry ?: break
-                if (!e.isDirectory) out[e.name] = z.readBytes()
+    private fun frames(bytes: ByteArray): Map<String, Frame> {
+        val input = DataInputStream(ByteArrayInputStream(bytes))
+        val magic = ByteArray(TransferWire.MAGIC.length)
+        input.readFully(magic)
+        assertArrayEquals(TransferWire.MAGIC.toByteArray(Charsets.UTF_8), magic)
+        val out = LinkedHashMap<String, Frame>()
+        while (true) {
+            val nameLen = try {
+                input.readInt()
+            } catch (_: java.io.EOFException) {
+                break
             }
+            val name = String(ByteArray(nameLen).also(input::readFully), Charsets.UTF_8)
+            val total = input.readLong()
+            val start = input.readLong()
+            val payload = ByteArray((total - start).toInt())
+            input.readFully(payload)
+            out[name] = Frame(total, start, payload)
         }
         return out
     }
@@ -65,20 +81,30 @@ class TransferBackupTest {
                 assertFalse("$bad is not compatible with a computer", bad in names)
             }
 
-            // A subset bundle holds the manifest and only the entries asked for.
+            // A subset bundle holds the manifest and only the entries asked for, raw and uncompressed.
             val subset = ByteArrayOutputStream()
             c.backup.exportTransfer(subset, setOf("files/library/prism.json"))
-            val sub = zipEntries(subset.toByteArray())
-            assertEquals(setOf("prism-backup.json", "files/library/prism.json"), sub.keys)
-            val manifestText = sub.getValue("prism-backup.json").decodeToString()
+            val sub = frames(subset.toByteArray())
+            assertEquals(setOf(TransferWire.MANIFEST_ENTRY, "files/library/prism.json"), sub.keys)
+            val manifestText = sub.getValue(TransferWire.MANIFEST_ENTRY).bytes.decodeToString()
             assertFalse("the backup manifest never names Accounts", "\"ACCOUNTS\"" in manifestText)
             assertFalse("a transfer has no trailing integrity list to mismatch its subset", "\"integrity\":1" in manifestText)
             assertFalse("settings and sign-in files stay out of a subset", "settings.json" in sub)
+            val libraryBytes = File(data, "files/library/prism.json").readBytes()
+            assertArrayEquals(libraryBytes, sub.getValue("files/library/prism.json").bytes)
+
+            // A resumed entry starts at the requested byte offset and carries the rest.
+            val resumed = ByteArrayOutputStream()
+            c.backup.exportTransfer(resumed, setOf("files/library/prism.json"), offset = 5)
+            val part = frames(resumed.toByteArray()).getValue("files/library/prism.json")
+            assertEquals(5L, part.start)
+            assertEquals(libraryBytes.size.toLong(), part.total)
+            assertArrayEquals(libraryBytes.copyOfRange(5, libraryBytes.size), part.bytes)
 
             // The first transfer (all entries) has the stems and looks, and still no sign-ins or models.
             val full = ByteArrayOutputStream()
             c.backup.exportTransfer(full, null)
-            val all = zipEntries(full.toByteArray())
+            val all = frames(full.toByteArray())
             assertTrue("files/looks/my-one.json" in all)
             assertTrue("files/stems/song1.pcm" in all)
             assertTrue("shared_prefs/looks.xml" in all)

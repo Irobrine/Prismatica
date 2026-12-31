@@ -2,6 +2,7 @@ package desktop.data.backup
 
 import com.prism.music.data.TransferEntry
 import com.prism.music.data.TransferManifest
+import com.prism.music.data.TransferWire
 import desktop.data.TestDatabases
 import desktop.sync.AdbResult
 import kotlinx.serialization.json.Json
@@ -9,13 +10,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 private val testJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
 
@@ -24,8 +26,12 @@ class PhoneUsbTransferTest {
 
     private class FakePhone(val entries: MutableMap<String, ByteArray>, var parts: List<String> = listOf("SETTINGS", "LIBRARY", "HISTORY")) : PhoneTransferAdb {
         val requested = mutableListOf<List<String>?>()
+        val requestedOffsets = mutableListOf<Long>()
         var deviceLine = "List of devices attached\nPHONE123\tdevice model:Pixel_9\n"
         var authorityFound = true
+        /** Cut the next bundle stream after this many payload bytes of this entry, as an unplugged cable would. */
+        var cutEntry: String? = null
+        var cutAfter: Int = 0
 
         private fun manifest(): TransferManifest = TransferManifest(
             parts = parts,
@@ -40,29 +46,56 @@ class PhoneUsbTransferTest {
 
         override fun capture(adb: String, args: List<String>): AdbResult = AdbResult(0, "package:com.prismatica.music\n")
 
-        override fun stream(adb: String, args: List<String>, to: File, timeoutMs: Long): AdbResult {
+        override fun stream(adb: String, args: List<String>, timeoutMs: Long, read: (InputStream) -> Unit): AdbResult {
             val uri = URI(args[args.indexOf("--uri") + 1])
             val path = uri.path.trim('/')
             if (!authorityFound || uri.authority != "com.prismatica.music.transfer") return AdbResult(0, "Error: provider not found")
             if (path == "manifest") {
-                to.writeText(testJson.encodeToString(TransferManifest.serializer(), manifest()))
+                val bytes = testJson.encodeToString(TransferManifest.serializer(), manifest()).toByteArray()
+                read(ByteArrayInputStream(bytes))
                 return AdbResult(0, "")
             }
-            val names: List<String>? = if (uri.rawQuery == "all=1") null else {
-                val q = uri.rawQuery.substringAfter("names=", "")
+            val params = uri.rawQuery.orEmpty().split('&').filter { it.isNotEmpty() }.associate { p ->
+                val i = p.indexOf('=')
+                if (i < 0) p to "" else p.substring(0, i) to p.substring(i + 1)
+            }
+            val names: List<String>? = if (params["all"] == "1") null else {
+                val q = params["names"].orEmpty()
                 if (q.isEmpty()) emptyList() else String(Base64.getUrlDecoder().decode(q), Charsets.UTF_8).lines().filter { it.isNotEmpty() }
             }
+            val offset = params["offset"]?.toLongOrNull() ?: 0L
             requested += names
+            requestedOffsets += offset
             val out = ByteArrayOutputStream()
-            ZipOutputStream(out).use { z ->
-                fun put(name: String, bytes: ByteArray) {
-                    z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry()
-                }
-                put(PhoneBackup.MANIFEST, entries.getValue(PhoneBackup.MANIFEST))
-                val wanted = names ?: entries.keys.filter { it != PhoneBackup.MANIFEST }
-                for (name in wanted) entries[name]?.let { put(name, it) }
+            val d = DataOutputStream(out)
+            d.write(TransferWire.MAGIC.toByteArray(Charsets.UTF_8))
+            var cutAt = -1
+            fun put(name: String, bytes: ByteArray, start: Long) {
+                val nb = name.toByteArray(Charsets.UTF_8)
+                d.writeInt(nb.size)
+                d.write(nb)
+                d.writeLong(bytes.size.toLong())
+                d.writeLong(start)
+                if (name == cutEntry) cutAt = out.size() + cutAfter
+                d.write(bytes, start.toInt(), bytes.size - start.toInt())
             }
-            to.writeBytes(out.toByteArray())
+            val manifestBytes = entries.getValue(PhoneBackup.MANIFEST)
+            put(TransferWire.MANIFEST_ENTRY, manifestBytes, 0L)
+            val wanted = names ?: entries.keys.filter { it != PhoneBackup.MANIFEST }
+            for (name in wanted) {
+                val bytes = entries[name] ?: continue
+                val start = if (names != null && names.size == 1) offset else 0L
+                put(name, bytes, start)
+            }
+            d.flush()
+            val all = out.toByteArray()
+            if (cutEntry != null) {
+                cutEntry = null
+                val send = all.copyOfRange(0, minOf(cutAt, all.size))
+                read(ByteArrayInputStream(send))
+                return AdbResult(-1, "device offline")
+            }
+            read(ByteArrayInputStream(all))
             return AdbResult(0, "")
         }
     }
@@ -115,6 +148,40 @@ class PhoneUsbTransferTest {
         assertEquals(listOf(listOf("files/library/prism.json")), phone.requested.drop(1))
         assertTrue(PendingRestore.apply(data) is PendingRestore.Result.Done)
         assertTrue(File(data, "library/prism.json").readText().contains("Changed list"))
+    }
+
+    @Test fun anInterruptedTransferResumesThePartialEntryAndSkipsCompletedOnes() {
+        val work = File(BackupKit.newDataDir("phone-usb-resume-work"), "work").apply { mkdirs() }
+        val data = BackupKit.newDataDir("phone-usb-resume")
+        val entries = phoneEntries(work)
+        val big = ByteArray(300_000) { (it % 251).toByte() }
+        entries["files/looks/big.bin"] = big
+        val phone = FakePhone(entries)
+        val transfer = PhoneUsbTransfer(data, findAdb = { "adb" }, adb = phone)
+
+        phone.cutEntry = "files/looks/big.bin"
+        phone.cutAfter = 123_456
+        val interrupted = runCatching { transfer.sync() }
+        assertTrue(interrupted.exceptionOrNull() is PhoneTransferException)
+        assertFalse("nothing was staged from a cut-short transfer", BackupRestore.isPending(data))
+        assertFalse("the cut entry isn't complete yet", File(data, "phone-transfer/entries/files/looks/big.bin").exists())
+        val partial = File(data, "phone-transfer/partials/files/looks/big.bin")
+        assertTrue("the partial entry was kept", partial.isFile)
+        assertEquals(123_456L, partial.length())
+
+        val progress = ArrayList<PhoneTransferProgress>()
+        val resumed = transfer.sync { progress += it }
+        assertTrue(resumed is PhoneTransferOutcome.Staged)
+        assertEquals(1, (resumed as PhoneTransferOutcome.Staged).updated)
+        assertEquals(listOf(null, listOf("files/looks/big.bin")), phone.requested)
+        assertEquals(listOf(0L, 123_456L), phone.requestedOffsets)
+        assertTrue("the resumed request sent only the remaining bytes", resumed.bytes < big.size)
+        assertTrue(progress.isNotEmpty())
+        assertTrue("progress reports resuming", progress.any { it.resumed })
+        assertEquals(big.size.toLong(), progress.last().bytesDone)
+        assertTrue(progress.last().bytesTotal >= big.size)
+        assertTrue(PendingRestore.apply(data) is PendingRestore.Result.Done)
+        assertTrue(File(data, "looks/big.bin").readBytes().contentEquals(big))
     }
 
     @Test fun noPhoneOrUnauthorizedIsSaidPlainly() {

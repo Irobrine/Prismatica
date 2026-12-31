@@ -157,13 +157,15 @@ object BackupRestore {
             val split = manifest.scans >= 1
             // Logins are never part of a computer transfer: drop Accounts even if an older or odd manifest names it.
             val parts = read.parts - BackupPart.ACCOUNTS
-            val zipDir = File(incoming, "zip").apply { mkdirs() }
+            // The synced cache is already unpacked: build reads it in place, so the whole library and its
+            // downloads are not copied a second time just to be checked and staged.
+            val sourceDir = entriesDir
             var total = 0L
             val names = HashSet<String>()
             for (e in entries) {
                 if (!safeName(e.name) || !takes(e.name, parts, split)) continue
                 if (!names.add(e.name)) throw refused()
-                val src = File(entriesDir, e.name)
+                val src = File(sourceDir, e.name)
                 if (!src.isFile) throw refused()
                 val max = when (e.name) {
                     PhoneBackup.SETTINGS_ENTRY -> limits.settings
@@ -177,22 +179,16 @@ object BackupRestore {
                 if (e.size >= 0 && src.length() != e.size) throw refused()
                 total += src.length()
                 if (total > limits.total) throw refused()
-                val target = safeFile(zipDir, e.name) ?: throw refused()
-                target.parentFile.mkdirs()
-                src.inputStream().use { input ->
-                    target.outputStream().buffered().use { out -> copyLimited(input, out, max) }
-                }
             }
             val staged = Staged(
                 parts = BackupPart.entries.filter { it in parts }.map { it.name },
                 desktopMade = false,
-                database = (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) && File(zipDir, PhoneBackup.DB_ENTRY).isFile,
+                database = (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) && File(sourceDir, PhoneBackup.DB_ENTRY).isFile,
                 accounts = false,
                 createdAt = manifest.createdAt, versionName = manifest.versionName.take(40),
                 splitScans = split,
             )
-            build(zipDir, incoming, staged, manifest.downloads)
-            zipDir.deleteRecursively()
+            build(sourceDir, incoming, staged, manifest.downloads)
             File(incoming, STAGED_MANIFEST).writeText(JSON.encodeToString(Staged.serializer(), staged))
             val pending = File(dataDir, PENDING)
             pending.deleteRecursively()
@@ -382,7 +378,7 @@ object BackupRestore {
             val ownHandled = rel.startsWith("files/backdrops/") || rel.startsWith("files/covers/") || rel == "files/backdrops" || rel == "files/covers"
             if (staged.desktopMade && ownHandled) return@forEach // the desktop's own folder (own/) restores these
             val putLive = live != null && (!staged.desktopMade || rel in liveMarker)
-            if (putLive) stageLive(into, live!!, f.readBytes())
+            if (putLive) stageLiveFile(into, live!!, f)
             if (rel.startsWith("files/stems/")) return@forEach // the stems live in sing/stems; no second copy
             // A desktop-made backup restores the live copies into live/, not into a kept phone copy (unless the live
             // marker says this entry wasn't one of them, as in older backups that kept it only under phone/).
@@ -413,6 +409,14 @@ object BackupRestore {
         val target = File(File(into, "live"), rel)
         target.parentFile?.mkdirs()
         target.writeBytes(bytes)
+    }
+
+    /** Copies a phone file into the staged live folder without loading a whole stem or download into memory. */
+    private fun stageLiveFile(into: File, rel: String, src: File) {
+        if (!BackupRestore.safeName(rel)) return
+        val target = File(File(into, "live"), rel)
+        target.parentFile?.mkdirs()
+        Files.copy(src.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 
     /** The phone's picked covers (playlist_covers.xml + files/covers) as the desktop's OwnCovers folder. */

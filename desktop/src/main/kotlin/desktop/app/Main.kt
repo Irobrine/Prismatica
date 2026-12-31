@@ -544,7 +544,7 @@ fun main(args: Array<String>) {
                     isEncrypted = desktop.data.backup.BackupRestore::isEncrypted,
                     partsOfPassword = { f, p -> desktop.data.backup.BackupRestore.partsOf(f, p) },
                     stagePassword = { f, p -> desktop.data.backup.BackupRestore.stage(f, dataDir, p) },
-                    transferFromPhone = { phoneTransfer.sync() },
+                    transferFromPhone = { onProgress -> phoneTransfer.sync(onProgress) },
                 )
             }
             // Spotify with the listener's own developer app (B6): sealed tokens in accounts\spotify_auth.bin (DPAPI),

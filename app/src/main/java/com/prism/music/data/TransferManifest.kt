@@ -27,6 +27,15 @@ data class TransferManifest(
     val entries: List<TransferEntry> = emptyList(),
 ) {
     companion object {
-        const val VERSION = 1
+        /** 2: uncompressed framed stream with per-entry offsets (resume) instead of a zip. */
+        const val VERSION = 2
     }
+}
+
+/** The wire format of a USB transfer bundle: raw entries, no zip and no compression. */
+object TransferWire {
+    /** First bytes of every bundle stream. */
+    const val MAGIC = "PRISMTR2"
+    /** The backup manifest's name inside a bundle (the phone's `prism-backup.json`). */
+    const val MANIFEST_ENTRY = "prism-backup.json"
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,12 +15,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,8 +39,10 @@ import com.prism.music.data.looks.LookLabels
 import com.prism.music.tr
 import desktop.data.backup.BackupPart
 import desktop.data.backup.PhoneTransferOutcome
+import desktop.data.backup.PhoneTransferProgress
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -64,7 +69,7 @@ class BackupActions(
     /** The phone's restore with a password (null: none needed). */
     val stagePassword: (File, CharArray?) -> Unit = { f, _ -> stage(f) },
     /** Transfer everything compatible from a USB-connected phone; null hides the row. Blocks (run off the UI thread). */
-    val transferFromPhone: (() -> PhoneTransferOutcome)? = null,
+    val transferFromPhone: (((PhoneTransferProgress) -> Unit) -> PhoneTransferOutcome)? = null,
 )
 
 /** The desktop's words for backing up (phone strings where they fit, else `d_` ones). */
@@ -124,6 +129,7 @@ object BackupTags {
     const val CONFIRM = "backup_confirm_restore"
     const val TRANSFER_ASK = "backup_transfer_ask"
     const val TRANSFER_CONFIRM = "backup_transfer_confirm"
+    const val TRANSFER_PROGRESS = "backup_transfer_progress"
     const val MESSAGE = "backup_message"
     const val OK = "backup_ok"
     const val WORKING = "backup_working"
@@ -135,7 +141,7 @@ object BackupTags {
 private sealed interface BackupStep {
     data object Idle : BackupStep
     data class Picking(val parts: Set<BackupPart>) : BackupStep
-    data class Working(val text: String) : BackupStep
+    data class Working(val text: String, val transfer: Boolean = false) : BackupStep
     data class AskPassword(val file: File) : BackupStep
     data class ConfirmRestore(val file: File, val parts: Set<BackupPart>, val password: CharArray?) : BackupStep
     data object ConfirmTransfer : BackupStep
@@ -145,6 +151,7 @@ private sealed interface BackupStep {
 /** The two flows and their dialogs: [backUp] and [restore] start them; [Dialogs] draws whichever is open. */
 class BackupFlows internal constructor(private val actions: BackupActions, private val launch: (suspend () -> Unit) -> Unit) {
     private var step by mutableStateOf<BackupStep>(BackupStep.Idle)
+    private val transferProgress = MutableStateFlow<PhoneTransferProgress?>(null)
 
     /** Whether this build can transfer from a phone over USB. */
     val transferAvailable: Boolean get() = actions.transferFromPhone != null
@@ -167,9 +174,11 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
 
     private fun runTransfer() {
         val transfer = actions.transferFromPhone ?: return
-        step = BackupStep.Working(tr(R.string.d_transfer_working))
+        transferProgress.value = null
+        step = BackupStep.Working(tr(R.string.d_transfer_working), transfer = true)
         launch {
-            val r = runCatching { withContext(actions.io) { transfer() } }
+            val r = runCatching { withContext(actions.io) { transfer { p -> transferProgress.value = p } } }
+            transferProgress.value = null
             val e = r.exceptionOrNull()
             step = when {
                 e != null -> BackupStep.Message(tr(R.string.d_transfer_failed, e.message ?: tr(R.string.d_transfer_bad_data)))
@@ -216,16 +225,44 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
         when (val s = step) {
             BackupStep.Idle -> Unit
             is BackupStep.Picking -> PickParts(s.parts)
-            is BackupStep.Working -> AlertDialog(
-                onDismissRequest = {}, confirmButton = {}, modifier = Modifier.testTag(BackupTags.WORKING),
-                text = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                        Spacer(Modifier.width(16.dp))
-                        Text(s.text)
-                    }
-                },
-            )
+            is BackupStep.Working -> {
+                val progress by transferProgress.collectAsState()
+                AlertDialog(
+                    onDismissRequest = {}, confirmButton = {}, modifier = Modifier.testTag(BackupTags.WORKING),
+                    text = {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                Spacer(Modifier.width(16.dp))
+                                Text(s.text)
+                            }
+                            val p = progress
+                            if (s.transfer && p != null) {
+                                val total = maxOf(p.bytesTotal, p.bytesDone)
+                                val fraction = if (total > 0) (p.bytesDone.toFloat() / total).coerceIn(0f, 1f) else 0f
+                                Spacer(Modifier.height(14.dp))
+                                LinearProgressIndicator(
+                                    progress = { fraction },
+                                    modifier = Modifier.fillMaxWidth().testTag(BackupTags.TRANSFER_PROGRESS),
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    transferProgressText(p),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (p.resumed) {
+                                    Text(
+                                        tr(R.string.d_transfer_resuming),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            }
             is BackupStep.AskPassword -> {
                 var password by remember { mutableStateOf("") }
                 AlertDialog(
@@ -328,6 +365,18 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
             dismissButton = { TextButton(onClick = { step = BackupStep.Idle }) { Text(tr(R.string.cancel)) } },
         )
     }
+}
+
+private fun transferSize(bytes: Long): String = when {
+    bytes >= 1_073_741_824L -> tr(R.string.t_1f_gb).format(bytes / 1_073_741_824.0)
+    bytes >= 1_048_576L -> tr(R.string.t_0f_mb).format(bytes / 1_048_576.0)
+    else -> tr(R.string.d_transfer_kb).format(bytes / 1024.0)
+}
+
+private fun transferProgressText(p: PhoneTransferProgress): String {
+    val total = maxOf(p.bytesTotal, p.bytesDone)
+    val percent = if (total > 0) ((p.bytesDone * 100) / total).toInt().coerceIn(0, 100) else 0
+    return tr(R.string.d_transfer_progress, transferSize(p.bytesDone), transferSize(total), percent)
 }
 
 /** The backup flows for a page: kept at the page, not in a row, so a row scrolled away doesn't take its dialog with it. */
