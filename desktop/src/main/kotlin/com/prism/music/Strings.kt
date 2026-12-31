@@ -56,6 +56,37 @@ object Strings {
         "videos_stopped_at" to "d_override_videos_stopped_at",
         // desktop/scans: duplicate songs' info line (tap -> click).
         "scans_dedup_hide_info" to "d_override_scans_dedup_hide_info",
+        // wave 5: installed Windows fonts (the phone mentions Android and phone fonts).
+        "installed_fonts" to "d_override_installed_fonts",
+        "installed_fonts_for_lyrics" to "d_override_installed_fonts_for_lyrics",
+        "installed_fonts_detail" to "d_override_installed_fonts_detail",
+        "installed_fonts_note" to "d_override_installed_fonts_note",
+        "no_installed_fonts" to "d_override_no_installed_fonts",
+        "installed_fonts_info" to "d_override_installed_fonts_info",
+        "how_s_name_is_set_on" to "d_override_how_s_name_is_set_on",
+        // wave 5: Prism Account, welcome/set-up and artist picker wording for a computer.
+        "kept_on_this_phone_no_email" to "d_override_kept_on_this_phone_no_email",
+        "who_you_are_in_prism_kept" to "d_override_who_you_are_in_prism_kept",
+        "only_your_name_and_picture_go" to "d_override_only_your_name_and_picture_go",
+        "home_greets_you_by_it_blend" to "d_override_home_greets_you_by_it_blend",
+        "they_shape_your_daily_mixes_and" to "d_override_they_shape_your_daily_mixes_and",
+        "your_phone_s_language" to "d_setup_computer_language",
+        "on_this_phone" to "d_override_on_this_phone",
+        // wave 5: Home offers/offline note, feed, player and settings wording for a computer.
+        "home_shows_the_music_on_this" to "d_home_offline_note_body",
+        "make_prism_lighter_on_this_phone" to "d_home_performance_offer_title",
+        "feed_failed" to "d_feed_failed_desktop",
+        "feed_setting_info" to "d_feed_setting_info_desktop",
+        "imp_remind_info" to "d_override_imp_remind_info_desktop",
+        "saved_while_playing_info" to "d_override_saved_while_playing_info_desktop",
+        "saved_while_playing_none_body" to "d_saved_while_playing_none_body",
+        "your_lossless_files_stay_on_the" to "d_offline_delete_all_lossless_stay",
+        "your_own_song_files_stay" to "d_offline_delete_all_own_stay",
+        "lossless_from_your_phone_s_music" to "d_offline_lossless_count",
+        "rm_animated_covers_clear_what" to "d_rm_animated_covers_clear_what",
+        "metadata_leave_blank" to "d_metadata_leave_blank",
+        "more_from_nothing_offline" to "d_more_from_nothing_on_device",
+        "artist_nothing_on_phone" to "d_artist_nothing_on_device",
     )
 
     /** Supported canonical keys mapped to Android resource folder names. */

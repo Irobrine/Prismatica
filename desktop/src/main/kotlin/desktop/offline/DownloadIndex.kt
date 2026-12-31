@@ -48,6 +48,11 @@ data class DownloadEntry(
     val lastPlayed: Long = 0,
     /** What kind of failure it was, for automatic retry and the 403 gap. */
     val failureKind: DownloadFailureKind? = null,
+    /**
+     * The music video whose sound this download comes down from (the phone's `download_sound_from`, #408): a song refused
+     * every way falls back to its video's sound once, and goes on from it on retries. Null: its own sound.
+     */
+    val soundFrom: String? = null,
 )
 
 /**

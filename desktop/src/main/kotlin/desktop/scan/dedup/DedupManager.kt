@@ -20,6 +20,7 @@ import com.prism.music.data.prefs.SettingsRepository
 import com.prism.music.data.scan.ScanCheckpointStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -36,9 +37,9 @@ import java.io.File
  * It never changes a song, a file, a playlist or the library. Everything it does is a view over those, plus its own
  * small database ([DesktopDedupDatabase], `<data dir>/prism_dedup.db`) of fingerprints and decisions.
  *
- * Differences from the phone manager are only its desktop sources ([DedupSources]) and that the desktop player has
- * no atomic "swap the playing song for its representative": a playing hidden version keeps playing until the listener
- * picks the representative (playback swap is deferred, reported in shared-dedup.md).
+ * Differences from the phone manager are only its desktop sources ([DedupSources]): when the player wires
+ * [DedupSources.playing] and [DedupSources.swapCurrent] (as Main does), a playing hidden version is swapped to its
+ * group's representative just as on the phone. Without a player wired, playback swap stays off.
  */
 class DedupManager(
     dataDir: File,
@@ -53,10 +54,13 @@ class DedupManager(
     private val now: () -> Long = System::currentTimeMillis,
     private val databaseOpener: (File) -> DedupDatabase = { DesktopDedupDatabase.open(it) },
     private val watchSources: Boolean = true,
+    /** Watches the playing song for a hidden version and swaps it for the representative when a player is wired. */
+    private val watchPlaying: Boolean = true,
 ) : DedupController {
     private val db: DedupDatabase = databaseOpener(DesktopDedupDatabase.fileIn(dataDir))
     val store = DedupStore(db.dao())
     @Volatile private var closed = false
+    private var autoSwapJob: Job? = null
 
     private val _relations = MutableStateFlow<List<Relation>>(emptyList())
     override val groups: StateFlow<List<Grouping.Group>> get() = _groups
@@ -118,6 +122,24 @@ class DedupManager(
                 changes.collectLatest { runCatching { refresh() } }
             }
         }
+        // If the version that was playing becomes hidden (a scan grouped it, a page turned hiding on, or a pin moved),
+        // play the group's representative in its place, keeping the queue and the position in the song.
+        if (watchPlaying) {
+            val playing = sources.playing
+            if (playing != null) {
+                autoSwapJob = scope.launchDedupAutoSwap(
+                    playing = playing,
+                    groups = _groups,
+                    settings = settings.flow,
+                    candidatesFor = { ids -> candidatesFor(ids) },
+                    resolve = { active, targetId ->
+                        knownSongs()[targetId] ?: songsById(listOf(targetId))[targetId] ?: active.copy(id = targetId)
+                    },
+                    swap = { song -> !closed && runCatching { sources.swapCurrent(song) }.getOrDefault(false) },
+                    isClosed = { closed },
+                )
+            }
+        }
     }
 
     /** Folds the dedup database's write-ahead log into its main file (for backups). */
@@ -174,6 +196,11 @@ class DedupManager(
     override fun enabled(scope: DedupScope): Boolean {
         val s = settings.current
         return DedupSettingsLogic.enabled(scope, s.behavior.dedup.enabled, DedupSettingsLogic.parse(s.behavior.dedup.overrides))
+    }
+
+    /** Stores this page's own hiding choice for [scope] in the shared settings (`dedup_overrides`). */
+    override fun setOverride(scope: DedupScope, value: Boolean?) {
+        settings.setDedupOverride(scope, value)
     }
 
     /** The filtered view of a collection, built from its current groups and the songs it displays. */
@@ -290,6 +317,8 @@ class DedupManager(
     override fun close() {
         if (closed) return
         closed = true
+        autoSwapJob?.cancel()
+        autoSwapJob = null
         runCatching { scanner.stop() }
         checkpoint()
         runCatching { sources.close() }

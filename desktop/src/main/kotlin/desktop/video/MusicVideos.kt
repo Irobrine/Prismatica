@@ -103,6 +103,8 @@ class MusicVideos(
     /** The song's music video: itself when it is one, else the phone's matching (remembered for the session). */
     suspend fun videoOf(song: Song): String? {
         if (song.isVideo) return song.id
+        // A video saved for offline is known without asking YouTube.
+        offline?.downloadedVideoId(song.id)?.let { return it }
         videos[song.id]?.let { return it }
         if (song.id in none) return null
         // A search that failed (offline, a server error) says nothing about the song: it is asked again next time.
@@ -121,16 +123,23 @@ class MusicVideos(
     fun mayHaveVideo(song: Song?): Boolean =
         song != null && !song.isLive && !song.isEpisode && !song.isRss && !song.isLocal && !song.isUpload && song.id !in none
 
+    /** Saved videos for offline (VideoDownloads): a saved picture plays from its file with no network. */
+    @Volatile var offline: desktop.offline.VideoDownloads? = null
+
     /** Tests: where a video's picture comes from instead (a made-up clip). */
     internal var opener: ((String) -> VideoSource)? = null
 
     /** Windows' video decoder for the picture (the measure compares it with FFmpeg's own). */
     internal var hardware = true
 
-    /** The video's picture stream (Prism's own ranged reader over the resolver's video-only link). */
-    fun source(videoId: String): VideoSource = opener?.invoke(videoId) ?: VideoSource.Reader("video $videoId") {
-        val r = resolver() ?: throw java.io.IOException("no resolver")
-        VideoHttpSource(streamHttp, VideoLinks(r, videoId, r.resolve(videoId, withVideo = true)))
+    /** The video's picture stream: a saved offline file first, else Prism's own ranged reader over the resolver's video-only link. */
+    fun source(videoId: String): VideoSource {
+        opener?.invoke(videoId)?.let { return it }
+        offline?.videoFile(videoId)?.let { f -> return VideoSource.Link(f.absolutePath, name = "offline video $videoId") }
+        return VideoSource.Reader("video $videoId") {
+            val r = resolver() ?: throw java.io.IOException("no resolver")
+            VideoHttpSource(streamHttp, VideoLinks(r, videoId, r.resolve(videoId, withVideo = true)))
+        }
     }
 
     /** Keeps the videos on the song [player] plays. Runs until cancelled. */

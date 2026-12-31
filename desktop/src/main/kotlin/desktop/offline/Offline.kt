@@ -64,7 +64,31 @@ class Offline(
     private val settings: () -> com.prism.music.data.prefs.AppSettings? = { null },
     /** Prism's own playlists and saved lists (Library playlists); null in tests without them. */
     val ownLibrary: desktop.library.OwnLibrary? = null,
+    /** Saved animated covers with downloads (DesktopCanvasStore); null until Main wires it. */
+    canvasStore: desktop.canvas.DesktopCanvasStore? = null,
+    /** Saved music videos for offline (VideoDownloads); null in tests without them. */
+    videoDownloads: VideoDownloads? = null,
+    /** Local lossless/lossy files matched to songs (LosslessSync); null in tests without them. */
+    losslessSync: LosslessSync? = null,
 ) : AutoCloseable {
+    @Volatile var canvasStore: desktop.canvas.DesktopCanvasStore? = canvasStore
+    @Volatile var videoDownloads: VideoDownloads? = videoDownloads
+    @Volatile var losslessSync: LosslessSync? = losslessSync
+    /** Injectable hook: whether Download videos when you play them acts now (default reads [settings]); Main can wire video mode. */
+    @Volatile var videoMode: () -> Boolean = { settings()?.behavior?.downloadVideoOnStream == true }
+    /** Injectable clears for Storage resources (settings hooks; null: safe folder clears). */
+    @Volatile var clearStems: (() -> Unit)? = null
+    @Volatile var clearModels: (() -> Unit)? = null
+    @Volatile var clearImageCache: (() -> Unit)? = null
+    /** Songs marked Not for me (Saved while playing leaves them out); Main wires dislikes. */
+    @Volatile var dislikedIds: () -> Set<String> = { emptySet() }
+
+    /** The music video sound overrides (playback fallbacks this run and persistent download sounds). */
+    val soundFrom: SoundFrom get() = downloads.soundFrom
+    /** UI-facing aliases: the downloads by song id and the songs marked to skip in lists. */
+    val indexedDownloads: kotlinx.coroutines.flow.StateFlow<Map<String, DownloadInfo>> get() = downloads.downloads
+    val downloadSkips: kotlinx.coroutines.flow.StateFlow<Set<String>> get() = downloads.skips
+
     @Volatile private var player: PlayerController? = null
     @Volatile private var lyricsJob: kotlinx.coroutines.Job? = null
     private val lyricsLock = Any()
@@ -181,8 +205,64 @@ class Offline(
             if (f.isFile) return PlayFile(f, null, com.prism.music.data.local.OwnFiles.source(t.forMatching))
         }
         downloads.fileOf(song.id)?.let { f -> return PlayFile(f, FileFetcher.mimeOfExtension(f.extension), tr(R.string.downloaded)) }
+        // A saved music video's own sound plays a video song offline too (when the song itself wasn't downloaded).
+        if (song.isVideo) videoDownloads?.audioFileForSong(song.id)?.let { f ->
+            return PlayFile(f, videoDownloads?.audioMimeFor(song.id) ?: FileFetcher.mimeOfExtension(f.extension), tr(R.string.downloaded))
+        }
         return null
     }
+
+    /** Keeps [song]'s Prism animated cover and loop with a finished download (no-op without a [canvasStore]). */
+    fun saveCanvases(song: Song) {
+        if (settings()?.behavior?.canvas?.withDownloads == false) return
+        canvasStore?.saveWithDownload(song)
+    }
+
+    fun saveCanvases(songs: Collection<Song>) = songs.forEach { saveCanvases(it) }
+
+    // ------------------------------------------------------------------ Saved while playing (Library)
+
+    private fun versionPicks(): Map<String, String> =
+        runCatching { com.prism.music.data.SongVersions.shared?.picks?.value?.mapValues { it.value.id }.orEmpty() }.getOrDefault(emptyMap())
+
+    /** Songs saved whole while playing from streams (the phone's SavedWhilePlaying.list), newest played first. */
+    fun savedWhilePlaying(): List<Song> = SavedWhilePlaying.list(downloads, dislikedIds(), versionPicks())
+
+    fun savedWhilePlayingIds(): List<String> = savedWhilePlaying().map { it.id }
+
+    /** Lets go of a song saved while playing (its bytes go; it can be saved again by playing again). */
+    fun removeSavedWhilePlaying(id: String) = SavedWhilePlaying.remove(downloads, id)
+
+    fun clearSavedWhilePlaying() {
+        downloads.cached.value.toList().forEach { downloads.removeCached(it) }
+    }
+
+    fun isSavedWhilePlaying(id: String): Boolean = downloads.cached.value.contains(id) && downloads.hasFile(id)
+
+    // ------------------------------------------------------------------ Storage resources
+
+    /** Storage breakdown/clears bound to this Offline (manual downloads, smart+cache, covers, models, stems, caches). */
+    fun storageResources(): StorageResources = StorageResources(
+        dataDir, downloads, videoDownloads, canvasStore, clips = null,
+        clearStems = clearStems?.let { fn -> { fn() } },
+        clearModels = clearModels?.let { fn -> { fn() } },
+        clearImageCache = clearImageCache?.let { fn -> { fn() } },
+    )
+
+    /** Saves [song]'s music video for offline (also queues the song download as on the phone). */
+    fun downloadVideo(song: Song, priority: Int = DownloadPriority.REST) {
+        val v = videoDownloads
+        if (v != null) v.downloadVideo(song, priority) else downloads.download(song, priority = priority)
+    }
+
+    fun removeVideo(songId: String) { videoDownloads?.removeVideo(songId) }
+
+    fun downloadedVideoId(songId: String): String? = videoDownloads?.downloadedVideoId(songId)
+
+    fun videoSaved(videoId: String): Boolean = videoDownloads?.videoSaved(videoId) == true
+
+    /** The local file matched to [song] by LosslessSync (synced in Downloads), or null. */
+    fun syncedFileOf(song: Song): File? = losslessSync?.songs?.value?.get(song.id)?.path?.let(::File)?.takeIf { it.isFile }
 
     /** The file of yours whose tags hold [song]'s lyrics (B27): one in your folders, or your own file of it. */
     fun lyricsFileOf(song: Song): File? =
@@ -264,7 +344,14 @@ class Offline(
         this.player = player
         scope.launch(Dispatchers.Default) {
             player.state.map { it.current?.id to it.playKey }.distinctUntilChanged().collect { (id, _) ->
-                if (id != null) downloads.played(id)
+                if (id != null) {
+                    downloads.played(id)
+                    // Saved while playing (#159): a streamed song that plays whole stays in the song cache when online.
+                    val song = player.state.value.current
+                    if (song != null && song.id == id && !song.isLocal && !song.isRss && !song.isLive && !song.isEpisode &&
+                        network.isOnline() && !network.isOfflineMode() && !com.prism.music.data.OfflineMode.active
+                    ) runCatching { downloads.cachePlayed(song) }
+                }
             }
         }
         // Download songs when you play them (download_on_stream): once the song has been playing a moment.
@@ -302,6 +389,22 @@ class Offline(
                 }
             }
         }
+        // Download videos when you play them (download_video_on_stream): the song's music video, once it's playing a
+        // moment (and when the injectable videoMode callback says video mode/video downloads apply).
+        scope.launch(Dispatchers.Default) {
+            player.state.map { st -> st.current?.id to st.playKey }.distinctUntilChanged().collectLatest { (id, _) ->
+                if (id == null) return@collectLatest
+                delay(DOWNLOAD_ON_STREAM_DELAY_MS)
+                val now = player.state.value
+                val song = now.current?.takeIf { it.id == id } ?: return@collectLatest
+                if (!now.playing) return@collectLatest
+                if (!videoMode()) return@collectLatest
+                if (song.isLive || song.isEpisode || !DesktopDownloads.canDownload(song)) return@collectLatest
+                if (!network.isOnline() || network.isOfflineMode() || com.prism.music.data.OfflineMode.active) return@collectLatest
+                val v = videoDownloads ?: return@collectLatest
+                runCatching { v.downloadVideo(song) }
+            }
+        }
         val cache = songCache ?: return
         scope.launch(Dispatchers.IO) {
             player.state.map { st ->
@@ -328,6 +431,8 @@ class Offline(
     override fun close() {
         synchronized(lyricsLock) { lyricsJob?.cancel() }
         smart?.close()
+        losslessSync?.close()
+        videoDownloads?.close()
         local?.close()
         downloads.close()
         network.close()
@@ -360,6 +465,24 @@ class Offline(
             ownLibrary: desktop.library.OwnLibrary? = null,
             /** Called in the background after a download finishes (desktop/analysis, YouTube loudness prefetch). */
             onDownloaded: suspend (Song) -> Unit = {},
+            /** Saved animated covers with downloads (made by Main from DesktopCanvas.repo/clips); null safe. */
+            canvasStore: desktop.canvas.DesktopCanvasStore? = null,
+            /** Saved offline videos; null: a default VideoDownloads is made from [youTubeMusic] / [videoOf]. */
+            videoDownloads: VideoDownloads? = null,
+            /** LosslessSync to use; null: a default is made from [local] and [youTubeMusic]. */
+            losslessSync: LosslessSync? = null,
+            /** Resolves a music video to its song ("Songs, not videos: Everywhere"); null: videos download as themselves. */
+            songForVideo: (suspend (Song) -> Song?)? = null,
+            /** Finds a music video whose sound stands in for a failed song download (#408); null: no fallback. */
+            videoSoundFor: (suspend (Song, Throwable) -> String?)? = null,
+            /** Finds a song's music video (for VideoDownloads); defaults to [youTubeMusic]'s findMusicVideo. */
+            videoOf: (suspend (Song) -> String?)? = null,
+            /** YouTube Music for video lookup and LosslessSync; null-safe. */
+            youTubeMusic: com.prism.music.data.innertube.YouTubeMusic? = null,
+            /** Songs marked "Not for me" (Smart Downloads leaves them out); false when none. */
+            disliked: (String) -> Boolean = { false },
+            /** SoundProof's block on Smart Downloads ([com.prism.music.data.soundproof.SoundProofSurface.SMART_DOWNLOADS]); false when none. */
+            soundProofBlocked: (Song) -> Boolean = { false },
         ): Offline {
             val prefsCtx = desktop.data.DesktopSettings.prefsContext(dataDir)
             val initialOffline = com.prism.music.data.OfflineMode.active ||
@@ -376,6 +499,11 @@ class Offline(
                 initialOffline = initialOffline,
             ).also { it.start() }
             val lyricGate = Semaphore(2)
+            val soundFrom = SoundFrom.forDataDir(dataDir)
+            var madeRef: Offline? = null
+            val saveCanvas: (Song) -> Unit = { song ->
+                if (settings?.current?.behavior?.canvas?.withDownloads != false) canvasStore?.saveWithDownload(song)
+            }
             val downloads = DesktopDownloads(
                 dataDir,
                 FileFetcher(
@@ -397,6 +525,7 @@ class Offline(
                 whenDone = { song ->
                     covers.save(desktop.data.extras.OwnCovers.artOf(song) ?: song.thumbnail)
                     if (network.isOnline()) lyricGate.withPermit { runCatching { lyrics()?.download(song) } }
+                    runCatching { madeRef?.saveCanvases(song) ?: saveCanvas(song) }
                     runCatching { onDownloaded(song) }
                 },
                 unmarked = { ids -> database?.write { db -> ids.forEach { db.songs().setSmart(it, false) } } },
@@ -408,7 +537,26 @@ class Offline(
                 failed = network::failed,
                 // A failed download tried again asks for a fresh stream link (the phone's streams.invalidate).
                 invalidate = { id -> resolver()?.invalidate(id) },
+                settings = { settings?.current },
+                songForVideo = songForVideo,
+                videoSoundFor = videoSoundFor,
+                soundFromStore = soundFrom,
             )
+            val findVideo: (suspend (Song) -> String?)? = videoOf ?: youTubeMusic?.let { y ->
+                val finder: suspend (Song) -> String? = { s -> y.findMusicVideo(s) }
+                finder
+            }
+            val videos = videoDownloads ?: VideoDownloads(
+                dataDir, streamHttp, resolver, scope,
+                videoOf = findVideo,
+                audioSupplied = { id -> downloads.hasFile(id) },
+                settings = { settings?.current },
+                mayFetch = { network.isOnline() && !network.isOfflineMode() },
+                background = true,
+            )
+            downloads.videoDownloads = videos
+            if (videos.onDownloadSong == null) videos.onDownloadSong = { song, priority -> downloads.download(song, priority = priority) }
+            downloads.onRemoved = { ids -> runCatching { madeRef?.canvasStore?.forgetDownloads(ids) } }
             // Follow the Offline mode switch live without requiring a restart: block/cancel internet calls when on,
             // resume queued downloads and network probing when off.
             if (settings != null) scope.launch(Dispatchers.IO) {
@@ -416,6 +564,7 @@ class Offline(
                     com.prism.music.data.OfflineMode.save(prefsCtx, on)
                     network.setOfflineMode(on)
                     downloads.holdOffline(on)
+                    videos.holdOffline(on)
                     if (on) {
                         desktop.net.StreamHttp.cancelInternetCalls(http, streamHttp)
                         runCatching(onOfflineOn)
@@ -475,12 +624,28 @@ class Offline(
                     database, downloads, { settings.current }, radio, exclusions::blocks,
                     android.content.FilePrefs(File(File(dataDir, "prefs"), "${DesktopSmartDownloads.PREFS}.json")),
                     mayFetch = network::isOnline,
+                    disliked = disliked,
+                    soundProofBlocked = soundProofBlocked,
                 ).also { it.start(scope) }
             } else null
-            val local = LocalLibrary(dataDir, scope).also { it.start() }
+            val local = LocalLibrary(
+                dataDir, scope,
+                skipFolders = { settings?.current?.behavior?.localSkipFolders.orEmpty() },
+            ).also { it.start() }
             val own = OwnFileMatcher({ local.tracks.value }, { settings?.current })
-            val made = Offline(downloads, network, covers, kept, scope, songCache, smart, dataDir, local, own, lyrics, { settings?.current }, ownLibrary)
-                .also { off -> lyrics()?.fileLyrics = off::lyricsInFile }
+            val lossless = losslessSync ?: LosslessSync(
+                dataDir, local, { settings?.current }, scope,
+                ytm = youTubeMusic,
+                mayFetch = { network.isOnline() && !network.isOfflineMode() },
+                downloads = downloads,
+                settingsFlow = settings?.flow,
+            )
+            lossless.attachDownloads(downloads)
+            lossless.start()
+            val made = Offline(
+                downloads, network, covers, kept, scope, songCache, smart, dataDir, local, own, lyrics, { settings?.current }, ownLibrary,
+                canvasStore = canvasStore, videoDownloads = videos, losslessSync = lossless,
+            ).also { off -> madeRef = off; lyrics()?.fileLyrics = off::lyricsInFile }
             // Downloads that failed try again when the network is back (or at start online); covers missed then come
             // now, unused ones go, and downloaded songs without lyrics get another look.
             scope.launch(Dispatchers.IO) {
@@ -489,6 +654,7 @@ class Offline(
                         downloads.onlineAgain()
                         val done = downloads.completedSongs()
                         done.forEach { covers.save(desktop.data.extras.OwnCovers.artOf(it) ?: it.thumbnail) }
+                        runCatching { made.saveCanvases(done) }
                         if (done.isNotEmpty()) covers.prune(done.flatMap { listOf(desktop.data.extras.OwnCovers.artOf(it), it.thumbnail) } + made.pages.covers())
                         made.retryMissingLyrics()
                     }

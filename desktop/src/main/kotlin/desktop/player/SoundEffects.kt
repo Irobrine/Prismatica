@@ -16,6 +16,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * One of the phone's own Media3 processors (headphone correction, Prism Spatial: shared as they are) run on the engine's
@@ -203,11 +204,36 @@ class SoundEffects(rate: Int = 48_000) : SoundStage {
     @Volatile private var wantedSpatial: Pair<Boolean, Float> = false to 0.75f
     private var appliedSpatial: Pair<Boolean, Float>? = null
 
+    /** What the equalizer shapes now ("EQ · Bass · Loudness" or "None"), for Stats for nerds. Any thread. */
+    @Volatile var summary: String = "None"
+        private set
+
+    /** Prism Spatial's state ("Prism Spatial · 75%" or "Off"), for Stats for nerds. Any thread. */
+    @Volatile var spatializer: String = "Off"
+        private set
+
     /** The equalizer's settings (Settings → Sound & quality → Equalizer). Any thread. */
-    fun setEq(eq: EqSettings) = equalizer.set(eq)
+    fun setEq(eq: EqSettings) {
+        equalizer.set(eq)
+        summary = if (!EqCurve.asks(eq)) "None" else buildList {
+            add("EQ")
+            if (eq.bassBoost > 0) add("Bass")
+            if (eq.loudnessGainMb > 0) add("Loudness")
+            if (eq.preampDb != 0f) add("Preamp")
+        }.joinToString(" · ")
+    }
 
     /** Prism Spatial on or off, and its intensity (0.1..1). Any thread; it glides in over ~50 ms. */
-    fun setSpatial(on: Boolean, amount: Float) { wantedSpatial = on to amount }
+    fun setSpatial(on: Boolean, amount: Float) {
+        wantedSpatial = on to amount
+        spatializer = if (on) "Prism Spatial · ${(amount.coerceIn(0.1f, 1f) * 100).roundToInt()}%" else "Off"
+    }
+
+    /** The effects line Stats for nerds shows: the equalizer's active parts and any headphone correction. */
+    fun effectsSummary(correctionName: String? = null): String = listOfNotNull(
+        summary.takeIf { it != "None" },
+        correctionName?.takeIf { it.isNotBlank() }?.let { "Headphone correction: $it" },
+    ).joinToString(" · ").ifEmpty { "None" }
 
     /** The headphone correction ([profile] null: none) at [strength] 0..1. Any thread; it crossfades in over 20 ms. */
     fun setCorrection(profile: EqProfile?, strength: Float) { wantedCorrection = profile to strength.coerceIn(0f, 1f) }

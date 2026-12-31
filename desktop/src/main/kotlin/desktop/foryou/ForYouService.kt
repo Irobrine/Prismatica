@@ -12,20 +12,28 @@ import com.prism.music.data.foryou.GenreSource
 import com.prism.music.data.foryou.Mix
 import com.prism.music.data.foryou.MixMaker
 import com.prism.music.data.foryou.RecFeedback
+import com.prism.music.data.innertube.SearchFilter
 import com.prism.music.data.innertube.YouTubeMusic
 import com.prism.music.data.meta.MetaRepository
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.albumsFirst
 import com.prism.music.data.model.ArtistItem
+import com.prism.music.data.model.PlaylistItem
 import com.prism.music.data.model.Related
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.SongItem
 import com.prism.music.data.prefs.AppSettings
+import com.prism.music.data.soundproof.SoundProofSurface
 import desktop.data.DesktopDatabase
+import desktop.data.Dislikes
 import desktop.player.PlayerController
+import desktop.soundproof.SoundProofRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
@@ -34,6 +42,8 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
@@ -75,7 +85,25 @@ class ForYouService(
     override val discoverOnHome: Boolean = false,
     /** Prism's own radio, whose reading is forgotten when a phone's library comes in. */
     private val ownRadio: OwnRadio? = null,
+    /**
+     * Which songs a song's radio may add beyond its seed (disliked, excluded artists and SoundProof AUTOPLAY are left
+     * out; the phone's PlaybackService.startRadio). Defaults to everything.
+     */
+    private val allowed: (Song) -> Boolean = { true },
+    /** The genre catalogue for custom genre playlists (null: a screen can still show the built-in genres). */
+    val genreCatalog: GenreCatalog? = null,
 ) : ForYouHome {
+    /** The listener's customizable genre playlists (the phone's `c.customGenrePlaylists`). */
+    val customGenrePlaylists: CustomGenrePlaylists get() = forYou.customGenrePlaylists
+    /** Custom genre playlist ids being built right now (the phone's `c.forYou.buildingCustomIds`). */
+    val buildingCustomIds: StateFlow<Set<String>> get() = forYou.buildingCustomIds
+
+    /** Builds or refreshes one custom genre playlist now (the phone's `c.forYou.refreshCustomGenre`). */
+    suspend fun refreshCustomGenre(id: String, freshDraw: Boolean = false) = forYou.refreshCustomGenre(id, freshDraw)
+
+    /** Deletes a custom genre playlist and its mix (the phone's `c.forYou.deleteCustomGenre`). */
+    suspend fun deleteCustomGenre(id: String) = forYou.deleteCustomGenre(id)
+
     /** The song's radio being started ([startRadio]); a newer one stops it. */
     private var starting: Job? = null
     private val startLock = Any()
@@ -112,7 +140,7 @@ class ForYouService(
             System.err.println("radio for ${song.id}: $e")
             null
         } ?: return false
-        val songs = listOf(song) + r.songs.filter { it.id != song.id }
+        val songs = listOf(song) + r.songs.filter { it.id != song.id && allowed(it) }
         if (songs.size < 2) return false
         val watcher = queueEnd ?: return false
         synchronized(startLock) {
@@ -157,23 +185,50 @@ class ForYouService(
             loudness: desktop.player.LoudnessStore? = null,
             /** Whether YouTube Music can be reached: mixes made without it don't count as the day's. Null: always. */
             network: desktop.offline.DesktopNetwork? = null,
+            /** The "Not for me" store to share with LibraryActions; null creates one over `prefs/dislikes.json`. */
+            dislikes: Dislikes? = null,
+            /** The SoundProof engine to share with badges/settings; null creates one on this client and data folder. */
+            soundProof: SoundProofRepository? = null,
+            /** Exclusions to share with other parts; null creates one over `prefs/exclusions.json`. */
+            exclusions: Exclusions? = null,
         ): ForYouService {
             val ctx = FilePrefsContext.shared(File(dataDir, "prefs"))
             val feedback = RecFeedback(ctx)
-            val exclusions = Exclusions(ctx)
-            // Not yet on the desktop: dislikes (a song's "Not interested"). The rules take them once they come.
-            val disliked: () -> Set<String> = { emptySet() }
+            val blocked = exclusions ?: Exclusions(ctx)
+            val dislikedStore = dislikes ?: Dislikes(ctx)
+            val disliked: () -> Set<String> = { dislikedStore.dislikedIds.value }
+            val sp = soundProof ?: SoundProofRepository(http, dataDir, { settings().soundProof })
+            // Cached dump and statuses are read lazily off the caller's thread, as the phone's AppContainer warms it.
+            scope.launch(Dispatchers.IO) { runCatching { sp.warm() } }
+            val soundProofBlocks: (Song, SoundProofSurface) -> Boolean = { song, surface -> sp.blocks(song, surface) }
+            val autoplayAllowed: (Song) -> Boolean = { song ->
+                song.id !in disliked() && !blocked.blocks(song) && !soundProofBlocks(song, SoundProofSurface.AUTOPLAY)
+            }
             val meta = MetaRepository(http, CurrentMetaDao(database))
             val genres = MetaGenres(meta)
             val radio = YouTubeRadio(ytm, { settings().radioSongsOnly }, disliked)
             // Smart Shuffle's picks: radios of the queue's own songs, with the phone's rules (SmartPicks).
-            (player as? desktop.player.DesktopPlayer)?.smartSource = SmartPicks(radio, feedback, exclusions, disliked, SmartPicks.recentFrom(database))
+            (player as? desktop.player.DesktopPlayer)?.smartSource =
+                SmartPicks(radio, feedback, blocked, disliked, SmartPicks.recentFrom(database), soundProof = soundProofBlocks)
             val sources = { YouTubeMixSources(ytm, radio) }
-            val forYou = ForYou(database, sources, ctx, feedback, exclusions, disliked, genres, online = { network == null || network.isOnline() || network.isOfflineMode() })
-            val discover = Discover(database, forYou, sources, ctx, disliked, online = { network == null || network.isOnline() })
-            val own = OwnRadio(database, feedback, exclusions, disliked, genres)
+            val customGenrePlaylists = CustomGenrePlaylists(ctx.getSharedPreferences(CustomGenrePlaylists.PREFS_NAME, 0))
+            val genreCatalog = GenreCatalog.overHttp(ctx.getSharedPreferences(GenreCatalog.PREFS_NAME, 0), http)
+            val genreSearch = YouTubeGenreSearch(ytm)
+            val forYou = ForYou(
+                database, sources, ctx, feedback, blocked, disliked, genres,
+                online = { network == null || network.isOnline() || network.isOfflineMode() },
+                soundProof = soundProofBlocks,
+                customGenrePlaylists = customGenrePlaylists,
+                genreSongs = { genreList, seed -> genreSearch.discover(genreList, seed) },
+            )
+            val discover = Discover(
+                database, forYou, sources, ctx, disliked,
+                online = { network == null || network.isOnline() },
+                soundProof = soundProofBlocks,
+            )
+            val own = OwnRadio(database, feedback, blocked, disliked, genres, soundProof = soundProofBlocks)
             val feeder = RadioFeeder(
-                radio, own, database, feedback, exclusions, disliked,
+                radio, own, database, feedback, blocked, disliked,
                 prefs = { RadioPrefs.of(settings()) },
                 heard = heard,
                 signals = { songs, tune ->
@@ -181,10 +236,18 @@ class ForYouService(
                         loudness?.measured(s.id)?.let { com.prism.music.data.foryou.RadioTuner.energyOf(null, it.lufs) }
                     }
                 },
+                soundProof = soundProofBlocks,
             )
-            val watcher = QueueEndRadio(player, feeder::more) { settings().autoplay }
+            val watcher = QueueEndRadio(player, feeder::more, allowed = autoplayAllowed) { settings().autoplay }
             watcher.watch(scope)
-            return ForYouService(forYou, discover, radio, watcher, scope, ownRadio = own).also { it.followLibrary(database) }
+            // Playlist edits/order changes show in Made for you without waiting for the next Home visit.
+            scope.launch(Dispatchers.Default) {
+                forYou.customGenrePlaylists.playlists.drop(1).collect {
+                    runCatching { forYou.reload() }.onFailure { e -> if (e is CancellationException) throw e }
+                }
+            }
+            return ForYouService(forYou, discover, radio, watcher, scope, ownRadio = own, allowed = autoplayAllowed, genreCatalog = genreCatalog)
+                .also { it.followLibrary(database) }
         }
     }
 }
@@ -236,4 +299,61 @@ class YouTubeMixSources(private val ytm: YouTubeMusic, private val radio: RadioS
     }
 
     override suspend fun album(item: AlbumItem) = withContext(Dispatchers.IO) { ytm.album(item.id) }
+}
+
+/**
+ * YouTube Music's genre search for custom genre playlists (the phone's ForYou.discoverGenreSongs): per selected genre,
+ * a song search and one or two YouTube Music playlists (featured first, falling back to community), three requests at a
+ * time; the genres' results are taken in turn so every genre is represented fairly. Every individual request is
+ * best-effort: offline or a failed search simply yields nothing for that part.
+ */
+class YouTubeGenreSearch(private val ytm: YouTubeMusic) {
+    suspend fun discover(genres: List<String>, seed: Long): List<Song> {
+        if (genres.isEmpty()) return emptyList()
+        val gate = Semaphore(3)
+        val perGenre = coroutineScope {
+            genres.take(6).map { g ->
+                async {
+                    val out = ArrayList<Song>()
+                    val songs = gate.withPermit {
+                        attempt { withContext(Dispatchers.IO) { ytm.search(listOf(g, "music").joinToString(" "), SearchFilter.SONGS) } }
+                    }
+                    songs?.items?.filterIsInstance<SongItem>()?.forEach { out += it.song }
+
+                    val playlists = gate.withPermit {
+                        attempt { withContext(Dispatchers.IO) { ytm.search(g, SearchFilter.FEATURED_PLAYLISTS) } }
+                    }?.items?.filterIsInstance<PlaylistItem>().orEmpty().ifEmpty {
+                        gate.withPermit {
+                            attempt { withContext(Dispatchers.IO) { ytm.search(listOf(g, "playlist").joinToString(" "), SearchFilter.PLAYLISTS) } }
+                        }?.items?.filterIsInstance<PlaylistItem>().orEmpty()
+                    }
+                    val chosen = if (playlists.size <= 2) playlists else {
+                        val start = Math.floorMod(seed.toInt() ushr 1, playlists.size)
+                        listOf(playlists[start], playlists[(start + 1) % playlists.size])
+                    }
+                    for (pl in chosen) {
+                        val page = gate.withPermit {
+                            attempt { withContext(Dispatchers.IO) { ytm.playlist(pl.id) } }
+                        }
+                        page?.songs?.take(25)?.let { out.addAll(it) }
+                    }
+                    out
+                }
+            }.awaitAll()
+        }
+        val merged = ArrayList<Song>()
+        val maxLen = perGenre.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (list in perGenre) list.getOrNull(i)?.let { merged += it }
+        }
+        return merged.distinctBy { com.prism.music.data.foryou.LocalRadio.sameSong(it) }
+    }
+
+    private suspend fun <T> attempt(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
 }

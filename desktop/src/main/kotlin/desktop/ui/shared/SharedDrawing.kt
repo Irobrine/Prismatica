@@ -28,6 +28,8 @@ class SharedParts(
     val translator: (() -> LyricsTranslator)? = null,
     /** The lyric tools (sync it yourself, LRCLIB, share cards); null hides them (tests and previews). */
     val lyricTools: desktop.lyrics.LyricTools? = null,
+    /** Vocabulary bookmark storage (desktop.anki.VocabBookmarksStore); null keeps the in-memory default. */
+    val vocabBookmarks: (() -> desktop.anki.VocabBookmarksRepository)? = null,
 )
 
 val LocalSharedParts = staticCompositionLocalOf { SharedParts() }
@@ -50,7 +52,13 @@ fun SharedDrawing(
     content: @Composable () -> Unit,
 ) {
     val parts = LocalSharedParts.current
-    val container = remember(parts) { AppContainer(lyrics = parts.lyrics, translator = parts.translator) }
+    val container = remember(parts) {
+        AppContainer(
+            lyrics = parts.lyrics,
+            translator = parts.translator,
+            vocabStore = parts.vocabBookmarks?.invoke() ?: desktop.anki.MemoryVocabBookmarksStore(),
+        )
+    }
     val settings = LocalAppSettings.current
     val seek by rememberUpdatedState(onSeek)
     val now by rememberUpdatedState(positionNow)

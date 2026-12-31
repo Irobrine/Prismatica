@@ -20,8 +20,7 @@ import java.time.LocalDate
 /**
  * Home on the desktop, as the phone builds it (ui/screens/HomeScreen.kt): the sections of Customize Home in their order,
  * then (with "Add new sections automatically") YouTube's shelves the layout doesn't name, less the kinds left off Home.
- * The sections the desktop can't show yet (Downloads, and "Downloads you haven't played") are skipped, as a section
- * with nothing in it is on the phone.
+ * Downloads, Local files and Search are blocks of their own now; "Downloads you haven't played" still waits.
  */
 sealed interface HomeBlock {
     val key: String
@@ -53,6 +52,12 @@ sealed interface HomeBlock {
     data class Moods(override val title: String) : HomeBlock { override val key = HomeSections.MOODS }
     /** A pin (album, playlist, artist, mix, holiday mix) or a rule section ([OwnSections]); [tile]: one tile, not its songs. */
     data class Own(override val key: String, override val title: String, val tile: Boolean, val art: String?) : HomeBlock
+    /** Search as a Home section (phone 1.8.9.6, #791): a pill opening Search, with [placeholder] (the listener's name or the default). */
+    data class Search(override val title: String, val placeholder: String) : HomeBlock { override val key = HomeSections.SEARCH }
+    /** The listener's finished downloads on Home (top 20). */
+    data class Downloads(override val title: String) : HomeBlock { override val key = HomeSections.DOWNLOADS }
+    /** The listener's own music files on Home (top 20). */
+    data class LocalFiles(override val title: String) : HomeBlock { override val key = HomeSections.LOCAL_FILES }
 }
 
 /** What kind of section a YouTube shelf is, for "Hide from Home" (the phone's shelfKind): mostly music videos, or podcasts. */
@@ -95,6 +100,9 @@ fun homeBlocks(s: AppSettings, shelves: List<Shelf>, owner: String? = s.accountN
             HomeSections.ON_THIS_DAY -> HomeBlock.OnThisDay(title)
             HomeSections.GENRES -> HomeBlock.Genres(cfg.titled(tr(R.string.your_top_genres)))
             HomeSections.MOODS -> HomeBlock.Moods(title)
+            HomeSections.SEARCH -> HomeBlock.Search(cfg.titled(tr(R.string.search)), cfg.name ?: tr(R.string.songs_albums_artists_lyrics))
+            HomeSections.DOWNLOADS -> HomeBlock.Downloads(cfg.titled(tr(R.string.downloads)))
+            HomeSections.LOCAL_FILES -> HomeBlock.LocalFiles(cfg.titled(tr(R.string.local_files)))
             else -> if (OwnSections.isOwn(cfg.key)) {
                 if (OwnSections.shows(cfg.key)) HomeBlock.Own(cfg.key, title, cfg.tile && OwnSections.canTile(cfg.key), cfg.art) else null
             } else if (cfg.key.startsWith(HomeSections.YT_PREFIX)) {
@@ -133,16 +141,20 @@ fun speedDialRows(rows: Int): Int = if (rows in listOf(3, 5, 6)) rows else 3
  */
 fun speedDialTiles(
     youtube: List<BrowseItem>, mine: List<BrowseItem>, more: List<BrowseItem>, youtubeOnly: Boolean, yoursFirst: Boolean = false, rows: Int = 3,
+    removed: Set<String> = emptySet(),
 ): List<BrowseItem> {
     val perPage = 3 * speedDialRows(rows)
     val maxTiles = perPage * 3
-    val theirs = youtube.filter { it !is MoodItem }
+    // Tiles the listener removed from Speed dial stay away (the phone's #521).
+    val theirs = youtube.filter { it !is MoodItem && it.id !in removed }
     if (youtubeOnly) return theirs.distinctBy { it.id }.take(maxTiles)
-    val first = (if (yoursFirst) mine + theirs else theirs + mine).distinctBy { it.id }.take(maxTiles)
+    val mineClean = mine.filter { it.id !in removed }
+    val moreClean = more.filter { it.id !in removed }
+    val first = (if (yoursFirst) mineClean + theirs else theirs + mineClean).distinctBy { it.id }.take(maxTiles)
     val pages = minOf(maxTiles / perPage, (first.size + perPage - 1) / perPage)
     if (first.size >= pages * perPage) return first
     val shown = first.map { it.id }.toSet()
-    return (first + more.filter { (it as? SongItem)?.song?.album?.id !in shown }).distinctBy { it.id }.take(pages * perPage)
+    return (first + moreClean.filter { (it as? SongItem)?.song?.album?.id !in shown }).distinctBy { it.id }.take(pages * perPage)
 }
 
 /** Speed dial's whole pages of 3 × [rows] (a short last page only when nothing may fill it, [keepShortPage]). */

@@ -23,17 +23,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +91,8 @@ object StoryTags {
     const val SHARE = "replay_story_share"
     const val PLAY = "replay_story_play"
     const val AGAIN = "replay_story_again"
+    const val MUTE = "replay_story_mute"
+    const val NOW_PLAYING = "replay_story_now_playing"
     fun slide(part: StoryPart) = "replay_slide_${part.name}"
 }
 
@@ -98,21 +103,51 @@ object StoryTags {
  * Esc closes. The last slide sums it up, with Play, the picture to save or copy, and Watch again.
  */
 @Composable
-internal fun StoryOverlay(story: Story, onClose: () -> Unit, onPlay: (List<com.prism.music.data.model.Song>) -> Unit, autoAdvance: Boolean = true) {
+internal fun StoryOverlay(
+    story: Story,
+    onClose: () -> Unit,
+    onPlay: (List<com.prism.music.data.model.Song>) -> Unit,
+    autoAdvance: Boolean = true,
+    storyAudioFactory: StoryAudioFactory? = null,
+) {
     Popup(onDismissRequest = onClose, properties = PopupProperties(focusable = true)) {
-        StoryView(story, onClose, onPlay, Modifier.fillMaxSize(), autoAdvance)
+        StoryView(story, onClose, onPlay, Modifier.fillMaxSize(), autoAdvance, storyAudioFactory = storyAudioFactory)
     }
 }
 
 @Composable
-internal fun StoryView(story: Story, onClose: () -> Unit, onPlay: (List<com.prism.music.data.model.Song>) -> Unit, modifier: Modifier = Modifier, autoAdvance: Boolean = true, start: Int = 0) {
+internal fun StoryView(
+    story: Story,
+    onClose: () -> Unit,
+    onPlay: (List<com.prism.music.data.model.Song>) -> Unit,
+    modifier: Modifier = Modifier,
+    autoAdvance: Boolean = true,
+    start: Int = 0,
+    storyAudioFactory: StoryAudioFactory? = null,
+) {
     val parts = remember(story) { story.parts }
     var index by remember(story) { mutableIntStateOf(start.coerceIn(0, parts.lastIndex)) }
     var paused by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val audio = remember(story, storyAudioFactory) { storyAudioFactory?.create() }
+    val handedOff = remember { booleanArrayOf(false) }
+    // Like the big streaming apps: the main player pauses for the story and picks up again after it, unless its Play
+    // handed off to the story's own queue (the phone's StoryContent).
+    DisposableEffect(audio, storyAudioFactory) {
+        val wasPlaying = storyAudioFactory?.pauseMain() ?: false
+        audio?.onNoisy = { muted = true }
+        onDispose {
+            audio?.release()
+            if (!handedOff[0]) storyAudioFactory?.resumeMain(wasPlaying)
+        }
+    }
     val still = PrismDesktopTheme.settings.let { it.performanceMode || it.reduceMotion }
     val part = parts[index]
     fun next() { if (index < parts.lastIndex) index++ }
     fun back() { if (index > 0) index-- }
+    LaunchedEffect(index, story) { storySlideSong(story, part)?.let { audio?.play(it, scope) } }
+    LaunchedEffect(muted) { audio?.muted = muted }
     LaunchedEffect(index, paused, autoAdvance) {
         if (!autoAdvance || paused || part.seconds <= 0) return@LaunchedEffect
         delay(part.seconds * 1000L)
@@ -149,8 +184,13 @@ internal fun StoryView(story: Story, onClose: () -> Unit, onPlay: (List<com.pris
                     Spacer(Modifier.height(10.dp))
                     Text(story.brand + " · " + story.title.uppercase(), style = kicker(), color = Color.White.copy(alpha = 0.85f))
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (still) SlideBody(part, story, onPlay, onAgain = { index = 0 })
-                        else AnimatedContent(part, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "slide") { p -> SlideBody(p, story, onPlay, onAgain = { index = 0 }) }
+                        val playAll: (List<com.prism.music.data.model.Song>) -> Unit = { songs ->
+                            handedOff[0] = true
+                            onPlay(songs)
+                            onClose()
+                        }
+                        if (still) SlideBody(part, story, playAll, onAgain = { index = 0 })
+                        else AnimatedContent(part, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "slide") { p -> SlideBody(p, story, playAll, onAgain = { index = 0 }) }
                     }
                     Text(tr(R.string.d_story_keys), style = TextStyle(fontSize = 11.sp), color = Color.White.copy(alpha = 0.6f))
                 }
@@ -159,11 +199,67 @@ internal fun StoryView(story: Story, onClose: () -> Unit, onPlay: (List<com.pris
             Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(64.dp).clickable(MutableInteractionSource(), null) { back() }.testTag(StoryTags.BACK))
             Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(64.dp).clickable(MutableInteractionSource(), null) { next() }.testTag(StoryTags.NEXT))
             // Last, so it sits above the right edge.
-            IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).testTag(StoryTags.CLOSE)) {
-                Icon(com.prism.music.ui.theme.PrismIcons.Close, tr(R.string.close), tint = Color.White)
+            Row(Modifier.align(Alignment.TopEnd).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { muted = !muted }, modifier = Modifier.testTag(StoryTags.MUTE)) {
+                    Icon(
+                        if (muted) desktop.ui.theme.PrismIcons.VolumeOff else desktop.ui.theme.PrismIcons.VolumeUp,
+                        if (muted) tr(R.string.unmute) else tr(R.string.mute), tint = Color.White,
+                    )
+                }
+                IconButton(onClick = onClose, modifier = Modifier.testTag(StoryTags.CLOSE)) {
+                    Icon(desktop.ui.theme.PrismIcons.Close, tr(R.string.close), tint = Color.White)
+                }
+            }
+            // What's playing, Spotify-style (the phone's now-playing pill): the story's own sound, not the queue's.
+            audio?.current?.let { song ->
+                Row(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag(StoryTags.NOW_PLAYING),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverArt(song.thumbnail, seedKey = song.id, shape = CircleShape, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${song.title} · ${song.primaryArtist}", color = Color.White,
+                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp),
+                    )
+                }
             }
         }
     }
+}
+
+/** The song under [part]'s slide (the phone's slidesFor): the story's top songs placed by slide, null when none. */
+internal fun storySlideSong(s: Story, part: StoryPart): com.prism.music.data.model.Song? {
+    val songs = s.songs
+    fun byArtist(name: String?) = songs.firstOrNull { it.artistName == name }
+    fun byTitle(title: String?) = songs.firstOrNull { it.title == title }
+    val picked: SongPlays? = when (part) {
+        StoryPart.INTRO -> songs.getOrNull(2) ?: songs.firstOrNull()
+        StoryPart.MINUTES -> songs.getOrNull(3) ?: songs.firstOrNull()
+        StoryPart.SEASONS -> byTitle(s.seasons.lastOrNull { it.genre != null }?.topSong) ?: songs.getOrNull(5) ?: songs.firstOrNull()
+        StoryPart.GENRES -> songs.getOrNull(4) ?: songs.firstOrNull()
+        StoryPart.TOP_ARTIST -> byArtist(s.artists.firstOrNull()?.artistName)
+        StoryPart.TOP_ARTISTS -> byArtist(s.artists.getOrNull(1)?.artistName)
+        StoryPart.TOP_SONG -> songs.firstOrNull()
+        StoryPart.TOP_SONGS -> songs.firstOrNull()
+        StoryPart.TOP_ALBUM -> songs.firstOrNull { it.albumTitle == s.topAlbum?.albumTitle } ?: songs.firstOrNull()
+        StoryPart.MONTHS -> songs.getOrNull(6) ?: songs.firstOrNull()
+        StoryPart.CALENDAR -> songs.getOrNull(10) ?: songs.firstOrNull()
+        StoryPart.CLOCK -> s.hourSongs.firstOrNull() ?: songs.getOrNull(11) ?: songs.firstOrNull()
+        StoryPart.FOUND -> s.finds.firstOrNull() ?: songs.firstOrNull()
+        StoryPart.MILESTONES -> songs.getOrNull(12) ?: songs.firstOrNull()
+        StoryPart.FIRST_SONG -> songs.firstOrNull { it.songId == s.firstSong?.songId } ?: songs.getOrNull(7) ?: songs.firstOrNull()
+        StoryPart.HABITS -> songs.getOrNull(4) ?: songs.firstOrNull()
+        StoryPart.DISCOVERY -> byArtist(s.newArtists?.firstOrNull()?.artistName)
+        StoryPart.PRISM_YEAR -> songs.getOrNull(8) ?: songs.firstOrNull()
+        StoryPart.YEAR_COMPARE -> songs.getOrNull(9) ?: songs.firstOrNull()
+        StoryPart.PERSONALITY -> songs.getOrNull(1) ?: songs.firstOrNull()
+        StoryPart.SUMMARY -> songs.firstOrNull()
+    }
+    return picked?.toSong()
 }
 
 @Composable

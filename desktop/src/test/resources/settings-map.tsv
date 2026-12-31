@@ -103,7 +103,7 @@ Player	player_nav_band	C	look	Band behind Android navigation bar
 Player	visualizer	A	look	Visualizer style	Needs audio levels from desktop audio
 Player	visualizer_color	A	look	Visualizer color	
 Player	immersive_background	B	look	Background in immersive mode	Full-window view
-Player	volume_control	B		Slider changes phone or Prism volume	Desktop slider always controls Prism's own volume (squared curve, composes app_volume); stored key kept for sync/backup; Windows volume isn't touched
+Player	volume_control	B		Slider changes phone or Prism volume	Desktop slider always controls Prism's own volume (squared curve, composes app_volume); DesktopDefaults normalizes stored PHONE to PRISM at startup/restore and Reset this page writes PRISM; the row shows PRISM with a truthful note/changed dot; Windows volume isn't touched
 Player	panel_player	B	look	Controls while lyrics/queue are open	Full view auto-hide / compact controls
 Player	queue_headings	A	look	Played / Up next headings	
 Player	queue_dj_chip	D	look	DJ button in queue	DJ mode
@@ -310,8 +310,8 @@ Playback	queue_tap_skips	A		Queue click skips songs above
 Playback	face_down_pause	C		Face-down phone pauses	
 Playback	pause_on_duck	C		Pause for navigation voice	No clear Windows equivalent
 Playback	crossfade_curve	A		Crossfade curve	Mix
-Playback	music_speed	A		Default playback speed	Default speed; time-stretching implemented in desktop audio (in-player session UI pending)
-Playback	music_pitch	A		Default pitch	Default pitch; pitch shifting implemented in desktop audio (in-player session UI pending)
+Playback	music_speed	A		Default playback speed	Default speed; time-stretching implemented in desktop audio; session Speed & pitch dialog and live default callback (onMusicSpeedChanged) wired
+Playback	music_pitch	A		Default pitch	Default pitch; pitch shifting implemented in desktop audio; session Speed & pitch dialog and live default callback (onMusicPitchChanged) wired
 Playback	sleep_fade	A		Sleep timer fade	
 Playback	pause_fade	A		Fade on pause	
 Playback	skip_blend	A		Blend when skipping	Mix
@@ -348,7 +348,7 @@ Gestures & buttons	mini_swipe_down	B		Mini player swipe down	Player bar mouse ac
 Gestures & buttons	mini_swipe_up	B		Mini player swipe up	Player bar mouse action or shortcut
 Gestures & buttons	lock_portrait	C		Lock to portrait	
 Gestures & buttons	player_gestures_everywhere	B		Cover gestures around controls too	Cover mouse actions over whole player
-Gestures & buttons	pip_mode	D		Video picture-in-picture	Video picture
+Gestures & buttons	pip_mode	B		Video picture-in-picture	Auto-PiP: When you leave Prism floats a playing music video (or Only with its button); Main watches focus/minimize (AutoPip)
 Gestures & buttons	panel_swipes	C		Swipe up for queue/lyrics	Buttons and shortcuts cover it
 Gestures & buttons	player_gestures_under_lyrics	C		Gestures below the lyrics	
 Gestures & buttons	row_swipes	B		Swipe row to add to queue	Hover button on rows
@@ -358,7 +358,7 @@ Downloads & data	preload_cellular	C		Load ahead on mobile data
 Downloads & data	canvas_on_cellular	C		Canvas on mobile data	
 Downloads & data	sing_cellular	C		Sing downloads on mobile data	
 Downloads & data	lyrics_on_mobile_data	C		Lyrics on mobile data	
-Downloads & data	canvas_with_downloads	D		Save Canvas with downloads	Downloads
+Downloads & data	canvas_with_downloads	B		Save Canvas with downloads	DesktopCanvasStore saves animated covers with downloads (Downloads & data → Animated covers)
 Downloads & data	canvas_with_downloads_cellular	C		Same, on mobile data	
 Downloads & data	data_saver	C		Mobile data saver	
 Downloads & data	mix_tempo_cellular	C		Tempo analysis on mobile data	
@@ -369,9 +369,9 @@ Downloads & data	offline_gb	A		Space for downloads and cache
 Downloads & data	smart_downloads_cellular	C		Smart Downloads on mobile data	
 Downloads & data	offline_mode	A		Offline mode	1.9.1 (N3): wired on Windows
 Downloads & data	download_quality	A		Download quality	1.9.1 (N4): wired on Windows
-Downloads & data	local_sections	D		Local files sections	Local files
+Downloads & data	local_sections	B		Local files sections	Local files; Sections in Local files sheet edits order/sections
 Downloads & data	no_video_on_data	C		No video on mobile data	
-Downloads & data	local_skip_folders	D		Folders left out	Local files
+Downloads & data	local_skip_folders	B		Folders left out	Local files; Folders in Local files sheet ticks skipped folders (LocalLibrary skipFolders + rescan)
 Downloads & data	kept_playlists	D		Playlists kept downloaded	Row on Downloads & data; not reset (phone note)
 Downloads & data	own_lossy_files	A		Use own song files	
 Recommendations & history	release_notifications	B		New release notification	Windows notification
@@ -455,7 +455,7 @@ Home & library	playlist_length_format	D		How a playlist's length is written	Wait
 Playback	prefer_explicit	D		A clean song that plays gives way to its explicit copy	Waits for the explicit-copy lookup on the desktop
 Playback	video_as_song	D		A video tapped in search or Home plays as its song	Waits for the video-to-song lookup on the desktop
 Player	show_playing_from_playlist	D	look	"Playing from <playlist>" on the player and in the queue	Waits for the playlist name in the desktop's "Playing from" line
-Recommendations & history	swipe_feed	D		A swipe feed of new songs from an Explore card (1.9.0)	Waits for the feed on the desktop
+Recommendations & history	swipe_feed	B		A swipe feed of new songs from an Explore card (1.9.0)	Explore card opens desktop Feed (keyboard/mouse, 25 s clips); switch on Recommendations & history
 Lyrics & Sing	lyrics_sing_score	D		Scores your singing against the song while Sing plays (1.9.0)	Waits for the microphone score on the desktop
 Player	player_cover_sharp	D		Player background cover drawn sharp, not blurred (1.9.0)	Waits for a sharp background on the desktop player
 Player	canvas_edge_cover	D		Canvas edge to edge at the top while the cover stays (1.9.0)	Canvas sheet; waits for an edge-to-edge banner on the desktop player
@@ -465,19 +465,19 @@ Recommendations & history	long_mixes	D		Mixes of up to 100 songs (1.9.1 #577)	Wa
 Recommendations & history	skip_ai_songs	D		Skips songs by AI-made artists (1.9.0 I335)	Waits for AI skipping in the desktop's radio and queue (the phone does it in Exclusions)
 Not on a page	playlist_songs_only	D		Hide music videos in playlists (1.9.1 I395 #860)	Playlist sort menu; waits for the filter on the desktop
 Not on a page	tv_stop_on_back	C		Back out of the TV app stops the music (1.9.1 I441 #887)	TV only
-Recommendations & history	replay_hide_milestones	D		Show on Replay: Milestones (1.9.1 I446)	Not on Windows yet: its Replay page always shows them
+Recommendations & history	replay_hide_milestones	B		Show on Replay: Milestones (1.9.1 I446)	Replay stats; hides the Milestones section on Replay
 Settings root	append_to_play_next	C
 Settings root	cap_action	C
 Settings root	cap_reset_day	C
 Settings root	data_saver_by_cap	C
-Settings root	download_video_on_stream	C
+Downloads & data	download_video_on_stream	B		Download videos when you play them	Wired via Offline.watch/videoMode
 Settings root	enhance_align_with_vocals	C
 Settings root	enhance_audio_mb	C
 Settings root	force_tv	C
 Settings root	japanese_engine	C
 Settings root	lyrics_furigana	C
 Settings root	lyrics_furigana_parts	C
-Settings root	lyrics_vocab_mining	C
+Lyrics & Sing	lyrics_vocab_mining	B		Japanese word mining	Underlines/mines Japanese words in lyrics (desktop Japanese vocab + Anki export)
 Settings root	mobile_data_cap_mb	C
 Settings root	more_from_count	C
 Settings root	offline_first_mobile	C
@@ -496,28 +496,28 @@ Settings root	search_keyboard_second_tap	C
 Settings root	song_swipe_left	C
 Settings root	song_swipe_library	C
 Settings root	song_swipe_right	C
-Settings root	soundproof_block_autoplay	C
-Settings root	soundproof_block_mixes	C
-Settings root	soundproof_block_quick_picks	C
-Settings root	soundproof_block_smart_downloads	C
-Settings root	soundproof_cutoff	C
-Settings root	soundproof_enabled	C
-Settings root	soundproof_min_votes	C
-Settings root	soundproof_show_badge	C
+Recommendations & history	soundproof_block_autoplay	B		SoundProof: block autoplay/radio	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
+Recommendations & history	soundproof_block_mixes	B		SoundProof: block mixes	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
+Recommendations & history	soundproof_block_quick_picks	B		SoundProof: block Quick picks	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
+Recommendations & history	soundproof_block_smart_downloads	B		SoundProof: block Smart Downloads	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
+Recommendations & history	soundproof_cutoff	B		SoundProof: score cutoff percent	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
+Recommendations & history	soundproof_enabled	B		SoundProof: enable AI music filter	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
+Recommendations & history	soundproof_min_votes	B		SoundProof: minimum votes	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
+Recommendations & history	soundproof_show_badge	B		SoundProof: show badge	SoundProof settings sub-page (SoundProofPage.kt, opened from Recommendations & history)
 Settings root	start_shuffled	C
 Settings root	switch_devices	C
-Theme & colors	design_language	A	look	Prism or Material You design language	
-Theme & colors	material_palette	A	look	Material You palette variant	
-Theme & colors	scheme_family	A	look	Named color scheme	
-Theme & colors	scheme_variant	A	look	Named color scheme's variant	
+Theme & colors	design_language	B	look	Prism or Material You design language	Desktop version; not in shared LookKinds sync list
+Theme & colors	material_palette	B	look	Material You palette variant	Desktop version; not in shared LookKinds sync list
+Theme & colors	scheme_family	B	look	Named color scheme	Desktop version; not in shared LookKinds sync list
+Theme & colors	scheme_variant	B	look	Named color scheme's variant	Desktop version; not in shared LookKinds sync list
 Downloads & data	download_on_stream	B		Download songs when you play them	Wired via Offline.watch (desktop build)
 Downloads & data	download_queue_ahead	B		Download songs ahead (0-5)	Wired via Offline.watch (desktop build)
-Scans	keep_sets_scanned	A		Keep sets scanned	Desktop watcher scans new songs in marked sets (prefs kept_scans.json)
-Scans	analysis_background	A		Analyse songs in the background	Desktop daily job while Prism is open/tray
+Scans	keep_sets_scanned	B		Keep sets scanned	Desktop watcher scans new songs in marked sets (prefs kept_scans.json); desktop version, not in shared LookKinds sync list
+Scans	analysis_background	B		Analyse songs in the background	Desktop daily job while Prism is open/tray; desktop version, not in shared LookKinds sync list
 Scans	analysis_charging	C		Only while charging	No battery rule on desktop; omitted
-Scans	analysis_tagger	A		Tag genres, moods and instruments	Desktop downloads/runs YAMNet on bundled ONNX Runtime
-Scans	sleep_vocals_count	A		Vocals lower the sleep score	
-Scans	dedup_enabled	A		Hide duplicates	Desktop dedup engine (prism_dedup.db)
-Scans	dedup_overrides	A		Duplicates per section	Desktop dedup engine (prism_dedup.db)
+Scans	analysis_tagger	B		Tag genres, moods and instruments	Desktop downloads/runs YAMNet on bundled ONNX Runtime; desktop version, not in shared LookKinds sync list
+Scans	sleep_vocals_count	B		Vocals lower the sleep score	Desktop version; not in shared LookKinds sync list
+Scans	dedup_enabled	B		Hide duplicates	Desktop dedup engine (prism_dedup.db); desktop version, not in shared LookKinds sync list
+Scans	dedup_overrides	B		Duplicates per section	Desktop dedup engine (prism_dedup.db); desktop version, not in shared LookKinds sync list
 Scans	dedup_scan_cellular	C		Duplicate scan on mobile data	No metered data on desktop; omitted
-Scans	download_video_songs	C		Also download each music video's song	Desktop streams video pictures; no video downloads
+Scans	download_video_songs	B		Also download each music video's song	Scans → Music videos switch; VideoDownloads also fetches the song

@@ -125,6 +125,42 @@ class LaunchLinksTest {
     }
 
     @Test
+    fun parsesWave5PrismRoutes() {
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.NewReleases),
+            LaunchLinks.parseLink("prism://releases"),
+        )
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.PrismAccount(onboarding = false)),
+            LaunchLinks.parseLink("prism://account"),
+        )
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.Feed),
+            LaunchLinks.parseLink("prism://feed"),
+        )
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.SavedWhilePlaying),
+            LaunchLinks.parseLink("prism://saved"),
+        )
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.Moods),
+            LaunchLinks.parseLink("prism://moods"),
+        )
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.GenrePlaylists("abc")),
+            LaunchLinks.parseLink("prism://genre-playlists/abc"),
+        )
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.SoundProof),
+            LaunchLinks.parseLink("prism://soundproof"),
+        )
+        assertEquals(
+            LaunchTarget.PrismRoute(Route.Exclusions),
+            LaunchLinks.parseLink("prism://exclusions"),
+        )
+    }
+
+    @Test
     fun parsesNewPrismHostsSettingsAliasesFindAndLookFiles() {
         Strings.withLanguage("en") {
             assertEquals(LaunchTarget.PrismRoute(Route.Downloads), LaunchLinks.parseLink("prism://downloads"))

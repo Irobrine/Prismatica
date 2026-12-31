@@ -313,7 +313,7 @@ class DesktopSyncTest {
             override suspend fun like(videoId: String, liked: Boolean) = error("nothing goes to the account here")
             override suspend fun likedSongs() = com.prism.music.data.innertube.YouTubeMusic.LikedRead(listOf(song(C)), complete = true)
             override suspend fun addToPlaylist(playlistId: String, videoId: String) = error("not here")
-            override suspend fun createPlaylist(title: String, videoIds: List<String>): String? = error("not here")
+            override suspend fun createPlaylist(title: String, videoIds: List<String>, description: String): String? = error("not here")
             override suspend fun editPlaylist(playlistId: String, title: String) = error("not here")
             override suspend fun removeFromPlaylist(playlistId: String, videoId: String, setVideoId: String?) = error("not here")
             override suspend fun deletePlaylist(playlistId: String) = error("not here")

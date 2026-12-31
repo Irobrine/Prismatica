@@ -5,8 +5,10 @@ import com.prism.music.data.lyrics.LyricsTranslator
 import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.playback.PlayerConnection
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Desktop stand-in for the phone's AppContainer, as far as the shared drawing reaches for it (ui/theme/Theme.kt's
@@ -32,17 +34,55 @@ class AppContainer(
     /** The data folder, for the shared code that keeps small files (MilestoneWatch's prefs on the phone). */
     val app: android.content.Context = android.content.Context(),
     val scope: kotlinx.coroutines.CoroutineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()),
+    /** Vocabulary bookmark storage; defaults to memory, the app can pass a database-backed store. */
+    val vocabStore: desktop.anki.VocabBookmarksRepository = desktop.anki.MemoryVocabBookmarksStore(),
 ) {
     val lyrics: LyricsRepository by lazy { lyrics?.invoke() ?: OfflineParts.lyrics() }
     val translator: LyricsTranslator by lazy { translator?.invoke() ?: OfflineParts.translator() }
     val versions: com.prism.music.data.SongVersions by lazy {
         com.prism.music.data.SongVersions(app.getSharedPreferences("song_versions", android.content.Context.MODE_PRIVATE))
     }
-    val vocabBookmarks: VocabBookmarks = VocabBookmarks()
+    val vocabBookmarks: VocabBookmarks = VocabBookmarks(vocabStore, scope)
 
-    class VocabBookmarks {
+    /**
+     * The desktop's wrapper around a [desktop.anki.VocabBookmarksRepository] for the shared lyrics drawing (statuses)
+     * and the desktop's vocabulary sheets. The default endpoint is in memory; the app can pass a database-backed
+     * [desktop.anki.VocabBookmarksStore] through the [vocabStore] constructor parameter (Main/SharedDrawing wiring).
+     */
+    class VocabBookmarks(
+        val repository: desktop.anki.VocabBookmarksRepository = desktop.anki.MemoryVocabBookmarksStore(),
+        scope: CoroutineScope = CoroutineScope(kotlinx.coroutines.SupervisorJob()),
+    ) {
         data class Status(val id: String, val mastery: Int)
-        fun statusesFlow(): StateFlow<List<Status>> = MutableStateFlow(emptyList())
+
+        private val statusState = MutableStateFlow<List<Status>>(emptyList())
+
+        init {
+            scope.launch {
+                repository.statusesFlow().collect { rows ->
+                    statusState.value = rows.map { Status(it.id, it.mastery) }
+                }
+            }
+        }
+
+        fun statusesFlow(): StateFlow<List<Status>> = statusState
+
+        fun allFlow(): kotlinx.coroutines.flow.Flow<List<com.prism.music.data.db.VocabBookmarkEntity>> = repository.allFlow()
+
+        fun idsFlow(): kotlinx.coroutines.flow.Flow<List<String>> = repository.idsFlow()
+
+        suspend fun all(): List<com.prism.music.data.db.VocabBookmarkEntity> = repository.all()
+
+        suspend fun get(id: String): com.prism.music.data.db.VocabBookmarkEntity? = repository.get(id)
+
+        suspend fun put(bookmark: com.prism.music.data.db.VocabBookmarkEntity) = repository.put(bookmark)
+
+        suspend fun updateReview(id: String, mastery: Int, reviewCount: Int, nextReviewAt: Long) =
+            repository.updateReview(id, mastery, reviewCount, nextReviewAt)
+
+        suspend fun delete(id: String) = repository.delete(id)
+
+        suspend fun clearAll() = repository.clearAll()
     }
 
     /** The settings as a flow (the phone's SettingsRepository.flow), set by whoever draws with them. */

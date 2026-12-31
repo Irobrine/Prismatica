@@ -48,6 +48,7 @@ import com.prism.music.ui.screens.settings.SwitchRow
 import com.prism.music.ui.screens.worded
 import com.prism.music.ui.theme.AppFonts
 import com.prism.music.ui.theme.PrismIcons
+import desktop.ui.offline.SaveLyricsIntoMusicFilesRow
 import desktop.ui.settings.ColorPickDialog
 import desktop.ui.settings.ColorRow
 import desktop.ui.settings.DesktopWords
@@ -152,6 +153,8 @@ object LyricsSingPage : PageSpec {
         "lyrics_sing_button", "sing_always_ready", "sing_cache_mb",
         // desktop/picture (B28).
         "lyrics_on_videos",
+        // wave 5: Japanese word mining (Anki/vocab) and saving lyrics into music files.
+        "lyrics_vocab_mining",
     )
 
     override fun value(s: AppSettings): String =
@@ -210,6 +213,7 @@ object LyricsSingPage : PageSpec {
                 val fontContext = LocalDesktopFontContext.current ?: LocalContext.current
                 val scope = rememberCoroutineScope()
                 var fontProblem by remember { mutableStateOf<String?>(null) }
+                var showInstalledFonts by remember { mutableStateOf(false) }
                 val hasLyricsFile = remember(s.fontStamp) { AppFonts.customFile(AppFonts.FontSlot.LYRICS) != null }
                 fun pickLyricsFont() {
                     scope.launch {
@@ -245,6 +249,11 @@ object LyricsSingPage : PageSpec {
                     value = if (hasLyricsFile) tr(R.string.tap_to_pick_a_different_ttf) else tr(R.string.pick_a_ttf_or_otf_file),
                     action = true,
                 ) { pickLyricsFont() }
+                LinkRow(
+                    tr(R.string.installed_fonts_for_lyrics),
+                    value = tr(R.string.installed_fonts_detail),
+                    action = true,
+                ) { showInstalledFonts = true }
                 if (hasLyricsFile) LinkRow(tr(R.string.remove_the_lyrics_font_file), value = tr(R.string.back_to_a_built_in_font), action = true) {
                     AppFonts.remove(AppFonts.FontSlot.LYRICS)
                     if (s.lyrics.font == FontChoice.CUSTOM.name) prefs.setLyricsFont("")
@@ -252,6 +261,15 @@ object LyricsSingPage : PageSpec {
                     fontProblem = null
                 }
                 fontProblem?.let { StateLine(it) }
+                if (showInstalledFonts) InstalledFontsDialog(
+                    slot = AppFonts.FontSlot.LYRICS,
+                    onPicked = { name ->
+                        prefs.setLyricsFontFile(name)
+                        prefs.setLyricsFont(FontChoice.CUSTOM.name)
+                        fontProblem = null
+                    },
+                    onDismiss = { showInstalledFonts = false },
+                )
                 SliderRow(tr(R.string.lyrics_size), s.lyrics.scale, 0.75f..1.4f, ::percent, changed = s.lyrics.scale != d.lyrics.scale) { prefs.setLyricsScale(it) }
                 ChoiceRow(tr(R.string.alignment), LyricsAlign.entries, s.lyrics.align, { it.label }, changed = s.lyrics.align != d.lyrics.align) { prefs.setLyricsAlign(it) }
                 ChoiceRow(tr(R.string.weight), LyricsWeight.entries, p.weightNow, { it.label }, changed = p.weightNow != q.weightNow) { prefs.setLyricsWeight(it) }
@@ -260,6 +278,11 @@ object LyricsSingPage : PageSpec {
                 ChoiceRow(
                     tr(R.string.where_the_sung_line_sits), LyricsPosition.entries, p.position, { it.label }, changed = p.position != q.position,
                 ) { prefs.setLyricsPosition(it) }
+                SwitchRow(
+                    tr(R.string.vocab_mining), s.lyricsVocabMining,
+                    info = tr(R.string.vocab_mining_info),
+                    changed = s.lyricsVocabMining != d.lyricsVocabMining,
+                ) { prefs.setLyricsVocabMining(it) }
             }
             Group(tr(R.string.ls_color_and_effects)) {
                 var picking by remember { mutableStateOf<Boolean?>(null) }
@@ -356,6 +379,15 @@ object LyricsSingPage : PageSpec {
                     tr(R.string.look_lyrics_on_videos), s.lyrics.onVideos, info = tr(R.string.lyrics_on_videos_info),
                     changed = s.lyrics.onVideos != d.lyrics.onVideos,
                 ) { prefs.setLyricsOnVideos(it) }
+                // desktop/offline (L3): save the lyrics into Local files / matched lossless files.
+                val offline = desktop.offline.LocalOffline.current
+                val toFiles = ctx.actions.lyricsToFiles
+                val library = offline?.local
+                if (toFiles != null && offline != null && library != null) SaveLyricsIntoMusicFilesRow(
+                    lyricsToFiles = toFiles,
+                    library = library,
+                    onNotice = { offline.notice(it); android.widget.ToastSink.post(it) },
+                )
             }
             // desktop/sing (B44): Sing, as on the phone (its model downloaded here; ONNX Runtime comes with Prism).
             Group(tr(R.string.sing)) {

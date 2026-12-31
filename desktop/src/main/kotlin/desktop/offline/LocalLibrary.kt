@@ -93,6 +93,8 @@ class LocalLibrary(
     private val watch: Boolean = true,
     /** How often a music folder that isn't there (a drive unplugged) is looked for. */
     private val awayLookMs: Long = AWAY_LOOK_MS,
+    /** Folders left out (behavior.localSkipFolders): their files and those below them aren't listed. */
+    private val skipFolders: () -> Set<String> = { emptySet() },
 ) : AutoCloseable {
     private val indexFile = File(dataDir, "local_files.json")
     private val artDir = File(dataDir, "local_art")
@@ -102,9 +104,15 @@ class LocalLibrary(
     private val _folders = MutableStateFlow(prefs.getStringSet(KEY_FOLDERS, emptySet()).orEmpty().sorted())
     val folders: StateFlow<List<String>> = _folders
 
-    /** Empty until the kept list is read ([start], or the first look-up). */
+    /** Empty until the kept list is read ([start], or the first look-up). Listed files only: skipped folders left out. */
     private val _tracks = MutableStateFlow<List<LocalTrack>>(emptyList())
     val tracks: StateFlow<List<LocalTrack>> = _tracks
+    /** Every music file found in the folders, including those in skipped folders (for the folder list and tests). */
+    private val _allTracks = MutableStateFlow<List<LocalTrack>>(emptyList())
+    val allTracks: StateFlow<List<LocalTrack>> = _allTracks
+    /** Every folder with music in it ([folderOf]) and how many files it holds itself, skipped or not. */
+    private val _folderCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val folderCounts: StateFlow<Map<String, Int>> = _folderCounts
     /** The tracks by id: a look-up per song stays quick with tens of thousands. */
     @Volatile private var byId: Map<String, LocalTrack> = emptyMap()
     /**
@@ -155,8 +163,11 @@ class LocalLibrary(
     }
 
     private fun setTracks(list: List<LocalTrack>) {
-        byId = list.associateBy { it.id }
-        _tracks.value = list
+        val skips = skipFolders()
+        val shown = if (skips.isEmpty()) list else list.filterNot { isSkipped(folderOf(it.path), skips) }
+        _allTracks.value = list
+        byId = shown.associateBy { it.id }
+        _tracks.value = shown
     }
 
     fun addFolder(dir: File) {
@@ -182,6 +193,11 @@ class LocalLibrary(
 
     fun fileOf(id: String): File? = trackOf(id)?.let { File(it.path) }?.takeIf { it.isFile }
 
+    /** Reads the folders again off the calling thread (after the skipped folders changed). */
+    fun rescan() {
+        scope.launch(Dispatchers.IO) { runCatching { scan() } }
+    }
+
     /**
      * Reads every folder: new and changed files are read, gone ones dropped, the rest kept as they were. One scan at a
      * time; a scan asked for meanwhile runs after it.
@@ -192,20 +208,25 @@ class LocalLibrary(
         scans.incrementAndGet()
         _scanning.value = true
         try {
-            val before = (away + _tracks.value).associateBy { it.path }
+            val before = (away + _allTracks.value).associateBy { it.path }
             val found = ArrayList<LocalTrack>()
             val missing = ArrayList<File>()
+            val counts = HashMap<String, Int>()
             for (folder in _folders.value) {
                 val root = File(folder)
                 if (!root.isDirectory) { missing += root; continue }
                 walkFolder(root.toPath()) { p ->
                     val f = p.toFile()
                     if (!isAudio(f)) return@walkFolder
+                    val folderPath = folderOf(f.path)
+                    if (folderPath.isNotEmpty()) counts[folderPath] = (counts[folderPath] ?: 0) + 1
                     val old = before[f.path]
-                    found += if (old != null && old.size == f.length() && old.modified == f.lastModified()) old else (read(f) ?: return@walkFolder)
+                    val track = if (old != null && old.size == f.length() && old.modified == f.lastModified()) old else (read(f) ?: return@walkFolder)
+                    found += track
                 }
             }
             val list = found.distinctBy { it.path }.sortedWith(compareBy({ it.albumArtist.ifBlank { it.artist }.lowercase() }, { it.album.lowercase() }, { it.track }, { it.title.lowercase() }))
+            _folderCounts.value = counts
             setTracks(list)
             val here = list.mapTo(HashSet()) { it.path }
             away = if (missing.isEmpty()) emptyList()
@@ -415,6 +436,135 @@ class LocalLibrary(
             "wav" -> "audio/wav"
             "opus" -> "audio/opus"
             else -> "audio/ogg"
+        }
+
+        /**
+         * A path with forward slashes and no trailing slash, so Windows paths from disk, skipped folders kept from the
+         * settings and the folder list all compare alike (case-insensitively on Windows).
+         */
+        fun normalizePath(path: String): String {
+            val p = path.trim().replace('\\', '/')
+            if (p.isEmpty()) return ""
+            val trimmed = p.trimEnd('/')
+            return trimmed.ifEmpty { "/" }
+        }
+
+        /** A folder path in its canonical form, ending with a slash (or "" for the top of a drive). */
+        fun folderKey(path: String): String {
+            val n = normalizePath(path)
+            return when {
+                n.isEmpty() -> ""
+                n == "/" -> "/"
+                n.endsWith("/") -> n
+                else -> "$n/"
+            }
+        }
+
+        /**
+         * The folder a file is in, canonicalized with forward slashes and a trailing slash: `C:/Music/Album/`. Files
+         * at the very top of a drive (or share) get "" (a storage root can't be left out), as on the phone.
+         */
+        fun folderOf(path: String): String {
+            val n = normalizePath(path)
+            val slash = n.lastIndexOf('/')
+            if (slash <= 0) return ""
+            val parent = n.substring(0, slash)
+            if (parent == "/" || Regex("^[A-Za-z]:$").matches(parent)) return ""
+            if (parent.startsWith("//") && parent.removePrefix("//").split('/').size <= 2) return ""
+            return folderKey(parent)
+        }
+
+        /** Whether two folder paths name the same folder (case and slash direction ignored). */
+        fun sameFolder(a: String, b: String): Boolean = normalizePath(a).equals(normalizePath(b), ignoreCase = true)
+
+        /**
+         * Whether [folder] is one of [skips] or inside one. Descendant check is path-segment aware ("C:/Music/Old"
+         * skips "C:/Music/Old/Sub" but not "C:/Music/Older"), case-insensitive like Windows paths.
+         */
+        fun isSkipped(folder: String, skips: Set<String>): Boolean {
+            val f = normalizePath(folder)
+            if (f.isEmpty() || skips.isEmpty()) return false
+            return skips.any { raw ->
+                val s = normalizePath(raw)
+                when {
+                    s.isEmpty() -> false
+                    s == "/" -> true
+                    else -> f.equals(s, ignoreCase = true) || f.startsWith("$s/", ignoreCase = true)
+                }
+            }
+        }
+
+        /** A row of the folder list: [songs] counts those below it too. */
+        data class FolderRow(val path: String, val name: String, val depth: Int, val songs: Int, val skipped: Boolean, val parentSkipped: Boolean)
+
+        private fun storageOf(n: String): String = when {
+            n.startsWith("//") -> "//" + n.removePrefix("//").split('/').take(2).joinToString("/")
+            Regex("^[A-Za-z]:").containsMatchIn(n) -> n.take(2)
+            n.startsWith("/") -> "/"
+            else -> ""
+        }
+
+        private fun joinStorage(storage: String, body: String): String = when {
+            storage.isEmpty() -> body
+            storage == "/" -> "/$body"
+            else -> "$storage/$body"
+        }
+
+        private fun bodyOf(normalized: String, storage: String): String = when {
+            storage.isEmpty() -> normalized.trim('/')
+            storage == "/" -> normalized.trimStart('/')
+            else -> normalized.removePrefix(storage).trimStart('/')
+        }
+
+        /**
+         * The folders with music in them as a tree in order, each under the folders above it, so a whole "Music/Old/"
+         * can be left out when its files are all further down. A folder left out earlier that's gone is listed too
+         * (with no songs), so it can be ticked back. Windows drives and UNC shares are the top of their tree.
+         */
+        fun folderRows(counts: Map<String, Int>, skips: Set<String>): List<FolderRow> {
+            val totals = java.util.TreeMap<String, Int>(String.CASE_INSENSITIVE_ORDER)
+            for ((rawPath, n) in counts) {
+                val normalized = normalizePath(rawPath)
+                if (normalized.isEmpty()) continue
+                val storage = storageOf(normalized)
+                val body = bodyOf(normalized, storage).trimEnd('/')
+                if (body.isEmpty()) continue
+                var cur = body
+                while (cur.isNotEmpty()) {
+                    val key = folderKey(joinStorage(storage, cur))
+                    totals[key] = (totals[key] ?: 0) + n
+                    if ('/' !in cur) break
+                    cur = cur.substringBeforeLast('/')
+                }
+            }
+            skips.forEach { raw ->
+                val n = normalizePath(raw)
+                if (n.isNotEmpty()) totals.putIfAbsent(folderKey(n), 0)
+            }
+            return totals.map { (path, n) ->
+                val normalized = normalizePath(path)
+                val storage = storageOf(normalized)
+                val body = bodyOf(normalized, storage).trimEnd('/')
+                val depth = if (body.isEmpty()) 0 else body.count { it == '/' }
+                val ownName = if (body.isEmpty()) storage.ifEmpty { normalized } else body.substringAfterLast('/')
+                val name = when {
+                    body.isEmpty() -> ownName
+                    depth == 0 && storage.isNotEmpty() && storage != "/" -> "$storage $ownName"
+                    else -> ownName
+                }
+                val parentSkipped = skips.any { raw ->
+                    val s = normalizePath(raw)
+                    s.isNotEmpty() && !sameFolder(s, normalized) && normalized.startsWith("$s/", ignoreCase = true)
+                }
+                FolderRow(
+                    path = folderKey(normalized),
+                    name = name,
+                    depth = depth,
+                    songs = n,
+                    skipped = isSkipped(normalized, skips),
+                    parentSkipped = parentSkipped,
+                )
+            }
         }
 
         fun idOf(path: String): String {

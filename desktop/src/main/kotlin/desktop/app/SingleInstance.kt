@@ -21,6 +21,8 @@ object SingleInstance {
     private const val LOCK_FILE = "instance.lock"
     private const val PORT_FILE = "instance.port"
     private const val CMD_SHOW = "SHOW"
+    /** A background command (screensaver, ambient, player/hotkey action): run it without bringing Prism forward. */
+    private const val CMD_BACKGROUND = "RUN"
     private const val CMD_ARG_PREFIX = "ARG:"
     /** At most this many lines (and this long) are read from a second launch: a bound on what another local process can send. */
     internal const val MAX_LINES = 33
@@ -88,7 +90,8 @@ object SingleInstance {
                     val lines = runCatching {
                         BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8)).lineSequence().take(MAX_LINES).filter { it.length <= MAX_LINE }.toList()
                     }.getOrDefault(emptyList())
-                    if (lines.firstOrNull() == CMD_SHOW) {
+                    val command = lines.firstOrNull()
+                    if (command == CMD_SHOW || command == CMD_BACKGROUND) {
                         val received = lines.drop(1)
                             .filter { it.startsWith(CMD_ARG_PREFIX) }
                             .mapNotNull { line ->
@@ -96,7 +99,8 @@ object SingleInstance {
                                     String(java.util.Base64.getDecoder().decode(line.removePrefix(CMD_ARG_PREFIX)), Charsets.UTF_8)
                                 }.getOrNull()
                             }
-                        runCatching { onActivate() }
+                        // Background commands (screensaver /s or /p, ambient, play/pause...) don't bring Prism's window up.
+                        if (command == CMD_SHOW) runCatching { onActivate() }
                         if (received.isNotEmpty()) {
                             runCatching { onArgs(received) }
                         }
@@ -118,7 +122,7 @@ object SingleInstance {
             Socket(InetAddress.getLoopbackAddress(), port).use { sock ->
                 sock.soTimeout = 1500
                 OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8).use { writer ->
-                    writer.write("$CMD_SHOW\n")
+                    writer.write(if (LaunchLinks.isBackgroundLaunch(args)) "$CMD_BACKGROUND\n" else "$CMD_SHOW\n")
                     for (arg in args) {
                         val encoded = java.util.Base64.getEncoder().encodeToString(arg.toByteArray(Charsets.UTF_8))
                         writer.write("$CMD_ARG_PREFIX$encoded\n")

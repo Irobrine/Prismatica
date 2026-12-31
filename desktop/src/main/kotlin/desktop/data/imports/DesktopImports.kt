@@ -54,8 +54,9 @@ import java.util.zip.ZipFile
  * Last.fm's scrobbles come through the connected account ([lastFm], the phone's [LastFmHistory] and [LastFmPeek]); the
  * sources Replay counts besides Prism's own plays ("Count history from") are the phone's `count_<source>` switches
  * ([counted]). Not here yet, as on the phone: a download's library (Liked Songs, playlists, albums, artists: the desktop
- * has no Prism playlists yet and its likes follow the account), YouTube Music (live), and the reminders to bring a
- * fresh download. The phone's workers are one job in [scope] here: matching runs
+ * has no Prism playlists yet and its likes follow the account) and YouTube Music (live). Fresh-download reminders use
+ * [DesktopImportReminders] over the same prefs ([remindMonths], [remindDue]); the phone's workers are one job in [scope]
+ * here: matching runs
  * after each import and when Prism starts with songs still waiting, and tries again later when YouTube doesn't answer.
  */
 class DesktopImports(
@@ -100,6 +101,28 @@ class DesktopImports(
     private val _lastImports = MutableStateFlow(lastImportsNow())
     /** When each source was last brought in (a repeat import adds only what's new since). */
     val lastImports: StateFlow<Map<ImportSource, Long>> = _lastImports.asStateFlow()
+
+    private val _remindMonths = MutableStateFlow(DesktopImportReminders.months(prefs))
+    /** The listener's fresh-download reminder choice in months: 0 (never), 1, 3 (default) or 6 (the phone's ImportReminders). */
+    val remindMonths: StateFlow<Int> = _remindMonths.asStateFlow()
+
+    /** Sets the reminder choice (one of [DesktopImportReminders.CHOICES]; anything else is the default). */
+    fun setRemindMonths(months: Int) {
+        val v = if (months in DesktopImportReminders.CHOICES) months else DesktopImportReminders.DEFAULT_MONTHS
+        prefs.edit().putInt(DesktopImportReminders.MONTHS, v).apply()
+        _remindMonths.value = v
+    }
+
+    /** The fresh-download reminders due now, ready to show (doesn't mark them or call anything). */
+    fun remindersDue(at: Long = now()): List<DesktopImportReminders.Reminder> =
+        DesktopImportReminders.remindersDue(prefs, at)
+
+    /**
+     * Posts the reminders due at [at] through [notify] and marks them reminded, the phone's ImportReminders.remind.
+     * Returns the reminders that were due.
+     */
+    fun remindDue(at: Long = now(), notify: (DesktopImportReminders.Reminder) -> Boolean = { false }): List<DesktopImportReminders.Reminder> =
+        DesktopImportReminders.remindDue(prefs, at, notify = notify)
 
     private val _matching = MutableStateFlow<Pair<Int, Int>?>(null)
     /** Matching now: songs done and how many were waiting (null when it isn't running). */

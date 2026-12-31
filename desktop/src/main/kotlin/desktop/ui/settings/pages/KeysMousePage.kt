@@ -8,8 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.prism.music.R
 import com.prism.music.data.prefs.AppSettings
+import com.prism.music.data.prefs.PipMode
 import com.prism.music.data.prefs.PlayerGesture
 import com.prism.music.data.prefs.SessionButton
 import com.prism.music.tr
@@ -17,9 +22,11 @@ import com.prism.music.ui.screens.settings.ChoiceRow
 import com.prism.music.ui.screens.settings.PickListRow
 import com.prism.music.ui.screens.settings.SliderRow
 import com.prism.music.ui.screens.settings.SwitchRow
+import desktop.app.ScreensaverRegistration
 import desktop.app.TrayClickAction
 import desktop.app.TrayClickPrefs
 import desktop.app.WindowsRegistration
+import desktop.os.JumpList
 import desktop.ui.settings.DesktopWords
 import desktop.ui.settings.Group
 import desktop.ui.settings.OrderRow
@@ -31,6 +38,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+/**
+ * Desktop-only shell behaviour stored under `desktop_*` names in the same settings file (the phone ignores them, and
+ * phone backups preserve them). Main reads these keys at startup / on change: global hotkeys, Ambient idle, Windows
+ * screensaver, Jump List and taskbar progress. Kept out of PageSpec.keys because they aren't phone settings.
+ */
+object DesktopShellSettings {
+    const val HOTKEYS = "desktop_hotkeys"
+    const val AMBIENT_IDLE_MINUTES = "desktop_ambient_idle_minutes"
+    const val SCREENSAVER = "desktop_screensaver"
+    /** The SCRNSAVE.EXE value read before Prism set itself as the screensaver; restored when switched back off. */
+    const val SCREENSAVER_PREVIOUS = "desktop_screensaver_previous"
+    const val JUMPLIST = "desktop_jumplist"
+    const val TASKBAR_PROGRESS = "desktop_taskbar_progress"
+
+    val hotkeys = booleanPreferencesKey(HOTKEYS)
+    val ambientIdleMinutes = intPreferencesKey(AMBIENT_IDLE_MINUTES)
+    val screensaver = booleanPreferencesKey(SCREENSAVER)
+    val screensaverPrevious = stringPreferencesKey(SCREENSAVER_PREVIOUS)
+    val jumplist = booleanPreferencesKey(JUMPLIST)
+    val taskbarProgress = booleanPreferencesKey(TASKBAR_PROGRESS)
+
+    const val DEFAULT_HOTKEYS = false
+    const val DEFAULT_AMBIENT_IDLE_MINUTES = 0
+    const val DEFAULT_SCREENSAVER = false
+    const val DEFAULT_JUMPLIST = true
+    const val DEFAULT_TASKBAR_PROGRESS = true
+
+    val AMBIENT_IDLE_CHOICES = listOf(0, 1, 3, 5, 10, 15, 30)
+}
 
 /** One of the gesture menus: its row's [title], the stored [key], what it does [now] and as Prism comes, and its [choices]. */
 private class MouseMenu(val title: String, val key: String, val now: PlayerGesture, val default: PlayerGesture, val choices: List<PlayerGesture>, val info: String? = null)
@@ -49,6 +86,7 @@ object KeysMousePage : PageSpec {
         "cover_tap", "cover_swipe_left", "cover_swipe_right", "cover_swipe_up", "cover_double_tap", "double_tap_seek_seconds", "cover_long_press",
         "mini_swipe_left", "mini_swipe_right", "mini_swipe_up", "mini_swipe_down",
         "player_gestures_everywhere", "hold_seek_seconds", "row_swipes", "lyrics_cover_plays",
+        "pip_mode",
     )
 
     override fun value(s: AppSettings): String = DesktopWords.COVER_CLICK + ": " + s.gestures.coverTap.label
@@ -112,14 +150,25 @@ object KeysMousePage : PageSpec {
                     changed = s.behavior.lyricsCoverPlays != d.behavior.lyricsCoverPlays,
                 ) { prefs.setLyricsCoverPlays(it) }
             }
+            // desktop/pip (AutoPip): the phone's picture-in-picture choice shapes how a floating music video behaves here.
+            Group(tr(R.string.picture_in_picture)) {
+                ChoiceRow(
+                    tr(R.string.picture_in_picture), PipMode.entries, s.behavior.pip, { it.label },
+                    info = tr(R.string.when_a_playing_music_video_floats),
+                    changed = s.behavior.pip != d.behavior.pip,
+                ) { prefs.setPipMode(it) }
+            }
             // Windows media controls use the standard previous/play/next set; session_buttons doesn't control them,
             // so the row is left out on desktop (the stored key still round-trips through sync/backup).
-            Group("System tray & startup") {
+            Group("Windows & shell") {
                 val raw by prefs.prefsNow.collectAsState()
+                val scope = rememberCoroutineScope()
+                fun <T> setDesktop(key: Preferences.Key<T>, value: T) {
+                    scope.launch { prefs.editNow { it[key] = value } }
+                }
                 val singleClick = TrayClickPrefs.singleClick(raw)
                 val doubleClick = TrayClickPrefs.doubleClick(raw)
                 if (WindowsRegistration.isWindows()) {
-                    val scope = rememberCoroutineScope()
                     val canRegister = remember { WindowsRegistration.canStartWithWindows() }
                     var startWithWindows by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) {
@@ -157,6 +206,71 @@ object KeysMousePage : PageSpec {
                     label = { it.label },
                     changed = doubleClick != TrayClickPrefs.DEFAULT_DOUBLE_CLICK,
                 ) { TrayClickPrefs.setDoubleClick(prefs, it) }
+
+                // Desktop-only shell settings (stored as desktop_* keys; Main reads them).
+                val hotkeysOn = raw[DesktopShellSettings.hotkeys] ?: DesktopShellSettings.DEFAULT_HOTKEYS
+                SwitchRow(
+                    title = "Global hotkeys",
+                    checked = hotkeysOn,
+                    info = "Media keys and shortcuts work from other windows (Ctrl+Alt based; off until turned on).",
+                    changed = hotkeysOn != DesktopShellSettings.DEFAULT_HOTKEYS,
+                ) { setDesktop(DesktopShellSettings.hotkeys, it) }
+
+                val idleMinutes = raw[DesktopShellSettings.ambientIdleMinutes]
+                    ?.takeIf { it in DesktopShellSettings.AMBIENT_IDLE_CHOICES }
+                    ?: DesktopShellSettings.DEFAULT_AMBIENT_IDLE_MINUTES
+                ChoiceRow(
+                    tr(R.string.tv_ambient_screen),
+                    DesktopShellSettings.AMBIENT_IDLE_CHOICES,
+                    idleMinutes,
+                    { m -> if (m == 0) tr(R.string.never) else tr(R.string.min, m) },
+                    info = "Open the Ambient screen after this many minutes without input while music is playing.",
+                    changed = idleMinutes != DesktopShellSettings.DEFAULT_AMBIENT_IDLE_MINUTES,
+                ) { setDesktop(DesktopShellSettings.ambientIdleMinutes, it) }
+
+                val screensaverOn = raw[DesktopShellSettings.screensaver] ?: DesktopShellSettings.DEFAULT_SCREENSAVER
+                SwitchRow(
+                    title = "Use Prism as the Windows screensaver",
+                    checked = screensaverOn,
+                    info = "Points Windows' screensaver at Prism when installed. Windows' own on/off and wait stay as they are.",
+                    changed = screensaverOn != DesktopShellSettings.DEFAULT_SCREENSAVER,
+                ) { on ->
+                    val previous = prefs.prefsNow.value[DesktopShellSettings.screensaverPrevious]?.takeIf { it.isNotBlank() }
+                    setDesktop(DesktopShellSettings.screensaver, on)
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            if (on) {
+                                if (previous == null) {
+                                    val old = ScreensaverRegistration.current().orEmpty()
+                                    prefs.editNow { it[DesktopShellSettings.screensaverPrevious] = old }
+                                }
+                                ScreensaverRegistration.register()
+                            } else {
+                                ScreensaverRegistration.restore(previous)
+                                prefs.editNow { it.remove(DesktopShellSettings.screensaverPrevious) }
+                            }
+                        }
+                    }
+                }
+
+                val jumpListOn = raw[DesktopShellSettings.jumplist] ?: DesktopShellSettings.DEFAULT_JUMPLIST
+                SwitchRow(
+                    title = "Tasks in the Windows Jump List",
+                    checked = jumpListOn,
+                    info = "Play/Pause, Next, Previous, Ambient and Recognize on Prism's taskbar icon (installed copy).",
+                    changed = jumpListOn != DesktopShellSettings.DEFAULT_JUMPLIST,
+                ) { on ->
+                    setDesktop(DesktopShellSettings.jumplist, on)
+                    if (on) scope.launch(Dispatchers.IO) { runCatching { JumpList.applyIfInstalled() } }
+                }
+
+                val taskbarOn = raw[DesktopShellSettings.taskbarProgress] ?: DesktopShellSettings.DEFAULT_TASKBAR_PROGRESS
+                SwitchRow(
+                    title = "Progress on the taskbar button",
+                    checked = taskbarOn,
+                    info = "Shows downloads and scans in progress on the Windows taskbar button.",
+                    changed = taskbarOn != DesktopShellSettings.DEFAULT_TASKBAR_PROGRESS,
+                ) { setDesktop(DesktopShellSettings.taskbarProgress, it) }
             }
         }
     }

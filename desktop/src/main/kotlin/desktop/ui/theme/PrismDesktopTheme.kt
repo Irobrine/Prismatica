@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -56,7 +55,6 @@ import com.prism.music.ui.theme.Schemes
 import com.prism.music.ui.theme.SpectrumPresets
 import com.prism.music.ui.theme.ThemeColors
 import com.prism.music.ui.theme.appTypography
-import com.prism.music.ui.theme.dynamicSchemes
 import com.prism.music.ui.theme.isNeutralSeed
 import com.prism.music.ui.theme.seedFor
 import com.prism.music.ui.theme.themeColors
@@ -388,10 +386,9 @@ fun PrismDesktopTheme(
     val seedTarget = seedFor(settings, dark, artworkColor)
     val fadeMs = if (settings.reduceMotion || !seen) 0 else if (settings.colorSource == ColorSource.ARTWORK) settings.artworkChange.ms else 900
     val seed by if (inWindow) animateColorAsState(seedTarget, tween(fadeMs), label = "seed") else rememberPacedColor(seedTarget, fadeMs)
-    val context = LocalContext.current
     val fontHost = fontContext ?: LocalDesktopFontContext.current
     remember(fontHost) { if (fontHost != null) AppFonts.init(fontHost) }
-    val dynamic = dynamicSchemes(settings, context)
+    val dynamic = desktopDynamicSchemes(settings)
     val theme = remember(settings, seed, dark, light) { themeColors(settings, dark, seed, dynamic, light) }
     syncPrismTokens(theme)
     val colors = remember(theme, seed) { desktopColorsOf(theme, seed) }

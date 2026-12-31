@@ -168,6 +168,12 @@ internal fun replayPresets(years: List<Int>, today: java.time.LocalDate = java.t
 internal fun chipLabel(p: Period, lastMonth: Period): String = if (p == lastMonth) tr(R.string.last_month) else p.label
 
 /**
+ * The calendar's days are UTC midnights: a day can be picked up to today on the phone's own calendar (the phone's
+ * replayDaySelectable, shared by the desktop's ReplayDatesDialog).
+ */
+internal fun replayDaySelectable(utcTimeMillis: Long, today: LocalDate): Boolean = utcTimeMillis <= today.toEpochDay() * 86_400_000
+
+/**
  * Listening time the way Replay is set to show it: "1,204 min", or "20h 4m" with hours on.
  * Anything under a minute shows "<1 min".
  */

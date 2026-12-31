@@ -34,7 +34,21 @@ class StreamTrackOpener(
         try {
             val dec = Decoders.open(src, s.mimeType)
             if (startMs > 0) dec.seek(startMs * dec.sampleRate / 1000)
-            return Track(key, dec, formatOf(links.now, dec)) { src.close() }
+            val info = TrackInfo(
+                source = "Streaming",
+                videoId = s.videoId.ifBlank { song.id },
+                itag = s.itag,
+                container = s.mimeType,
+                codec = s.codec ?: dec.codec,
+                decoder = dec.javaClass.simpleName,
+                streamBitrateKbps = s.bitrate,
+                sampleRate = s.sampleRate.takeIf { it > 0 } ?: dec.sampleRate,
+                bitDepth = (dec as? HiResInfo)?.bitsPerSample ?: 0,
+                channels = s.channels.takeIf { it > 0 } ?: dec.channels,
+                contentLength = s.contentLength,
+                client = s.client.orEmpty(),
+            )
+            return Track(key, dec, formatOf(links.now, dec), info) { src.close() }
         } catch (e: Exception) {
             src.close()
             throw e

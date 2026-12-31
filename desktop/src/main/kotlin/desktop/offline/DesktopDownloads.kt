@@ -1,6 +1,7 @@
 package desktop.offline
 
 import com.prism.music.data.model.Song
+import com.prism.music.data.prefs.AppSettings
 import com.prism.music.download.PlaylistDownloads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -26,6 +28,19 @@ data class DownloadInfo(
     val smart: Boolean = false,
     /** What kind of failure it was, for automatic retry (null when it didn't fail). */
     val failureKind: DownloadFailureKind? = null,
+    /** A file on this computer matched to the song by LosslessSync (a lossless or own lossy file), not a Prism download. */
+    val lossless: Boolean = false,
+    /** The matched local file's path for a lossless entry (never deleted by Downloads). */
+    val ownFile: String? = null,
+)
+
+/** A song synced from one of the listener's own files (LosslessSync): shown in Downloads, played from the file. */
+data class SyncedLossless(
+    val song: Song,
+    val path: String,
+    val lossless: Boolean = true,
+    val addedAt: Long = 0,
+    val bytes: Long = 0,
 )
 
 /**
@@ -67,16 +82,50 @@ class DesktopDownloads(
     private val failed: (Throwable) -> Unit = {},
     /** Forgets a song's cached stream link before a failed download is tried again ([StreamResolver.invalidate]). */
     private val invalidate: (String) -> Unit = {},
+    /** Settings (music videos downloaded as songs, "Also download each music video's song"); null in tests. */
+    private val settings: () -> AppSettings? = { null },
+    /** Resolves a music video to its song (the phone's player.songFor); null: videos download as themselves. */
+    songForVideo: (suspend (Song) -> Song?)? = null,
+    /** Finds a music video whose sound stands in for a failed song download; null: no fallback (defaults safe). */
+    videoSoundFor: (suspend (Song, Throwable) -> String?)? = null,
+    /** Shared SoundFrom store; one in prefs/download_sound_from.json when absent. */
+    soundFromStore: SoundFrom? = null,
 ) : AutoCloseable {
     val index = DownloadIndex(File(dataDir, "downloads.json"))
     private val prefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "$PREFS.json"))
     private val skipPrefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "download_skips.json"))
     /** When each refused download was last tried again by itself (the phone's "download_auto_retry"). */
     private val autoRetryPrefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "download_auto_retry.json"))
+    /** Music videos downloaded as their song (video id -> song id), the phone's "download_standins". */
+    private val standInPrefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "${DownloadStandIns.PREFS}.json"))
+    /** Songs the listener deleted themselves, so "also download the video's song" doesn't fetch them back. */
+    private val removedPrefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "${DownloadStandIns.REMOVED_PREFS}.json"))
+
+    @Volatile var songForVideo: (suspend (Song) -> Song?)? = songForVideo
+    @Volatile var videoSoundFor: (suspend (Song, Throwable) -> String?)? = videoSoundFor
+    /** A video row resolved to its song (desktop.scan.VideoListSongs): called with (video, song). */
+    @Volatile var onVideoSong: ((Song, Song) -> Unit)? = null
+    /** A download fell back to its music video's sound: called with (song id, video id). */
+    @Volatile var onFallback: ((String, String) -> Unit)? = null
+    /** Own files synced by LosslessSync, merged into [downloads] (never deleted by Downloads). */
+    @Volatile var losslessProvider: (() -> Map<String, SyncedLossless>)? = null
+    /** LosslessSync, so deleting hides a synced song and downloading unhides it (null in tests without it). */
+    @Volatile var losslessSync: LosslessSync? = null
+    /** Offline videos store, so removing a song takes its saved video too (null in tests without it). */
+    @Volatile var videoDownloads: VideoDownloads? = null
+
+    /** The music video sound overrides: playback (this run) and downloads (persisted). */
+    val soundFrom: SoundFrom = soundFromStore ?: SoundFrom(File(File(dataDir, "prefs"), "${SoundFrom.PREFS}.json"))
+
+    private val _standIns = MutableStateFlow(DownloadStandIns.readStandIns(standInPrefs))
+    /** Music videos kept as their songs: video id -> song id (the phone's "download_standins"). */
+    val standIns: StateFlow<Map<String, String>> = _standIns
 
     private val pool: ExecutorService = Executors.newFixedThreadPool(workers) { r -> Thread(r, "prism-download").apply { isDaemon = true } }
     /** Each queued or running download's stop switch. */
     private val running = ConcurrentHashMap<String, AtomicBoolean>()
+    /** Songs queued again from inside their own failed run (the video-sound fallback), to start once the run ends. */
+    private val restart = ConcurrentHashMap.newKeySet<String>()
     /** Live progress (bytes so far, whole length) of what is coming down now. */
     private val live = ConcurrentHashMap<String, Pair<Long, Long>>()
     @Volatile private var closed = false
@@ -194,33 +243,138 @@ class DesktopDownloads(
     /** Waits until the list is read and put right (true), at most [ms]. */
     fun awaitReady(ms: Long = 30_000): Boolean = ready.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
 
+    // ------------------------------------------------------------------ Music video stand-ins, removed songs, sound overrides
+
+    /** The id a download is kept under: a video downloaded as its song is its song's; else the id itself. */
+    fun keptAs(id: String): String =
+        if (index[id]?.kind == KeptKind.DOWNLOAD || _downloads.value.containsKey(id) || losslessProvider?.invoke()?.containsKey(id) == true) id
+        else _standIns.value[id] ?: id
+
+    /** Row id -> the song id its download is kept under (the phone's rowsKeptAs). */
+    fun standInsMap(): Map<String, String> = _standIns.value
+
+    /** A list row's download: its own, or its song's for a video downloaded as its song. */
+    fun rowOf(id: String): DownloadInfo? = _downloads.value[id] ?: _standIns.value[id]?.let { _downloads.value[it] }
+
+    /** Whether a list row counts as downloaded (its own download or its stand-in song's). */
+    fun rowDownloaded(id: String): Boolean = rowOf(id)?.state == DownloadState.DONE
+
+    /** Whether [song] downloads as its song ("Songs, not videos: Everywhere"). */
+    fun downloadsAsSong(song: Song): Boolean = DownloadStandIns.downloadsAsSong(song, settings())
+
+    /** Whether the listener deleted [id] themselves (until they download it again). */
+    fun removedByYou(id: String): Boolean = removedPrefs.getString(id, null) != null
+
+    private fun noteRemovedByYou(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val e = removedPrefs.edit()
+        ids.forEach { e.putString(it, "true") }
+        e.apply()
+    }
+
+    private fun forgetRemoved(ids: Collection<String>) {
+        val had = ids.filter { removedPrefs.getString(it, null) != null }
+        if (had.isEmpty()) return
+        val e = removedPrefs.edit()
+        had.forEach(e::remove)
+        e.apply()
+    }
+
+    private fun relatedIds(id: String): Set<String> = buildSet {
+        add(id)
+        add(keptAs(id))
+        _standIns.value[id]?.let { add(it) }
+        _standIns.value.forEach { (video, song) -> if (song == id) add(video) }
+    }
+
+    private fun standIn(videoId: String, songId: String) {
+        if (videoId == songId || _standIns.value[videoId] == songId) return
+        _standIns.value = _standIns.value + (videoId to songId)
+        standInPrefs.edit().putString(videoId, songId).apply()
+        publish()
+    }
+
+    /** Republish after LosslessSync's list changed (its entries are merged into [downloads]). */
+    fun refreshLossless() = publish()
+
     // ------------------------------------------------------------------ Asking
 
     /**
      * Downloads [song] (the phone's `download`): nothing for a file on this computer, a feed's episode or a live
      * stream, or one that's here or on its way. One in the song cache already becomes a download without a new fetch.
      */
-    fun download(song: Song, smart: Boolean = false) = downloadMany(listOf(song), smart)
+    fun download(song: Song, smart: Boolean = false, priority: Int = DownloadPriority.REST, asIs: Boolean = false, auto: Boolean = false) =
+        downloadMany(listOf(song), smart = smart, priority = priority, asIs = asIs, auto = auto)
 
     /** [download] for many songs, with the list written and shown once for the new ones, not once for each song. */
-    fun downloadMany(songs: Collection<Song>, smart: Boolean = false) {
+    fun downloadMany(
+        songs: Collection<Song>,
+        smart: Boolean = false,
+        priority: Int = DownloadPriority.REST,
+        asIs: Boolean = false,
+        auto: Boolean = false,
+    ) {
         if (closed) return
+        val s = settings()
+        val direct = ArrayList<Song>()
+        val videos = ArrayList<Song>()
+        for (song in songs) if (!asIs && DownloadStandIns.downloadsAsSong(song, s)) videos += song else direct += song
+        if (videos.isNotEmpty()) {
+            val resolve = songForVideo
+            if (resolve == null) {
+                // No hook wired: keep the old behaviour (a video downloads as itself).
+                direct += videos
+            } else {
+                for (video in videos) {
+                    scope.launch(Dispatchers.IO) {
+                        val audio = runCatching { resolve(video) }.getOrNull()?.takeIf { !it.isVideo && it.id != video.id }
+                        if (audio != null) {
+                            standIn(video.id, audio.id)
+                            runCatching { onVideoSong?.invoke(video, audio) }
+                            downloadMany(listOf(audio), smart = smart, priority = priority, asIs = true, auto = auto)
+                        } else {
+                            downloadMany(listOf(video), smart = smart, priority = priority, asIs = true, auto = auto)
+                        }
+                    }
+                }
+            }
+        }
+        if (direct.isEmpty()) return
+        enqueue(direct, smart, priority, auto)
+    }
+
+    private fun enqueue(songs: Collection<Song>, smart: Boolean, priority: Int, auto: Boolean) {
         val wanted = songs.filter(::canDownload).distinctBy { it.id }
         if (wanted.isEmpty()) return
-        // Downloaded again: wanted after all, on every kept list (the phone's KeptPlaylists.forgive).
-        if (!smart) onAsked?.invoke(wanted.map { it.id }.toSet())
+        // Downloaded again: wanted after all, on every kept list (the phone's KeptPlaylists.forgive), and no longer
+        // "removed by you".
+        if (!smart && !auto) {
+            val ids = wanted.flatMap { relatedIds(it.id) }.toSet()
+            onAsked?.invoke(ids)
+            forgetRemoved(ids)
+        }
         val fresh = ArrayList<DownloadEntry>()
         /** Asked for now, in order, and whether its file is whole already (it was in the song cache). */
         val begun = ArrayList<Pair<Song, Boolean>>()
         /** Smart Downloads' picks the listener asked for themselves: theirs from now on, never tidied away. */
         val theirs = ArrayList<String>()
+        /** Videos downloaded as themselves, to also queue their songs when the setting is on. */
+        val videosAsSelf = ArrayList<Song>()
         for (song in wanted) {
+            // A lossless file that was taken out of Downloads just comes back (no fetch needed).
+            if (!smart && !auto && losslessSync?.unhide(song.id) == true) continue
             val had = index[song.id]
-            if (!smart && had?.smart == true) theirs += song.id
-            if (had != null && had.kind == KeptKind.DOWNLOAD && had.state != DownloadState.FAILED) {
-                if (!smart && had.smart) index.update(song.id) { it.copy(smart = false) }
+            val kept = keptAs(song.id)
+            val keptExisting = if (kept != song.id) index[kept] else null
+            val present = (keptExisting ?: had)?.takeIf { it.kind == KeptKind.DOWNLOAD && it.state != DownloadState.FAILED }
+            if (present != null) {
+                if (!smart && present.smart) {
+                    index.update(present.id) { it.copy(smart = false) }
+                    theirs += song.id
+                }
                 continue
             }
+            if (had != null && had.smart) theirs += song.id
             if (had != null && had.kind == KeptKind.CACHE && had.state != DownloadState.FAILED) {
                 // In the song cache (whole, or still coming down): it becomes a download in place, in one change of the
                 // list, so a worker writing its file and format meanwhile is never overwritten.
@@ -231,6 +385,7 @@ class DesktopDownloads(
             fresh += (had ?: DownloadEntry(song.id, song, DownloadState.QUEUED, addedAt = now()))
                 .copy(song = song, state = DownloadState.QUEUED, kind = KeptKind.DOWNLOAD, failure = null, failureKind = null, smart = smart)
             begun += song to false
+            if (song.isVideo && !song.isUpload && !song.isLive && !song.isEpisode) videosAsSelf += song
         }
         if (begun.isEmpty() && theirs.isEmpty()) return
         index.putAll(fresh)
@@ -241,10 +396,38 @@ class DesktopDownloads(
             begun.forEach { (song, here) -> if (here) runCatching { whenDone(song) } }
         }
         begun.forEach { (song, here) -> if (!here) start(song.id) }
+        // "Also download each music video's song" (Settings -> Scans -> Music videos).
+        for (video in videosAsSelf) {
+            val finder = songForVideo ?: continue
+            if (settings()?.behavior?.downloadVideoSongs != true) continue
+            scope.launch(Dispatchers.IO) {
+                val found = runCatching { finder(video) }.getOrNull()?.takeIf { !it.isVideo && it.id != video.id } ?: return@launch
+                alsoDownloadSong(video, found, requested = true)
+            }
+        }
+    }
+
+    /**
+     * "Also download each music video's song": queues [song], the one found for [video], when the video is downloaded
+     * as itself ([requested]: just asked for) and [DownloadStandIns.alsoGetSong] agrees. Nothing links the two.
+     */
+    fun alsoDownloadSong(video: Song, song: Song, requested: Boolean = false) {
+        if (song.id == video.id || song.isLocal || song.isRss) return
+        val asItself = requested || index[video.id]?.let { it.kind == KeptKind.DOWNLOAD && it.state == DownloadState.DONE } == true
+        val state = _downloads.value[keptAs(song.id)]?.state ?: _downloads.value[song.id]?.state
+        val go = DownloadStandIns.alsoGetSong(
+            on = settings()?.behavior?.downloadVideoSongs == true,
+            videoKeptAsItself = asItself,
+            songState = state,
+            removedByYou = relatedIds(song.id).any(::removedByYou),
+            skipped = relatedIds(song.id).any { it in _skips.value },
+        )
+        if (!go) return
+        download(song, asIs = true, auto = true)
     }
 
     /** A list's download: everything on it but the songs marked to skip (#221), one after another. */
-    fun downloadAll(songs: List<Song>) = downloadMany(PlaylistDownloads.wanted(songs, _skips.value, emptyMap()))
+    fun downloadAll(songs: List<Song>) = downloadMany(PlaylistDownloads.wanted(songs, _skips.value, _standIns.value))
 
     /** Keeps [song] in the song cache (Load ahead, B23); nothing when it's here in any way already. */
     fun cache(song: Song) {
@@ -252,6 +435,35 @@ class DesktopDownloads(
         index.put(DownloadEntry(song.id, song, DownloadState.QUEUED, kind = KeptKind.CACHE, addedAt = now(), lastPlayed = now()))
         start(song.id)
     }
+
+    /**
+     * Keeps a song that played streamed whole in the song cache ("Saved while playing", #159): the same CACHE kind and
+     * eviction as Load ahead. Nothing when it's here in any way already; a cached one counts as just played.
+     */
+    fun cachePlayed(song: Song) {
+        if (closed || !canDownload(song) || song.isEpisode) return
+        val had = index[song.id]
+        if (had != null) {
+            if (had.kind == KeptKind.CACHE && now() - had.lastPlayed > 60_000) index.update(song.id) { it.copy(lastPlayed = now()) }
+            return
+        }
+        index.put(DownloadEntry(song.id, song, DownloadState.QUEUED, kind = KeptKind.CACHE, addedAt = now(), lastPlayed = now()))
+        start(song.id)
+    }
+
+    /** Lets go of a song saved while playing (the listener's Remove on the Saved while playing list). */
+    fun removeCached(id: String) {
+        if (index[id]?.kind == KeptKind.CACHE) evict(listOf(id))
+    }
+
+    /** The cached songs with their space and when they last played (Saved while playing, eviction). */
+    data class CachedSong(val song: Song, val bytes: Long, val lastPlayed: Long)
+
+    fun cacheEntries(): List<CachedSong> = index.all().filter { it.kind == KeptKind.CACHE && it.state == DownloadState.DONE }.map {
+        CachedSong(it.song, it.bytes, it.lastPlayed)
+    }
+
+    fun cachedSongs(): List<Song> = cacheEntries().sortedByDescending { it.lastPlayed }.map { it.song }
 
     /** Marks a song to skip in lists' downloads, or takes that back; one still to come stops there (the phone's rule). */
     fun setSkipped(id: String, skip: Boolean) {
@@ -271,7 +483,13 @@ class DesktopDownloads(
         ids.forEach(editor::remove)
         editor.apply()
         _skips.value = _skips.value - ids.toSet()
-        for (id in ids) runCatching { invalidate(id) }
+        for (id in ids) {
+            runCatching { invalidate(id) }
+            val kept = keptAs(id)
+            if (kept != id) runCatching { invalidate(kept) }
+            val sound = soundFrom.downloadSoundOf(id) ?: soundFrom.downloadSoundOf(kept)
+            if (sound != null) runCatching { invalidate(sound) }
+        }
         val found = ArrayList<Song>()
         val missing = ArrayList<String>()
         for (id in ids) {
@@ -279,6 +497,7 @@ class DesktopDownloads(
             if (song != null) found += song else missing += id
         }
         if (missing.isNotEmpty()) runCatching { onAsked?.invoke(missing.toSet()) }
+        forgetRemoved((ids + ids.map(::keptAs)).toSet())
         if (found.isNotEmpty()) downloadMany(found)
     }
 
@@ -303,7 +522,11 @@ class DesktopDownloads(
     fun retryFailed(only: Set<String>? = null) {
         val failed = index.all().filter { it.state == DownloadState.FAILED && (only == null || it.id in only) }
         if (failed.isEmpty()) return
-        failed.forEach { runCatching { invalidate(it.id) } }
+        failed.forEach {
+            runCatching { invalidate(it.id) }
+            val sound = it.soundFrom ?: soundFrom.downloadSoundOf(it.id)
+            if (sound != null) runCatching { invalidate(sound) }
+        }
         index.putAll(failed.map { it.copy(state = DownloadState.QUEUED, failure = null, failureKind = null) })
         publish()
         failed.forEach { start(it.id) }
@@ -339,11 +562,21 @@ class DesktopDownloads(
      */
     fun removeMany(ids: Collection<String>, byListener: Boolean = true) {
         if (ids.isEmpty()) return
-        if (byListener) onDeletedByListener?.invoke(ids.toSet())
-        // Stopped, not forgotten: the worker leaves the running list itself once its part is closed and gone.
-        ids.forEach { running[it]?.set(true) }
-        val gone = index.remove(ids)
+        val mapped = ids.map(::keptAs).distinct()
+        val all = (ids + mapped).toSet()
+        // A synced local file shown in Downloads is only hidden, never deleted (the file is the listener's own).
+        val onlySynced = mapped.filter { index[it]?.kind != KeptKind.DOWNLOAD && losslessProvider?.invoke()?.containsKey(it) == true }
+        if (byListener) {
+            onDeletedByListener?.invoke(all)
+            noteRemovedByYou(all)
+            if (onlySynced.isNotEmpty()) losslessSync?.hide(onlySynced)
+        }
+        (ids + mapped).forEach { running[it]?.set(true); soundFrom.clearDownload(it); soundFrom.removePlayback(it) }
+        val gone = index.remove(ids + mapped)
         gone.forEach(::deleteFiles)
+        // Saved videos for the songs (or for a video that came down as one of them) go with the download.
+        runCatching { videoDownloads?.removeVideos(ids + mapped) }
+        if (all.isNotEmpty()) runCatching { onRemoved?.invoke(all) }
         publish()
         val smart = gone.filter { it.smart }.map { it.id }
         if (smart.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { unmarked(smart) } }
@@ -352,16 +585,25 @@ class DesktopDownloads(
     /** Every download deleted (the song cache stays: Smart Downloads' space keeps it), and kept playlists stop keeping. */
     fun removeAll() {
         onStopAll?.invoke()
+        // Delete all hides synced local files too (their files stay where they are).
+        val synced = losslessProvider?.invoke()?.keys.orEmpty()
+        if (synced.isNotEmpty()) losslessSync?.hide(synced)
+        runCatching { videoDownloads?.clearAll() }
         // byListener false: kept playlists stopped above, so nothing is recorded as deleted (the phone's removeAllDownloads).
-        removeMany(index.all().filter { it.kind == KeptKind.DOWNLOAD }.map { it.id }, byListener = false)
+        val removed = index.all().filter { it.kind == KeptKind.DOWNLOAD }.map { it.id }
+        removeMany(removed, byListener = false)
+        val forgotten = (removed + synced).toSet()
+        if (forgotten.isNotEmpty()) runCatching { onRemoved?.invoke(forgotten) }
     }
 
     /**
-     * Removes the songs the listener downloaded themselves, leaving Smart Downloads' picks and the song cache intact,
-     * and stops kept playlists first (the phone's clearManualDownloads).
+     * Removes the songs the listener downloaded themselves, leaving Smart Downloads' picks, the song cache and synced
+     * local lossless files intact, and stops kept playlists first (the phone's clearManualDownloads).
      */
     fun clearManual() {
         onStopAll?.invoke()
+        // Manual downloads include saved videos (the phone's clearManualDownloads); local lossless files stay.
+        runCatching { videoDownloads?.clearAll() }
         val manual = index.all().filter { it.kind == KeptKind.DOWNLOAD && !it.smart }.map { it.id }
         if (manual.isNotEmpty()) removeMany(manual, byListener = false)
     }
@@ -380,13 +622,15 @@ class DesktopDownloads(
 
     fun isDownloaded(id: String) = _downloads.value[id]?.state == DownloadState.DONE
 
-    /** [id]'s song, from the download list or the songs table, for the blocked songs dialog. */
-    fun lookupSong(id: String): Song? = index[id]?.song ?: runCatching { known(id) }.getOrNull()
+    /** [id]'s song, from the download list, a synced file, or the songs table, for the blocked songs dialog. */
+    fun lookupSong(id: String): Song? = index[id]?.song ?: losslessProvider?.invoke()?.get(id)?.song ?: runCatching { known(id) }.getOrNull()
 
-    /** The finished file [id] plays from (a download or the song cache), or null. */
-    fun fileOf(id: String): File? = index[id]?.takeIf { it.state == DownloadState.DONE }?.file?.let(::File)?.takeIf { it.isFile }
+    /** The finished file [id] plays from (a download, the song cache or a synced local file), or null. */
+    fun fileOf(id: String): File? =
+        index[id]?.takeIf { it.state == DownloadState.DONE }?.file?.let(::File)?.takeIf { it.isFile }
+            ?: losslessProvider?.invoke()?.get(id)?.path?.let(::File)?.takeIf { it.isFile }
 
-    /** Whether [id] plays from a file here (download or cache). */
+    /** Whether [id] plays from a file here (download, cache or synced local file). */
     fun hasFile(id: String): Boolean = fileOf(id) != null
 
     /** It played: the song cache keeps the most recently played longest. */
@@ -398,8 +642,17 @@ class DesktopDownloads(
     /** Newest first, finished only (the phone's completedSongs, #77). */
     fun completedSongs(): List<Song> = _downloads.value.values.filter { it.state == DownloadState.DONE }.sortedByDescending { it.addedAt }.map { it.song }
 
-    /** Bytes the downloads take (the song cache not counted). */
+    /** Bytes the downloads take (the song cache and synced local files not counted). */
     val totalBytes: Long get() = index.all().filter { it.kind == KeptKind.DOWNLOAD }.sumOf { it.bytes }
+
+    /** Bytes the listener's own manual downloads take (Smart picks, cache and local files not counted). */
+    fun manualBytes(): Long = index.all().filter { it.kind == KeptKind.DOWNLOAD && !it.smart }.sumOf { it.bytes }
+
+    /** Bytes Smart Downloads' picks take. */
+    fun smartPickBytes(): Long = index.all().filter { it.kind == KeptKind.DOWNLOAD && it.smart }.sumOf { it.bytes }
+
+    /** Bytes the song cache takes. */
+    fun cacheBytes(): Long = index.all().filter { it.kind == KeptKind.CACHE }.sumOf { it.bytes }
 
     // ------------------------------------------------------------------ The queue
 
@@ -411,8 +664,9 @@ class DesktopDownloads(
             pool.execute {
                 try { run(id, stop) } finally {
                     running.remove(id, stop); live.remove(id)
-                    // Asked for again while this run was stopping: it starts now.
-                    if (stop.get() && !closed && !offlineHold && index[id]?.state == DownloadState.QUEUED) start(id)
+                    val again = restart.remove(id)
+                    // Asked for again while this run was stopping, or queued again by the video-sound fallback: it starts now.
+                    if ((stop.get() || again) && !closed && !offlineHold && index[id]?.state == DownloadState.QUEUED) start(id)
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -432,8 +686,11 @@ class DesktopDownloads(
         try {
             index.update(id) { it.copy(state = DownloadState.DOWNLOADING) }
             publish()
+            // The video whose sound this one comes down from, when YouTube refused the song every way (#408).
+            val sound = e.soundFrom ?: soundFrom.downloadSoundOf(id)
+            val fetched = if (sound != null && sound != e.song.id) e.song.copy(id = sound, isVideo = false) else e.song
             val done = fetcher.fetch(
-                e.song,
+                fetched,
                 // A part already made keeps its folder; the name's extension is the format's.
                 targetFor = { audio -> File(made?.parentFile ?: folder, FileFetcher.fileName(id, audio.mime)) },
                 resumeItag = if (made != null) e.itag else 0,
@@ -482,7 +739,28 @@ class DesktopDownloads(
                 else -> {
                     val why = runCatching { DownloadFailureText.describe(t) }.getOrNull()
                     val kind = runCatching { DownloadFailureText.kindOf(t) }.getOrNull() ?: DownloadFailureKind.OTHER
-                    index.update(id) { it.copy(state = DownloadState.FAILED, failure = why, failureKind = kind) }
+                    val already = entry.soundFrom != null || soundFrom.downloadSoundOf(id) != null
+                    val finder = videoSoundFor
+                    var fellBack = false
+                    // 1.8.7 (#408): a song refused every way (or unavailable here) comes down as its music video's sound
+                    // instead, once, when its video runs about as long as the song.
+                    if (!already && finder != null && DownloadFallback.mayTry(entry.song, t, already)) {
+                        val videoId = runCatching { runBlocking { finder(entry.song, t) } }.getOrNull()
+                        if (!videoId.isNullOrBlank() && videoId != entry.song.id) {
+                            soundFrom.setDownloadSound(id, videoId)
+                            index.update(id) {
+                                it.copy(state = DownloadState.QUEUED, failure = null, failureKind = null, soundFrom = videoId,
+                                    file = null, mime = null, itag = 0, bitrate = 0, length = -1, bytes = 0)
+                            }
+                            runCatching { invalidate(entry.song.id) }
+                            runCatching { invalidate(videoId) }
+                            runCatching { onFallback?.invoke(id, videoId) }
+                            restart.add(id)
+                            publish()
+                            fellBack = true
+                        }
+                    }
+                    if (!fellBack) index.update(id) { it.copy(state = DownloadState.FAILED, failure = why, failureKind = kind) }
                 }
             }
         } finally {
@@ -495,11 +773,14 @@ class DesktopDownloads(
     /** Told of downloads the listener deleted, songs asked for again, and Delete all ([KeptPlaylists]). */
     @Volatile var onDeletedByListener: ((Set<String>) -> Unit)? = null
     @Volatile var onAsked: ((Set<String>) -> Unit)? = null
+    /** Told of every id whose files were taken away (last one standing: canvas covers/loops saved with the download). */
+    @Volatile var onRemoved: ((Set<String>) -> Unit)? = null
     /** Called before Delete all and clear-manual downloads: kept playlists stop keeping (KeptPlaylists.stopAll). */
     @Volatile var onStopAll: (() -> Unit)? = null
 
     /** Every id with a download of any kind (finished, on its way or failed), the cache's left out. */
-    fun knownIds(): Set<String> = index.all().filter { it.kind == KeptKind.DOWNLOAD }.map { it.id }.toSet()
+    fun knownIds(): Set<String> = index.all().filter { it.kind == KeptKind.DOWNLOAD }.map { it.id }.toSet() +
+        losslessProvider?.invoke()?.keys.orEmpty()
 
     /** The song cache's entries, for its space ([CacheRoom]): a finished one's size, or the size on its way. */
     internal fun cacheItems(): List<CacheRoom.Item> = index.all().filter { it.kind == KeptKind.CACHE }.map {
@@ -511,10 +792,14 @@ class DesktopDownloads(
     fun smartBytes(): Long = index.all().filter { it.kind == KeptKind.DOWNLOAD && it.smart }.sumOf { it.bytes }
 
     /** A download's state (the song cache's left out), or null. */
-    fun stateOf(id: String): DownloadState? = index[id]?.takeIf { it.kind == KeptKind.DOWNLOAD }?.state
+    fun stateOf(id: String): DownloadState? =
+        index[id]?.takeIf { it.kind == KeptKind.DOWNLOAD }?.state
+            ?: if (losslessProvider?.invoke()?.containsKey(id) == true) DownloadState.DONE else null
 
     /** A finished download's size, or null. */
-    fun bytesOf(id: String): Long? = index[id]?.takeIf { it.state == DownloadState.DONE }?.bytes
+    fun bytesOf(id: String): Long? =
+        index[id]?.takeIf { it.state == DownloadState.DONE }?.bytes
+            ?: losslessProvider?.invoke()?.get(id)?.bytes
 
     /** Smart Downloads tidying up, or the song cache cleared: not the listener's choice, so kept lists don't hear of it. */
     internal fun removeQuietly(ids: Collection<String>) = removeMany(ids, byListener = false)
@@ -644,11 +929,19 @@ class DesktopDownloads(
 
     private fun publish() {
         val list = index.all()
-        _downloads.value = list.filter { it.kind == KeptKind.DOWNLOAD }.associate { e ->
+        val media = list.filter { it.kind == KeptKind.DOWNLOAD }.associate { e ->
             val (bytes, length) = live[e.id] ?: (e.bytes to e.length)
             val pct = if (e.state == DownloadState.DONE) 100f else percentOf(bytes, length)
-            e.id to DownloadInfo(e.song, e.state, pct, if (e.state == DownloadState.DONE) e.bytes else bytes, e.addedAt, e.failure, e.smart, e.failureKind)
+            e.id to DownloadInfo(
+                e.song, e.state, pct, if (e.state == DownloadState.DONE) e.bytes else bytes, e.addedAt,
+                e.failure, e.smart, e.failureKind,
+            )
         }
+        // Synced local lossless/lossy files are listed as downloads (the phone's _lossless + _media; a real download wins).
+        val synced = losslessProvider?.invoke()?.mapValues { (_, s) ->
+            DownloadInfo(s.song, DownloadState.DONE, 100f, s.bytes, s.addedAt, null, false, null, lossless = true, ownFile = s.path)
+        }.orEmpty()
+        _downloads.value = synced + media
         _cached.value = list.filter { it.kind == KeptKind.CACHE && it.state == DownloadState.DONE }.map { it.id }.toSet()
     }
 

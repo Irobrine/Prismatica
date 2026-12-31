@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,12 +60,19 @@ import com.prism.music.data.model.SongItem
 import com.prism.music.data.model.quickPicks
 import com.prism.music.data.model.speedDial
 import com.prism.music.data.prefs.HomeHeader
+import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.HomeSections
 import com.prism.music.data.prefs.HomeShortcut
 import com.prism.music.data.prefs.QuickPicksSource
 import com.prism.music.data.prefs.RecentShows
+import com.prism.music.data.prefs.SettingsRepository
+import com.prism.music.data.soundproof.SoundProofSurface
 import com.prism.music.tr
+import desktop.offline.LocalOffline
+import desktop.ui.components.LocalSoundProofPrefs
+import desktop.ui.components.LocalSoundProofRepository
 import desktop.ui.components.loadResult
+import desktop.ui.components.onSecondaryClick
 import desktop.data.ListeningData
 import desktop.data.MusicSource
 import desktop.data.Played
@@ -81,6 +90,8 @@ import desktop.ui.state.Route
 import desktop.ui.theme.PrismDesktopTheme
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.prism.music.ui.theme.PrismIcons as PhoneIcons
 
 /** YouTube's Home shelves as shown: without explicit songs when "Hide them" is set (#216), and none left empty. */
@@ -121,9 +132,33 @@ fun HomeScreen(
     replay: desktop.replay.Replay = desktop.replay.Replay.None,
     /** The songs of one of Prism's own playlists (`prism:…`) pinned to Home, here or on a paired phone. */
     ownSongs: suspend (String) -> List<Song>? = { null },
+    /** The settings store for the once-only Performance and Smart Downloads offers (null: no store, still no crash). */
+    prefs: SettingsRepository? = null,
+    /** True while First steps is still to come: the offer cards wait (phone 1.8.8 D11). */
+    offersWait: Boolean = false,
+    /** Speed dial tiles taken off Home (phone #521); the shell wires this from LibraryOrder. */
+    speedDialRemoved: Set<String> = emptySet(),
+    /** Removes a tile from Speed dial (null: no context menu on the tiles). */
+    onRemoveFromSpeedDial: ((BrowseItem) -> Unit)? = null,
+    /** Where Home's Downloads and Local files sections open (defaults to the Library pages). */
+    onOpenDownloads: (() -> Unit)? = null,
+    onOpenLocalFiles: (() -> Unit)? = null,
+    /** Opens the full Moods page (defaults to Route.Moods). */
+    onOpenMoods: (() -> Unit)? = null,
+    /** Opens New from your artists' own page when the shell has one. */
+    onOpenNewReleases: (() -> Unit)? = null,
+    /** Songs marked "Not for me" (the phone's dislikes): left out of Home's Quick picks. */
+    dislikedIds: Set<String> = emptySet(),
+    /** The signed-in YouTube account's name for its own shelves (defaults to [accountName]); [accountName] can be a Prism name. */
+    ownerName: String? = accountName,
 ) {
-    val settings = PrismDesktopTheme.settings
+    val themeSettings = PrismDesktopTheme.settings
+    val prefsFlow: StateFlow<AppSettings?> = remember(prefs) { prefs?.flow ?: MutableStateFlow<AppSettings?>(null) }
+    val liveSettings by prefsFlow.collectAsState()
+    val settings = liveSettings ?: themeSettings
     val spacing = PrismDesktopTheme.spacing
+    val offlineParts = LocalOffline.current
+    val openMoods: () -> Unit = onOpenMoods ?: { onNavigate(Route.Moods) }
 
     // Made for you is made (or brought up to date) each time Home opens, off the UI thread.
     LaunchedEffect(forYou) { forYou.onHomeShown() }
@@ -172,24 +207,32 @@ fun HomeScreen(
         when (val state = shown) {
             HomeUiState.Loading -> {
                 HomeTop(recent, accountName, nowPlaying, onNavigate)
+                HomeBanners(prefs, offersWait, settings, Modifier.padding(horizontal = spacing.xl, vertical = spacing.sm))
                 ScreenLoadingState(label = tr(R.string.d_home_loading), tag = "home_loading", modifier = Modifier.weight(1f))
             }
             is HomeUiState.Error -> {
                 HomeTop(recent, accountName, nowPlaying, onNavigate)
+                HomeBanners(prefs, offersWait, settings, Modifier.padding(horizontal = spacing.xl, vertical = spacing.sm))
                 ScreenErrorState(
                     title = tr(R.string.d_home_error), message = state.message, onRetry = { retryTick++ },
                     tag = "home_error", retryTag = "home_retry", modifier = Modifier.weight(1f),
                 )
             }
             is HomeUiState.Ready -> {
-                if (state.shelves.isEmpty() && !hasOwnMixes && recent.isEmpty() && liked.isEmpty()) {
+                val blocks = remember(settings, state.shelves, ownerName) { homeBlocks(settings, state.shelves, ownerName?.ifBlank { null }) }
+                // Sections that can show with no shelves yet (Search always; Downloads/Local files when this run has them).
+                val hasOwnContent = blocks.any {
+                    it is HomeBlock.Search || (it is HomeBlock.Downloads && offlineParts != null) ||
+                        (it is HomeBlock.LocalFiles && offlineParts?.local != null)
+                }
+                if (state.shelves.isEmpty() && !hasOwnMixes && recent.isEmpty() && liked.isEmpty() && !hasOwnContent) {
                     HomeTop(recent, accountName, nowPlaying, onNavigate)
+                    HomeBanners(prefs, offersWait, settings, Modifier.padding(horizontal = spacing.xl, vertical = spacing.sm))
                     ScreenEmptyState(
                         title = tr(R.string.d_home_empty_title), subtitle = tr(R.string.d_home_empty_subtitle),
                         tag = "home_empty", modifier = Modifier.weight(1f),
                     )
                 } else {
-                    val blocks = remember(settings, state.shelves, accountName) { homeBlocks(settings, state.shelves, accountName?.ifBlank { null }) }
                     Column(
                         modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     ) {
@@ -199,11 +242,12 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.xl),
                             verticalArrangement = Arrangement.spacedBy(spacing.lg),
                         ) {
+                            HomeBanners(prefs, offersWait, settings)
                             var youtubeIndex = 0
                             blocks.forEach { block ->
                                 when (block) {
-                                    is HomeBlock.Tiles -> ShortcutTiles(recent, onNavigate, onPlaySongs)
-                                    is HomeBlock.QuickPicks -> QuickPicksSection(block.title, state.shelves, accountName, plays, liked, onPlaySongs, onStartRadio)
+                                    is HomeBlock.Tiles -> ShortcutTiles(recent, onNavigate, onPlaySongs, openMoods)
+                                    is HomeBlock.QuickPicks -> QuickPicksSection(block.title, state.shelves, ownerName, plays, liked, onPlaySongs, onStartRadio, dislikedIds)
                                     is HomeBlock.MadeForYou -> {
                                         MixShelf(block.title, ownMixes.orEmpty(), "home_made_for_you", onOpen = { onNavigate(Route.Mix(it.id, it.title)) })
                                         // New to you and Deep cuts beside it while Made for you is set to add them (desktop.foryou).
@@ -218,7 +262,10 @@ fun HomeScreen(
                                     is HomeBlock.Recent -> RecentSection(block.title, plays, recent, onPlaySongs, onNavigate)
                                     is HomeBlock.Liked -> if (liked.isNotEmpty()) SongCards(block.title, liked.take(20), "home_liked", onPlaySongs, onNavigate)
                                     is HomeBlock.Replay -> desktop.replay.ui.ReplayHomeSection(replay, onNavigate)
-                                    is HomeBlock.SpeedDial -> SpeedDialSection(block.title, state.shelves, accountName, plays, recent, liked, onPlaySongs, onNavigate)
+                                    is HomeBlock.SpeedDial -> SpeedDialSection(
+                                        block.title, state.shelves, ownerName, plays, recent, liked, onPlaySongs, onNavigate,
+                                        speedDialRemoved = speedDialRemoved, onRemoveFromSpeedDial = onRemoveFromSpeedDial,
+                                    )
                                     is HomeBlock.YouTube -> ShelfSection(
                                         shelf = block.shelf.copy(title = block.title),
                                         tagPrefix = "home_shelf_${youtubeIndex++}",
@@ -226,11 +273,18 @@ fun HomeScreen(
                                         onNavigate = onNavigate,
                                     )
                                     is HomeBlock.Yours -> YoursSection(block, yourLists, onPlaySongs, onNavigate)
-                                    is HomeBlock.NewReleases -> NewReleasesSection(block.title, extras, onPlaySongs, onNavigate)
+                                    is HomeBlock.NewReleases -> NewReleasesSection(block.title, extras, onPlaySongs, onNavigate, onOpenNewReleases)
                                     is HomeBlock.Holiday -> HolidaySection(block.title, extras, onNavigate)
                                     is HomeBlock.OnThisDay -> OnThisDaySection(block.title, plays, onPlaySongs, onNavigate)
                                     is HomeBlock.Genres -> GenresSection(block.title, likedAll, listening, onNavigate)
-                                    is HomeBlock.Moods -> MoodsSection(block.title, musicSource, onNavigate)
+                                    is HomeBlock.Moods -> MoodsSection(block.title, musicSource, onNavigate, onOpenMoods)
+                                    is HomeBlock.Search -> HomeSearchSection(
+                                        block.title, block.placeholder,
+                                        onSearch = { onNavigate(Route.Search("")) },
+                                        onNavigate = onNavigate,
+                                    )
+                                    is HomeBlock.Downloads -> DownloadsSection(block.title, explicit, onPlaySongs, onNavigate, onOpenDownloads)
+                                    is HomeBlock.LocalFiles -> LocalFilesSection(block.title, explicit, onPlaySongs, onNavigate, onOpenLocalFiles)
                                     is HomeBlock.Own -> OwnSection(block, ownSources, onPlaySongs, onNavigate)
                                 }
                             }
@@ -360,27 +414,32 @@ private fun ContinueLine(recent: List<Song>, onNavigate: (Route) -> Unit) {
 
 /**
  * The shortcut tiles (Customize Home → Shortcut tiles, in their order) and the recently played albums after them
- * (Recently played albums: 0 to 6). Downloads, the equalizer and Listen together have no page on the desktop yet, so
- * their tiles don't show.
+ * (Recently played albums: 0 to 6). Equalizer and Listen together open their Settings pages here.
  */
 @Composable
-private fun ShortcutTiles(recent: List<Song>, onNavigate: (Route) -> Unit, onPlaySongs: (List<Song>, Int) -> Unit) {
+private fun ShortcutTiles(
+    recent: List<Song>,
+    onNavigate: (Route) -> Unit,
+    onPlaySongs: (List<Song>, Int) -> Unit,
+    onOpenMoods: () -> Unit = { onNavigate(Route.Moods) },
+) {
     val settings = PrismDesktopTheme.settings
     data class Tile(val key: String, val title: String, val icon: ImageVector?, val song: Song?, val onClick: () -> Unit)
     val tiles = buildList {
         settings.home.shortcuts.forEach { sc ->
-            val (icon, route) = when (sc) {
-                HomeShortcut.LIKED -> PhoneIcons.named("Heart") to Route.PlaylistPage(desktop.ui.chrome.LIKED_PLAYLIST_ID, com.prism.music.tr(com.prism.music.R.string.liked_songs))
-                HomeShortcut.REPLAY -> PhoneIcons.History to Route.Replay
-                HomeShortcut.LIBRARY -> PhoneIcons.named("Library") to Route.Library
-                HomeShortcut.MOODS -> PhoneIcons.named("Mood") to Route.Explore
-                HomeShortcut.SEARCH -> PhoneIcons.Search to Route.Search("")
-                HomeShortcut.DOWNLOADS -> PhoneIcons.named("Download") to Route.Downloads
+            val pair: Pair<ImageVector, () -> Unit> = when (sc) {
+                HomeShortcut.LIKED -> PhoneIcons.named("Heart") to { onNavigate(Route.PlaylistPage(desktop.ui.chrome.LIKED_PLAYLIST_ID, com.prism.music.tr(com.prism.music.R.string.liked_songs))) }
+                HomeShortcut.REPLAY -> PhoneIcons.History to { onNavigate(Route.Replay) }
+                HomeShortcut.LIBRARY -> PhoneIcons.named("Library") to { onNavigate(Route.Library) }
+                HomeShortcut.MOODS -> PhoneIcons.named("Mood") to onOpenMoods
+                HomeShortcut.SEARCH -> PhoneIcons.Search to { onNavigate(Route.Search("")) }
+                HomeShortcut.DOWNLOADS -> PhoneIcons.named("Download") to { onNavigate(Route.Downloads) }
                 // The equalizer and Listen together live in Settings here.
-                HomeShortcut.EQUALIZER -> PhoneIcons.named("Equalizer") to Route.Settings(desktop.ui.settings.SettingsPage.SOUND_QUALITY.key)
-                HomeShortcut.TOGETHER -> PhoneIcons.named("Groups") to Route.Settings(desktop.ui.settings.SettingsPage.SPEAKERS_TVS_BROWSER.key)
+                HomeShortcut.EQUALIZER -> PhoneIcons.named("Equalizer") to { onNavigate(Route.Settings(desktop.ui.settings.SettingsPage.SOUND_QUALITY.key)) }
+                HomeShortcut.TOGETHER -> PhoneIcons.named("Groups") to { onNavigate(Route.Settings(desktop.ui.settings.SettingsPage.SPEAKERS_TVS_BROWSER.key)) }
             }
-            add(Tile("home_tile_${sc.name}", sc.label, icon, null) { onNavigate(route) })
+            val (icon, open) = pair
+            add(Tile("home_tile_${sc.name}", sc.label, icon, null, open))
         }
         recentTiles(recent, settings.home.recentTiles).forEach { s ->
             val album = s.album?.id?.takeIf { it.isNotBlank() }
@@ -429,14 +488,25 @@ private fun ShortcutTiles(recent: List<Song>, onNavigate: (Route) -> Unit, onPla
 private fun QuickPicksSection(
     title: String, shelves: List<Shelf>, accountName: String?, plays: List<Played>, liked: List<Song>,
     onPlaySongs: (List<Song>, Int) -> Unit, onStartRadio: ((Song) -> Unit)?,
+    dislikedIds: Set<String> = emptySet(),
 ) {
     val settings = PrismDesktopTheme.settings
+    val soundProofRepo = LocalSoundProofRepository.current
+    val soundProofPrefs = LocalSoundProofPrefs.current
+    val soundProofFlow = remember(soundProofRepo) { soundProofRepo?.revision ?: MutableStateFlow(0L) }
+    val soundProofRevision by soundProofFlow.collectAsState()
     val youtube = remember(shelves, accountName) {
         shelves.quickPicks(accountName?.ifBlank { null })?.items?.filterIsInstance<SongItem>()?.map { it.song }.orEmpty()
     }
     val fromYouTube = settings.behavior.quickPicksSource == QuickPicksSource.YOUTUBE
-    val picks = remember(youtube, plays, liked, fromYouTube) {
-        (if (fromYouTube) youtube else prismQuickPicks(youtube, plays, liked)).filter { !it.unavailable }
+    val picks = remember(youtube, plays, liked, fromYouTube, dislikedIds, soundProofRepo, soundProofPrefs, soundProofRevision) {
+        (if (fromYouTube) youtube else prismQuickPicks(youtube, plays, liked)).filter { song ->
+            val blockedBySoundProof = soundProofRepo?.let { repo ->
+                if (soundProofPrefs != null) repo.blocks(song, SoundProofSurface.QUICK_PICKS, soundProofPrefs)
+                else repo.blocks(song, SoundProofSurface.QUICK_PICKS)
+            } == true
+            !song.unavailable && song.id !in dislikedIds && !blockedBySoundProof
+        }
     }
     if (picks.isEmpty()) return
     val radio = settings.quickPicksRadio
@@ -496,15 +566,17 @@ private fun SongCards(title: String, songs: List<Song>, tag: String, onPlaySongs
 private fun SpeedDialSection(
     title: String, shelves: List<Shelf>, accountName: String?, plays: List<Played>, recent: List<Song>, liked: List<Song>,
     onPlaySongs: (List<Song>, Int) -> Unit, onNavigate: (Route) -> Unit,
+    speedDialRemoved: Set<String> = emptySet(),
+    onRemoveFromSpeedDial: ((BrowseItem) -> Unit)? = null,
 ) {
     val settings = PrismDesktopTheme.settings
     val dial = remember(shelves, accountName) { shelves.speedDial(accountName?.ifBlank { null }) }
     val youtubeOnly = settings.speedDialYouTubeOnly && (dial?.items?.size ?: 0) >= 3
     val rows = speedDialRows(settings.home.speedDialRows)
-    val items = remember(dial, plays, recent, liked, youtubeOnly, settings.behavior.speedDialYoursFirst, rows) {
+    val items = remember(dial, plays, recent, liked, youtubeOnly, settings.behavior.speedDialYoursFirst, rows, speedDialRemoved) {
         speedDialTiles(
             dial?.items.orEmpty(), speedDialFromPlays(plays), (recent + liked).filter { !it.isEpisode && !it.isLive }.map(::SongItem),
-            youtubeOnly, settings.behavior.speedDialYoursFirst, rows,
+            youtubeOnly, settings.behavior.speedDialYoursFirst, rows, removed = speedDialRemoved,
         )
     }
     val pages = remember(items, youtubeOnly, rows) { speedDialPages(items, keepShortPage = youtubeOnly, rows = rows) }
@@ -519,7 +591,13 @@ private fun SpeedDialSection(
                 Column(Modifier.testTag("home_dial_page_$p"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     page.chunked(3).forEachIndexed { r, three ->
                         Row(Modifier.testTag("home_dial_page_${p}_row_$r"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            three.forEach { item -> DialTile(item) { openBrowseItem(item, rowSongs, onPlaySongs, onNavigate) } }
+                            three.forEach { item ->
+                                DialTile(
+                                    item = item,
+                                    onClick = { openBrowseItem(item, rowSongs, onPlaySongs, onNavigate) },
+                                    onRemove = onRemoveFromSpeedDial?.let { remove -> { remove(item) } },
+                                )
+                            }
                         }
                     }
                 }
@@ -529,16 +607,43 @@ private fun SpeedDialSection(
 }
 
 @Composable
-private fun DialTile(item: BrowseItem, onClick: () -> Unit) {
+private fun DialTile(item: BrowseItem, onClick: () -> Unit, onRemove: (() -> Unit)? = null) {
     val shapes = PrismDesktopTheme.shapes
     val colors = PrismDesktopTheme.colors
-    Box(Modifier.size(112.dp).clip(shapes.tile).clickable(onClick = onClick).testTag("home_dial_tile_${item.id}")) {
+    var menuOpen by remember(item.id) { mutableStateOf(false) }
+    Box(
+        Modifier.size(112.dp).clip(shapes.tile)
+            .then(if (onRemove != null) Modifier.onSecondaryClick { menuOpen = true } else Modifier)
+            .clickable(onClick = onClick)
+            .testTag("home_dial_tile_${item.id}"),
+    ) {
         CoverArt(item.thumbnail, item.id.ifBlank { item.title }, shape = shapes.tile, modifier = Modifier.fillMaxSize(), contentDescription = item.title)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.65f))))
         Text(
             item.title, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
         )
+        if (onRemove != null) {
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                modifier = Modifier.testTag("home_dial_menu_${item.id}"),
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            tr(R.string.remove_from_speed_dial),
+                            modifier = Modifier.testTag("home_dial_remove").clickable {
+                                menuOpen = false
+                                onRemove()
+                            },
+                        )
+                    },
+                    onClick = { menuOpen = false; onRemove() },
+                    modifier = Modifier.testTag("home_dial_remove_${item.id}"),
+                )
+            }
+        }
     }
 }
 

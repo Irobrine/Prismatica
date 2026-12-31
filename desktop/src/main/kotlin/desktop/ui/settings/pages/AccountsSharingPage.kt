@@ -36,9 +36,9 @@ import desktop.ui.settings.SettingsPageFrame
 private fun sharedLinkLabel(youtube: Boolean): String = if (youtube) tr(R.string.youtube) else tr(R.string.youtube_music_2)
 
 /**
- * Settings → Accounts & sharing: the YouTube Music account (opens the sign-in page), Bring your history (Spotify's data
- * download and Google Takeout), Other services (Last.fm and the Discord status, as on the phone) and Links you share.
- * Spotify (own developer app) opens its own page; Prism's own account and the Spotify sign-in wait for the desktop.
+ * Settings → Accounts & sharing: the Prism Account (name and picture, kept on this computer), the YouTube Music account
+ * (opens the sign-in page), Bring your history (Spotify's data download and Google Takeout), Other services (Last.fm and
+ * the Discord status, as on the phone) and Links you share. Spotify (own developer app) opens its own page.
  */
 object AccountsSharingPage : PageSpec {
     override val keys = listOf("share_youtube_links", "discord_presence", "playlist_mirror")
@@ -59,7 +59,7 @@ object AccountsSharingPage : PageSpec {
         LaunchedEffect(fromPhone) { if (fromPhone != null) { spotifyOpen = true; bringing = false } }
         DisposableEffect(spotify) { onDispose { spotify?.pageClosed() } }
         if (bringing && fromPhone == null && imports != null) {
-            BringHistoryPage(imports, onBack = { bringing = false })
+            BringHistoryPage(imports, onBack = { bringing = false }, openLink = a.openLink)
             return
         }
         // Spotify with your own developer app (B6), in this page's place as Bring your history is.
@@ -69,6 +69,20 @@ object AccountsSharingPage : PageSpec {
         }
         SettingsPageFrame(SettingsPage.ACCOUNTS_SHARING, ctx, keys) {
             Group(tr(R.string.accounts)) {
+                val prismAccount = a.prismAccount
+                val openAccount = a.openAccount
+                if (prismAccount != null || openAccount != null) {
+                    val profile = if (prismAccount != null) {
+                        val current by prismAccount.profile.collectAsState()
+                        current
+                    } else null
+                    LinkRow(
+                        tr(R.string.prism_account),
+                        value = profile?.name ?: tr(R.string.cn_not_set_up),
+                        info = tr(R.string.your_name_and_picture_kept_on),
+                        enabled = openAccount != null,
+                    ) { openAccount?.invoke() }
+                }
                 LinkRow(
                     tr(R.string.youtube_music_2),
                     value = if (a.signedIn) a.accountName?.takeIf { it.isNotBlank() }?.let { tr(R.string.cn_signed_in_as, it) } ?: tr(R.string.signed_in_2)

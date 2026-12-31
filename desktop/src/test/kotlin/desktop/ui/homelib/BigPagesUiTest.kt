@@ -106,7 +106,8 @@ class BigPagesUiTest {
         )
         onlyWhatShows("library_albums_item_")
         // Another tab starts at its top, wherever the last one was.
-        rule.onNodeWithTag("library_albums").performScrollToIndex(2_000)
+        // Albums now have a search field and a sort bar above the rows (2 items), so alb2001 is item 2002.
+        rule.onNodeWithTag("library_albums").performScrollToIndex(2_002)
         rule.onNodeWithTag("library_tab_history").performClick(); rule.waitForIdle()
         onlyWhatShows("library_history_")
         rule.onNodeWithTag("library_history_0").assertIsDisplayed()

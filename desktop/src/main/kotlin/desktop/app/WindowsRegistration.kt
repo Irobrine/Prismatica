@@ -1,7 +1,6 @@
 package desktop.app
 
 import java.util.concurrent.TimeUnit
-import com.prism.music.data.looks.LookStore
 
 /**
  * B49: `prism://` links, and Prism in Windows' "Open with" list for music files, registered by the installed app itself
@@ -69,9 +68,12 @@ object WindowsRegistration {
             RegValue("$CLASSES\\$PROG_ID\\shell\\open\\command", null, open),
         )
         // Only "Open with": an empty value named after the ProgID under each type's OpenWithProgids.
-        val openWith = (SUPPORTED_AUDIO_EXTENSIONS + LOOK_FILE_EXTENSIONS).sorted().map { RegValue("$CLASSES\\.$it\\OpenWithProgids", PROG_ID, "") }
+        val openWith = openWithExtensions().map { RegValue("$CLASSES\\.$it\\OpenWithProgids", PROG_ID, "") }
         return protocol + progId + openWith
     }
+
+    /** Every file extension Prism adds itself to "Open with" for (music files and Look files, `.zip` included). */
+    internal fun openWithExtensions(): List<String> = (SUPPORTED_AUDIO_EXTENSIONS + LOOK_FILE_EXTENSIONS).sorted()
 
     /** The `reg.exe` arguments that write [v]. */
     fun addArgs(v: RegValue): List<String> =
@@ -87,9 +89,10 @@ object WindowsRegistration {
         Thread({
             runCatching {
                 val now = run(listOf("reg", "query", "$CLASSES\\prism\\shell\\open\\command", "/ve")).orEmpty()
-                val openWithNow = run(listOf("reg", "query", "$CLASSES\\.mp3\\OpenWithProgids", "/v", PROG_ID))
-                val lookOpenWithNow = run(listOf("reg", "query", "$CLASSES\\.${LookStore.FILE_EXTENSION}\\OpenWithProgids", "/v", PROG_ID))
-                if (needsWrite(now, openWithNow, exe, listOf(lookOpenWithNow))) values(exe).forEach { run(addArgs(it)) }
+                // Check every extension Prism registers for "Open with" (not only .mp3 and Look files): a missing
+                // one (an old version's install, a new type such as .zip) must bring the writes on.
+                val queries = openWithExtensions().map { ext -> run(listOf("reg", "query", "$CLASSES\\.$ext\\OpenWithProgids", "/v", PROG_ID)) }
+                if (needsWrite(now, queries.firstOrNull(), exe, queries.drop(1))) values(exe).forEach { run(addArgs(it)) }
             }
         }, "prism-registration").apply { isDaemon = true }.start()
     }

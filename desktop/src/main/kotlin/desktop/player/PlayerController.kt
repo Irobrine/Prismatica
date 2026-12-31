@@ -60,6 +60,20 @@ interface PlayerController {
     /** The position right now (state's [PlayerState.positionMs] is updated a few times a second; this is exact). */
     fun positionNow(): Long
 
+    /** Songs' speed for this session (0.5..2): the Speed & pitch sheet's pick. A player without it ignores it. */
+    fun setMusicSpeed(speed: Float) {}
+    /** Songs' pitch for this session in semitones (-12..12), apart from speed. */
+    fun setMusicPitch(semitones: Int) {}
+    /** Podcast episodes' speed for this session (0.5..2). */
+    fun setEpisodeSpeed(speed: Float) {}
+    /** What is playing, for Stats for nerds; null when the player has no snapshot. */
+    fun nerdStats(): NerdStats? = null
+    /**
+     * Swaps the song playing for [song] without dropping the rest of the queue, its pick order or the place in the song
+     * (duplicate hiding uses this when the playing version becomes hidden).
+     */
+    fun swapCurrentWith(song: Song) {}
+
     /**
      * The sleep timer (the phone's): in [minutes] the music pauses, fading out first as Settings → Playback says; 0 or
      * less turns it off. Setting one ends "End of song".
@@ -127,8 +141,17 @@ fun interface SmartSource {
     fun more(own: List<Song>, exclude: Set<String>): List<Song>
 }
 
-/** Where a queue came from, as the phone's QueueSource: what kind of list, and which ([id]: an album's or playlist's). */
-data class QueueSource(val kind: Kind, val id: String? = null) {
+/**
+ * Where a queue came from, as the phone's QueueSource: what kind of list, and which ([id]: an album's or playlist's),
+ * with its [title] and the seeds the phone keeps for autoplay, radio continuation and the "playing from" link.
+ */
+data class QueueSource(
+    val kind: Kind,
+    val id: String? = null,
+    val title: String = "",
+    val seedId: String? = null,
+    val originId: String? = null,
+) {
     enum class Kind { ALBUM, PLAYLIST, LIST, SINGLE, RADIO, LIBRARY, OTHER }
 
     /** The same album or playlist as [other] (the phone's sameList). */
@@ -172,6 +195,12 @@ data class PlayerState(
     val skipping: Boolean = false,
     /** How fast the song plays (Settings → Playback's speed; the episode speed for episodes; 1 for live): the lyric clock runs at it. */
     val speed: Float = 1f,
+    /** Songs' session speed (0.5..2): what the Speed & pitch sheet shows and edits, starting from Settings' default. */
+    val musicSpeed: Float = 1f,
+    /** Songs' session pitch in semitones (-12..12). */
+    val musicPitch: Int = 0,
+    /** Podcast episodes' session speed (0.5..2). */
+    val episodeSpeed: Float = 1f,
     /** When the sleep timer pauses (wall-clock ms), or 0 with none set. */
     val sleepAtMs: Long = 0,
     /** The sleep timer pauses when the song playing ends. */

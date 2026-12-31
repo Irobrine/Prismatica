@@ -110,7 +110,10 @@ object PhoneParts {
  */
 object DesktopParts {
     /** Folders of preference files (`<name>.json`), each file in the part its phone name has ([PhoneParts.prefsPart]). */
-    val PREFS_DIRS = listOf("prefs", "looks")
+    val PREFS_DIRS = listOf("prefs", "looks", "canvas")
+
+    /** The canvas folders' own preference files (the rest of `canvas/` is saved data and caches, kept by [OWN]). */
+    val CANVAS_PREFS: Set<String> = setOf("canvas_saved", "canvas_hidden")
 
     /**
      * The preference files the desktop keeps, by name, and the folder each lives in. A phone backup's file of one of
@@ -139,6 +142,19 @@ object DesktopParts {
         // Downloads' listener memory (phone XML ↔ desktop JSON) and the sleep timer's saved choices.
         "kept_playlists" to "prefs", "download_skips" to "prefs", "download_auto_retry" to "prefs",
         "sleep_timer" to "prefs",
+        // Wave 5 stores kept in the phone's preference names: artist choices, library order/search, genre playlists
+        // and catalogue, SoundProof overrides/meta, download stand-ins/removed/sound-from, lossless matching, and
+        // smart downloads' last-run times.
+        "artist_prefs" to "prefs", "language" to "prefs",
+        "custom_genre_playlists" to "prefs", "genre_catalog" to "prefs",
+        "soundproof_local" to "prefs", "soundproof_meta" to "prefs",
+        // Release Radar's phone-keyed scheduler/cache state (legacy root release_radar.json stays in OWN).
+        "release_radar" to "prefs",
+        "download_standins" to "prefs", "download_removed_by_you" to "prefs", "download_sound_from" to "prefs",
+        "lossless_links" to "prefs", "lossless_misses" to "prefs", "lossless_hidden" to "prefs",
+        "smart_downloads" to "prefs",
+        // Canvas hides/blocks and saved covers, kept in `<data>/canvas` beside its data.
+        "canvas_saved" to "canvas", "canvas_hidden" to "canvas",
     )
 
     /** Desktop preference files whose values have mixed phone kinds (a long per read key, a set per deleted key). */
@@ -202,6 +218,60 @@ object DesktopParts {
         "download_auto_retry" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
         "offline_mode" to mapOf("on" to AndroidPrefs.Kind.BOOLEAN),
         "eq_presets" to emptyMap(),
+        // Library order, recent searches and the desktop's language pick are text.
+        "library_order" to emptyMap(),
+        "search" to emptyMap(),
+        "language" to emptyMap(),
+        // Artist choices: favorites JSON text, signatures text, page colours ints, the one-time repair boolean.
+        "artist_prefs" to mapOf(
+            "favorites" to AndroidPrefs.Kind.STRING,
+            "sig:*" to AndroidPrefs.Kind.STRING,
+            "col:*" to AndroidPrefs.Kind.INT,
+            "stars_repaired_182" to AndroidPrefs.Kind.BOOLEAN,
+            AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.STRING,
+        ),
+        // Custom genre playlists and the MusicBrainz catalogue cache.
+        "custom_genre_playlists" to mapOf("list" to AndroidPrefs.Kind.STRING),
+        "genre_catalog" to mapOf(
+            "mb_genres_v1" to AndroidPrefs.Kind.STRING,
+            "mb_genres_fetched_at" to AndroidPrefs.Kind.LONG,
+        ),
+        // SoundProof overrides (white/black text) and sync metadata.
+        "soundproof_local" to emptyMap(),
+        "soundproof_meta" to mapOf(
+            "last_sync_ms" to AndroidPrefs.Kind.LONG,
+            "last_full_sync_ms" to AndroidPrefs.Kind.LONG,
+            "artist_count" to AndroidPrefs.Kind.INT,
+        ),
+        // Release Radar's phone preference keys: scheduler times/turn, checked artists (JSON set), week and Deezer cache.
+        "release_radar" to mapOf(
+            "last_run" to AndroidPrefs.Kind.LONG,
+            "checked" to AndroidPrefs.Kind.SET,
+            "playlist_week" to AndroidPrefs.Kind.STRING,
+            "turn" to AndroidPrefs.Kind.INT,
+            "page_seen" to AndroidPrefs.Kind.LONG,
+            "dz:*" to AndroidPrefs.Kind.STRING,
+            "dz_at:*" to AndroidPrefs.Kind.LONG,
+        ),
+        // Downloads wave 5: stand-ins, removed-by-you booleans, the video sound map, lossless matching and misses.
+        "download_standins" to emptyMap(),
+        "download_removed_by_you" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.BOOLEAN),
+        "download_sound_from" to emptyMap(),
+        "lossless_links" to emptyMap(),
+        "lossless_misses" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        "lossless_hidden" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.BOOLEAN),
+        "smart_downloads" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        // Canvas preferences: song/album/download ids as string sets (phone Canvas.kt).
+        "canvas_saved" to mapOf(
+            "ids" to AndroidPrefs.Kind.SET,
+            "albums" to AndroidPrefs.Kind.SET,
+            "downloads" to AndroidPrefs.Kind.SET,
+        ),
+        "canvas_hidden" to mapOf(
+            "ids" to AndroidPrefs.Kind.SET,
+            "loops" to AndroidPrefs.Kind.SET,
+            "spotify" to AndroidPrefs.Kind.SET,
+        ),
     )
 
     /** Desktop folders/files a phone backup's `files/...` entries restore into, by their phone prefix (dataDir relative). */
@@ -215,10 +285,12 @@ object DesktopParts {
         "files/fonts" to "fonts",
         "files/backdrops" to "backdrops",
         "files/offline" to "offline",
+        // Prism Account: the phone's files/account/profile.json + picture.jpg (the rest of Accounts stays refused).
+        "files/account" to "account",
     )
 
     /** Live folders whose whole contents a restore replaces (the rest are moved in file by file). */
-    val LIVE_REPLACE_DIRS = setOf("waves", "user_lyrics", "rewind", "fonts", "backdrops", "offline", "sing/stems")
+    val LIVE_REPLACE_DIRS = setOf("waves", "user_lyrics", "rewind", "fonts", "backdrops", "offline", "sing/stems", "account")
 
     /** The desktop's own files and folders (no phone counterpart) by part. */
     val OWN: Map<String, BackupPart> = mapOf(
@@ -227,6 +299,17 @@ object DesktopParts {
         "loudness.properties" to BackupPart.HISTORY,
         // Own covers and artist photos (milestone 4, B12): the pictures and what each is for.
         "covers" to BackupPart.LIBRARY,
+        // Prism Account (profile.json + picture.jpg): also written as the phone's files/account in a backup.
+        "account" to BackupPart.ACCOUNTS,
+        // The player's saved queue (desktop QueueStore v3 JSON; never the phone's queue.json format).
+        "queue.json" to BackupPart.HISTORY,
+        // Release Radar's own state on this computer (NewReleases' release_radar.json).
+        "release_radar.json" to BackupPart.HISTORY,
+        // Saved animated covers and clips with downloads (DesktopCanvasStore / DesktopClips).
+        "canvas/saved" to BackupPart.DOWNLOADS,
+        "canvas/saved_covers.json" to BackupPart.DOWNLOADS,
+        "canvas/clips_saved" to BackupPart.DOWNLOADS,
+        "canvas/clips_downloads.json" to BackupPart.DOWNLOADS,
     )
 
     /** What came in phone backups that the desktop doesn't use yet, kept with the backup's own paths. */

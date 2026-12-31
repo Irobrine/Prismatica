@@ -335,6 +335,7 @@ object BackupRestore {
         File(zipDir, DesktopBackup.DESKTOP).takeIf { it.isDirectory }?.let { d ->
             for (dir in DesktopParts.PREFS_DIRS) File(d, dir).listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }.forEach { f ->
                 val name = f.name.removeSuffix(".json")
+                if (dir == "canvas" && name !in DesktopParts.CANVAS_PREFS) return@forEach
                 if (PhoneParts.prefsPart(name, split) !in parts) return@forEach
                 runCatching { JSON.decodeFromString(VALUES, f.readText()) }.getOrElse { throw refused(it) }
                 File(prefs, "$dir/${f.name}").also { it.parentFile.mkdirs(); f.copyTo(it) }
@@ -396,6 +397,9 @@ object BackupRestore {
             val putLive = live != null && (!staged.desktopMade || rel in liveMarker)
             if (putLive) stageLiveFile(into, live!!, f)
             if (rel.startsWith("files/stems/")) return@forEach // the stems live in sing/stems; no second copy
+            // The Prism Account travels in the live account folder; never a second phone copy. (A desktop-made
+            // backup restores its own copy from own/account, so its files/account is only for the phone.)
+            if (rel == "files/account" || rel.startsWith("files/account/")) return@forEach
             // A desktop-made backup restores the live copies into live/, not into a kept phone copy (unless the live
             // marker says this entry wasn't one of them, as in older backups that kept it only under phone/).
             if (staged.desktopMade && putLive) return@forEach
@@ -405,7 +409,11 @@ object BackupRestore {
         if (staged.desktopMade) for ((name, p) in DesktopParts.OWN) {
             if (p !in parts) continue
             val from = File(zipDir, "${DesktopBackup.DESKTOP}/$name")
-            if (from.exists()) from.copyRecursively(File(into, "own/$name"))
+            if (from.exists()) {
+                val dest = File(into, "own/$name")
+                dest.parentFile?.mkdirs()
+                from.copyRecursively(dest)
+            }
         }
     }
 
@@ -565,9 +573,16 @@ object BackupRestore {
                 val top = rest.substringBefore('/')
                 when {
                     rest == "live.json" -> true
-                    top in DesktopParts.PREFS_DIRS -> rest.count { it == '/' } == 1 && rest.endsWith(".json") &&
-                        PhoneParts.prefsPart(rest.substringAfter('/').removeSuffix(".json"), split) in parts
-                    else -> DesktopParts.OWN[top]?.let { it in parts } == true
+                    DesktopParts.OWN.entries.any { (own, part) ->
+                        part in parts && (rest == own || rest.startsWith("$own/"))
+                    } -> true
+                    top in DesktopParts.PREFS_DIRS -> {
+                        val pref = rest.substringAfter('/').removeSuffix(".json")
+                        rest.count { it == '/' } == 1 && rest.endsWith(".json") &&
+                            (top != "canvas" || pref in DesktopParts.CANVAS_PREFS) &&
+                            PhoneParts.prefsPart(pref, split) in parts
+                    }
+                    else -> false
                 }
             }
             name.startsWith(PhoneParts.SHARED_PREFS) -> {
@@ -577,10 +592,19 @@ object BackupRestore {
                 keeps(part, parts) ||
                     (part == BackupPart.DOWNLOADS && BackupPart.DOWNLOADS in parts && prefName in DesktopParts.PREFS_HOME)
             }
-            name.startsWith(PhoneParts.FILES_DIR) -> keeps(PhoneParts.partOf(name, split), parts)
+            name.startsWith(PhoneParts.FILES_DIR) ->
+                keeps(PhoneParts.partOf(name, split), parts) || keepsAccountFile(name, parts)
             else -> false
         }
     }
+
+    /**
+     * The Prism Account's own files (`files/account/profile.json`, `picture.jpg`) are restored even though the rest of
+     * the Accounts part (Last.fm, Spotify, the account connections' keys) stays refused by [keeps]. A USB transfer
+     * removes the Accounts part before this, so it never takes them either.
+     */
+    private fun keepsAccountFile(rel: String, parts: Set<BackupPart>): Boolean =
+        BackupPart.ACCOUNTS in parts && (rel == "files/account" || rel.startsWith("files/account/"))
 
     /**
      * Whether a phone file of [part] is taken as a plain phone file. Downloads are handled by [PhoneDownloads] (only

@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import com.prism.music.data.prefs.PlayerBackground
 import com.prism.music.ui.components.LocalHiddenByPlayer
@@ -32,6 +31,7 @@ import com.prism.music.ui.theme.LocalUi
 import com.prism.music.ui.theme.MaterialYou
 import com.prism.music.ui.theme.PLAYER_BACKDROP
 import com.prism.music.ui.theme.schemeFromSeed
+import desktop.ui.theme.desktopDynamicSchemes
 
 /**
  * The full player's background as Settings → Player → Background picks it, drawn by the phone's own code (the shared
@@ -97,9 +97,8 @@ fun ThemeBackdrop(darkGround: Boolean = false) {
     if (material) {
         val scheme = if (darkGround) {
             val s = LocalAppSettings.current
-            val context = LocalContext.current
             val seed = MaterialYou.seed(s, dark = true, artwork = null)
-            remember(s, seed) { MaterialYou.scheme(s, dark = true, seed, MaterialYou.dynamic(s, context)) }
+            remember(s, seed) { MaterialYou.scheme(s, dark = true, seed, desktopDynamicSchemes(s)) }
         } else MaterialTheme.colorScheme
         Box(
             Modifier.fillMaxSize().background(

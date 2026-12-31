@@ -130,7 +130,7 @@ class ThemeTokensTest {
         androidx.compose.material3.WindowsAccent.override = { Color(0xFFE056FD) }
         try {
             val s = AppSettings().copy(colorSource = ColorSource.DYNAMIC)
-            val dynamic = com.prism.music.ui.theme.dynamicSchemes(s, android.content.Context())
+            val dynamic = desktopDynamicSchemes(s)
             assertNotNull("the desktop takes the wallpaper path", dynamic)
             val scheme = themeColors(s, false, Color(s.accent), dynamic).scheme
             assertTrue(hueGap(hue(scheme.primary), hue(Color(0xFFE056FD))) < 12f)
@@ -460,24 +460,101 @@ class ThemeTokensTest {
             // ColorScheme is not a data class (identity equality): compare its roles through toString.
             assertEquals(MaterialYou.tonalScheme(accent, false, MaterialPalette.TONAL_SPOT).toString(), dynamicLightColorScheme(context).toString())
             assertEquals(MaterialYou.tonalScheme(accent, true, MaterialPalette.TONAL_SPOT).toString(), dynamicDarkColorScheme(context).toString())
-            // Material You + wallpaper uses that tonal palette (not Prism's HSL scheme) whatever the palette cards say,
-            // like the phone; contrast still firms the roles and pure black keeps black pages.
+            // Material You + wallpaper uses Windows' accent in the picked palette variant (VIBRANT here), not always
+            // TONAL_SPOT; contrast still firms the roles once and pure black keeps black pages.
             val s = AppSettings().copy(
                 themeMode = ThemeMode.LIGHT, colorSource = ColorSource.DYNAMIC,
                 shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU, palette = MaterialPalette.VIBRANT),
             )
-            val dynamic = com.prism.music.ui.theme.dynamicSchemes(s, context)
+            val dynamic = desktopDynamicSchemes(s)
             assertNotNull(dynamic)
             val scheme = themeColors(s, false, Color(s.accent), dynamic).scheme
-            assertEquals(MaterialYou.tonalScheme(accent, false, MaterialPalette.TONAL_SPOT).toString(), scheme.toString())
+            assertEquals(MaterialYou.tonalScheme(accent, false, MaterialPalette.VIBRANT).toString(), scheme.toString())
+            assertNotEquals(MaterialYou.tonalScheme(accent, false, MaterialPalette.TONAL_SPOT).toString(), scheme.toString())
             val high = s.copy(contrast = ContrastLevel.HIGH)
-            val firmed = themeColors(high, false, Color(high.accent), com.prism.music.ui.theme.dynamicSchemes(high, context)).scheme
+            val firmed = themeColors(high, false, Color(high.accent), desktopDynamicSchemes(high)).scheme
             assertNotEquals(scheme.toString(), firmed.toString())
+            // Contrast is applied once by the shared MaterialYou.scheme, not baked into desktopDynamicSchemes.
+            val once = MaterialYou.scheme(high, false, Color(high.accent), { d -> MaterialYou.tonalScheme(accent, d, MaterialPalette.VIBRANT, 0f) })
+            assertEquals(once.toString(), firmed.toString())
             val black = s.copy(themeMode = ThemeMode.DARK, pureBlack = true)
-            val pure = themeColors(black, true, Color(black.accent), com.prism.music.ui.theme.dynamicSchemes(black, context)).scheme
+            val pure = themeColors(black, true, Color(black.accent), desktopDynamicSchemes(black)).scheme
             assertEquals(Color.Black, pure.background)
             assertEquals(Color.Black, pure.surfaceContainerLowest)
             assertNotEquals(MaterialYou.tonalScheme(Color(0xFF3A86FF), false, MaterialPalette.TONAL_SPOT).toString(), scheme.toString())
+            // Prism design + wallpaper keeps TONAL_SPOT (Material's baseline dynamic palette), as before.
+            val prism = s.copy(shapes = s.shapes.copy(design = DesignLanguage.PRISM))
+            val prismScheme = themeColors(prism, false, Color(prism.accent), desktopDynamicSchemes(prism)).scheme
+            assertEquals(MaterialYou.tonalScheme(accent, false, MaterialPalette.TONAL_SPOT).toString(), prismScheme.toString())
+        } finally {
+            androidx.compose.material3.WindowsAccent.override = before
+        }
+    }
+
+    @Test
+    fun materialYouPalettePreviewMatchesTheActualTheme() {
+        val before = androidx.compose.material3.WindowsAccent.override
+        val accent = Color(0xFFE056FD)
+        androidx.compose.material3.WindowsAccent.override = { accent }
+        try {
+            for (palette in MaterialPalette.entries) {
+                for (dark in listOf(false, true)) {
+                    val s = AppSettings().copy(
+                        themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+                        colorSource = ColorSource.DYNAMIC, accent = 0xFF3A86FF.toInt(),
+                        shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU, palette = palette),
+                    )
+                    val actual = themeColors(s, dark, seedFor(s, dark, null), desktopDynamicSchemes(s)).scheme
+                    val preview = desktopPalettePreviewScheme(s, palette, dark)
+                    assertEquals("preview matches actual for $palette dark=$dark", actual.toString(), preview.toString())
+                    if (palette != MaterialPalette.MONOCHROME) {
+                        assertTrue("Windows' accent seeds the preview under wallpaper", hueGap(hue(preview.primary), hue(accent)) < 12f)
+                    }
+                }
+            }
+            // Picked accent (not wallpaper) and contrast: the preview follows the same shared path too.
+            val picked = AppSettings().copy(
+                themeMode = ThemeMode.LIGHT, colorSource = ColorSource.CUSTOM, accent = 0xFF2E7D32.toInt(),
+                contrast = ContrastLevel.HIGH,
+                shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU, palette = MaterialPalette.EXPRESSIVE),
+            )
+            val actual = themeColors(picked, false, seedFor(picked, false, null), desktopDynamicSchemes(picked)).scheme
+            assertEquals(actual.toString(), desktopPalettePreviewScheme(picked, MaterialPalette.EXPRESSIVE, false).toString())
+            // A named scheme worn under Material You + Wallpaper also previews exactly as the theme draws it.
+            val variant = SchemeFamily.CATPPUCCIN.forMode(false, "latte")!!
+            val named = AppSettings().copy(
+                themeMode = ThemeMode.LIGHT, colorSource = ColorSource.DYNAMIC, accent = variant.accent.toInt(),
+                shapes = AppSettings().shapes.copy(
+                    design = DesignLanguage.MATERIAL_YOU, palette = MaterialPalette.TONAL_SPOT,
+                    scheme = SchemeFamily.CATPPUCCIN, schemeVariant = "latte",
+                ),
+            )
+            val namedActual = themeColors(named, false, seedFor(named, false, null), desktopDynamicSchemes(named)).scheme
+            assertEquals(
+                namedActual.toString(),
+                desktopPalettePreviewScheme(named, MaterialPalette.TONAL_SPOT, false).toString(),
+            )
+        } finally {
+            androidx.compose.material3.WindowsAccent.override = before
+        }
+    }
+
+    @Test
+    fun dynamicThemeUsesPickedMaterialYouPaletteVariant() {
+        val before = androidx.compose.material3.WindowsAccent.override
+        val accent = Color(0xFFE056FD)
+        androidx.compose.material3.WindowsAccent.override = { accent }
+        try {
+            val s = AppSettings().copy(
+                themeMode = ThemeMode.LIGHT, colorSource = ColorSource.DYNAMIC,
+                shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU, palette = MaterialPalette.VIBRANT),
+            )
+            var scheme: ColorScheme? = null
+            rule.setContent {
+                PrismDesktopTheme(settings = s, systemDark = false) { scheme = MaterialTheme.colorScheme }
+            }
+            rule.waitForIdle()
+            assertEquals(desktopPalettePreviewScheme(s, MaterialPalette.VIBRANT, false).toString(), scheme!!.toString())
         } finally {
             androidx.compose.material3.WindowsAccent.override = before
         }

@@ -61,6 +61,12 @@ interface DedupSources {
     /** Plays the two versions for Compare. */
     fun play(songs: List<Song>) {}
 
+    /** The song now playing, when a player is wired; null when no player is wired. */
+    val playing: Flow<Song?>? get() = null
+
+    /** Swaps the playing song in place for [song], keeping its place and position; false when no player is wired. */
+    fun swapCurrent(song: Song): Boolean = false
+
     fun close() {}
 }
 
@@ -78,8 +84,12 @@ class DesktopDedupSources(
     private val playlistSongs: () -> List<Song> = { emptyList() },
     private val pickIds: () -> Map<String, String> = { emptyMap() },
     private val play: ((List<Song>) -> Unit)? = null,
+    playing: Flow<Song?>? = null,
+    swapCurrent: (Song) -> Boolean = { false },
 ) : DedupSources {
     @Volatile private var likedCache: List<Song> = emptyList()
+    private val playingFlow: Flow<Song?>? = playing
+    private val swapCurrentFn: (Song) -> Boolean = swapCurrent
 
     override suspend fun prepare() {
         likedCache = runCatching { likedSongs() }.getOrDefault(emptyList())
@@ -202,6 +212,10 @@ class DesktopDedupSources(
     override fun play(songs: List<Song>) {
         play?.invoke(songs)
     }
+
+    override val playing: Flow<Song?>? get() = playingFlow
+
+    override fun swapCurrent(song: Song): Boolean = swapCurrentFn(song)
 
     override fun close() {
         // LocalLibrary, DesktopDownloads and DesktopDatabase are owned by Offline/Main, not by the dedup sources.

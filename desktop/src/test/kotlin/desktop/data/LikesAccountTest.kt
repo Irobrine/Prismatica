@@ -38,7 +38,7 @@ class LikesAccountTest {
         override suspend fun like(videoId: String, liked: Boolean) { likes += videoId to liked }
         override suspend fun likedSongs(): YouTubeMusic.LikedRead { beforeRead(); return account }
         override suspend fun addToPlaylist(playlistId: String, videoId: String) = true
-        override suspend fun createPlaylist(title: String, videoIds: List<String>): String? = null
+        override suspend fun createPlaylist(title: String, videoIds: List<String>, description: String): String? = null
         override suspend fun editPlaylist(playlistId: String, title: String) {}
         override suspend fun removeFromPlaylist(playlistId: String, videoId: String, setVideoId: String?) {}
         override suspend fun deletePlaylist(playlistId: String) {}

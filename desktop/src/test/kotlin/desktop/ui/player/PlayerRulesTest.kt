@@ -137,6 +137,23 @@ class PlayerRulesTest {
         assertTrue(playerMenuLayout(noQueue, can).groups.flatMap { it.second }.contains(MenuAction.OPEN_QUEUE))
     }
 
+    @Test fun desktopFromPlayerFindsHiddenDesktopButtons() {
+        // Open queue is from-player only when the row has no Queue button... and the desktop's own row can't draw DJ / Equalizer.
+        assertFalse(MenuAction.OPEN_QUEUE in desktopFromPlayer(s))
+        val hidden = s.copy(player = s.player.copy(buttons = listOf(PlayerButton.LYRICS, PlayerButton.LIKE, PlayerButton.DJ, PlayerButton.EQUALIZER)))
+        val f = desktopFromPlayer(hidden)
+        assertTrue(MenuAction.OPEN_QUEUE in f)
+        assertTrue(MenuAction.DJ in f)
+        assertTrue(MenuAction.EQUALIZER in f)
+        assertFalse(MenuAction.DJ in desktopFromPlayer(s))
+    }
+
+    @Test fun speedButtonOnlyShowsWithSpeedActions() {
+        val picked = s.copy(player = s.player.copy(buttons = listOf(PlayerButton.SPEED, PlayerButton.QUEUE)))
+        assertEquals(listOf(PlayerButton.QUEUE), PlayerLook.buttons(picked))
+        assertEquals(listOf(PlayerButton.SPEED, PlayerButton.QUEUE), PlayerLook.buttons(picked, speedAvailable = true))
+    }
+
     @Test fun screenAwakeHoldsOnceAndLetsGo() {
         val calls = mutableListOf<Int>()
         val before = ScreenAwake.call

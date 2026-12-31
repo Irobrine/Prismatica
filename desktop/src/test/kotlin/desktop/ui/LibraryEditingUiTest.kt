@@ -90,7 +90,7 @@ class LibraryEditingUiTest {
         val noOpRemote = object : LibraryRemote {
             override suspend fun like(videoId: String, liked: Boolean) {}
             override suspend fun addToPlaylist(playlistId: String, videoId: String) = true
-            override suspend fun createPlaylist(title: String, videoIds: List<String>) = "PL_1"
+            override suspend fun createPlaylist(title: String, videoIds: List<String>, description: String) = "PL_1"
             override suspend fun editPlaylist(playlistId: String, title: String) {}
             override suspend fun removeFromPlaylist(playlistId: String, videoId: String, setVideoId: String?) {}
             override suspend fun deletePlaylist(playlistId: String) {}

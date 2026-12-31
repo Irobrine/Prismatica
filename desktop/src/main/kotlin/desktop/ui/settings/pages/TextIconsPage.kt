@@ -136,6 +136,7 @@ object TextIconsPage : PageSpec {
         val scope = rememberCoroutineScope()
         val hasFile = remember(s.fontStamp) { AppFonts.customFile(AppFonts.FontSlot.APP) != null }
         var fontProblem by remember { mutableStateOf<String?>(null) }
+        var showInstalledFonts by remember { mutableStateOf(false) }
         fun pickFont() {
             scope.launch {
                 // The AWT file dialog belongs on the UI/EDT thread; only the font import runs off it.
@@ -177,6 +178,11 @@ object TextIconsPage : PageSpec {
                     value = if (hasFile) tr(R.string.tap_to_pick_a_different_ttf) else tr(R.string.pick_a_ttf_or_otf_file),
                     action = true,
                 ) { pickFont() }
+                LinkRow(
+                    tr(R.string.installed_fonts),
+                    value = tr(R.string.installed_fonts_detail),
+                    action = true,
+                ) { showInstalledFonts = true }
                 if (hasFile) LinkRow(tr(R.string.remove_your_font), value = tr(R.string.back_to_a_built_in_font), action = true) {
                     AppFonts.remove(AppFonts.FontSlot.APP)
                     if (s.fontChoice == FontChoice.CUSTOM) prefs.setFontChoice(FontChoice.PRISM)
@@ -184,6 +190,15 @@ object TextIconsPage : PageSpec {
                     fontProblem = null
                 }
                 fontProblem?.let { StateLine(it) }
+                if (showInstalledFonts) InstalledFontsDialog(
+                    slot = AppFonts.FontSlot.APP,
+                    onPicked = { name ->
+                        prefs.setAppFont(name)
+                        prefs.setFontChoice(FontChoice.CUSTOM)
+                        fontProblem = null
+                    },
+                    onDismiss = { showInstalledFonts = false },
+                )
                 SliderRow(
                     tr(R.string.app_text_size), s.textScale, 0.85f..1.25f, ::percent, steps = 7,
                     info = tr(R.string.d_override_text_size_info), changed = s.textScale != d.textScale,

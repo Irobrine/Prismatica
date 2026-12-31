@@ -83,12 +83,17 @@ object RecognizeTags {
  * [LocalRecognize]. [onSearch] searches Prism for a found song.
  */
 @Composable
-fun RecognizeButton(tint: Color, onSearch: (String) -> Unit) {
+fun RecognizeButton(
+    tint: Color,
+    onSearch: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    buttonTag: String = RecognizeTags.BUTTON,
+) {
     val parts = LocalRecognize.current ?: return
     var open by remember { mutableStateOf(false) }
     val hint = tr(R.string.d_recognize_hint)
     Box(
-        Modifier.size(22.dp).clip(CircleShape).clickable { open = true }.semantics { contentDescription = hint }.testTag(RecognizeTags.BUTTON),
+        Modifier.then(modifier).size(22.dp).clip(CircleShape).clickable { open = true }.semantics { contentDescription = hint }.testTag(buttonTag),
         contentAlignment = Alignment.Center,
     ) { Icon(PrismIcons.named("Mic"), null, tint = tint, modifier = Modifier.size(16.dp)) }
     if (open) RecognizeDialog(parts, onSearch = { open = false; onSearch(it) }, onDismiss = { parts.recognizer.cancel(); open = false })

@@ -3,6 +3,7 @@ package desktop.foryou
 import com.prism.music.data.foryou.Exclusions
 import com.prism.music.data.foryou.RecFeedback
 import com.prism.music.data.model.Song
+import com.prism.music.data.soundproof.SoundProofSurface
 import desktop.data.DesktopDatabase
 import desktop.player.SmartSource
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,8 @@ class SmartPicks(
     private val disliked: () -> Set<String> = { emptySet() },
     /** The songs played most lately (the phone's last 50). */
     private val recent: suspend () -> Set<String> = { emptySet() },
+    /** SoundProof's filter for Smart Shuffle (the phone's AUTOPLAY surface). */
+    private val soundProof: (Song, SoundProofSurface) -> Boolean = { _, _ -> false },
 ) : SmartSource {
     suspend fun picks(own: List<Song>, exclude: Set<String>): List<Song> {
         val seeds = own.filter { !it.isLocal && !it.isEpisode && !it.isLive && it.id.isNotBlank() }
@@ -35,6 +38,7 @@ class SmartPicks(
                 .onFailure { rethrow(it); System.err.println("smart shuffle: YouTube's radio failed: $it") }.getOrNull() ?: continue
             r.songs.filter { s ->
                 s.id !in exclude && s.id !in lately && !s.isVideo && !s.isLive && s.id !in dislikes && !exclusions.blocks(s) &&
+                    !soundProof(s, SoundProofSurface.AUTOPLAY) &&
                     out.none { it.id == s.id } && !recFeedback.turnedDown(s.id, known = false) &&
                     // One offered in the last day or two (and not taken up) waits its turn.
                     (recFeedback.servedDaysAgo(s.id) ?: 99) > 1

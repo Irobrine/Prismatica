@@ -26,16 +26,21 @@ import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.DownloadQuality
 import com.prism.music.tr
 import com.prism.music.trp
+import desktop.canvas.DesktopCanvasStore
 import desktop.library.OwnLibrary
 import desktop.offline.DesktopDownloads
 import desktop.offline.DesktopNetwork
 import desktop.offline.FileFetcher
 import desktop.offline.KeptPlaylists
+import desktop.offline.LocalLibrary
 import desktop.offline.LocalOffline
+import desktop.offline.LyricsToFiles
 import desktop.offline.Offline
 import desktop.offline.OfflineCovers
 import desktop.offline.SongSource
 import desktop.test.TestSettings
+import desktop.ui.offline.LocalFilesTags
+import desktop.ui.offline.StorageResourcesTags
 import desktop.ui.settings.pages.DownloadsDataPage
 import desktop.ui.theme.PrismDesktopTheme
 import kotlinx.coroutines.CoroutineScope
@@ -198,6 +203,83 @@ class DownloadsDataSettingsUiTest {
                 runBlocking { resetKeys(repo, DownloadsDataPage.keys) }
                 rule.waitUntil(5_000) { !repo.current.behavior.downloadOnStream && repo.current.behavior.downloadQueueAhead == 0 }
                 assertEquals(setOf("PLacc", prismId), repo.current.behavior.keptPlaylists)
+            } finally {
+                offline.close()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun wave5DownloadsRowsLinksKeysAndReset() {
+        Strings.withLanguage("en") {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val repo = TestSettings.fresh()
+            val data = tmp.newFolder("data-wave5")
+            val own = OwnLibrary.none(tmp.newFolder("own-wave5"))
+            val downloads = DesktopDownloads(
+                data, FileFetcher(OkHttpClient(), SongSource { _, _ -> error("no network in this test") }), scope,
+            )
+            downloads.holdOffline(true)
+            val network = DesktopNetwork(scope, probe = { false }, initialOffline = true)
+            val covers = OfflineCovers(File(data, "covers"), OkHttpClient())
+            val local = LocalLibrary(data, scope).also { it.start() }
+            val canvas = DesktopCanvasStore(data, settings = { repo.current }, scope = scope)
+            val offline = Offline(
+                downloads, network, covers, scope = scope, dataDir = data, ownLibrary = own,
+                local = local, settings = { repo.current },
+            )
+            offline.canvasStore = canvas
+            val lyricsToFiles = LyricsToFiles(lyricsOf = { _, _ -> null }, settings = { repo.current })
+            var savedWhilePlaying = 0
+            try {
+                rule.setContent {
+                    val s by repo.flow.collectAsState()
+                    var page by remember { mutableStateOf(SettingsPage.DOWNLOADS_DATA) }
+                    PrismDesktopTheme(settings = s) {
+                        CompositionLocalProvider(LocalOffline provides offline) {
+                            SettingsScreen(
+                                prefs = repo, page = page, onPage = { page = it },
+                                actions = SettingsActions(
+                                    openSavedWhilePlaying = { savedWhilePlaying++ },
+                                    lyricsToFiles = lyricsToFiles,
+                                ),
+                            )
+                        }
+                    }
+                }
+                rule.waitForIdle()
+                // Saved while playing link.
+                rule.onNodeWithText(tr(R.string.saved_while_playing)).performScrollTo().performClick()
+                assertEquals(1, savedWhilePlaying)
+                // Download videos when you play them.
+                rule.onNode(isToggleable() and hasText(tr(R.string.download_videos_when_you_play_them)))
+                    .performScrollTo().performClick()
+                rule.waitUntil(5_000) { repo.current.behavior.downloadVideoOnStream }
+                // Save with downloads (on by default, switched off) and the stored covers' Clear rows.
+                rule.onNode(isToggleable() and hasText(tr(R.string.save_with_downloads))).performScrollTo().performClick()
+                rule.waitUntil(5_000) { !repo.current.behavior.canvas.withDownloads }
+                rule.onNodeWithText(tr(R.string.saved_animated_covers)).performScrollTo().assertIsDisplayed()
+                rule.onNodeWithText(tr(R.string.recently_played_covers)).performScrollTo().assertIsDisplayed()
+                // Folders and sections sheets.
+                rule.onNodeWithText(tr(R.string.folders_in_local_files)).performScrollTo().performClick()
+                rule.onNodeWithTag(LocalFilesTags.FOLDERS_SHEET).assertIsDisplayed()
+                rule.onNodeWithTag("desktop:sheet:close").performClick()
+                rule.waitForIdle()
+                rule.onNodeWithText(tr(R.string.dd_sections_in_local_files)).performScrollTo().performClick()
+                rule.onNodeWithTag(LocalFilesTags.SECTIONS_SHEET).assertIsDisplayed()
+                rule.onNodeWithTag("desktop:sheet:close").performClick()
+                rule.waitForIdle()
+                // Batch save lyrics row is present when LyricsToFiles and Local files are wired.
+                rule.onNodeWithTag("settings_save_lyrics_into_files").performScrollTo().assertIsDisplayed()
+                // Resource management group (StorageResourcesUi) is wired with Storage used and its clear rows.
+                rule.onNodeWithTag(StorageResourcesTags.STORAGE_USED).performScrollTo().assertIsDisplayed()
+                rule.onNodeWithTag(StorageResourcesTags.row(desktop.offline.StorageCategory.DOWNLOADS)).assertExists()
+                // Reset this page resets all new keys too (canvas default on, video download default off).
+                runBlocking { resetKeys(repo, DownloadsDataPage.keys) }
+                rule.waitUntil(5_000) {
+                    !repo.current.behavior.downloadVideoOnStream && repo.current.behavior.canvas.withDownloads
+                }
             } finally {
                 offline.close()
                 scope.cancel()

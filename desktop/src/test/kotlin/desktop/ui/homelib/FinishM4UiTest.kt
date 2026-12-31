@@ -68,8 +68,8 @@ class FinishM4UiTest {
         val prism = add.prism.map { it.key }
         listOf(HomeSections.NEW_RELEASES, HomeSections.SEASONAL, HomeSections.REPLAY, HomeSections.NEW_TO_YOU).forEach { assertTrue(it, it in prism) }
         assertFalse(HomeSections.QUICK_PICKS in prism)
-        // Downloads waits for downloads on the desktop.
-        assertFalse(HomeSections.DOWNLOADS in prism)
+        // Downloads, Local files and Search are offered now that Home draws them.
+        assertTrue(HomeSections.DOWNLOADS in prism)
         assertEquals(listOf(HomeSections.LIKED_MONTH, HomeSections.yearKey(2026), HomeSections.yearKey(2024)), add.own.map { it.key })
         // Speed dial goes in at the top, the rest at the bottom, shown.
         val dial = OwnSections.add(layout, HomeSectionConfig(HomeSections.SPEED_DIAL, "Speed dial", visible = false))

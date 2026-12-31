@@ -69,11 +69,13 @@ fun startRoute(s: AppSettings): Route {
 
 /** Whether [tab]'s item is the current one on [route]: the Explore item also stands for search results. */
 fun isTabSelected(tab: NavTab, route: Route): Boolean = when (tab) {
-    NavTab.HOME -> route is Route.Home
-    NavTab.SEARCH -> route is Route.Explore || route is Route.Search
-    NavTab.LIBRARY -> route is Route.Library || route is Route.Uploads || route is Route.Downloads || route is Route.LocalFiles
+    NavTab.HOME -> route is Route.Home || route is Route.NewReleases || route is Route.GenrePlaylists
+    NavTab.SEARCH -> route is Route.Explore || route is Route.Search || route is Route.Mood || route is Route.Moods || route is Route.Feed
+    NavTab.LIBRARY -> route is Route.Library || route is Route.Uploads || route is Route.Downloads || route is Route.LocalFiles ||
+        route is Route.Folder || route is Route.SavedWhilePlaying
     NavTab.REPLAY -> route is Route.Replay
-    NavTab.SETTINGS -> route is Route.Settings
+    NavTab.SETTINGS -> route is Route.Settings || route is Route.SoundProof || route is Route.Exclusions ||
+        (route is Route.PrismAccount && !route.onboarding) || (route is Route.PickArtists && !route.onboarding)
     NavTab.LIKED -> route is Route.PlaylistPage && route.id == LIKED_PLAYLIST_ID
     NavTab.PODCASTS -> route is Route.Podcasts || route is Route.Podcast
     else -> false

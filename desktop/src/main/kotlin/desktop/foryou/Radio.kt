@@ -15,6 +15,7 @@ import com.prism.music.data.foryou.Variety
 import com.prism.music.data.innertube.YouTubeMusic
 import com.prism.music.data.model.NextResult
 import com.prism.music.data.model.Song
+import com.prism.music.data.soundproof.SoundProofSurface
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.AutoplaySource
 import com.prism.music.data.prefs.ExplicitContent
@@ -66,6 +67,8 @@ class OwnRadio(
     private val disliked: () -> Set<String> = { emptySet() },
     private val genres: GenreSource = GenreSource.None,
     private val now: () -> Long = System::currentTimeMillis,
+    /** SoundProof's filter for autoplay/radio/Smart Shuffle (the phone's AUTOPLAY surface). */
+    private val soundProof: (Song, SoundProofSurface) -> Boolean = { _, _ -> false },
 ) : OwnPicks {
     private class Snapshot(
         val at: Long,
@@ -85,7 +88,8 @@ class OwnRadio(
     fun forget() { snap = null }
 
     private fun ok(s: Song, dislikes: Set<String>) =
-        !s.isEpisode && !s.isLive && s.id !in dislikes && !exclusions.blocks(s) && !exclusions.isSongExcluded(s.id)
+        !s.isEpisode && !s.isLive && s.id !in dislikes && !exclusions.blocks(s) && !exclusions.isSongExcluded(s.id) &&
+            !soundProof(s, SoundProofSurface.AUTOPLAY)
 
     private suspend fun snapshot(): Snapshot {
         val now = now()
@@ -179,6 +183,8 @@ class RadioFeeder(
     private val heard: SessionHeard? = null,
     /** What's known of songs for a tuned radio (heard before, on their artist's top list, energy). */
     private val signals: suspend (List<Song>, RadioTune) -> RadioSignals = { _, _ -> RadioSignals() },
+    /** SoundProof's filter for autoplay and radio top-ups (the phone's AUTOPLAY surface). */
+    private val soundProof: (Song, SoundProofSurface) -> Boolean = { _, _ -> false },
 ) {
     /** The songs to add after [queue], from [seed]'s radio (at [continuation]); null when YouTube and your music had nothing. */
     suspend fun more(queue: List<Song>, seed: String, continuation: String?, songRadio: Boolean): RadioTopUp.Answer? {
@@ -217,7 +223,8 @@ class RadioFeeder(
         val rules = RadioTopUp.Rules(
             existing, heardLately, turnedDown = { recFeedback.turnedDown(it.id, known = false) },
             allowed = {
-                it.id !in dislikes && !exclusions.blocks(it) && ExplicitFilter.plays(p.explicit, it) &&
+                it.id !in dislikes && !exclusions.blocks(it) && !soundProof(it, SoundProofSurface.AUTOPLAY) &&
+                    ExplicitFilter.plays(p.explicit, it) &&
                     // #299: Autoplay's own songs only: a radio the listener started is left as it is.
                     (songRadio || AutoplayLength.fits(it, p.maxMinutes))
             },

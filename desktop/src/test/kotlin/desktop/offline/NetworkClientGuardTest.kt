@@ -22,6 +22,8 @@ class NetworkClientGuardTest {
         "com/prism/music/AppContainer.kt",
         // Local loopback WebSocket client for Edge/Chrome DevTools (127.0.0.1 only, also installs OfflineMode.Interceptor).
         "desktop/web/Cdp.kt",
+        // Jisho vocabulary lookup fallback (desktop/anki), installs OfflineMode.Interceptor app + network.
+        "desktop/anki/JapaneseVocab.kt",
     )
 
     /** Files allowed to use HttpURLConnection or URL.openConnection (none expected in desktop). */

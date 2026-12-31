@@ -368,7 +368,8 @@ object PlayerPage : PageSpec {
                 )
                 // On a computer Prism always uses its own volume (the slider is Prism's gain, squared); Windows volume
                 // is never touched. The stored key is kept for sync/backup. A restored phone default (PHONE) is shown
-                // as the desktop's effective Prism choice with changed false and explained, so the row never lies.
+                // as the desktop's effective Prism choice with the changed dot and explained, so the row never lies;
+                // DesktopDefaults.normalizeVolumeControl writes PRISM at startup/restore, and resetKeys keeps it PRISM.
                 if (s.shows(PlayerPart.VOLUME)) {
                     val volumeInfo = listOfNotNull(
                         tr(R.string.d_override_volume_slider_info),
@@ -378,7 +379,7 @@ object PlayerPage : PageSpec {
                         tr(R.string.the_volume_slider_changes), listOf(VolumeControl.PRISM), VolumeControl.PRISM,
                         { tr(R.string.prism_s_own_volume) },
                         info = volumeInfo,
-                        changed = false,
+                        changed = s.volumeControl != d.volumeControl,
                     ) { prefs.setVolumeControl(it) }
                 }
             }

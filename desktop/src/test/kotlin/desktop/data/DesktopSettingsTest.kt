@@ -9,6 +9,7 @@ import com.prism.music.data.prefs.LyricsStyle
 import com.prism.music.data.prefs.NewInstall
 import com.prism.music.data.prefs.SettingsRepository
 import com.prism.music.data.prefs.ThemeMode
+import com.prism.music.data.prefs.VolumeControl
 import desktop.signin.FakeSignIn
 import desktop.signin.Protector
 import desktop.signin.SignInStore
@@ -240,6 +241,39 @@ class DesktopSettingsTest {
         runBlocking { desktop.ui.settings.resetKeys(s, listOf(desktop.app.DesktopDefaults.PREVIOUS)) }
         s.landed()
         assertTrue("Reset this page", s.current.miniPrevButton)
+    }
+
+    /** The desktop's own volume default and normalization policy: Prism's own volume, never the phone's stored default. */
+    @Test fun desktopDefaultsComeWithPrismsOwnVolumeAndNormalize() {
+        val defaults = desktop.app.DesktopDefaults
+        assertEquals(VolumeControl.PRISM, defaults.desktopVolumeDefault)
+        val phone = AppSettings().copy(volumeControl = VolumeControl.PHONE)
+        assertEquals(VolumeControl.PHONE, phone.volumeControl)
+        assertEquals("comes() compares against Prism's volume", VolumeControl.PRISM, defaults.comes(phone).volumeControl)
+        assertEquals(VolumeControl.PRISM, defaults.comes(AppSettings()).volumeControl)
+        val normalized = defaults.normalizeVolumeControl(phone)
+        assertEquals(VolumeControl.PRISM, normalized.volumeControl)
+        assertEquals("other settings kept", phone.copy(volumeControl = VolumeControl.PRISM), normalized)
+        val prism = AppSettings().copy(volumeControl = VolumeControl.PRISM)
+        assertEquals(prism, defaults.normalizeVolumeControl(prism))
+        // The desktop's Previous button default stays as it was, with the new-install look flag.
+        assertFalse("without the new-install look it comes as the phone does", defaults.comes(AppSettings()).miniPrevButton)
+        val looked = AppSettings().copy(behavior = AppSettings().behavior.copy(newInstallLook = true))
+        assertTrue("with the new-install look Previous is on", defaults.comes(looked).miniPrevButton)
+    }
+
+    /** Stored normalization writes PRISM into the file (startup/restore hook) and reports whether it changed it. */
+    @Test fun normalizeStoredVolumeControlWritesPrismIntoTheSettingsFile() {
+        val dir = TestSettings.newDir()
+        val repo = DesktopSettings.open(dir)
+        repo.setVolumeControl(VolumeControl.PHONE)
+        repo.landed()
+        assertEquals(VolumeControl.PHONE, repo.readsBack { it.volumeControl == VolumeControl.PHONE }.volumeControl)
+        assertTrue(runBlocking { desktop.app.DesktopDefaults.normalizeVolumeControl(repo) })
+        repo.landed()
+        assertEquals(VolumeControl.PRISM, repo.readsBack { it.volumeControl == VolumeControl.PRISM }.volumeControl)
+        assertEquals("PRISM", storedIn(dir)["volume_control"])
+        assertFalse("already Prism: nothing to write", runBlocking { desktop.app.DesktopDefaults.normalizeVolumeControl(repo) })
     }
 
     /** Not Windows' protection: these tests check the settings file, not the sealing (SignInStoreTest does that). */

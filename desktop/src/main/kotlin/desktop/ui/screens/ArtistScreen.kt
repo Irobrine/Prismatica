@@ -41,6 +41,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import desktop.ui.components.CoverArt
+import desktop.ui.components.DesktopArtistSignature
+import desktop.ui.components.LocalSoundProofPrefs
+import desktop.ui.components.LocalSoundProofRepository
 import desktop.ui.components.PrimaryActionButton
 import desktop.ui.components.ScreenEmptyState
 import desktop.ui.components.ScreenErrorState
@@ -48,7 +51,12 @@ import desktop.ui.components.ScreenLoadingState
 import desktop.ui.components.SecondaryActionButton
 import desktop.ui.components.ShelfSection
 import desktop.ui.components.SongActions
+import desktop.ui.components.SoundProofBadge
+import desktop.ui.components.SoundProofVoteSheet
 import desktop.ui.components.TrackRow
+import desktop.ui.components.desktopArtistAudience
+import desktop.ui.components.desktopArtistFor
+import desktop.ui.components.resolveArtistGenre
 import desktop.ui.state.Route
 import desktop.ui.theme.PrismDesktopTheme
 import desktop.ui.theme.PrismIcons
@@ -75,6 +83,12 @@ fun ArtistScreen(
     onPlayTapped: ((List<Song>, Int) -> Unit)? = null,
     /** The Shuffle button; null: [onPlaySongs] with the songs shuffled. */
     onShuffleSongs: ((List<Song>) -> Unit)? = null,
+    /** Artist id -> signature style key picked for them (desktop/data/ArtistPrefs.kt's signatures). */
+    signatures: Map<String, String> = emptyMap(),
+    /** Saves (artist id, style key or null for Automatic); null hides the signature style picker. */
+    onSetSignature: ((String, String?) -> Unit)? = null,
+    /** Looks up an artist's genre for their automatic signature (at most 1.5 s); null: no genre lookup. */
+    artistGenre: (suspend (String) -> String?)? = null,
 ) {
     val tap = onPlayTapped ?: onPlaySongs
     val colors = PrismDesktopTheme.colors
@@ -83,6 +97,10 @@ fun ArtistScreen(
 
     var retryTick by remember { mutableIntStateOf(0) }
     var uiState by remember(artistId, musicSource) { mutableStateOf<ArtistUiState>(ArtistUiState.Loading) }
+    val soundProofRepo = LocalSoundProofRepository.current
+    val soundProofPrefs = LocalSoundProofPrefs.current
+    val soundProofOn = soundProofRepo != null && soundProofPrefs?.enabled == true
+    var soundProofArtist by remember(artistId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(artistId, musicSource, retryTick) {
         uiState = ArtistUiState.Loading
@@ -156,6 +174,20 @@ fun ArtistScreen(
                     value = if (b.artistBio) runCatching { listening.bio(page, com.prism.music.Strings.activeLocale()) }.getOrNull() else null
                 }
 
+                val sigId = page.id.ifBlank { artistId }
+                val askGenre = artistGenre
+                val genreState by produceState<Pair<Boolean, String?>>((askGenre == null) to null, page.id, page.name, askGenre) {
+                    value = if (askGenre == null) true to null
+                    else true to resolveArtistGenre(page.name, askGenre)
+                }
+                val (typeReady, genre) = genreState
+                val signatureType = remember(page.id, page.name, genre, signatures[sigId], page.subscribers) {
+                    desktopArtistFor(sigId, genre, desktopArtistAudience(page.subscribers), signatures[sigId])
+                }
+                val displayName = page.name.ifBlank { initialTitle }
+                var showSignature by remember(page.id) { mutableStateOf(false) }
+                val soundProofArtistName = page.name.ifBlank { displayName }
+
                 if (page.name.isBlank() && nonEmptyShelves.isEmpty()) {
                     ScreenEmptyState(
                         title = com.prism.music.tr(com.prism.music.R.string.d_artist_not_found),
@@ -195,14 +227,33 @@ fun ArtistScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.sectionEyebrow,
                             )
-                            Text(
-                                text = page.name.ifBlank { initialTitle },
-                                style = MaterialTheme.typography.displaySmall,
-                                color = colors.material.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("artist_name"),
-                            )
+                            if (displayName.isNotBlank()) {
+                                DesktopArtistSignature(
+                                    name = displayName,
+                                    type = signatureType,
+                                    ready = typeReady,
+                                    modifier = Modifier.testTag("artist_name"),
+                                    onLongPress = if (onSetSignature != null) ({ showSignature = true }) else null,
+                                )
+                            } else {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.displaySmall,
+                                    color = colors.material.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("artist_name"),
+                                )
+                            }
+                            if (soundProofOn && soundProofArtistName.isNotBlank()) {
+                                // The tappable Human/AI pill beside the artist's name (hidden while SoundProof/badges are off).
+                                SoundProofBadge(
+                                    artistName = soundProofArtistName,
+                                    repository = soundProofRepo,
+                                    prefs = soundProofPrefs,
+                                    onClick = { soundProofArtist = soundProofArtistName },
+                                )
+                            }
                             val subscribers = page.subscribers
                             if (!subscribers.isNullOrBlank()) {
                                 Text(
@@ -221,8 +272,22 @@ fun ArtistScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            val photoTarget = desktop.ui.extras.CoverTarget.artist(page.id.ifBlank { artistId }, page.name.ifBlank { initialTitle }, page.thumbnail)
-                            if (topSongs.isEmpty()) desktop.ui.extras.ChangePictureButton(photoTarget, songActions.onMessage)
+                            val photoTarget = desktop.ui.extras.CoverTarget.artist(sigId, displayName, page.thumbnail)
+                            if (topSongs.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                desktop.ui.extras.ChangePictureButton(photoTarget, songActions.onMessage)
+                                if (onSetSignature != null) SecondaryActionButton(
+                                    label = com.prism.music.tr(com.prism.music.R.string.signature_style),
+                                    icon = com.prism.music.ui.theme.PrismIcons.Signature,
+                                    onClick = { showSignature = true },
+                                    tag = "artist_signature",
+                                )
+                                if (soundProofOn && soundProofArtistName.isNotBlank()) SecondaryActionButton(
+                                    label = com.prism.music.tr(com.prism.music.R.string.soundproof_menu_action),
+                                    icon = com.prism.music.ui.theme.PrismIcons.CheckCircle,
+                                    onClick = { soundProofArtist = soundProofArtistName },
+                                    tag = "artist_soundproof",
+                                )
+                            }
                             if (topSongs.isNotEmpty()) {
                                 Spacer(Modifier.height(4.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -239,9 +304,33 @@ fun ArtistScreen(
                                         tag = "artist_shuffle",
                                     )
                                     desktop.ui.extras.ChangePictureButton(photoTarget, songActions.onMessage)
+                                    if (onSetSignature != null) SecondaryActionButton(
+                                        label = com.prism.music.tr(com.prism.music.R.string.signature_style),
+                                        icon = com.prism.music.ui.theme.PrismIcons.Signature,
+                                        onClick = { showSignature = true },
+                                        tag = "artist_signature",
+                                    )
+                                    if (soundProofOn && soundProofArtistName.isNotBlank()) SecondaryActionButton(
+                                        label = com.prism.music.tr(com.prism.music.R.string.soundproof_menu_action),
+                                        icon = com.prism.music.ui.theme.PrismIcons.CheckCircle,
+                                        onClick = { soundProofArtist = soundProofArtistName },
+                                        tag = "artist_soundproof",
+                                    )
                                 }
                             }
                         }
+                    }
+
+                    if (showSignature && onSetSignature != null) {
+                        ArtistSignatureDialog(
+                            artistId = sigId,
+                            name = displayName,
+                            genre = genre,
+                            subscribers = page.subscribers,
+                            selected = signatures[sigId],
+                            onPick = { key -> onSetSignature?.invoke(sigId, key) },
+                            onDismiss = { showSignature = false },
+                        )
                     }
 
                     Spacer(Modifier.height(spacing.lg))
@@ -296,6 +385,16 @@ fun ArtistScreen(
                     }
 
                     Spacer(Modifier.height(spacing.lg))
+                }
+
+                if (soundProofArtist != null && soundProofRepo != null) {
+                    val artist = soundProofArtist.orEmpty()
+                    SoundProofVoteSheet(
+                        artistName = artist,
+                        onDismiss = { soundProofArtist = null },
+                        repository = soundProofRepo,
+                        onOpenSettings = { soundProofArtist = null; onNavigate(Route.SoundProof) },
+                    )
                 }
             }
         }

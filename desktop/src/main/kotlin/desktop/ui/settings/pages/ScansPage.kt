@@ -61,17 +61,18 @@ import kotlinx.coroutines.withContext
  * Loudness (Measure songs now when Normalize is on; otherwise a link to Sound & quality), Lyrics (Get missing lyrics),
  * Music videos (Update music videos) and Duplicate songs (owned by desktop/scan/dedup).
  *
- * Desktop adaptations: Android-only rows are left out honestly (there is no cellular/mobile-data choice on a computer,
- * no charging-only rule, and no music-video download pipeline: `download_video_songs` isn't shown), and scans run in
- * the app's own coroutine scope with their progress, Stop and carry-on in the rows here (no foreground service). Offline
- * or in Offline mode the network steps are skipped and the group says so. The page's own rows write `keep_sets_scanned`;
- * the analysis and duplicate groups own their settings keys and state.
+ * Desktop adaptations: Android-only rows are left out honestly (there is no cellular/mobile-data choice on a computer
+ * and no charging-only rule), and scans run in the app's own coroutine scope with their progress, Stop and carry-on in
+ * the rows here (no foreground service). Offline or in Offline mode the network steps are skipped and the group says
+ * so. The page's own rows write `keep_sets_scanned` and `download_video_songs`; the analysis and duplicate groups own
+ * their settings keys and state.
  */
 object ScansPage : PageSpec {
-    // Own rows write keep_sets_scanned; AnalysisScansGroup writes the analysis keys and DedupScansGroup the duplicate
-    // keys (both drawn inside this page's frame), so Reset this page lists every stored setting the page shows.
+    // Own rows write keep_sets_scanned and download_video_songs; AnalysisScansGroup writes the analysis keys and
+    // DedupScansGroup the duplicate keys (both drawn inside this page's frame), so Reset this page lists every stored
+    // setting the page shows.
     override val keys: List<String> = listOf(
-        "keep_sets_scanned",
+        "keep_sets_scanned", "download_video_songs",
         "analysis_background", "analysis_tagger", "sleep_vocals_count",
         "dedup_enabled", "dedup_overrides",
     )
@@ -113,10 +114,15 @@ object ScansPage : PageSpec {
             Group(tr(R.string.lyrics)) {
                 LyricsRow(ui)
             }
-            // The library's music videos: the song that replaces them in lists, found ahead of a tap. The phone's
-            // "Also download each music video's song" is omitted: the desktop streams video pictures and downloads audio.
+            // The library's music videos: the song that replaces them in lists, found ahead of a tap, and the phone's
+            // "Also download each music video's song" alongside a saved video.
             Group(tr(R.string.music_videos_label)) {
                 VideoWalkRow(ui)
+                SwitchRow(
+                    tr(R.string.download_video_songs), s.behavior.downloadVideoSongs,
+                    info = tr(R.string.download_video_songs_info),
+                    changed = s.behavior.downloadVideoSongs != d.behavior.downloadVideoSongs,
+                ) { prefs.setDownloadVideoSongs(it) }
             }
             // Duplicate songs: the lambda-owned group renders its scan row and hide/override settings.
             DedupScansGroup(ctx)

@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.drop
 import desktop.net.StreamHttp
@@ -111,12 +112,30 @@ internal fun createPlayerController(
         songOpener,
         resolver::liveManifest, { desktop.player.LiveHls.soundUrl(net.http, it) },
     )
+    // Wave 5 (#93, #408): a song that won't play here falls back to its music video's sound; the routing opener wraps
+    // the whole chain so episodes/RSS/live/offline wrappers all see the video id while the queue keeps the song.
+    val soundFromMap: () -> Map<String, String> = { offline?.soundFrom?.playbackMap() ?: emptyMap() }
+    val finalOpener = desktop.player.SoundFromOpener(podcasts?.opener(baseOpener) ?: baseOpener, soundFromMap)
+    val videoSoundFor: (com.prism.music.data.model.Song) -> desktop.player.SoundVideo? = { song ->
+        val y = ytm
+        if (y == null || song.id.isBlank() || !desktop.player.SoundFromRules.eligible(song)) null else {
+            val videoId = runCatching {
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(8_000) { y.findMusicVideo(song) }
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() && it != song.id }
+            val sec = videoId?.let { v -> runCatching { resolver.durationSec(v, video = true) }.getOrDefault(0L) } ?: 0L
+            if (videoId != null && desktop.player.SoundFromRules.fits(song.durationSec.toLong(), sec)) {
+                desktop.player.SoundVideo(videoId, sec)
+            } else null
+        }
+    }
     // desktop/sound (B19): the song scan, for Crossfade, Automix and DJ mode; it waits while the player is busy. It reads
     // songs only (a live station has no end to read to).
     var scanFor: desktop.player.DesktopPlayer? = null
     val scanner = dataDir?.let { dir ->
         desktop.player.SongScanner.create(
-            dir, database, { s -> songOpener.open(s, 0, -1) }, { scanFor?.busy == true },
+            dir, database, { s -> finalOpener.open(s, 0, -1) }, { scanFor?.busy == true },
             formOf = { id -> scanFor?.formIdOf(id) ?: id },
             onDevice = { song, form ->
                 form.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) || offline?.playFile(song) != null
@@ -124,7 +143,7 @@ internal fun createPlayerController(
         )
     }
     return desktop.player.DesktopPlayer(
-        podcasts?.opener(baseOpener) ?: baseOpener,
+        finalOpener,
         output = desktop.player.defaultAudioOutput(),
         initialVolume = volume,
         watch = true,
@@ -153,11 +172,19 @@ internal fun createPlayerController(
         singing = { sing?.onNow == true },
         // desktop/offline: a Wi-Fi drop is waited out, as on the phone.
         network = offline?.playerNetwork(),
+        // Wave 5 (#93/#408): sound-from fallback map + hook, video lookup, episode speed back to DesktopPodcasts.
+        soundFrom = soundFromMap,
+        onSoundFrom = { songId, videoId -> offline?.soundFrom?.setPlayback(songId, videoId) },
+        videoSoundFor = videoSoundFor,
+        onEpisodeSpeedChanged = { v -> podcasts?.setSpeed(v) },
+        outputDevice = { runCatching { desktop.os.OutputDeviceName.read() }.getOrNull() },
     ).also { p ->
         desktop.player.VisualizerFeed.attach(p.engine)
         scanFor = p
         // A song's scan came in: DJ mode may put it in order now.
         scanner?.onScanned = { _, _ -> p.scanLanded() }
+        // A sound-from link recorded elsewhere (or a version pick clearing one) rebuilds the player's form index.
+        offline?.soundFrom?.changed = { p.refreshSoundFrom() }
     }
 }
 
@@ -179,10 +206,12 @@ internal fun createSignIn(
 
 /**
  * First run gets the phone's new-install defaults and the desktop's own ([DesktopDefaults]); once onboarded is stored,
- * nothing is overwritten.
+ * nothing is overwritten. [markOnboarded] false keeps a fresh install's onboarding open (Main's first-run gate decides
+ * when it is due), while still normalizing the desktop-only defaults such as the volume control.
  */
-internal fun applyFirstRunDefaults(settings: SettingsRepository) {
-    if (!settings.current.onboarded) settings.setOnboarded(true)
+internal fun applyFirstRunDefaults(settings: SettingsRepository, markOnboarded: Boolean = true) {
+    if (!settings.current.onboarded && markOnboarded) settings.setOnboarded(true)
+    kotlinx.coroutines.runBlocking { desktop.app.DesktopDefaults.normalizeVolumeControl(settings) }
 }
 
 /** What closing the main window does: quit the app, or keep playing in the tray. */
@@ -200,6 +229,8 @@ fun main(args: Array<String>) {
     // Before any window: RivaTuner's frame counter in Prism's process made its memory grow without end (OverlayHooks).
     val hooksOut = Beside("prism-hooks") { desktop.os.OverlayHooks.keepOut() }
     val dataDir = SingleInstance.defaultDataDir()
+    // Wave 5: the language picked in set-up/Settings must be in place before any string (tr) is read.
+    runCatching { desktop.data.DesktopLanguage.applyAtStart(dataDir) }
     // An error nothing catches is written to <data>\crashes first thing (Backup & about → Diagnostics shows the last),
     // and the diagnostics log (off until its switch is on) is kept in <data>\diagnostics.
     val crashLog = desktop.diagnostics.CrashLog(File(dataDir, "crashes"), BuildInfo.VERSION).also { it.install() }
@@ -214,12 +245,18 @@ fun main(args: Array<String>) {
     val initialArgs = args.toList()
     val startMinimized = initialArgs.any { it.equals(WindowsRegistration.MINIMIZED_ARG, ignoreCase = true) }
     val launchArgs = initialArgs.filterNot { it.equals(WindowsRegistration.MINIMIZED_ARG, ignoreCase = true) }
+    // Wave 5: tray/Jump List/hotkeys/screensaver/--ambient commands (both this launch and a second Prism's handoff).
+    val shellCommands = kotlinx.coroutines.channels.Channel<ShellLaunch>(16)
+    val initialShellLaunch = LaunchLinks.parseShell(initialArgs)
 
     val instance = SingleInstance.acquire(
         dataDir = dataDir,
         args = launchArgs,
         onActivate = { SwingUtilities.invokeLater { bringToFront?.invoke() } },
-        onArgs = { handedOff -> incomingArgs.offer(handedOff) },
+        onArgs = { handedOff ->
+            incomingArgs.offer(handedOff)
+            LaunchLinks.parseShell(handedOff)?.let { shellCommands.trySend(it) }
+        },
     )
     if (instance is SingleInstance.AcquireResult.Secondary) {
         return
@@ -227,7 +264,10 @@ fun main(args: Array<String>) {
     if (launchArgs.isNotEmpty()) {
         incomingArgs.offer(launchArgs)
     }
+    initialShellLaunch?.let { shellCommands.trySend(it) }
     val primaryHandle = instance as SingleInstance.AcquireResult.Primary
+    // Wave 5 / Choice 9: Prism's own AppUserModelID before any window (installed app only; no-op in dev/tests).
+    runCatching { desktop.os.ShellIdentity.apply() }
     // The start archive (StartArchive): marks this start until its window shows, so one that never does is started without it.
     val startArchive = StartArchive.here(dataDir)?.also { it.begin() }
     // prism:// links and "Open with" for music files, from the installed app only (never takes over a file type).
@@ -236,9 +276,17 @@ fun main(args: Array<String>) {
     val restored = desktop.data.backup.PendingRestore.apply(dataDir)
     // Read Offline mode synchronously before any HTTP client, database, or background worker is constructed.
     desktop.data.DesktopSettings.initOfflineMode(dataDir)
+    // Wave 5: whether this install existed before this start decides the first-run set-up vs the old welcome screen.
+    val settingsExisted = runCatching { desktop.data.DesktopSettings.file(dataDir).isFile }.getOrDefault(false)
     // Beside the database, what the first page waits for next: the HTTP clients, the settings and Prism's words (1.9.1, PC1).
     val netBeside = Beside("prism-net") { StreamHttp() }
-    val settingsBeside = Beside("prism-settings") { desktop.data.DesktopSettings.open().also(::applyFirstRunDefaults) }
+    val settingsBeside = Beside("prism-settings") {
+        desktop.data.DesktopSettings.open().also { s ->
+            // The desktop's own volume default is normalized on every start/restore; onboarding is decided below once
+            // the first-run policy knows whether this install is new (so a fresh install is not marked onboarded here).
+            runCatching { kotlinx.coroutines.runBlocking { desktop.app.DesktopDefaults.normalizeVolumeControl(s) } }
+        }
+    }
     Beside("prism-words") { com.prism.music.tr(com.prism.music.R.string.app_name) }
     // The database (%LOCALAPPDATA%\Prism\prism.db): opened once here, closed at exit. Without it (a file from a newer
     // Prism, a broken file) Prism still plays, keeping nothing.
@@ -260,6 +308,26 @@ fun main(args: Array<String>) {
         application(exitProcessOnExit = false) {
             val net = remember { netBeside.get() }
             val settingsRepo = remember { settingsBeside.get() }
+            // Wave 5 first-run gate: due only for a fresh install (or a set-up left half way); an install that existed
+            // before starts on the welcome screen unless already onboarded/signed in. A fresh install is NOT marked
+            // onboarded here: Setup/Welcome/Pick artists' finish does that (and writes the new-install defaults then).
+            val firstRunRoute = remember(settingsRepo) {
+                val s = settingsRepo.current
+                val returning = s.onboarded || s.isLoggedIn
+                val setUpDue = desktop.app.DesktopFirstRun.due(returning, s.behavior.setupStep, neverOpened = !settingsExisted, updated = false)
+                if (setUpDue) {
+                    val initial = desktop.app.DesktopFirstRun.initialSetupStep(setUpDue, s.onboarded, s.behavior.setupStep)
+                    if (s.behavior.setupStep <= 0 && !s.onboarded) {
+                        runCatching { kotlinx.coroutines.runBlocking { settingsRepo.keepSetupStep(initial) } }
+                    }
+                }
+                val root = desktop.ui.chrome.startRoute(s)
+                when (desktop.app.DesktopFirstRun.start(s, setUpDue, "root")) {
+                    desktop.app.DesktopFirstRun.SETUP_ROUTE -> Route.Setup
+                    desktop.app.DesktopFirstRun.WELCOME_ROUTE -> Route.Welcome
+                    else -> root
+                }
+            }
             val inner = remember { InnerTube(net.http, { settingsRepo.current }) }
             // "Songs instead of videos everywhere": an album's tracks listed as videos are its songs (the phone's AppContainer).
             val ytm = remember { YouTubeMusic(inner, songsEverywhere = { settingsRepo.current.let { it.radioSongsOnly && it.songsEverywhere } }) }
@@ -275,12 +343,56 @@ fun main(args: Array<String>) {
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
                     .also { shutdown.background.set(AppShutdown.stopScope(it)) }
             }
+            // A returning, signed-in install not yet marked onboarded gets the new-install defaults (off the UI thread;
+            // the desktop volume default is already normalized when settings are opened/restored).
+            LaunchedEffect(settingsRepo) {
+                val s = settingsRepo.current
+                if (s.isLoggedIn && !s.onboarded) {
+                    withContext(Dispatchers.IO) { runCatching { applyFirstRunDefaults(settingsRepo) } }
+                }
+            }
             // The downloads are made further down (they read the likes): a like reaches them once they're there.
             val likeDownloads = remember { java.util.concurrent.atomic.AtomicReference<desktop.offline.DesktopDownloads?>() }
             val offlineRef = remember { java.util.concurrent.atomic.AtomicReference<desktop.offline.Offline?>() }
             // Sync with the phone (desktop.sync), made further down once its stores are: plays reach it once it's there.
             val sync = remember { java.util.concurrent.atomic.AtomicReference<desktop.sync.DesktopSync?>() }
-            val libraryActions = remember(ytm, database, signIn) {
+            // Wave 5: one shared preferences context and the shared stores built on it (dislikes, exclusions, artist
+            // prefs, song metadata, SoundProof). One instance each keeps live flows and UI consistent with ForYou/radio.
+            val prefsContext = remember(dataDir) { android.content.FilePrefsContext.shared(File(dataDir, "prefs")) }
+            val dislikes = remember(dataDir) { desktop.data.Dislikes(prefsContext) }
+            val exclusions = remember(dataDir) { com.prism.music.data.foryou.Exclusions(prefsContext) }
+            val artistPrefs = remember(dataDir) { desktop.data.ArtistPrefs(dataDir) }
+            val songMetadata = remember(prefsContext) { com.prism.music.data.SongMetadata(prefsContext) }
+            val videoListSongs = remember(prefsContext) { com.prism.music.data.VideoListSongs(prefsContext) }
+            val soundProof = remember(dataDir, net) {
+                desktop.soundproof.SoundProofRepository(
+                    net.http, dataDir,
+                    settings = { settingsRepo.current.soundProof },
+                    online = { !com.prism.music.data.OfflineMode.active && (offlineRef.get()?.network?.isOnline() ?: true) },
+                )
+            }
+            // Desktops hotkeys: the action handler is filled in later once the window/player actions exist.
+            val hotkeysHandler = remember { java.util.concurrent.atomic.AtomicReference<(desktop.os.HotkeyAction) -> Unit>({}) }
+            val hotkeys = remember {
+                desktop.os.GlobalHotkeys(onHotkey = { action ->
+                    SwingUtilities.invokeLater { runCatching { hotkeysHandler.get()(action) } }
+                })
+            }
+            // Windows taskbar progress: one model fed by downloads/scans/analysis/imports/backups; window set by Main's window.
+            val taskbarModel = remember { desktop.os.TaskbarProgressModel() }
+            val taskbarWindow = remember { java.util.concurrent.atomic.AtomicReference<java.awt.Window?>(null) }
+            val updateTaskbar: (String, desktop.os.TaskbarState, Long, Long) -> Unit = remember(settingsRepo, taskbarModel) {
+                { id, state, value, total ->
+                    if (settingsRepo.prefsNow.value[desktop.ui.settings.pages.DesktopShellSettings.taskbarProgress] != false) {
+                        taskbarModel.update(id, state, value, total)
+                        val win = taskbarWindow.get()
+                        if (win != null) SwingUtilities.invokeLater {
+                            desktop.os.TaskbarProgress.update(win, taskbarModel.snapshot())
+                        }
+                    }
+                }
+            }
+            val libraryActions = remember(ytm, database, signIn, dislikes) {
                 YouTubeLibraryActions(
                     remote = YouTubeLibraryRemote(ytm),
                     database = database,
@@ -291,11 +403,43 @@ fun main(args: Array<String>) {
                     // Before the account's likes come in: home sync stops carrying likes (signed in, they're the account's).
                     likesOff = { desktop.sync.DesktopSync.likesOff(dataDir, sync.get()) },
                     onPlaylistAdded = { id, song -> offlineRef.get()?.addedToPlaylist(id, listOf(song)) },
+                    dislikes = dislikes,
+                    // "Not for me" pulls a Smart Downloads pick out, never a download the listener asked for.
+                    removeSmartDownload = { song ->
+                        offlineRef.get()?.downloads?.let { d ->
+                            if (song.id in d.smartIds()) runCatching { d.removeQuietly(listOf(song.id)) }
+                        }
+                    },
                 ).also { signIn.followLikes(it) }
             }
             // Notifications, background jobs, Last.fm and the Discord status (desktop.services); likes also reach Last.fm.
             val services = remember { desktop.services.DesktopServices.create(dataDir, net.http, appScope, { settingsRepo.current }) }
-            DisposableEffect(services) { onDispose { services.close() } }
+            DisposableEffect(services) {
+                services.notifier.dispatch = { SwingUtilities.invokeLater(it) }
+                onDispose { services.close() }
+            }
+            // SoundProof: warm the cached statuses/dump at start and sync the dump once a day while enabled (24h job,
+            // Offline mode skips it too). Switching it on in Settings also triggers an immediate sync when empty.
+            remember(services, soundProof) {
+                services.jobs.every("soundproof", 24 * 60 * 60_000L) {
+                    if (settingsRepo.current.soundProof.enabled) {
+                        runCatching { soundProof.syncDump(forceFull = false) }
+                    }
+                    Unit
+                }
+                Unit
+            }
+            LaunchedEffect(soundProof) {
+                appScope.launch(Dispatchers.IO) { runCatching { soundProof.warm() } }
+                settingsRepo.flow.map { it.soundProof.enabled }.distinctUntilChanged().collect { on ->
+                    if (on) appScope.launch(Dispatchers.IO) {
+                        runCatching { soundProof.warm() }
+                        val st = soundProof.syncState.value
+                        if (st.artistCount == 0 && !st.syncing) runCatching { soundProof.syncDump(forceFull = true) }
+                    }
+                }
+            }
+            DisposableEffect(hotkeys) { onDispose { runCatching { hotkeys.close() } } }
             val likeActions = remember(libraryActions, services) { desktop.services.LikeObservingActions(libraryActions, services::liked) }
             val likedIds by libraryActions.likedIds.collectAsState()
             val searchSource = remember { YouTubeMusicSearchSource(ytm) }
@@ -307,16 +451,56 @@ fun main(args: Array<String>) {
             val lyricsRepo = remember { LyricsRepository(net.http, lyricsDao, ytm, { settingsRepo.current }).also { it.userLyrics = lyricTools.userLyrics } }
             val lyricsLoader = remember { RepositoryLyricsLoader(lyricsRepo) }
             // The phone's lyrics and backgrounds, shared (desktop.ui.shared): its lyric services and translation, on this connection.
+            val translator = remember { com.prism.music.data.lyrics.LyricsTranslator(net.http, File(dataDir, "translations")) }
+            val vocabStore = remember(database) {
+                database?.let { desktop.anki.VocabBookmarksStore(it) } ?: desktop.anki.MemoryVocabBookmarksStore()
+            }
             val sharedParts = remember {
                 desktop.ui.shared.SharedParts(
                     lyrics = { lyricsRepo },
-                    translator = { com.prism.music.data.lyrics.LyricsTranslator(net.http, File(dataDir, "translations")) },
+                    translator = { translator },
                     lyricTools = lyricTools,
+                    vocabBookmarks = { vocabStore },
+                )
+            }
+            // Wave 5 L3: batch "Save lyrics into your music files" (Local files / matched lossless), used by Local files & Settings.
+            val localLyricsToFiles = remember(lyricsRepo, translator) {
+                desktop.offline.LyricsToFiles.create(
+                    repo = lyricsRepo,
+                    settings = { settingsRepo.current },
+                    online = { offlineRef.get()?.network?.isOnline() ?: !com.prism.music.data.OfflineMode.active },
+                    translator = translator,
+                )
+            }
+            // Wave 5 Search lyric hits and saved-lyrics mode: DesktopLyricsSearchService over the database DAO.
+            val lyricsSearch = remember(database, lyricsRepo, ytm) {
+                val dao = object : desktop.search.LyricsSearchDao {
+                    override suspend fun containing(word: String, limit: Int): List<desktop.search.LyricsText> =
+                        runCatching {
+                            database?.read { db -> db.lyricsSearch().containing(word, limit) }
+                        }.getOrNull().orEmpty()
+                            .map { desktop.search.LyricsText(it.songId, it.content) }
+                    override suspend fun savedAfter(after: Long, limit: Int): List<desktop.search.LyricsRow> =
+                        runCatching {
+                            database?.read { db -> db.lyricsSearch().savedAfter(after, limit) }
+                        }.getOrNull().orEmpty()
+                            .map { desktop.search.LyricsRow(it.row, it.songId, it.source, it.content, it.fetchedAt) }
+                }
+                desktop.search.DesktopLyricsSearchService(
+                    http = net.http,
+                    ytm = ytm,
+                    dao = dao,
+                    lines = { stored -> lyricsRepo.textLines(stored) },
+                    songsByIdLookup = { ids ->
+                        runCatching { database?.read { db -> db.songs().getAll(ids).map { it.toSong() } } }.getOrNull().orEmpty()
+                    },
+                    online = { offlineRef.get()?.network?.isOnline() ?: !com.prism.music.data.OfflineMode.active },
+                    scope = appScope,
                 )
             }
             val imageLoader = remember { DesktopImageLoader(net.http, cacheDir = File(dataDir, "cache/covers")) }
             // SongScanner scans ahead for Normalize: same canonical loudness prefs as the player/flight/UI test.
-            val loudnessPrefs = remember(dataDir) { android.content.FilePrefsContext.shared(File(dataDir, "prefs")) }
+            val loudnessPrefs = remember(dataDir) { prefsContext }
             val loudness = remember {
                 desktop.player.LoudnessStore(
                     { name -> loudnessPrefs.getSharedPreferences(name, 0) },
@@ -337,19 +521,44 @@ fun main(args: Array<String>) {
             val ownLibrary = remember(dataDir, database) {
                 desktop.library.OwnLibrary(dataDir, database, genres = { songs -> meta?.cachedGenres(songs) ?: emptyMap() })
             }
+            // Wave 5: the Prism Account (who the listener is in Prism, kept on this computer) with its "Bring over"
+            // hook: copies the signed-in YouTube Music library into Prism's own playlists/albums.
+            val prismAccountRef = remember { java.util.concurrent.atomic.AtomicReference<desktop.data.PrismAccount?>(null) }
+            val playlistMirrorRef = remember { java.util.concurrent.atomic.AtomicReference<com.prism.music.data.PrismPlaylistMirror?>(null) }
+            val prismAccount = remember(dataDir, ownLibrary, ytm) {
+                desktop.data.PrismAccount(
+                    dataDir,
+                    bringOverHook = { progress ->
+                        bringYouTubeLibraryOver(
+                            ytm = ytm,
+                            own = ownLibrary,
+                            account = prismAccountRef.get(),
+                            settings = settingsRepo,
+                            mirrorIds = { playlistMirrorRef.get()?.engine?.mirrorIds().orEmpty() },
+                            progress = progress,
+                            artistPrefs = artistPrefs,
+                        )
+                    },
+                ).also { prismAccountRef.set(it) }
+            }
             // Sync 1b: Prism's playlists kept in the YouTube account (the phone's class; off as Prism comes).
             val playlistMirror = remember(ownLibrary, ytm) {
                 com.prism.music.data.PrismPlaylistMirror(
                     File(dataDir, "library"), ownLibrary.playlists, com.prism.music.data.mirror.YouTubeMirrorAccount(ytm), settingsRepo, appScope,
-                ).also { it.start() }
+                    leaveOut = { id ->
+                        id in (prismAccountRef.get()?.profile?.value?.brought?.values.orEmpty())
+                    },
+                ).also { playlistMirrorRef.set(it); it.start() }
             }
             // desktop/finish-m9 (B42): Blend taste codes and saved Blends.
-            val blends = remember(dataDir, database, signIn) {
+            val blends = remember(dataDir, database, signIn, exclusions, prismAccount) {
                 desktop.blend.DesktopBlends.create(
                     database = database,
                     prefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "${desktop.blend.DesktopBlends.PREFS}.json")),
-                    defaultDisplayName = { signIn.account.value?.name.orEmpty() },
-                    exclusions = com.prism.music.data.foryou.Exclusions(android.content.FilePrefsContext.shared(File(dataDir, "prefs"))),
+                    defaultDisplayName = {
+                        prismAccount.profile.value?.name?.takeIf { it.isNotBlank() } ?: signIn.account.value?.name.orEmpty()
+                    },
+                    exclusions = exclusions,
                     cachedGenres = { songs -> meta?.cachedGenres(songs) ?: emptyMap() },
                     genreFor = { song -> meta?.genreFor(song) },
                 )
@@ -370,6 +579,21 @@ fun main(args: Array<String>) {
             val singParts = remember {
                 desktop.sing.SingSetup.sing(dataDir, net.http, net.streamHttp, { net.resolver }, { settingsRepo.current }, { singPlayer.get()?.state?.value?.current?.id }, gpu = enhanceParts.separator)
             }
+            // desktop/picture (B29, B30): Canvas and its loops, made before Offline so saved animated covers with
+            // downloads (DesktopCanvasStore) are attached before a download can finish.
+            val canvas = remember {
+                desktop.canvas.DesktopCanvas(net.http, File(dataDir, "canvas"), { settingsRepo.current.effective() }, appScope).also { c ->
+                    if (database != null) c.clips = desktop.canvas.DesktopClips(net.http, net.streamHttp, inner, ytm, database, File(dataDir, "canvas"), { settingsRepo.current.effective() })
+                }
+            }
+            val canvasStore = remember(dataDir, canvas) {
+                desktop.canvas.DesktopCanvasStore(
+                    dataDir, net.http, canvas.repo, canvas.clips, { settingsRepo.current }, appScope,
+                    mayFetch = { (offlineRef.get()?.network?.isOnline() ?: true) && !com.prism.music.data.OfflineMode.active },
+                ).also { store -> store.attach(canvas) }
+            }
+            // Filled once the analysis store is made below; the storage clear hook reaches it through this reference.
+            val analysisStoreRef = remember { java.util.concurrent.atomic.AtomicReference<desktop.scan.analysis.AnalysisStore?>() }
             // desktop/offline: downloads, their covers and lyrics, kept playlists and the online check (B22-B24).
             val offline = remember {
                 desktop.offline.Offline.create(
@@ -377,8 +601,30 @@ fun main(args: Array<String>) {
                     readPlaylist = { id -> var all = true; ytm.playlistAll(id) { all = false }.songs to all },
                     radio = { song -> ytm.next(song.id, "RDAMVM${song.id}").songs },
                     likedIds = { libraryActions.likedIds.value },
+                    disliked = { id -> id in dislikes.dislikedIds.value },
+                    soundProofBlocked = { song ->
+                        soundProof.blocks(song, com.prism.music.data.soundproof.SoundProofSurface.SMART_DOWNLOADS)
+                    },
                     onOfflineOn = { podcasts.cancelInternetCalls() },
                     ownLibrary = ownLibrary,
+                    canvasStore = canvasStore,
+                    youTubeMusic = ytm,
+                    // "Songs, not videos: Everywhere" resolves a video download to its song; a failed song download can
+                    // come down as its music video's sound when the video runs about as long (#408).
+                    songForVideo = { v ->
+                        kotlinx.coroutines.withTimeoutOrNull(8_000) { ytm.songForVideo(v) }
+                    },
+                    videoSoundFor = { song, error ->
+                        if (!desktop.offline.DownloadFallback.mayTry(song, error, false)) null else {
+                            val videoId = runCatching {
+                                kotlinx.coroutines.withTimeoutOrNull(8_000) { ytm.findMusicVideo(song) }
+                            }.getOrNull()?.takeIf { it.isNotBlank() && it != song.id }
+                            val sec = videoId?.let { v ->
+                                runCatching { net.resolver?.durationSec(v, video = true) ?: 0L }.getOrDefault(0L)
+                            } ?: 0L
+                            if (videoId != null && desktop.offline.DownloadFallback.sameLength(song.durationSec.toLong(), sec)) videoId else null
+                        }
+                    },
                     onDownloaded = { song ->
                         // Download-time YouTube loudness for the form that will play (the phone's Downloads.kt).
                         val form = com.prism.music.data.SongVersions.shared?.of(song.id) ?: song.id
@@ -397,11 +643,45 @@ fun main(args: Array<String>) {
                     offlineRef.set(o)
                     o.likedSongs = { database?.read { db -> db.songs().liked() }?.map { it.toSong() }.orEmpty() }
                     likeDownloads.set(o.downloads)
+                    // Saved while playing leaves disliked songs out; a video row resolved to its song updates the list cache.
+                    o.dislikedIds = { dislikes.dislikedIds.value }
+                    o.downloads.onVideoSong = { video, song ->
+                        runCatching { videoListSongs.put(video.id, song) }
+                        Unit
+                    }
+                    // Skipped Local files folders: rescan when the list changes (Local files render filters immediately).
                     // The library and pages kept for offline are the account's: they go with it, as on the phone.
                     signIn.onAccountLeft { appScope.launch(kotlinx.coroutines.Dispatchers.IO) { o.pages.clear() } }
+                    // Storage resources: clear hooks that also let go of Sing/Enhance/Analysis state before removing files
+                    // (called from the Settings clear coroutine after the 5 s confirm; no long suspend waited on UI).
+                    o.clearStems = {
+                        runCatching { singParts.sing.clearStore() }
+                        runCatching { enhancementClearStems(enhanceParts, dataDir) }
+                    }
+                    o.clearModels = {
+                        runCatching { analysisStoreRef.get()?.closeTagger() }
+                        runCatching { singParts.sing.setOn(false) }
+                        runCatching { singParts.model.delete() }
+                        runCatching { enhanceParts.engine.close() }
+                        runCatching { clearDataFolders(dataDir, listOf("models", "enhance-models", "enhance/models", "dictionaries", "dict")) }
+                        appScope.launch(Dispatchers.IO) {
+                            runCatching { enhanceParts.setup.remove(enhanceParts.engine) }
+                            Unit
+                        }
+                    }
+                    o.clearImageCache = {
+                        runCatching { imageLoader.trim() }
+                        runCatching { clearDataFolders(dataDir, listOf("cache/covers")) }
+                    }
                 }
             }
             DisposableEffect(offline) { openFilesTarget = offline; onDispose { openFilesTarget = null; offline.close() } }
+            // Local files skip-folder changes rescan the local library so Offline consumers see the new set.
+            LaunchedEffect(offline, settingsRepo) {
+                settingsRepo.flow.map { it.behavior.localSkipFolders }.distinctUntilChanged().drop(1).collect {
+                    runCatching { offline.rescanLocal() }
+                }
+            }
             // Offline mode (B24): Home, Library and pages from kept copies and downloads when there's no network.
             val browseSource = remember(musicSource, offline) {
                 offline.musicSource(musicSource, signedIn = { signIn.account.value != null }) { database?.read { db -> db.songs().liked() }?.map { it.toSong() }.orEmpty() }
@@ -436,6 +716,7 @@ fun main(args: Array<String>) {
                     )
                 }
             }
+            LaunchedEffect(analysisStore) { analysisStoreRef.set(analysisStore) }
             val analyzerScanner = remember(player) {
                 (player as? desktop.player.DesktopPlayer)?.songScans as? desktop.player.SongScanner
             }
@@ -552,7 +833,13 @@ fun main(args: Array<String>) {
                 onDispose { attached.close() }
             }
             val recognize = remember(player) {
-                desktop.sing.SingSetup.recognize(net.http, ytm, { database?.recognitions }, player, appScope) { desktop.services.DesktopServices.browse(it) }
+                desktop.sing.SingSetup.recognize(
+                    net.http, ytm, { database?.recognitions }, player, appScope,
+                    // Wave 5: a fingerprint kept offline that matched later posts a Windows notification.
+                    onPendingFound = { row ->
+                        desktop.services.notifyRecognition(services.notifier, row.title.orEmpty(), row.artist.orEmpty(), row.videoId)
+                    },
+                ) { desktop.services.DesktopServices.browse(it) }
             }
             LaunchedEffect(recognize) { kotlinx.coroutines.delay(10_000); runCatching { recognize.recognizer.lookUpPending() } }
             LaunchedEffect(player, podcasts) {
@@ -565,17 +852,12 @@ fun main(args: Array<String>) {
                     withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { tracker.flush() }
                 }
             }
-            // desktop/picture (B29): Canvas, the phone's finders and rules, following the song playing and Canvas's settings.
-            val canvas = remember {
-                desktop.canvas.DesktopCanvas(net.http, File(dataDir, "canvas"), { settingsRepo.current.effective() }, appScope).also { c ->
-                    // B30: loops cut from music videos, their rows in the database (none without one).
-                    if (database != null) c.clips = desktop.canvas.DesktopClips(net.http, net.streamHttp, inner, ytm, database, File(dataDir, "canvas"), { settingsRepo.current.effective() })
-                }
-            }
             // desktop/picture (B28): music videos, a picture on the player's clock (the sound stays the player's).
             val musicVideos = remember {
                 desktop.video.MusicVideos(ytm, { net.resolver }, net.streamHttp, net.http, File(dataDir, "video"), appScope, { settingsRepo.current })
             }
+            // Saved offline videos: a saved video plays from its file with no network, and video downloads use ytm.
+            remember(offline, musicVideos) { musicVideos.offline = offline.videoDownloads; Unit }
             LaunchedEffect(player, musicVideos) { musicVideos.followPlayer(player) }
             LaunchedEffect(player, services) { services.start(player, { settingsRepo.current }, settingsRepo.flow, appScope) }
             // Plays kept the phone's way (desktop.data.PlayHistory), from the player's state.
@@ -585,7 +867,14 @@ fun main(args: Array<String>) {
             }
             // Made for you and radio (desktop.foryou): mixes from this computer's plays, radio when the queue ends.
             val forYou = remember(player) {
-                database?.let { desktop.foryou.ForYouService.create(it, ytm, net.http, { settingsRepo.current }, player, appScope, heard = heard, loudness = loudness, network = offline.network) }
+                database?.let {
+                    desktop.foryou.ForYouService.create(
+                        it, ytm, net.http, { settingsRepo.current }, player, appScope,
+                        dataDir = dataDir,
+                        heard = heard, loudness = loudness, network = offline.network,
+                        dislikes = dislikes, soundProof = soundProof, exclusions = exclusions,
+                    )
+                }
             }
             // Home & library's own music: plays, likes, the songs' genres (the phone's lookups, kept in the database) and
             // artist pages' Wikipedia bios (kept in <data>\bios; asked for only while that switch is on).
@@ -597,6 +886,60 @@ fun main(args: Array<String>) {
                         com.prism.music.data.ArtistBios(File(dataDir, "bios"), com.prism.music.data.WikipediaBios(net.http, "Prism (https://github.com/Yigder/Prism)")::find),
                     )
                 } ?: desktop.data.ListeningData.None
+            }
+            // Wave 5 Release Radar (DB-backed, phone parity): starred/played/followed/library artists, Deezer dates,
+            // notifications for starred artists' new releases, and the weekly radar mix.
+            val releaseRadar = remember(database, dataDir, forYou, services, artistPrefs, exclusions, dislikes, offline, listening) {
+                desktop.foryou.ReleaseRadar(
+                    database = database,
+                    dataDir = dataDir,
+                    forYou = forYou?.forYou,
+                    http = net.http,
+                    artistPage = { id -> runCatching { musicSource.artist(id) }.getOrNull() },
+                    album = { id -> runCatching { musicSource.album(id) }.getOrNull() },
+                    notify = { title, text, link ->
+                        services.notifier.notify(desktop.services.NoticeKind.NEW_RELEASES, title, text, link)
+                    },
+                    starred = {
+                        artistPrefs.favorites.value.map { desktop.foryou.ReleaseRadar.FavoriteRef(it.id, it.name) }
+                    },
+                    played = {
+                        desktop.data.playCounts(listening.plays(System.currentTimeMillis() - 90L * 86_400_000L))
+                            .mapNotNull { (song, _) ->
+                                song.artists.firstOrNull { !it.id.isNullOrBlank() }?.let {
+                                    desktop.foryou.ReleaseRadar.FavoriteRef(it.id!!, it.name)
+                                }
+                            }.distinctBy { it.id }
+                    },
+                    followed = {
+                        if (!settingsRepo.current.isLoggedIn || com.prism.music.data.OfflineMode.active || !offline.network.isOnline()) {
+                            emptyList()
+                        } else {
+                            runCatching {
+                                ytm.librarySubscriptions().map { desktop.foryou.ReleaseRadar.FavoriteRef(it.id, it.title) }
+                            }.getOrDefault(emptyList())
+                        }
+                    },
+                    library = {
+                        runCatching {
+                            musicSource.library().artists.map { desktop.foryou.ReleaseRadar.FavoriteRef(it.id, it.title) }
+                        }.getOrDefault(emptyList())
+                    },
+                    excluded = { ref -> exclusions.isArtistExcluded(ref.id, ref.name) },
+                    disliked = { id -> id in dislikes.dislikedIds.value },
+                    longMixes = { settingsRepo.current.behavior.longMixes },
+                    online = { !com.prism.music.data.OfflineMode.active && offline.network.isOnline() },
+                )
+            }
+            remember(services, releaseRadar) {
+                services.jobs.every("release_radar", 3 * 86_400_000L) {
+                    releaseRadar.refresh(minHours = 12, stopWhenDataSaving = true)
+                    Unit
+                }
+                Unit
+            }
+            LaunchedEffect(releaseRadar) {
+                appScope.launch(Dispatchers.IO) { runCatching { releaseRadar.reload() } }
             }
             // Bring your history (Settings → Accounts & sharing): Spotify's data download and Google Takeout on this
             // computer's database, matched in the background; songs still waiting are matched from the start.
@@ -621,6 +964,18 @@ fun main(args: Array<String>) {
                     ).also { it.startMatching() }
                 }
             }
+            // Wave 5: daily "time for a fresh download?" reminders for Spotify/Takeout history imports.
+            remember(services, imports) {
+                val imp = imports
+                if (imp != null) {
+                    services.jobs.daily("import_reminders") {
+                        imp.remindDue { r ->
+                            services.notifier.notify(desktop.services.NoticeKind.IMPORT_REMINDERS, r.title, r.text, r.link)
+                        }
+                    }
+                }
+                Unit
+            }
             // Backup & about → Diagnostics: the log follows its switch; the self-test asks the player's own pieces.
             val diagnosticsHeader = remember {
                 { desktop.diagnostics.DiagnosticsActions.about(settingsRepo.current, BuildInfo.VERSION, desktop.os.OutputDeviceName.read()) }
@@ -644,16 +999,49 @@ fun main(args: Array<String>) {
                     },
                 )
             }
+            // Song extras (milestone 4, B12): own covers and artist photos, versions, credits, details, own best parts.
+            // Made before Replay so the story's own sound can start each slide at the listener's best part/chorus.
+            val songExtras = remember(player) {
+                val plays = database?.let { desktop.replay.DatabaseReplay(it) }
+                desktop.data.extras.SongExtrasSetup.create(dataDir, ytm, player, net.resolver) { id -> plays?.playsOf(id, System.currentTimeMillis()) ?: 0 }
+            }
+            // A picked/cleared version changes the recording heard: drop any SoundFrom playback fallback for that song.
+            LaunchedEffect(songExtras, offline) {
+                var prev = songExtras.versions.picks.value
+                songExtras.versions.picks.collect { next ->
+                    for ((id, pick) in next) {
+                        if (prev[id]?.id != pick.id) offline.soundFrom.removePlayback(id)
+                    }
+                    for (id in prev.keys - next.keys) offline.soundFrom.removePlayback(id)
+                    prev = next
+                }
+            }
             // Replay (desktop.replay): what it counts, kept Rewinds, milestones, and Replay's notices, shown as Windows
             // notifications under their own switches (desktop.services.replayNotices).
             val replay = remember(player) {
                 database?.let { db ->
+                    val storyOpener = net.resolver?.let { r ->
+                        desktop.player.StreamTrackOpener(r, net.streamHttp).let { offline.opener(it) }
+                    }
+                    val storyAudio = storyOpener?.let { opener ->
+                        desktop.replay.ui.DesktopStoryAudioFactory(
+                            opener = opener,
+                            output = { desktop.player.defaultAudioOutput() },
+                            bestStart = { song ->
+                                desktop.replay.ui.storyBestPartStart(song, songExtras.bestParts) { s -> lyricsRepo.savedOnly(s)?.lines }
+                            },
+                            isMainPlaying = { player.state.value.playing },
+                            pauseMainPlayer = { player.pause() },
+                            resumeMainPlayer = { player.play() },
+                        )
+                    }
                     desktop.replay.ReplaySetup.create(
                         db, dataDir, { settingsRepo.current }, { lyricsRepo }, { songs -> meta!!.cachedGenres(songs) },
                         play = { songs, i, shuffle -> player.playQueue(if (shuffle) songs.shuffled() else songs, i) },
                         notices = desktop.services.replayNotices(services.notifier), scope = appScope,
                         // "Count history from": imported plays Replay counts too (Bring your history's switches).
                         counted = { imports?.counted?.value.orEmpty() },
+                        storyAudio = storyAudio,
                     )
                 } ?: desktop.replay.Replay.None
             }
@@ -668,11 +1056,85 @@ fun main(args: Array<String>) {
                 }
             }.also { connectRef.set(it); it?.together?.saveOwn = { own -> queueStore.saveNow(own) } }
             DisposableEffect(connect) { onDispose { connect?.close() } }
-            // Song extras (milestone 4, B12): own covers and artist photos, versions, credits, details, own best parts.
-            val songExtras = remember(player) {
-                val plays = database?.let { desktop.replay.DatabaseReplay(it) }
-                desktop.data.extras.SongExtrasSetup.create(dataDir, ytm, player, net.resolver) { id -> plays?.playsOf(id, System.currentTimeMillis()) ?: 0 }
+            // Wave 5: a pairing code another device is waiting for also posts a Windows notification.
+            LaunchedEffect(connect, services) {
+                val handoff = connect?.handoff ?: return@LaunchedEffect
+                handoff.shownCode.collect { shown ->
+                    if (shown != null) {
+                        desktop.services.notifyPairingCode(services.notifier, shown.code, shown.from)
+                    }
+                }
             }
+            // Wave 5 feed (Explore): songs from ForYou/radio/own playlists, clip audio on the player's own opener.
+            val feedSongs = remember(database, forYou, ownLibrary, browseSource, settingsRepo, dislikes, exclusions, offline) {
+                desktop.feed.FeedServiceFactory.songs(
+                    database = database,
+                    forYou = forYou,
+                    radio = { song -> withContext(Dispatchers.IO) { ytm.next(song.id, "RDAMVM${song.id}").songs } },
+                    recFeedback = forYou?.forYou?.recFeedback,
+                    exclusions = exclusions,
+                    likedIds = { libraryActions.likedIds.value },
+                    dislikedIds = { dislikes.dislikedIds.value },
+                    musicSource = browseSource,
+                    ownPlaylists = { ownLibrary.lists.value.filter { it.smart == null }.map { it.songs } },
+                    extraHeard = {
+                        offline.downloads.completedSongs() + offline.local?.tracks?.value.orEmpty().map { it.song }
+                    },
+                    explicit = { settingsRepo.current.behavior.explicitContent },
+                )
+            }
+            val feedAudio = remember(player) {
+                val p = player as? desktop.player.DesktopPlayer
+                if (p == null) desktop.feed.FeedAudio.None else desktop.feed.FeedServiceFactory.audio(
+                    opener = p.trackOpener,
+                    volume = { player.state.value.volume },
+                )
+            }
+            val feedFactory = remember(feedSongs, feedAudio, songExtras, lyricsRepo, offline) {
+                desktop.ui.state.ShellFeedFactory { callbacks ->
+                    desktop.feed.DesktopFeed(
+                        songs = feedSongs,
+                        audio = feedAudio,
+                        scope = appScope,
+                        callbacks = desktop.feed.DesktopFeed.Callbacks(
+                            onLike = callbacks.onLike,
+                            onDislike = callbacks.onDislike,
+                            onPlayWhole = callbacks.onPlayWhole,
+                            onPauseMain = callbacks.onPauseMain,
+                        ),
+                        bestPart = { null },
+                        ownBestParts = songExtras.bestParts,
+                        chorus = desktop.feed.FeedServiceFactory.chorusFrom { song ->
+                            lyricsRepo.best(song, fetch = offline.network.isOnline() && !com.prism.music.data.OfflineMode.active)
+                        },
+                        dataSaving = { false },
+                        online = { offline.network.isOnline() && !com.prism.music.data.OfflineMode.active },
+                    )
+                }
+            }
+            // "More from this artist/album" and related playlists for the player menu (Main supplies the YouTube side).
+            val moreFrom = remember(ytm, offline) {
+                desktop.ui.player.DesktopMoreFrom.create(
+                    ytm = ytm,
+                    device = {
+                        (offline.downloads.completedSongs() + offline.local?.tracks?.value.orEmpty().map { it.song }).distinctBy { it.id }
+                    },
+                    isOnline = { offline.network.isOnline() && !com.prism.music.data.OfflineMode.active },
+                )
+            }
+            val relatedPlaylists: suspend (com.prism.music.data.model.Song) -> List<com.prism.music.data.model.PlaylistItem> = { song ->
+                runCatching { ytm.relatedPlaylists(song) }.getOrDefault(emptyList())
+            }
+            // Extra player menu hooks: video download (offline videos), lyrics on videos and word mining toggles;
+            // tags are added by the shell when ownLibrary is present.
+            val playerHooks = desktop.ui.player.PlayerMenuHooks(
+                videoDownload = {
+                    val song = player.state.value.current
+                    if (song != null) offline.downloadVideo(song)
+                },
+                lyricsOnVideos = { settingsRepo.setLyricsOnVideos(!settingsRepo.current.lyrics.onVideos) },
+                vocabMining = { settingsRepo.setLyricsVocabMining(!settingsRepo.current.lyricsVocabMining) },
+            )
             // Duplicate songs (dedup): the separate prism_dedup.db, LocalLibrary + DesktopDownloads files, likes/playlists,
             // SongVersions picks; refreshes on folder/download changes and drives the manual scan walk.
             // Bringing a phone's library replaces prism_dedup.db, so the manager is closed before the import and a fresh
@@ -694,26 +1156,37 @@ fun main(args: Array<String>) {
                         playlistSongs = { ownLibrary.lists.value.flatMap { it.songs } },
                         pickIds = { songExtras.versions.picks.value.mapValues { it.value.id } },
                         play = { songs -> player.playQueue(songs, 0) },
+                        // Wave 5 dedup auto-swap: when the playing version becomes hidden, swap to the representative.
+                        playing = player.state.map { it.current }.distinctUntilChanged(),
+                        swapCurrent = { song -> player.swapCurrentWith(song); true },
                     ),
                 ).also { dedupRef.set(it) }
             }
             DisposableEffect(dedup) {
                 shutdown.background.set(AutoCloseable {
                     runCatching { desktop.app.AppShutdown.stopScope(appScope).close() }
+                    runCatching { hotkeys.close() }
+                    runCatching { desktop.os.TaskbarProgress.close() }
                     runCatching { dedup.close() }
                 })
                 onDispose { dedup.close() }
             }
-            // The page Prism opens on (Sidebar & player bar → Open Prism on), as the phone picks it.
-            val navigator = remember { DesktopNavigator(desktop.ui.chrome.startRoute(settingsRepo.current)) }
+            // The page Prism opens on: first-run set-up/welcome when due, else the chosen start page.
+            val navigator = remember { DesktopNavigator(firstRunRoute) }
             // A phone backup's library brought into this computer's database (the account page).
             // Home's holiday mixes (made from YouTube Music signed out) and New from your artists, kept in the data folder.
-            val homeExtras = remember(ytm, musicSource) {
+            val homeExtras = remember(ytm, musicSource, services, artistPrefs) {
                 desktop.foryou.HomeExtras(
                     holidays = desktop.foryou.HolidayMixesStore(File(dataDir, "seasonal"), appScope, { mix, week ->
                         com.prism.music.data.seasonal.HolidayMixMaker(com.prism.music.data.seasonal.YouTubeHolidaySources(ytm)).build(mix, week)
                     }),
-                    newReleases = desktop.foryou.NewReleases(File(dataDir, "release_radar.json"), musicSource::artist),
+                    newReleases = desktop.foryou.NewReleases(
+                        File(dataDir, "release_radar.json"),
+                        musicSource::artist,
+                        // Home's "New from your artists" reads this legacy store; ReleaseRadar is the only one that
+                        // announces new releases now, so this callback stays silent (no duplicate NEW_RELEASES notices).
+                        favorites = { artistPrefs.favorites.value.mapTo(HashSet()) { it.id } },
+                    ),
                     scope = appScope,
                 )
             }
@@ -739,19 +1212,39 @@ fun main(args: Array<String>) {
             // Backing up and restoring (Settings → Backup & about): the phone's format both ways; a restore goes in place
             // at the next start (desktop.data.backup.PendingRestore), so Prism quits (and starts again) after one is staged.
             val phoneTransfer = remember(dataDir) { desktop.data.backup.PhoneUsbTransfer(dataDir) }
-            val backups = remember {
+            val backups = remember(updateTaskbar) {
                 val writer = desktop.data.backup.DesktopBackup(dataDir, database, settingsRepo, versionName = BuildInfo.VERSION)
+                fun work(block: () -> Unit) {
+                    updateTaskbar("backup", desktop.os.TaskbarState.INDETERMINATE, 0L, 0L)
+                    try { block() } finally { updateTaskbar("backup", desktop.os.TaskbarState.NONE, 0L, 0L) }
+                }
                 desktop.ui.settings.pages.BackupActions(
-                    export = writer::export,
+                    export = { f, parts -> work { writer.export(f, parts) } },
                     estimate = writer::estimate,
-                    partsOf = desktop.data.backup.BackupRestore::partsOf,
-                    stage = { f -> desktop.data.backup.BackupRestore.stage(f, dataDir) },
+                    partsOf = { f -> var out: Set<desktop.data.backup.BackupPart> = emptySet(); work { out = desktop.data.backup.BackupRestore.partsOf(f) }; out },
+                    stage = { f -> work { desktop.data.backup.BackupRestore.stage(f, dataDir) } },
                     restart = { Relaunch.ask(); exitApplication() },
                     canRelaunch = Relaunch.canRelaunch,
                     isEncrypted = desktop.data.backup.BackupRestore::isEncrypted,
-                    partsOfPassword = { f, p -> desktop.data.backup.BackupRestore.partsOf(f, p) },
-                    stagePassword = { f, p -> desktop.data.backup.BackupRestore.stage(f, dataDir, p) },
-                    transferFromPhone = { onProgress -> phoneTransfer.sync(onProgress) },
+                    partsOfPassword = { f, p ->
+                        var out: Set<desktop.data.backup.BackupPart> = emptySet()
+                        work { out = desktop.data.backup.BackupRestore.partsOf(f, p) }
+                        out
+                    },
+                    stagePassword = { f, p ->
+                        work { desktop.data.backup.BackupRestore.stage(f, dataDir, p) }
+                    },
+                    transferFromPhone = { onProgress ->
+                        try {
+                            phoneTransfer.sync { p ->
+                                val total = maxOf(p.bytesTotal, p.bytesDone)
+                                updateTaskbar("backup", desktop.os.TaskbarState.NORMAL, p.bytesDone, total)
+                                onProgress(p)
+                            }
+                        } finally {
+                            updateTaskbar("backup", desktop.os.TaskbarState.NONE, 0L, 0L)
+                        }
+                    },
                 )
             }
             // Spotify with the listener's own developer app (B6): sealed tokens in accounts\spotify_auth.bin (DPAPI),
@@ -840,6 +1333,60 @@ fun main(args: Array<String>) {
 
             // Prism's settings, live: the theme follows them (the theme menu, a Look code, later the settings pages).
             val appSettings by settingsRepo.flow.collectAsState()
+            val rawPrefs by settingsRepo.prefsNow.collectAsState()
+            // Wave 5 shared Library order/history (also provided through AppLocals by the shell) and speed-dial removals.
+            val libraryOrder = remember(dataDir) { desktop.data.LibraryOrder.open(dataDir) }
+            val historyData = remember(database) { database?.let { desktop.data.DatabaseHistory(it) } }
+            val libraryPrefs = remember(dataDir) {
+                prefsContext.getSharedPreferences(desktop.data.LibraryOrder.PREFS, android.content.Context.MODE_PRIVATE)
+            }
+            var speedDialRemoved by remember {
+                mutableStateOf(
+                    runCatching {
+                        libraryPrefs.getString("speed_dial_removed", "").orEmpty()
+                            .split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                    }.getOrDefault(emptySet()),
+                )
+            }
+            // Wave 5 desktop-only shell settings (Keys & mouse → Windows & shell).
+            // Hotkeys: applied only while switched on (media/quick chords; per-action desktop_hotkey_<id> overrides).
+            LaunchedEffect(hotkeys, settingsRepo) {
+                settingsRepo.prefsNow.map { prefs ->
+                    val on = prefs[desktop.ui.settings.pages.DesktopShellSettings.hotkeys]
+                        ?: desktop.ui.settings.pages.DesktopShellSettings.DEFAULT_HOTKEYS
+                    if (!on) desktop.os.HotkeyPlan() else {
+                        val chords = HashMap<String, String?>()
+                        for (action in desktop.os.HotkeyAction.entries) {
+                            val key = androidx.datastore.preferences.core.stringPreferencesKey("desktop_hotkey_${action.id}")
+                            chords[action.id] = prefs[key] ?: desktop.app.DEFAULT_HOTKEY_CHORDS[action.id]
+                        }
+                        desktop.os.parseHotkeyBindingsById(chords)
+                    }
+                }.distinctUntilChanged().collect { plan -> hotkeys.apply(plan) }
+            }
+            // Jump List (default on) and screensaver repair (when switched on) at startup, installed app only.
+            LaunchedEffect(settingsRepo) {
+                runCatching { settingsRepo.flow.first() }
+                val prefs = settingsRepo.prefsNow.value
+                if (prefs[desktop.ui.settings.pages.DesktopShellSettings.jumplist] != false) {
+                    withContext(Dispatchers.IO) { runCatching { desktop.os.JumpList.applyIfInstalled() } }
+                }
+                if (prefs[desktop.ui.settings.pages.DesktopShellSettings.screensaver] == true) {
+                    withContext(Dispatchers.IO) { runCatching { desktop.app.ScreensaverRegistration.register() } }
+                }
+            }
+            // Taskbar progress switch: clear when turned off.
+            LaunchedEffect(settingsRepo, taskbarModel) {
+                settingsRepo.prefsNow.map {
+                    it[desktop.ui.settings.pages.DesktopShellSettings.taskbarProgress] != false
+                }.distinctUntilChanged().collect { on ->
+                    if (!on) {
+                        taskbarModel.clear()
+                        val win = taskbarWindow.get()
+                        if (win != null) desktop.os.TaskbarProgress.update(win, desktop.os.TaskbarSnapshot(desktop.os.TaskbarState.NONE))
+                    }
+                }
+            }
             val looks = remember(settingsRepo) { desktop.ui.theme.DesktopLooks(settingsRepo) }
             // Saved Looks, history and day/night (the phone's LookStore), kept in <data>\looks, and the shared AppFonts/
             // LookStore assets under <data> (so imported fonts resolve from <data>\fonts and Looks' photos/fonts live in
@@ -868,10 +1415,13 @@ fun main(args: Array<String>) {
             val once = remember(services, spotify) { desktop.sync.OnceHere(services.lastFm, spotify, settingsRepo) }
             // Sync with the phone on the home network (plan-sync.md, Part 2): the shared kinds on this computer's stores,
             // whenever Prism runs. Nothing goes anywhere until a phone is paired (the QR sign-in) and the transport is in.
-            remember(ownLibrary, songExtras, lookStore, signIn, connect, once) {
+            remember(ownLibrary, songExtras, lookStore, signIn, connect, once, artistPrefs) {
                 desktop.sync.DesktopSync(
                     dataDir,
-                    desktop.sync.DesktopSync.Parts.of(dataDir, ownLibrary.playlists, settingsRepo, database, { songExtras.bestParts }, { lookStore }, { lyricTools.userLyrics }),
+                    desktop.sync.DesktopSync.Parts.of(
+                        dataDir, ownLibrary.playlists, settingsRepo, database, { songExtras.bestParts }, { lookStore }, { lyricTools.userLyrics },
+                        artistPrefs = { artistPrefs },
+                    ),
                     appScope,
                     signIn.syncPairings,
                     signedIn = { signIn.account.value != null },
@@ -894,13 +1444,52 @@ fun main(args: Array<String>) {
                 }
             }
             var mainVisible by remember { mutableStateOf(!startMinimized) }
+            var mainWindowFocused by remember { mutableStateOf(false) }
+            var ambientOpen by remember { mutableStateOf(false) }
+            var ambientRequests by remember { mutableStateOf(0) }
+            // Auto-PiP when the window goes to the tray (the shell handles minimize): remember the full-window view to
+            // put back when Prism opens again.
+            var pipRestoreWhere by remember { mutableStateOf<desktop.video.MusicVideos.Where?>(null) }
             val windowBringToFront = remember { java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null) }
             DisposableEffect(Unit) {
                 bringToFront = {
                     mainVisible = true
+                    mainWindowFocused = true
+                    pipRestoreWhere?.let { where ->
+                        pipRestoreWhere = null
+                        runCatching { musicVideos.show(where) }
+                    }
                     windowBringToFront.get()?.invoke()
                 }
                 onDispose { bringToFront = null }
+            }
+            // Shell commands from the Jump List, tray/hotkeys/screensaver launch arguments and single-instance handoff:
+            // consumed here in the always-composed Main so they work while the window is hidden in the tray too.
+            LaunchedEffect(player, navigator) {
+                for (launch in shellCommands) {
+                    when (launch.command) {
+                        ShellCommand.AMBIENT, ShellCommand.SCREENSAVER_START, ShellCommand.SCREENSAVER_PREVIEW -> {
+                            mainVisible = true
+                            ambientOpen = true
+                            ambientRequests++
+                            bringToFront?.invoke()
+                        }
+                        ShellCommand.PLAY_PAUSE -> player.togglePlay()
+                        ShellCommand.NEXT -> player.next()
+                        ShellCommand.PREVIOUS -> player.previous()
+                        ShellCommand.TOGGLE_LIKE -> {
+                            player.state.value.current?.let { song -> appScope.launch { likeActions.toggleLike(song) } }
+                        }
+                        ShellCommand.SCREENSAVER_CONFIG -> {
+                            ambientOpen = false
+                            navigator.navigate(
+                                Route.Settings(desktop.ui.settings.SettingsPage.KEYS_MOUSE.key, "Windows & shell"),
+                            )
+                            mainVisible = true
+                            bringToFront?.invoke()
+                        }
+                    }
+                }
             }
             // The first page is drawn: the tray icon and the rest that can wait until then.
             var pageDrawn by remember { mutableStateOf(false) }
@@ -932,9 +1521,6 @@ fun main(args: Array<String>) {
             val scanVisible = remember { MutableStateFlow(mainVisible) }
             LaunchedEffect(seen) { scanVisible.value = seen }
             val noLocalTracks = remember { MutableStateFlow<List<desktop.offline.LocalTrack>>(emptyList()) }
-            val videoListSongs = remember(dataDir) {
-                com.prism.music.data.VideoListSongs(android.content.FilePrefsContext.shared(File(dataDir, "prefs")))
-            }
             // Shared primitives for video matching/song versions: "Songs, not videos → Everywhere" follows the settings.
             LaunchedEffect(songExtras, settingsRepo) {
                 settingsRepo.flow.map { it.radioSongsOnly && it.songsEverywhere }.distinctUntilChanged()
@@ -1018,6 +1604,57 @@ fun main(args: Array<String>) {
                 runCatching { scanServices.restoreInterrupted() }
             }
             DisposableEffect(scanServices) { onDispose { scanServices.close() } }
+            // Windows taskbar progress (Settings → Keys & mouse → Progress on the taskbar button): downloads, imports
+            // matching, duplicate scan and the Scans services' running steps. Backups update it around their work.
+            LaunchedEffect(offline, updateTaskbar) {
+                offline.downloads.downloads.collect { map ->
+                    val active = map.values.filter {
+                        it.state == desktop.offline.DownloadState.QUEUED || it.state == desktop.offline.DownloadState.DOWNLOADING
+                    }
+                    when {
+                        active.any { it.state == desktop.offline.DownloadState.DOWNLOADING } ->
+                            updateTaskbar("downloads", desktop.os.TaskbarState.NORMAL, active.sumOf { it.percent.toLong() }, active.size * 100L)
+                        active.isNotEmpty() -> updateTaskbar("downloads", desktop.os.TaskbarState.INDETERMINATE, 0L, 0L)
+                        else -> updateTaskbar("downloads", desktop.os.TaskbarState.NONE, 0L, 0L)
+                    }
+                }
+            }
+            LaunchedEffect(imports, updateTaskbar) {
+                imports?.matching?.collect { p ->
+                    if (p != null) updateTaskbar("imports", desktop.os.TaskbarState.NORMAL, p.first.toLong(), p.second.toLong())
+                    else updateTaskbar("imports", desktop.os.TaskbarState.NONE, 0L, 0L)
+                }
+            }
+            LaunchedEffect(dedupWork, updateTaskbar) {
+                combine(dedupWork.running, dedupWork.progress) { r, p -> r to p }.collect { (r, p) ->
+                    when {
+                        r && p != null -> updateTaskbar("dedup", desktop.os.TaskbarState.NORMAL, p.first.toLong(), p.second.toLong())
+                        r -> updateTaskbar("dedup", desktop.os.TaskbarState.INDETERMINATE, 0L, 0L)
+                        else -> updateTaskbar("dedup", desktop.os.TaskbarState.NONE, 0L, 0L)
+                    }
+                }
+            }
+            LaunchedEffect(scanServices, updateTaskbar) {
+                val ui = scanServices.ui
+                suspend fun feed(
+                    id: String,
+                    running: kotlinx.coroutines.flow.Flow<Boolean>,
+                    progress: kotlinx.coroutines.flow.Flow<Pair<Int, Int>?>,
+                ) {
+                    combine(running, progress) { r, p -> r to p }.collect { (r, p) ->
+                        when {
+                            r && p != null -> updateTaskbar(id, desktop.os.TaskbarState.NORMAL, p.first.toLong(), p.second.toLong())
+                            r -> updateTaskbar(id, desktop.os.TaskbarState.INDETERMINATE, 0L, 0L)
+                            else -> updateTaskbar(id, desktop.os.TaskbarState.NONE, 0L, 0L)
+                        }
+                    }
+                }
+                launch { feed("scan_full", ui.fullRunning, ui.fullState.map { it?.progress }) }
+                launch { feed("scan_measure", ui.measureRunning, ui.measureProgress) }
+                launch { feed("scan_analyse", ui.analyseRunning, ui.analyseProgress) }
+                launch { feed("scan_lyrics", ui.lyricsRunning, ui.lyricsPass) }
+                launch { feed("scan_video", ui.videoRunning, ui.videoProgress) }
+            }
             // Not the playhead: here, above the windows, five states a second had everything below composed again, in the tray too.
             val playerState by player.steadyState()
             // "Playing on your other device" (desktop.ui.live): null with its switch off, when nothing follows the phone.
@@ -1053,7 +1690,20 @@ fun main(args: Array<String>) {
             fun closeMainWindow() {
                 when (windowCloseAction(settingsRepo.keepPlayingInTray)) {
                     // The window is made anew when it comes back: asks already answered must not be answered again.
-                    WindowCloseAction.HIDE_TO_TRAY -> { mainVisible = false; whatsNewRequests = 0; fullPlayerRequests = 0 }
+                    WindowCloseAction.HIDE_TO_TRAY -> {
+                        // Auto-PiP: a full-window video moves to the small window when Prism hides to the tray.
+                        if (appSettings.behavior.pip == com.prism.music.data.prefs.PipMode.AUTO &&
+                            musicVideos.mode.value && player.state.value.playing &&
+                            musicVideos.where.value == desktop.video.MusicVideos.Where.FULL_WINDOW
+                        ) {
+                            pipRestoreWhere = musicVideos.where.value
+                            runCatching { musicVideos.show(desktop.video.MusicVideos.Where.SMALL_WINDOW) }
+                        }
+                        mainVisible = false
+                        mainWindowFocused = false
+                        whatsNewRequests = 0
+                        fullPlayerRequests = 0
+                    }
                     WindowCloseAction.QUIT -> quitApp()
                 }
             }
@@ -1063,8 +1713,53 @@ fun main(args: Array<String>) {
                 val song = playerState.current ?: return
                 appScope.launch { likeActions.toggleLike(song) }
             }
-
-            val rawPrefs by settingsRepo.prefsNow.collectAsState()
+            // Idle Ambient controller: desktop key (0 off), paused over a video or Sing; runs inside the shell.
+            val ambientIdleController = remember(player, offline, musicVideos, singParts) {
+                val minutesNow = {
+                    settingsRepo.prefsNow.value[desktop.ui.settings.pages.DesktopShellSettings.ambientIdleMinutes]
+                        ?: desktop.ui.settings.pages.DesktopShellSettings.DEFAULT_AMBIENT_IDLE_MINUTES
+                }
+                desktop.shell.AmbientIdleController(
+                    playing = { player.state.value.playing },
+                    allowed = {
+                        desktop.shell.ambientIdleAllowed(
+                            minutesNow(),
+                            video = musicVideos.mode.value,
+                            singing = singParts.sing.onNow,
+                        )
+                    },
+                    minutes = minutesNow,
+                    idleMs = { desktop.os.IdleTime.idleMs() },
+                    onDue = {
+                        mainVisible = true
+                        ambientOpen = true
+                        ambientRequests++
+                    },
+                )
+            }
+            // Global hotkeys (when switched on in Settings): player, like, ambient, window show/hide and mini player.
+            hotkeysHandler.set { action ->
+                when (action) {
+                    desktop.os.HotkeyAction.TOGGLE_PLAY -> player.togglePlay()
+                    desktop.os.HotkeyAction.NEXT -> player.next()
+                    desktop.os.HotkeyAction.PREVIOUS -> player.previous()
+                    desktop.os.HotkeyAction.TOGGLE_LIKE -> toggleCurrentLikeFromChrome()
+                    desktop.os.HotkeyAction.TOGGLE_AMBIENT -> {
+                        mainVisible = true
+                        ambientOpen = true
+                        ambientRequests++
+                    }
+                    desktop.os.HotkeyAction.SHOW_HIDE -> {
+                        if (mainVisible && !windowState.isMinimized) {
+                            mainVisible = false
+                        } else {
+                            mainVisible = true
+                            bringToFront?.invoke()
+                        }
+                    }
+                    desktop.os.HotkeyAction.TOGGLE_MINI -> miniPlayerOpen = !miniPlayerOpen
+                }
+            }
             if (pageDrawn || !mainVisible) DesktopTray(
                 state = playerState,
                 notifier = services.notifier,
@@ -1074,28 +1769,58 @@ fun main(args: Array<String>) {
                 onTogglePlay = { player.togglePlay() },
                 onNext = { player.next() },
                 onToggleLike = ::toggleCurrentLikeFromChrome,
-                onOpenMain = {
-                    // A click on a notification reaches Prism as a click on the tray icon: open where it pointed.
-                    services.notifier.takeLink()?.let { link ->
-                        // Recognize/Recognized open the dialog through the shell's link handler.
-                        if (link.startsWith("prism://recognize")) {
-                            incomingArgs.offer(listOf(link))
-                        } else {
-                            desktop.services.routeOf(link)?.let { navigator.navigate(it) }
-                        }
-                        // A Rewind or recap notice opens its story on Replay.
-                        replay.open(link)
+                onPrevious = { player.previous() },
+                onAmbient = {
+                    mainVisible = true
+                    ambientOpen = true
+                    ambientRequests++
+                    bringToFront?.invoke()
+                },
+                onRecognize = {
+                    incomingArgs.offer(listOf("prism://recognize"))
+                    mainVisible = true
+                    bringToFront?.invoke()
+                },
+                onReplay = {
+                    navigator.navigate(Route.Replay)
+                    mainVisible = true
+                    bringToFront?.invoke()
+                },
+                onSavedWhilePlaying = {
+                    navigator.navigate(Route.SavedWhilePlaying)
+                    mainVisible = true
+                    bringToFront?.invoke()
+                },
+                onNotificationLink = { link ->
+                    // Media links and Recognize/Recognized links need the shell's own link handling; routes open here.
+                    if (desktop.app.LaunchLinks.notificationLinkHandledByWindow(link)) {
+                        incomingArgs.offer(listOf(link))
+                    } else {
+                        desktop.services.routeOf(link)?.let { navigator.navigate(it) }
                     }
+                    // A Rewind or recap notice opens its story on Replay.
+                    replay.open(link)
+                    mainVisible = true
+                    bringToFront?.invoke()
+                },
+                onOpenMain = {
                     mainVisible = true
                     bringToFront?.invoke()
                 },
                 onToggleMain = {
                     if (mainVisible && !windowState.isMinimized) {
+                        if (appSettings.behavior.pip == com.prism.music.data.prefs.PipMode.AUTO &&
+                            musicVideos.mode.value && player.state.value.playing &&
+                            musicVideos.where.value == desktop.video.MusicVideos.Where.FULL_WINDOW
+                        ) {
+                            pipRestoreWhere = musicVideos.where.value
+                            runCatching { musicVideos.show(desktop.video.MusicVideos.Where.SMALL_WINDOW) }
+                        }
                         mainVisible = false
+                        mainWindowFocused = false
                         whatsNewRequests = 0
                         fullPlayerRequests = 0
                     } else {
-                        mainVisible = true
                         bringToFront?.invoke()
                     }
                 },
@@ -1117,6 +1842,12 @@ fun main(args: Array<String>) {
                 desktop.scan.dedup.LocalDedup provides dedup,
                 desktop.scan.LocalScanUi provides scanServices.ui,
                 desktop.scan.analysis.LocalAnalysis provides analysisController,
+                // Wave 5 app locals (also provided by the shell around its content).
+                desktop.ui.shared.LocalSettingsRepository provides settingsRepo,
+                desktop.ui.shared.LocalLibraryOrder provides libraryOrder,
+                desktop.ui.shared.LocalHistory provides historyData,
+                desktop.ui.components.LocalSoundProofRepository provides soundProof,
+                desktop.ui.components.LocalSoundProofPrefs provides appSettings.soundProof,
             ) {
                 PrismDesktopTheme(
                     settings = appSettings, artworkColor = artworkColor, systemDark = systemDark,
@@ -1133,6 +1864,26 @@ fun main(args: Array<String>) {
                         ) { desktop.ui.theme.PrismWindowLocals {
                           // A moving page background holds still while the window is minimized (the phone's "hidden").
                           androidx.compose.runtime.CompositionLocalProvider(com.prism.music.ui.components.LocalHiddenByPlayer provides { windowState.isMinimized }) {
+                            // Wave 5: taskbar progress window handle, and the window's focus for auto-PiP.
+                            DisposableEffect(window) {
+                                taskbarWindow.set(window)
+                                mainWindowFocused = runCatching { window.isFocused }.getOrDefault(false)
+                                val focusListener = object : java.awt.event.WindowFocusListener {
+                                    override fun windowGainedFocus(e: java.awt.event.WindowEvent) {
+                                        SwingUtilities.invokeLater { mainWindowFocused = true }
+                                    }
+                                    override fun windowLostFocus(e: java.awt.event.WindowEvent) {
+                                        SwingUtilities.invokeLater { mainWindowFocused = false }
+                                    }
+                                }
+                                window.addWindowFocusListener(focusListener)
+                                desktop.os.TaskbarProgress.update(window, taskbarModel.snapshot())
+                                onDispose {
+                                    window.removeWindowFocusListener(focusListener)
+                                    if (taskbarWindow.get() === window) taskbarWindow.set(null)
+                                    desktop.os.TaskbarProgress.update(window, desktop.os.TaskbarSnapshot(desktop.os.TaskbarState.NONE))
+                                }
+                            }
                             DisposableEffect(window) {
                                 windowBringToFront.set {
                                     window.isMinimized = false
@@ -1256,6 +2007,34 @@ fun main(args: Array<String>) {
                             desktop.ui.sync.OnceOverlay(once) { navigator.navigate(Route.Settings(desktop.ui.settings.SettingsPage.ACCOUNTS_SHARING.key)) }
                             // desktop/sound (B21): Mix it yourself's editor, where the player keeps transitions.
                             val mixItYourself = remember(player) { desktop.ui.mix.MixItYourself.of(player, settingsRepo) }
+                            // Wave 5 shared sources/states for the shell (computed once per relevant change; not per frame).
+                            val onThisPhoneSource = remember(offline, appScope) { desktop.search.OfflineOnThisPhone(offline, appScope) }
+                            var mostPlayedArtistIds by remember { mutableStateOf(emptyList<String>()) }
+                            LaunchedEffect(listening) {
+                                mostPlayedArtistIds = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        desktop.data.playCounts(listening.plays(System.currentTimeMillis() - 90L * 86_400_000L))
+                                            .mapNotNull { (song, _) -> song.artists.firstOrNull { !it.id.isNullOrBlank() }?.id }
+                                            .distinct().take(20)
+                                    }.getOrDefault(emptyList())
+                                }
+                            }
+                            var recentLocalIds by remember { mutableStateOf(emptyList<String>()) }
+                            LaunchedEffect(database, offline, playerState.current?.id) {
+                                recentLocalIds = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        database?.read { db ->
+                                            db.plays().historyFlow(200, 0).first()
+                                                .map { it.song.id }
+                                                .filter { it.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) }
+                                                .distinct().take(50)
+                                        }
+                                    }.getOrNull().orEmpty()
+                                }
+                            }
+                            val genreCatalogFallback = remember(dataDir, net) {
+                                desktop.foryou.GenreCatalog.open(dataDir, net.http)
+                            }
                             CompositionLocalProvider(
                                 desktop.data.extras.LocalSongExtras provides songExtras, desktop.sing.LocalSing provides singParts, desktop.recognize.LocalRecognize provides recognize,
                                 desktop.canvas.LocalDesktopCanvas provides canvas, desktop.video.LocalMusicVideos provides musicVideos,
@@ -1338,48 +2117,150 @@ fun main(args: Array<String>) {
                                         android.widget.Toast.makeText(android.content.Context(), words, 0).show()
                                     }
                                 },
+                                // Wave 5 stores/services for the library, first run, account, search, player and feed.
+                                libraryOrder = libraryOrder,
+                                historyData = historyData,
+                                artistPrefs = artistPrefs,
+                                prismAccount = prismAccount,
+                                exclusions = exclusions,
+                                soundProof = soundProof,
+                                customGenrePlaylists = forYou?.customGenrePlaylists,
+                                releaseRadar = releaseRadar,
+                                newReleases = homeExtras.newReleases,
+                                forYouService = forYou,
+                                genreCatalog = forYou?.genreCatalog ?: genreCatalogFallback,
+                                mostPlayedArtistIds = mostPlayedArtistIds,
+                                feedFactory = feedFactory,
+                                lyricsSearch = lyricsSearch,
+                                onThisPhoneSource = onThisPhoneSource,
+                                lyricsToFiles = localLyricsToFiles,
+                                recentLocalIds = recentLocalIds,
+                                songMetadata = songMetadata,
+                                moreFrom = moreFrom,
+                                relatedPlaylists = relatedPlaylists,
+                                sleepScore = { id -> analysisStore?.sleepScore(id) },
+                                playerHooks = playerHooks,
+                                artistGenre = { name -> meta?.artistGenre(name) },
+                                looks = lookStore,
+                                onRestore = {
+                                    desktop.app.restoreBackupFromSetup(
+                                        dataDir,
+                                        onStaged = { Relaunch.ask(); exitApplication() },
+                                        onMessage = { android.widget.ToastSink.post(it) },
+                                    )
+                                },
+                                onPickLanguage = { tag ->
+                                    desktop.data.DesktopLanguage.save(tag, dataDir)
+                                    // Takes effect at the next start; the installed app restarts into it (Setup keeps the step).
+                                    if (Relaunch.canRelaunch) SwingUtilities.invokeLater { Relaunch.ask(); exitApplication() }
+                                },
+                                onPickLook = { look ->
+                                    appScope.launch { runCatching { lookStore.apply(look, quiet = true) } }
+                                    Unit
+                                },
+                                onSetupImport = { navigator.navigate(Route.Settings(desktop.ui.settings.SettingsPage.ACCOUNTS_SHARING.key)) },
+                                onSetupSignIn = { navigator.navigate(Route.SignIn) },
+                                onSetupAccount = { navigator.navigate(Route.PrismAccount(onboarding = true)) },
+                                onHistoryChanged = {},
+                                ambientOpen = ambientOpen,
+                                onAmbientOpenChange = { ambientOpen = it },
+                                ambientRequest = ambientRequests,
+                                ambientIdle = ambientIdleController,
+                                windowFocused = mainWindowFocused,
+                                windowMinimized = windowState.isMinimized,
+                                onScreensaverConfig = {
+                                    navigator.navigate(Route.Settings(desktop.ui.settings.SettingsPage.KEYS_MOUSE.key, "Windows & shell"))
+                                },
+                                speedDialRemoved = speedDialRemoved,
+                                onRemoveFromSpeedDial = { item ->
+                                    val next = speedDialRemoved + item.id
+                                    speedDialRemoved = next
+                                    runCatching {
+                                        libraryPrefs.edit().putString("speed_dial_removed", next.joinToString("\n")).apply()
+                                    }
+                                    Unit
+                                },
                                 settingsContent = { page, onPage ->
                                     val currentSettings = navigator.current as? Route.Settings
                                     val resolved = desktop.ui.settings.SettingsRoutes.resolve(currentSettings?.page ?: page, currentSettings?.find)
-                                    desktop.ui.settings.SettingsScreen(
-                                        prefs = settingsRepo,
-                                        // Unknown pages land on the settings root with no page selected (never Looks).
-                                        page = if (resolved.known) resolved.page else null,
-                                        onPage = { onPage(it.key) },
-                                        looks = lookStore,
-                                        initialFind = resolved.find,
-                                        actions = desktop.ui.settings.SettingsActions(
-                                            openAbout = { navigator.navigate(desktop.ui.state.Route.About) },
-                                            openSignIn = { navigator.navigate(desktop.ui.state.Route.SignIn) },
-                                            signedIn = signedInAccount != null,
-                                            accountName = signedInAccount?.name,
-                                            sync = signIn.syncPanel,
-                                            copy = desktop.ui.settings.DesktopClipboard::copy,
-                                            paste = desktop.ui.settings.DesktopClipboard::paste,
-                                            corrections = corrections,
-                                            eqPresets = eqPresets,
-                                            iconPrefs = looksContext,
-                                            services = services,
-                                            backups = backups,
-                                            imports = imports?.let { desktop.ui.settings.pages.ImportActions(it) },
-                                            gallery = lookGallery,
-                                            diagnostics = diagnostics,
-                                            playedYears = { withContext(Dispatchers.IO) { database?.read { it.plays().yearsPlayed() }.orEmpty() } },
-                                            spotify = spotify,
-                                            hasUploads = uploads.has.collectAsState().value,
-                                            openGuide = { navigator.navigate(Route.Guide) },
-                                            openWhatsNew = { whatsNewRequests++ },
-                                            checkUpdates = updates?.let { u -> suspend { u.checkNow()?.version } },
-                                            openPage = { p -> navigator.navigate(Route.Settings(p.key)) },
-                                            openScans = { group ->
-                                                navigator.navigate(Route.Settings(desktop.ui.settings.SettingsPage.SCANS.key, group))
-                                            },
-                                            openDownloads = { navigator.navigate(Route.Downloads) },
-                                            accountPlaylists = {
-                                                runCatching { browseSource.library().playlists }.getOrDefault(emptyList())
-                                            },
-                                        ),
-                                    )
+                                    val emptyGenreFlow = remember { MutableStateFlow(emptyList<desktop.foryou.CustomGenrePlaylist>()) }
+                                    val genreFlow = forYou?.customGenrePlaylists?.playlists ?: emptyGenreFlow
+                                    val genreCount by genreFlow.collectAsState()
+                                    CompositionLocalProvider(
+                                        desktop.ui.settings.pages.LocalPlaybackLiveDefaults provides desktop.ui.settings.pages.PlaybackLiveDefaults { s, p ->
+                                            player.setMusicSpeed(s)
+                                            player.setMusicPitch(p)
+                                        },
+                                    ) {
+                                        desktop.ui.settings.SettingsScreen(
+                                            prefs = settingsRepo,
+                                            // Unknown pages land on the settings root with no page selected (never Looks).
+                                            page = if (resolved.known) resolved.page else null,
+                                            onPage = { onPage(it.key) },
+                                            looks = lookStore,
+                                            initialFind = resolved.find,
+                                            actions = desktop.ui.settings.SettingsActions(
+                                                openAbout = { navigator.navigate(desktop.ui.state.Route.About) },
+                                                openLink = { url ->
+                                                    runCatching { desktop.services.DesktopServices.browse(url) }
+                                                    Unit
+                                                },
+                                                openSignIn = { navigator.navigate(desktop.ui.state.Route.SignIn) },
+                                                signedIn = signedInAccount != null,
+                                                accountName = signedInAccount?.name,
+                                                sync = signIn.syncPanel,
+                                                copy = desktop.ui.settings.DesktopClipboard::copy,
+                                                paste = desktop.ui.settings.DesktopClipboard::paste,
+                                                corrections = corrections,
+                                                eqPresets = eqPresets,
+                                                iconPrefs = looksContext,
+                                                services = services,
+                                                backups = backups,
+                                                imports = imports?.let { desktop.ui.settings.pages.ImportActions(it) },
+                                                gallery = lookGallery,
+                                                diagnostics = diagnostics,
+                                                playedYears = { withContext(Dispatchers.IO) { database?.read { it.plays().yearsPlayed() }.orEmpty() } },
+                                                spotify = spotify,
+                                                hasUploads = uploads.has.collectAsState().value,
+                                                openGuide = { navigator.navigate(Route.Guide) },
+                                                openWhatsNew = { whatsNewRequests++ },
+                                                checkUpdates = updates?.let { u -> suspend { u.checkNow()?.version } },
+                                                openPage = { p -> navigator.navigate(Route.Settings(p.key)) },
+                                                openScans = { group ->
+                                                    navigator.navigate(Route.Settings(desktop.ui.settings.SettingsPage.SCANS.key, group))
+                                                },
+                                                openDownloads = { navigator.navigate(Route.Downloads) },
+                                                accountPlaylists = {
+                                                    runCatching { browseSource.library().playlists }.getOrDefault(emptyList())
+                                                },
+                                                // Wave 5 Settings actions/navigation.
+                                                openSavedWhilePlaying = { navigator.navigate(Route.SavedWhilePlaying) },
+                                                soundProof = soundProof,
+                                                onSoundProofEnabled = { on ->
+                                                    appScope.launch(Dispatchers.IO) {
+                                                        if (on) {
+                                                            runCatching { soundProof.warm() }
+                                                            val st = soundProof.syncState.value
+                                                            if (st.artistCount == 0 && !st.syncing) runCatching { soundProof.syncDump(forceFull = true) }
+                                                        }
+                                                    }
+                                                    Unit
+                                                },
+                                                openSoundProof = { navigator.navigate(Route.SoundProof) },
+                                                prismAccount = prismAccount,
+                                                openAccount = { navigator.navigate(Route.PrismAccount()) },
+                                                openPickArtists = { navigator.navigate(Route.PickArtists()) },
+                                                openExclusions = { navigator.navigate(Route.Exclusions) },
+                                                openGenrePlaylists = { navigator.navigate(Route.GenrePlaylists()) },
+                                                genrePlaylistCount = genreCount.size,
+                                                openNewReleases = { navigator.navigate(Route.NewReleases) },
+                                                openSetup = { navigator.navigate(Route.Setup) },
+                                                onMusicSpeedChanged = { player.setMusicSpeed(it) },
+                                                onMusicPitchChanged = { player.setMusicPitch(it) },
+                                                lyricsToFiles = localLyricsToFiles,
+                                            ),
+                                        )
+                                    }
                                 },
                             )
                             }

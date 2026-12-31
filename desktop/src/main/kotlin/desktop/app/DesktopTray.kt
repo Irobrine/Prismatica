@@ -107,6 +107,21 @@ internal class TrayClickDispatcher(
     }
 }
 
+/** Where a clicked notification link goes: Replay's story, the shell's link handler (incomingArgs), a route, or nothing. */
+enum class NotificationLinkAction { REPLAY, WINDOW, ROUTE, NONE }
+
+/**
+ * How Main should dispatch a notification link clicked in the tray. Replay links open their story on Replay; every
+ * other link the shell handles (media links, prism://releases, account, recognize…) goes through incomingArgs; the rest
+ * falls back to `routeOf`.
+ */
+fun notificationLinkAction(link: String): NotificationLinkAction = when {
+    LaunchLinks.isReplayNotificationLink(link) -> NotificationLinkAction.REPLAY
+    LaunchLinks.notificationLinkHandledByWindow(link) -> NotificationLinkAction.WINDOW
+    desktop.services.routeOf(link) != null -> NotificationLinkAction.ROUTE
+    else -> NotificationLinkAction.NONE
+}
+
 @Composable
 fun ApplicationScope.DesktopTray(
     state: PlayerState,
@@ -123,6 +138,17 @@ fun ApplicationScope.DesktopTray(
     onToggleMiniPlayer: () -> Unit,
     onOpenAbout: () -> Unit,
     onQuit: () -> Unit,
+    // Wave 5 tray menu items (all optional; older callers keep the old menu).
+    onPrevious: (() -> Unit)? = null,
+    onAmbient: (() -> Unit)? = null,
+    onRecognize: (() -> Unit)? = null,
+    onReplay: (() -> Unit)? = null,
+    onSavedWhilePlaying: (() -> Unit)? = null,
+    /**
+     * A notification balloon was clicked and [notifier] had a link for it. Main wires this to dispatch non-Replay links
+     * to incomingArgs (LaunchTarget) and Replay links to replay.open; null keeps the old open-main behavior.
+     */
+    onNotificationLink: ((String) -> Unit)? = null,
 ) {
     if (!runCatching { SystemTray.isSupported() }.getOrDefault(false)) return
     val icon = AppIcon.painter
@@ -139,6 +165,8 @@ fun ApplicationScope.DesktopTray(
     val currentToggleMain by rememberUpdatedState(onToggleMain)
     val currentTogglePlay by rememberUpdatedState(onTogglePlay)
     val currentNext by rememberUpdatedState(onNext)
+    val currentPrevious by rememberUpdatedState(onPrevious)
+    val currentOnNotificationLink by rememberUpdatedState(onNotificationLink)
 
     fun runAction(action: TrayClickAction) {
         when (action) {
@@ -159,6 +187,8 @@ fun ApplicationScope.DesktopTray(
     val trayState = androidx.compose.ui.window.rememberTrayState()
     if (notifier != null) DisposableEffect(notifier, trayState) {
         notifier.show = { title, text -> trayState.sendNotification(androidx.compose.ui.window.Notification(title, text, androidx.compose.ui.window.Notification.Type.None)) }
+        // The show setter flushes pending notifications; call explicitly too for a sink that was already assigned.
+        notifier.flushPending()
         onDispose { notifier.show = null }
     }
     Tray(
@@ -171,15 +201,31 @@ fun ApplicationScope.DesktopTray(
             // otherwise (e.g. clicking a notification balloon, or if MouseListener wasn't attached), open main.
             val sincePress = System.currentTimeMillis() - lastMousePressRef.get()
             if (sincePress > doubleClickMs + 150L) {
-                currentOpenMain()
+                val link = if (currentOnNotificationLink != null) notifier?.takeLink() else null
+                if (link != null) currentOnNotificationLink?.invoke(link) else currentOpenMain()
             }
         },
         menu = {
             Item(header, enabled = false, onClick = {})
             Separator()
+            val previousAction = onPrevious
+            if (previousAction != null) {
+                Item(com.prism.music.tr(com.prism.music.R.string.widget_previous), enabled = hasTrack, onClick = previousAction)
+            }
             Item(if (state.playing) com.prism.music.tr(com.prism.music.R.string.widget_pause) else com.prism.music.tr(com.prism.music.R.string.widget_play), onClick = onTogglePlay)
             Item(com.prism.music.tr(com.prism.music.R.string.widget_next), onClick = onNext)
             Item(likeLabel, enabled = hasTrack, onClick = onToggleLike)
+            if (onAmbient != null || onRecognize != null || onReplay != null || onSavedWhilePlaying != null) {
+                Separator()
+                val ambientAction = onAmbient
+                if (ambientAction != null) Item(com.prism.music.tr(com.prism.music.R.string.tv_ambient_screen), onClick = ambientAction)
+                val recognizeAction = onRecognize
+                if (recognizeAction != null) Item(com.prism.music.tr(com.prism.music.R.string.song_recognition), onClick = recognizeAction)
+                val replayAction = onReplay
+                if (replayAction != null) Item(com.prism.music.tr(com.prism.music.R.string.replay_2), onClick = replayAction)
+                val savedAction = onSavedWhilePlaying
+                if (savedAction != null) Item(com.prism.music.tr(com.prism.music.R.string.saved_while_playing), onClick = savedAction)
+            }
             Separator()
             Item(com.prism.music.tr(com.prism.music.R.string.d_open_prism), onClick = onOpenMain)
             Item(com.prism.music.tr(com.prism.music.R.string.d_mini_player), onClick = onToggleMiniPlayer)

@@ -24,6 +24,8 @@ private class RecordingLibraryRemote : LibraryRemote {
     val likes = mutableListOf<Pair<String, Boolean>>()
     val adds = mutableListOf<Pair<String, String>>()
     val creates = mutableListOf<Pair<String, List<String>>>()
+    val createDescriptions = mutableListOf<String>()
+    val moves = mutableListOf<Triple<String?, String?, String?>>()
     val edits = mutableListOf<Pair<String, String>>()
     val removes = mutableListOf<Triple<String, String, String?>>()
     val deletes = mutableListOf<String>()
@@ -48,9 +50,14 @@ private class RecordingLibraryRemote : LibraryRemote {
         return onAdd(playlistId, videoId)
     }
 
-    override suspend fun createPlaylist(title: String, videoIds: List<String>): String? {
+    override suspend fun createPlaylist(title: String, videoIds: List<String>, description: String): String? {
         creates += title to videoIds
+        createDescriptions += description
         return onCreate(title, videoIds)
+    }
+
+    override suspend fun movePlaylistItem(playlistId: String, videoId: String, setVideoId: String?, nextSetVideoId: String?) {
+        moves += Triple(setVideoId, videoId, nextSetVideoId)
     }
 
     override suspend fun editPlaylist(playlistId: String, title: String) {
@@ -217,6 +224,38 @@ class LibraryActionsTest {
         assertEquals("PL_CREATED_42", (result as LibraryActionResult.Created).playlistId)
         assertEquals(listOf("Road Trip" to listOf(song1.id)), remote.creates)
         assertEquals(1, a.playlistsVersion.value)
+    }
+
+    @Test
+    fun createPlaylistFromSendsEverySongAndDescription() = runBlocking {
+        val remote = RecordingLibraryRemote().apply { onCreate = { _, _ -> "PL_BULK_9" } }
+        val a = YouTubeLibraryActions(remote, null, isSignedIn = { true })
+        val result = a.createPlaylistFrom("  Replay 2026  ", listOf(song1, song2, song1), "Made with Prism Replay")
+        assertEquals("PL_BULK_9", (result as LibraryActionResult.Created).playlistId)
+        assertEquals(listOf("Replay 2026" to listOf(song1.id, song2.id)), remote.creates)
+        assertEquals(listOf("Made with Prism Replay"), remote.createDescriptions)
+        assertEquals(1, a.playlistsVersion.value)
+        // Signed out and blank names keep the phone's rules.
+        val out = YouTubeLibraryActions(remote, null, isSignedIn = { false })
+        assertEquals(LibraryActionResult.SignInRequired, out.createPlaylistFrom("Mix", listOf(song1)))
+        val blank = a.createPlaylistFrom("   ", listOf(song1))
+        assertTrue(blank is LibraryActionResult.Failed)
+        // Fakes record the whole list and description too.
+        val fake = FakeLibraryActions(signedIn = true)
+        val made = fake.createPlaylistFrom("Fake list", listOf(song1, song2), "note")
+        assertEquals("PL_FAKE_1", (made as LibraryActionResult.Created).playlistId)
+        assertEquals(listOf(Triple("Fake list", listOf(song1.id, song2.id), "note")), fake.createFromCalls)
+    }
+
+    @Test
+    fun movePlaylistItemSendsSlotsAndReportsFailures() = runBlocking {
+        val remote = RecordingLibraryRemote()
+        val a = YouTubeLibraryActions(remote, null, isSignedIn = { true })
+        assertTrue(a.movePlaylistItem("PL_MINE", song1.id, "SET_A", "SET_B") is LibraryActionResult.Done)
+        assertEquals(listOf(Triple("SET_A", song1.id, "SET_B")), remote.moves)
+        assertTrue(a.movePlaylistItem("PL_MINE", song1.id, "SET_A", null) is LibraryActionResult.Done)
+        val out = YouTubeLibraryActions(remote, null, isSignedIn = { false })
+        assertEquals(LibraryActionResult.SignInRequired, out.movePlaylistItem("PL_MINE", song1.id, "SET_A", "SET_B"))
     }
 
     @Test

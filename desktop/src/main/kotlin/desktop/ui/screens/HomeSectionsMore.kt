@@ -66,12 +66,17 @@ internal fun SectionTitle(title: String, strapline: String?, onOpen: (() -> Unit
         Spacer(Modifier.height(2.dp))
     }
     Row(
-        Modifier.then(if (onOpen != null) Modifier.clip(PrismDesktopTheme.shapes.rounded(8.dp)).clickable(onClick = onOpen) else Modifier)
-            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        Modifier.then(
+            if (onOpen != null) Modifier.clip(PrismDesktopTheme.shapes.rounded(8.dp))
+                .clickable(onClickLabel = tr(R.string.see_all), onClick = onOpen) else Modifier,
+        ).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.headlineSmall, color = colors.material.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (onOpen != null) Icon(PhoneIcons.ChevronRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = colors.material.onSurfaceVariant)
+        if (onOpen != null) Icon(
+            PhoneIcons.ChevronRight, tr(R.string.see_all),
+            Modifier.padding(start = 4.dp).size(20.dp), tint = colors.material.onSurfaceVariant,
+        )
     }
     Spacer(Modifier.height(12.dp))
 }
@@ -100,13 +105,22 @@ internal fun YoursSection(block: HomeBlock.Yours, lists: YourLists.Lists, onPlay
     SongShelf(block.title, strapline, songs, "home_${block.key.removePrefix("local:")}", onPlaySongs, onNavigate)
 }
 
-/** New from your artists: what's come out lately from the artists played here and in the library (desktop.foryou.NewReleases). */
+/**
+ * New from your artists: what's come out lately from the artists played here and in the library (desktop.foryou.NewReleases).
+ * [onOpenNewReleases] opens its own page when the shell has one (null keeps the title as plain text).
+ */
 @Composable
-internal fun NewReleasesSection(title: String, extras: HomeExtras, onPlaySongs: (List<Song>, Int) -> Unit, onNavigate: (Route) -> Unit) {
+internal fun NewReleasesSection(
+    title: String,
+    extras: HomeExtras,
+    onPlaySongs: (List<Song>, Int) -> Unit,
+    onNavigate: (Route) -> Unit,
+    onOpenNewReleases: (() -> Unit)? = null,
+) {
     val releases by extras.releases.collectAsState()
     if (releases.isEmpty()) return
     Column(Modifier.fillMaxWidth().testTag("home_new_releases")) {
-        SectionTitle(title, tr(R.string.from_artists_you_listen_to))
+        SectionTitle(title, tr(R.string.from_artists_you_listen_to), onOpen = onOpenNewReleases)
         ShelfSection(Shelf("", items = releases.take(15).map { it.asItem() }), tagPrefix = "home_new_releases_row", onPlaySongs = onPlaySongs, onNavigate = onNavigate)
     }
 }
@@ -196,19 +210,79 @@ internal fun GenresSection(title: String, liked: List<Song>, listening: Listenin
 internal fun topGenres(found: Map<String, String>): List<Pair<String, Int>> =
     found.values.filter { it.isNotBlank() }.groupingBy { it }.eachCount().toList().sortedByDescending { it.second }.take(8)
 
-/** YouTube Music's moods and genres, picked for you (the phone's Moods section on Home). */
+/**
+ * YouTube Music's moods and genres, picked for you (the phone's Moods section on Home). The title and its chevron open
+ * the full Moods page ([onOpenMoods]); without one they open Explore, where the moods live today.
+ */
 @Composable
-internal fun MoodsSection(title: String, musicSource: MusicSource, onNavigate: (Route) -> Unit) {
+internal fun MoodsSection(
+    title: String,
+    musicSource: MusicSource,
+    onNavigate: (Route) -> Unit,
+    onOpenMoods: (() -> Unit)? = null,
+) {
     val moods by produceState(emptyList<MoodItem>(), musicSource) {
-        value = runCatching { musicSource.moodsAndGenres() }.getOrDefault(emptyList()).flatMap { it.items }.filterIsInstance<MoodItem>().take(12)
+        value = runCatching { musicSource.moodsAndGenres() }.getOrDefault(emptyList()).flatMap { it.items }
+            .filterIsInstance<MoodItem>().filter { !com.prism.music.data.meta.Genres.isRegional(it.title) }.take(12)
     }
     if (moods.isEmpty()) return
     Column(Modifier.fillMaxWidth().testTag("home_moods")) {
-        SectionTitle(title, tr(R.string.picked_for_you), onOpen = { onNavigate(Route.Explore) })
+        SectionTitle(title, tr(R.string.picked_for_you), onOpen = onOpenMoods ?: { onNavigate(Route.Moods) })
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             moods.forEach { m -> MoodTile(m, onClick = { onNavigate(Route.Mood(m.id, m.params, m.title)) }) }
         }
     }
+}
+
+/**
+ * The listener's finished downloads on Home (phone 1.8.9.6 #791): the first 20 songs, playable in place; the title
+ * opens Downloads. Nothing shows when there are none (or this run has no offline parts).
+ */
+@Composable
+internal fun DownloadsSection(
+    title: String,
+    explicit: com.prism.music.data.prefs.ExplicitContent,
+    onPlaySongs: (List<Song>, Int) -> Unit,
+    onNavigate: (Route) -> Unit,
+    onOpenDownloads: (() -> Unit)? = null,
+) {
+    val offline = desktop.offline.LocalOffline.current ?: return
+    val state by offline.downloads.downloads.collectAsState()
+    val songs = remember(state, explicit) {
+        com.prism.music.data.ExplicitFilter.shown(
+            explicit, runCatching { offline.downloads.completedSongs() }.getOrDefault(emptyList()),
+        ).take(20)
+    }
+    if (songs.isEmpty()) return
+    SongShelf(
+        title, null, songs, "home_downloads", onPlaySongs, onNavigate,
+        onOpen = onOpenDownloads ?: { onNavigate(Route.Downloads) },
+    )
+}
+
+/**
+ * The listener's own music files on Home (phone 1.8.9.6 #791): the first 20 tracks from the chosen folders; the title
+ * opens Local files. Nothing shows when there are none (or no folders are set up).
+ */
+@Composable
+internal fun LocalFilesSection(
+    title: String,
+    explicit: com.prism.music.data.prefs.ExplicitContent,
+    onPlaySongs: (List<Song>, Int) -> Unit,
+    onNavigate: (Route) -> Unit,
+    onOpenLocalFiles: (() -> Unit)? = null,
+) {
+    val offline = desktop.offline.LocalOffline.current ?: return
+    val local = offline.local ?: return
+    val tracks by local.tracks.collectAsState()
+    val songs = remember(tracks, explicit) {
+        com.prism.music.data.ExplicitFilter.shown(explicit, tracks.take(20).map { it.song })
+    }
+    if (songs.isEmpty()) return
+    SongShelf(
+        title, null, songs, "home_local_files", onPlaySongs, onNavigate,
+        onOpen = onOpenLocalFiles ?: { onNavigate(Route.LocalFiles) },
+    )
 }
 
 /**

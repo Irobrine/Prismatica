@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,13 +49,29 @@ import desktop.ui.theme.PrismIcons
  * Shared callbacks for song-row context / overflow menus across Search, Library, Album, Artist,
  * and Playlist screens.
  */
+/**
+ * One extra action in a song row's menu (added for Library → History's "Remove from history" / "Remove all plays of
+ * this song", and any screen with its own row actions). Additive: menus with none are unchanged.
+ */
+data class SongMenuExtra(
+    val label: String,
+    val onClick: () -> Unit,
+    val tag: String = "",
+    val icon: ImageVector? = null,
+    val danger: Boolean = false,
+)
+
 data class SongActions(
     val enabled: Boolean = false,
     val signedIn: Boolean = false,
     val likedIds: Set<String> = emptySet(),
+    /** Songs marked "Not for me" (the phone's dislikes): the menu shows/toggles it. */
+    val dislikedIds: Set<String> = emptySet(),
     val onPlayNext: (Song) -> Unit = {},
     val onAddToQueue: (Song) -> Unit = {},
     val onToggleLike: (Song) -> Unit = {},
+    /** Marks [Song] "Not for me" (or puts it back); null keeps the item inert in previews without library actions. */
+    val onToggleDislike: ((Song) -> Unit)? = null,
     val onAddToPlaylist: (Song) -> Unit = {},
     val onEditTags: ((Song) -> Unit)? = null,
     val onSignIn: () -> Unit = {},
@@ -62,6 +79,8 @@ data class SongActions(
     val copyText: (String) -> Unit = SongLinks::toClipboard,
     /** What a song extra changed ("Cover changed"), for the window's status line. */
     val onMessage: (String) -> Unit = {},
+    /** Opens Settings → SoundProof from the vote sheet; null hides that shortcut. */
+    val onOpenSoundProofSettings: (() -> Unit)? = null,
 ) {
     companion object {
         val None = SongActions(enabled = false)
@@ -110,6 +129,8 @@ fun SongMenuButton(
     modifier: Modifier = Modifier,
     /** desktop/sound (B21): "Transition to the next song" in a playlist (Mix it yourself); null hides it. */
     onTransition: (() -> Unit)? = null,
+    /** Additive row actions (History's removals); empty keeps the menu as it was. */
+    extraActions: List<SongMenuExtra> = emptyList(),
 ) {
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
@@ -118,6 +139,9 @@ fun SongMenuButton(
     val extras = desktop.data.extras.LocalSongExtras.current
     var extraOpen by remember { mutableStateOf<desktop.ui.extras.SongExtra?>(null) }
     if (extras != null) extraOpen?.let { e -> desktop.ui.extras.SongExtraDialog(e, song, extras, actions.onMessage) { extraOpen = null } }
+    val soundProofRepo = LocalSoundProofRepository.current
+    val soundProofOn = soundProofRepo != null && LocalSoundProofPrefs.current?.enabled == true
+    var soundProofArtist by remember { mutableStateOf<String?>(null) }
 
     Box(modifier = modifier) {
         Box(
@@ -249,6 +273,59 @@ fun SongMenuButton(
                     modifier = Modifier.testTag("song_menu_remove_playlist"),
                 )
             }
+            if (extraActions.isNotEmpty()) {
+                HorizontalDivider()
+                extraActions.forEach { extra ->
+                    DropdownMenuItem(
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (extra.icon != null) Icon(
+                                    extra.icon, null, Modifier.size(16.dp),
+                                    tint = if (extra.danger) colors.material.error else colors.material.onSurfaceVariant,
+                                )
+                                Text(extra.label, color = if (extra.danger) colors.material.error else colors.material.onSurface)
+                            }
+                        },
+                        onClick = {
+                            onExpandedChange(false)
+                            extra.onClick()
+                        },
+                        modifier = if (extra.tag.isNotEmpty()) Modifier.testTag(extra.tag) else Modifier,
+                    )
+                }
+            }
+            // "Not for me" (the phone's dislikes): songs only, never podcast episodes.
+            if (!song.isEpisode) {
+                DropdownMenuItem(
+                    text = { Text(com.prism.music.tr(com.prism.music.R.string.not_for_me)) },
+                    onClick = {
+                        onExpandedChange(false)
+                        actions.onToggleDislike?.invoke(song)
+                    },
+                    modifier = Modifier.testTag("song_menu_not_for_me"),
+                )
+            }
+            // SoundProof vote sheet for the song's main artist, only while SoundProof is on and wired.
+            if (soundProofOn) {
+                DropdownMenuItem(
+                    text = { Text(com.prism.music.tr(com.prism.music.R.string.soundproof_menu_action)) },
+                    onClick = {
+                        onExpandedChange(false)
+                        soundProofArtist = song.primaryArtist
+                    },
+                    modifier = Modifier.testTag("song_menu_soundproof"),
+                )
+            }
+        }
+        if (soundProofArtist != null && soundProofRepo != null) {
+            SoundProofVoteSheet(
+                artistName = soundProofArtist.orEmpty(),
+                onDismiss = { soundProofArtist = null },
+                repository = soundProofRepo,
+                onOpenSettings = actions.onOpenSoundProofSettings?.let { open ->
+                    { soundProofArtist = null; open() }
+                },
+            )
         }
     }
 }

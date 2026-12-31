@@ -45,6 +45,10 @@ class DesktopClips(
     private val settings: () -> AppSettings,
 ) {
     val files = ClipFiles(File(dir, "clips_recent"), File(dir, "clips_saved")) { RECENT_BYTES }
+    /** Songs whose loops are kept with their download (the phone's saved=true; `canvas/clips_downloads.json`). */
+    private val savedPrefs = android.content.FilePrefs(File(dir, "clips_downloads.json"))
+    private val savedSongs: Set<String>
+        get() = savedPrefs.all.keys
 
     val repo: ClipRepository = run {
         // The player answer the finder had for a video is the one the fetch right after it uses (the phone's 1.8.7).
@@ -68,7 +72,35 @@ class DesktopClips(
         if (!s.behavior.canvas.useVideos || hidden || !ClipGate.isSong(song)) return null
         val want = canvasWant(if (spotifys) spotifyBeforeVideo(s) else s, metered = false, hasCover = hasCover, songChoice = choice(song), hidden = hidden, isSong = true)
         if (!want.video) return null
-        return repo.artworkFor(song, want.height, saved = false, allowed = { canvasNetworkAllowed(settings(), metered = false) })
+        return repo.artworkFor(song, want.height, saved = song.id in savedSongs, allowed = { canvasNetworkAllowed(settings(), metered = false) })
+    }
+
+    /**
+     * Keeps [song]'s loops with its download: existing recent loops of the song (or its video) move to the saved folder,
+     * and later loops are fetched into it. Never touches the network here; a loop not fetched yet comes with the next
+     * playback/Canvas lookup while the song is downloaded.
+     */
+    suspend fun keepWithDownload(song: Song) {
+        runCatching { savedPrefs.edit().putString(song.id, "1").apply() }
+        val ids = linkedSetOf(song.id)
+        runCatching { repo.row(song.id)?.videoId }.getOrNull()?.let { ids += it }
+        for (videoId in ids) {
+            runCatching { files.of(videoId).filter { !it.saved }.forEach { files.save(it, saved = true) } }
+        }
+    }
+
+    /** A downloaded song was removed: its loops go back to the recent folder (pruned like any other), and files stay. */
+    suspend fun forgetDownloads(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val editor = savedPrefs.edit()
+        ids.forEach { editor.remove(it) }
+        editor.apply()
+        val videoIds = linkedSetOf<String>()
+        for (id in ids) {
+            videoIds += id
+            runCatching { repo.row(id)?.videoId }.getOrNull()?.let { videoIds += it }
+        }
+        for (videoId in videoIds) runCatching { files.unsave(videoId) }
     }
 
     /** Looks the song's video up beside the cover's lookup, so a loop asked for next finds that done (the phone's findAhead). */

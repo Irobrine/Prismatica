@@ -4,12 +4,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.prism.music.R
 import com.prism.music.data.HistoryPause
 import com.prism.music.data.PlayCount
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.tr
+import com.prism.music.trp
+import desktop.ui.screens.SoundProofPage
 import com.prism.music.ui.screens.settings.ChoiceRow
 import com.prism.music.ui.screens.settings.LinkRow
 import com.prism.music.ui.screens.settings.PickListRow
@@ -48,15 +52,21 @@ internal fun pauseText(until: Long, now: Long = System.currentTimeMillis()): Str
 }
 
 /**
- * Settings → Recommendations & history, as on the phone: Made for you · Tune radios · History · Replay. Your artists
- * and bringing a history in wait for those screens on the desktop. New release notifications and Replay's three notices
- * are Windows' notifications here.
+ * Settings → Recommendations & history, as on the phone: Made for you (Your artists, Genre playlists, releases,
+ * Exclusions, SoundProof, swipe feed) · Tune radios · History · Replay. SoundProof's own rows live in SoundProofPage.kt
+ * and are drawn inline here (or opened by a host route); they are listed in this page's keys so Reset this page and
+ * Settings search reach them.
  */
 object RecommendationsHistoryPage : PageSpec {
     override val keys = listOf(
-        "release_notifications", "radio_tune_newness", "radio_tune_depth", "radio_tune_energy",
+        "swipe_feed", "release_notifications", "radio_tune_newness", "radio_tune_depth", "radio_tune_energy",
         "history_paused_until", "play_count_seconds", "play_count_account",
-        "replay_hours", "replay_theme_colors", "replay_story_font", "rewind_notification", "recap_notify", "milestone_notify", "finish_lyric",
+        "replay_hours", "replay_theme_colors", "replay_story_font", "replay_hide_milestones",
+        "rewind_notification", "recap_notify", "milestone_notify", "finish_lyric",
+        // SoundProof sub-page (SoundProofPage.kt; attached as an extra file in SettingsReachTest).
+        "soundproof_enabled", "soundproof_cutoff", "soundproof_min_votes",
+        "soundproof_block_autoplay", "soundproof_block_mixes", "soundproof_block_quick_picks", "soundproof_block_smart_downloads",
+        "soundproof_show_badge",
     )
 
     override fun value(s: AppSettings): String =
@@ -69,12 +79,53 @@ object RecommendationsHistoryPage : PageSpec {
         val prefs = ctx.prefs
         val b = s.behavior
         val tune = b.radioTune
+        var soundProofOpen by remember { mutableStateOf(false) }
+        val soundProof = ctx.actions.soundProof
+        if (soundProofOpen && soundProof != null) {
+            SoundProofPage(
+                repository = soundProof,
+                prefs = prefs,
+                onScheduleSync = ctx.actions.onSoundProofEnabled,
+                onBack = { soundProofOpen = false },
+                onMessage = { android.widget.ToastSink.post(it) },
+            )
+            return
+        }
         SettingsPageFrame(SettingsPage.RECOMMENDATIONS_HISTORY, ctx, keys) {
             Group(tr(R.string.made_for_you)) {
+                ctx.actions.openPickArtists?.let { open ->
+                    LinkRow(tr(R.string.your_artists), info = tr(R.string.they_shape_your_mixes_and_release)) { open() }
+                }
+                ctx.actions.openGenrePlaylists?.let { open ->
+                    val count = ctx.actions.genrePlaylistCount
+                    LinkRow(
+                        tr(R.string.genre_playlists_title),
+                        value = if (count > 0) trp(R.plurals.genre_playlists_count, count) else null,
+                        info = tr(R.string.genre_playlists_subtitle),
+                    ) { open() }
+                }
                 SwitchRow(
                     DesktopWords.WINDOWS_NOTIFICATION, s.releaseNotifications,
                     info = tr(R.string.when_a_starred_artist_puts_out), changed = s.releaseNotifications != d.releaseNotifications,
                 ) { prefs.setReleaseNotifications(it) }
+                ctx.actions.openExclusions?.let { open ->
+                    LinkRow(tr(R.string.exclusions), info = tr(R.string.artists_not_to_play_and_playlists)) { open() }
+                }
+                val soundProofRow = ctx.actions.openSoundProof != null || soundProof != null
+                LinkRow(
+                    tr(R.string.soundproof_title),
+                    value = if (soundProofRow) null else tr(R.string.cn_not_set_up),
+                    info = tr(R.string.soundproof_subtitle),
+                    enabled = soundProofRow,
+                ) {
+                    val open = ctx.actions.openSoundProof
+                    if (open != null) open() else soundProofOpen = true
+                }
+                // I335 / 1.9.0: the swipe feed, off as Prism comes; on, a card at the top of Explore opens it.
+                SwitchRow(
+                    tr(R.string.feed_setting_title), b.swipeFeed,
+                    info = tr(R.string.feed_setting_info), changed = b.swipeFeed != d.behavior.swipeFeed,
+                ) { prefs.setSwipeFeed(it) }
             }
             Group(tr(R.string.tune_radios), info = tr(R.string.d_override_tune_radios_info)) {
                 val asItComes = d.behavior.radioTune
@@ -130,6 +181,11 @@ object RecommendationsHistoryPage : PageSpec {
                     { if (it) tr(R.string.replay_story_font_own) else tr(R.string.replay_story_font_poster) },
                     info = tr(R.string.replay_story_font_info), changed = s.view.replayStoryFont != d.view.replayStoryFont,
                 ) { prefs.setReplayStoryFont(it) }
+                SwitchRow(
+                    tr(R.string.replay_show_title), !b.replayHidesMilestones,
+                    value = if (b.replayHidesMilestones) tr(R.string.none) else tr(R.string.milestones),
+                    changed = b.replayHidesMilestones != d.behavior.replayHidesMilestones,
+                ) { prefs.setReplayHidesMilestones(!it) }
                 // The phone keeps the three notices in one row's sheet; a window has the room for them side by side.
                 SwitchRow(
                     tr(R.string.rewind_notification), s.rewindNotification, info = tr(R.string.on_december_1_when_your_year),

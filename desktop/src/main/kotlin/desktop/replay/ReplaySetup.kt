@@ -37,6 +37,8 @@ object ReplaySetup {
         scope: CoroutineScope,
         /** The imported sources counted besides this computer's plays ("Count history from"). */
         counted: () -> Set<com.prism.music.data.imports.ImportSource> = { emptySet() },
+        /** The story's own sound and main-player pause/resume hooks; null keeps the story silent. */
+        storyAudio: desktop.replay.ui.StoryAudioFactory? = null,
     ): Replay {
         val stats = DatabaseReplay(database, counted)
         val container = AppContainer(
@@ -52,7 +54,7 @@ object ReplaySetup {
             notify = { text -> notices.post(tr(R.string.ms_new), text, ReplayLinks.REPLAY) },
             scope = scope,
         )
-        val replay = Replay(stats, container, File(dataDir, "rewind"), genresOf, milestones)
+        val replay = Replay(stats, container, File(dataDir, "rewind"), genresOf, milestones, storyAudio = storyAudio)
         val clock = ReplayNoticeClock(replay, settings, notices, FilePrefs(File(dataDir, "replay_notices.json")))
         clock.start(scope)
         // Each play saved (the newest play changes) is the milestone notice's moment to look.

@@ -1,6 +1,7 @@
 package desktop.ui.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,8 +72,46 @@ import desktop.ui.components.PrimaryActionButton
 import desktop.ui.components.ScreenEmptyState
 import desktop.ui.components.ScreenLoadingState
 import desktop.ui.components.SecondaryActionButton
+import desktop.ui.components.PlayActionsMenu
+import desktop.ui.components.PlayPinAction
+import desktop.ui.components.SelectScope
+import desktop.ui.components.SelectionBar
+import desktop.ui.components.SelectionPlan
+import desktop.ui.components.SelectionRemover
+import desktop.ui.components.ShareCollectionType
+import desktop.ui.components.ShareDialog
+import desktop.ui.components.ShareTarget
 import desktop.ui.components.SongActions
+import desktop.ui.components.SongLinks
+import desktop.ui.components.SongMenuExtra
+import desktop.ui.components.SongSelection
 import desktop.ui.components.TrackRow
+import desktop.ui.components.collectionShareTarget
+import desktop.ui.offline.DownloadKind
+import desktop.ui.screens.CollectionControlsBar
+import desktop.ui.screens.CollectionPrefs
+import desktop.ui.screens.CollectionControlsState
+import desktop.ui.screens.CollectionGenreChips
+import desktop.ui.screens.CollectionSort
+import desktop.ui.screens.CollectionSortMenuContent
+import desktop.ui.screens.CollectionTrackRow
+import desktop.ui.screens.DownloadKindChips
+import desktop.ui.screens.OwnSections
+import desktop.ui.screens.RearrangeBlock
+import desktop.ui.screens.RearrangeTopBar
+import desktop.ui.screens.RearrangeUndoBar
+import desktop.ui.screens.collectionGenreCounts
+import desktop.ui.screens.collectionSortKeyForPlaylist
+import desktop.ui.screens.collectionSortKeyForTag
+import desktop.ui.screens.moveSongTo
+import desktop.ui.screens.movedSong
+import desktop.ui.screens.rearrangeBlock
+import desktop.ui.screens.rememberCollectionPrefs
+import desktop.ui.screens.rememberDedupOutdated
+import desktop.ui.screens.visibleCollectionSongs
+import com.prism.music.data.dedup.DedupScope
+import desktop.scan.dedup.LocalDedup
+import desktop.ui.shared.LocalSettingsRepository
 import desktop.ui.state.Route
 import desktop.ui.theme.PrismDesktopTheme
 import desktop.ui.theme.PrismIcons
@@ -557,6 +596,7 @@ private fun RangeInputs(
 }
 
 /** Smart playlist viewer page: runs the stored rules on the desktop DB, allows editing rules or deleting. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SmartPlaylistScreen(
     listId: String,
@@ -570,15 +610,37 @@ fun SmartPlaylistScreen(
     onNavigate: (Route) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    listening: desktop.data.ListeningData = desktop.data.ListeningData.None,
+    prefs: CollectionPrefs? = null,
+    videoSaved: (Song) -> Boolean = { false },
+    spellings: Map<String, String> = emptyMap(),
+    onPlayNextSongs: ((List<Song>) -> Unit)? = null,
+    onAddToQueueSongs: ((List<Song>) -> Unit)? = null,
+    onAddToPlaylistSongs: ((List<Song>) -> Unit)? = null,
+    onAddTagSongs: ((List<Song>) -> Unit)? = null,
+    onCopyAsPrism: ((String, List<Song>) -> Unit)? = null,
+    onSetHomeLayout: ((List<com.prism.music.data.prefs.HomeSectionConfig>) -> Unit)? = null,
+    onToggleLibraryPin: (() -> Unit)? = null,
+    libraryPinned: Boolean = false,
+    onHideFromLibrary: (() -> Unit)? = null,
+    onMoveToFolder: (() -> Unit)? = null,
+    onToggleExclusion: (() -> Unit)? = null,
+    excluded: Boolean = false,
+    onRename: ((currentTitle: String) -> Unit)? = null,
 ) {
     val tap = onPlayTapped ?: onPlaySongs
     val colors = PrismDesktopTheme.colors
     val spacing = PrismDesktopTheme.spacing
+    val settings = PrismDesktopTheme.settings
+    val settingsRepo = LocalSettingsRepository.current
     val scope = rememberCoroutineScope()
+    val offline = desktop.offline.LocalOffline.current
+    val dedupController = LocalDedup.current
     val lists by own.lists.collectAsState()
     val list = lists.firstOrNull { it.id == listId }
 
     var editing by remember(listId) { mutableStateOf(false) }
+    var renaming by remember(listId) { mutableStateOf(false) }
     var confirmDelete by remember(listId) { mutableStateOf(false) }
     var result by remember(listId) { mutableStateOf<SmartResult?>(null) }
 
@@ -603,22 +665,188 @@ fun SmartPlaylistScreen(
 
         // One made in Prism (here, or on a paired phone) has no rules: its songs are the ones it holds now.
         val plain = list.smart == null
-        val songs = if (plain) list.songs else result?.songs ?: list.songs
+        val rawSongs = if (plain) list.songs else result?.songs ?: list.songs
+        var reordered by remember(listId) { mutableStateOf<List<Song>?>(null) }
+        LaunchedEffect(rawSongs) { if (reordered != null && reordered != rawSongs) reordered = null }
+        val songs = reordered ?: rawSongs
         val unmeasured = result?.unmeasured ?: 0
-        val playable = remember(songs) { songs.filter { !it.unavailable } }
-        // Kept downloaded (B23): whatever the open Prism playlist has loaded comes down as it loads.
-        val offline = desktop.offline.LocalOffline.current
-        val keptNow = com.prism.music.download.PlaylistDownloads.keepKey(listId) in PrismDesktopTheme.settings.behavior.keptPlaylists
+        val pageTitle = list.title.ifBlank { initialTitle }
+        val keptNow = com.prism.music.download.PlaylistDownloads.keepKey(listId) in settings.behavior.keptPlaylists
         LaunchedEffect(listId, songs, keptNow) { offline?.kept?.fromPage(listId, songs) }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(Modifier.weight(1f)) {
+        val resolvedPrefs = rememberCollectionPrefs(prefs)
+        val controls = remember(listId, resolvedPrefs) {
+            CollectionControlsState(
+                sortKey = collectionSortKeyForPlaylist(listId),
+                prefs = resolvedPrefs,
+                initialShowGenres = settings.behavior.playlistGenres,
+                initialSongsOnly = settings.behavior.playlistSongsOnly,
+                initialShowAlbums = settings.view.downloadsAlbums,
+            )
+        }
+        LaunchedEffect(settings.behavior.playlistGenres) {
+            if (controls.showGenres != settings.behavior.playlistGenres) {
+                controls.showGenres = settings.behavior.playlistGenres
+                if (!controls.showGenres) {
+                    controls.genreFilter = null
+                    if (controls.groupByGenre) controls.toggleGroupByGenre()
+                }
+            }
+        }
+        LaunchedEffect(settings.behavior.playlistSongsOnly) {
+            if (controls.songsOnly != settings.behavior.playlistSongsOnly) controls.songsOnly = settings.behavior.playlistSongsOnly
+        }
+        LaunchedEffect(settings.view.downloadsAlbums) {
+            if (controls.showAlbums != settings.view.downloadsAlbums) controls.showAlbums = settings.view.downloadsAlbums
+        }
+        fun setShowGenres(on: Boolean) {
+            controls.showGenres = on
+            if (!on) {
+                controls.genreFilter = null
+                if (controls.groupByGenre) controls.toggleGroupByGenre()
+            }
+            settingsRepo?.setPlaylistGenres(on)
+        }
+        fun setSongsOnly(on: Boolean) {
+            controls.songsOnly = on
+            settingsRepo?.setPlaylistSongsOnly(on)
+        }
+        fun setShowAlbums(on: Boolean) {
+            controls.showAlbums = on
+            settingsRepo?.setDownloadsAlbums(on)
+        }
+        val genresOn = songs.size > 1 && controls.showGenres
+        LaunchedEffect(songs, genresOn) {
+            if (!genresOn) {
+                controls.genreFilter = null
+                return@LaunchedEffect
+            }
+            var found = emptyMap<String, String>()
+            listening.genres(songs) { batch ->
+                found = found + batch
+                controls.genres = found
+            }
+        }
+        val explicit = settings.behavior.explicitContent
+        val kindChips = remember(songs, videoSaved) { desktop.ui.offline.DownloadKind.worthShowing(songs, videoSaved) }
+        LaunchedEffect(kindChips) {
+            if (!kindChips && controls.downloadKind != desktop.ui.offline.DownloadKind.ALL) {
+                controls.downloadKind = desktop.ui.offline.DownloadKind.ALL
+            }
+        }
+        val shownSongs = remember(songs, controls.query, controls.sort, controls.genreFilter, controls.songsOnly, controls.downloadKind, controls.genres, explicit, spellings) {
+            visibleCollectionSongs(songs, controls, explicit, videoSaved, spellings)
+        }
+        val genreCounts = remember(songs, controls.genres, controls.songsOnly) {
+            collectionGenreCounts(songs, controls.songsOnly, controls::genresOf)
+        }
+        val sortable = songs.size > 1
+        val showGenres = controls.showGenres
+        val grouped = controls.groupByGenre && showGenres
+        val dedupScope = DedupScope.PLAYLISTS
+        var expandedDedup by remember(listId) { mutableStateOf(emptySet<String>()) }
+        val dedup = rememberDedupList(shownSongs, dedupScope, expanded = expandedDedup)
+        val dedupOutdated = rememberDedupOutdated(dedupController)
+        var dedupSheet by remember { mutableStateOf(false) }
+        val playable = remember(shownSongs, dedup) { dedup.queue(shownSongs.filter { !it.unavailable }) }
+        val hasDedupOverride = settings.behavior.dedup.overrides.split(',').any { it.startsWith("${dedupScope.setting}:") }
+
+        val selection = remember(listId) { SongSelection() }
+        val selectScope = remember(listId) { SelectScope() }
+        val selectionRemover: SelectionRemover? =
+            if (plain) {
+                SelectionRemover(pageTitle, asks = false) { picked ->
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            own.playlists.removeAll(listId, picked.mapTo(HashSet()) { it.id })
+                        }
+                        reordered = null
+                    }
+                }
+            } else null
+        LaunchedEffect(listId, controls.query, controls.sort, controls.genreFilter, controls.groupByGenre, controls.songsOnly, controls.downloadKind) {
+            selection.clear()
+        }
+
+        var rearranging by remember(listId) { mutableStateOf(false) }
+        var rearrangeUndo by remember(listId) { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+        LaunchedEffect(rearrangeUndo) {
+            if (rearrangeUndo != null) {
+                delay(8_000)
+                rearrangeUndo = null
+            }
+        }
+        LaunchedEffect(controls.songsOnly) { if (controls.songsOnly && rearranging) rearranging = false }
+        val rearrangeBase = plain && songs.size > 1 && !controls.songsOnly
+        fun reorderTo(order: List<Song>): Boolean {
+            val before = reordered ?: rawSongs
+            val moved = movedSong(before, order) ?: return false
+            val ok = runCatching { own.playlists.reorder(listId, order) }.isSuccess
+            if (!ok) {
+                songActions.onMessage(tr(R.string.try_again_in_a_moment))
+                return false
+            }
+            reordered = order
+            return true
+        }
+        fun moveSong(songId: String, to: Int) {
+            val current = reordered ?: rawSongs
+            val from = current.indexOfFirst { it.id == songId }
+            if (from < 0) return
+            val after = moveSongTo(current, songId, to) ?: return
+            if (!reorderTo(after)) return
+            rearrangeUndo = tr(R.string.moved, current[from].title) to {
+                moveSongTo(reordered ?: rawSongs, songId, from)?.let { reorderTo(it) }
+            }
+        }
+        fun startRearranging() {
+            if (rearrangeBlock(plain, list.smart != null, songs, controls.songsOnly, false, false) == RearrangeBlock.NONE) {
+                controls.resetForRearrange()
+                selection.clear()
+                rearranging = true
+            }
+        }
+
+        val art = list.item().thumbnail
+        val shareTarget = collectionShareTarget(
+            ShareCollectionType.PRISM, listId, pageTitle,
+            art = art, songs = songs,
+        )
+        var sharing by remember { mutableStateOf(false) }
+        var selectionShareTarget by remember { mutableStateOf<ShareTarget?>(null) }
+        var menuOpen by remember { mutableStateOf(false) }
+        var sortMenuOpen by remember { mutableStateOf(false) }
+        val downloadsMap: Map<String, desktop.offline.DownloadInfo> by (
+            offline?.downloads?.downloads?.collectAsState()
+                ?: remember { mutableStateOf(emptyMap<String, desktop.offline.DownloadInfo>()) }
+            )
+        val skips by (offline?.downloads?.skips?.collectAsState() ?: remember { mutableStateOf(emptySet<String>()) })
+        val downloadable = remember(songs) { songs.filter { !it.unavailable } }
+        val allDownloaded = remember(downloadable, downloadsMap, skips) {
+            downloadable.isNotEmpty() && com.prism.music.download.PlaylistDownloads.allDownloaded(downloadable, skips, emptyMap()) {
+                downloadsMap[it]?.state == desktop.offline.DownloadState.DONE
+            }
+        }
+        val rowSongs = if (grouped) shownSongs else dedup.lines.map { it.song }
+        val selectableSongs = rowSongs
+        androidx.compose.runtime.SideEffect {
+            selectScope.songs = selectableSongs
+            selectScope.remover = if (rearranging) null else selectionRemover
+        }
+        val selectIndexById = remember(selectableSongs) {
+            buildMap { selectableSongs.forEachIndexed { i, s -> if (s.id !in this) put(s.id, i) } }
+        }
+        val genreSections = remember(shownSongs, controls.genres, grouped) {
+            if (!grouped) emptyList()
+            else shownSongs
+                .flatMap { s -> controls.genresOf(s.id).ifEmpty { listOf(tr(R.string.sorting)) }.map { it to s } }
+                .groupBy({ it.first }, { it.second }).toList().sortedByDescending { it.second.size }
+        }
+
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth()) {
                 Text(
-                    text = list.title.ifBlank { initialTitle },
+                    text = pageTitle,
                     style = MaterialTheme.typography.displaySmall,
                     color = colors.material.onSurface,
                     maxLines = 2,
@@ -630,14 +858,18 @@ fun SmartPlaylistScreen(
                     color = colors.material.onSurfaceVariant,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (playable.isNotEmpty()) {
                     PrimaryActionButton(
                         label = tr(R.string.widget_play),
                         icon = PrismIcons.Play,
                         onClick = { onPlaySongs(playable, 0) },
                         tag = "smart_play",
-                        outlined = PrismDesktopTheme.settings.shapes.playOutlined,
+                        outlined = settings.shapes.playOutlined,
                     )
                     SecondaryActionButton(
                         label = tr(R.string.shuffle),
@@ -646,11 +878,14 @@ fun SmartPlaylistScreen(
                         tag = "smart_shuffle",
                     )
                 }
-                // desktop/offline (B22, B23): a Prism playlist's Download and explicit Keep downloaded (already a kept one
-                // downloads newly added songs by itself, with fromPage below).
-                desktop.ui.offline.DownloadListButton(playable, listId, "smart_download")
+                desktop.ui.offline.DownloadListButton(downloadable, listId, "smart_download")
                 desktop.ui.offline.PlaylistKeepButton(listId, "smart_keep")
-                // Deleting one made on the phone would take it off the phone too: that's done there.
+                SecondaryActionButton(
+                    label = tr(R.string.share),
+                    icon = PhoneIcons.named("Share"),
+                    onClick = { sharing = true },
+                    tag = "smart_share",
+                )
                 if (!plain) SecondaryActionButton(
                     label = tr(R.string.edit_rules),
                     icon = PrismIcons.Plus,
@@ -663,6 +898,58 @@ fun SmartPlaylistScreen(
                     onClick = { confirmDelete = true },
                     tag = "smart_delete",
                 )
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(PrismDesktopTheme.shapes.pill)
+                            .border(1.dp, colors.chipBorder, PrismDesktopTheme.shapes.pill)
+                            .background(colors.tileSurface)
+                            .clickable { menuOpen = true }
+                            .testTag("smart_menu"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(PrismIcons.MoreVert, tr(R.string.d_playlist_options), Modifier.size(18.dp), tint = colors.material.onSurface)
+                    }
+                    val pin = OwnSections.pinFor(false, listId, pageTitle, art)
+                    PlayActionsMenu(
+                        expanded = menuOpen,
+                        onDismiss = { menuOpen = false },
+                        onPlay = if (playable.isNotEmpty()) ({ onPlaySongs(playable, 0) }) else null,
+                        onShuffle = if (playable.isNotEmpty()) ({ onShuffleSongs?.invoke(playable) ?: onPlaySongs(playable.shuffled(), 0) }) else null,
+                        onPlayNext = onPlayNextSongs?.let { f -> { f(playable) } },
+                        onAddToQueue = onAddToQueueSongs?.let { f -> { f(playable) } },
+                        onAddToPlaylist = onAddToPlaylistSongs?.let { f -> { f(playable) } },
+                        onCopyAsPrism = onCopyAsPrism?.let { f -> { f(pageTitle, songs) } },
+                        pinToHome = onSetHomeLayout?.let { set ->
+                            PlayPinAction(settings.home.layout, pin, set, canTile = OwnSections.canTile(pin.key))
+                        },
+                        onDownload = if (offline != null && downloadable.isNotEmpty()) {
+                            {
+                                if (allDownloaded) offline.downloads.removeMany(downloadable.map { it.id })
+                                else offline.downloads.downloadAll(downloadable)
+                            }
+                        } else null,
+                        allDownloaded = allDownloaded,
+                        onToggleKeepDownloaded = if (offline != null) {
+                            { offline.keepPlaylist(listId, !keptNow) }
+                        } else null,
+                        keptDownloaded = keptNow,
+                        share = shareTarget,
+                        onShareDialog = { sharing = true },
+                        onRearrange = if (rearrangeBase) ({ startRearranging() }) else null,
+                        onEditRules = if (!plain) ({ editing = true }) else null,
+                        onEditDetails = if (plain) ({ if (onRename != null) onRename(pageTitle) else { renaming = true } }) else null,
+                        onDelete = if (!plain) ({ confirmDelete = true }) else null,
+                        onExclusions = onToggleExclusion,
+                        excluded = excluded,
+                        onToggleLibraryPin = onToggleLibraryPin,
+                        libraryPinned = libraryPinned,
+                        onHideFromLibrary = onHideFromLibrary,
+                        onMoveToFolder = onMoveToFolder,
+                        onDedupManager = dedupController?.let { { dedupSheet = true } },
+                    )
+                }
             }
         }
 
@@ -673,6 +960,34 @@ fun SmartPlaylistScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.material.onSurfaceVariant,
                 modifier = Modifier.testTag("smart_playlist_unmeasured"),
+            )
+        }
+
+        if (selection.selecting) {
+            SelectionBar(
+                selection = selection,
+                modifier = Modifier.padding(top = 6.dp),
+                likedIds = songActions.likedIds,
+                downloaded = { s -> downloadsMap[s.id]?.state == desktop.offline.DownloadState.DONE },
+                onPlayNext = onPlayNextSongs,
+                onAddToQueue = onAddToQueueSongs,
+                onAddToPlaylist = onAddToPlaylistSongs,
+                onAddTag = onAddTagSongs,
+                onSetLiked = if (songActions.enabled) {
+                    { list2, like -> list2.forEach { s -> if ((s.id in songActions.likedIds) != like) songActions.onToggleLike(s) } }
+                } else null,
+                onDownload = if (offline != null) {
+                    { list2, get -> if (get) offline.downloads.downloadAll(list2) else offline.downloads.removeMany(list2.map { it.id }) }
+                } else null,
+                onShare = { list2 ->
+                    selectionShareTarget = shareTarget.copy(
+                        title = pageTitle,
+                        subtitle = trp(R.plurals.n_songs, list2.size, list2.size),
+                        url = null, songs = list2, playlistId = null, privacy = null,
+                    )
+                },
+                onCopy = { list2 -> SongLinks.toClipboard(SelectionPlan.copyText(list2, settings.shareYoutubeLinks)) },
+                youtubeLinks = settings.shareYoutubeLinks,
             )
         }
 
@@ -687,26 +1002,195 @@ fun SmartPlaylistScreen(
                 modifier = Modifier.weight(1f),
             )
         } else {
+            if (!rearranging) {
+                CollectionControlsBar(
+                    query = controls.query,
+                    onQueryChange = { controls.query = it },
+                    searchHint = tr(R.string.search_in, pageTitle),
+                    showSearch = true,
+                    showSearchField = true,
+                    showSortButton = true,
+                    sortActive = controls.sort != CollectionSort.DEFAULT || controls.groupByGenre || controls.songsOnly,
+                    sortMenuExpanded = sortMenuOpen,
+                    onOpenSort = { sortMenuOpen = true },
+                    onDismissSort = { sortMenuOpen = false },
+                    sortMenu = {
+                        CollectionSortMenuContent(
+                            sortable = sortable,
+                            isDownloads = false,
+                            showGenres = showGenres,
+                            currentSort = controls.sort,
+                            onPickSort = controls::pickSort,
+                            groupByGenre = controls.groupByGenre,
+                            onToggleGroupByGenre = { controls.toggleGroupByGenre() },
+                            onToggleShowGenres = { setShowGenres(!controls.showGenres) },
+                            canFilterSongsOnly = true,
+                            songsOnly = controls.songsOnly,
+                            onToggleSongsOnly = { setSongsOnly(!controls.songsOnly) },
+                            showAlbums = controls.showAlbums,
+                            onToggleShowAlbums = { setShowAlbums(!controls.showAlbums) },
+                            dedupEnabled = dedup.enabled,
+                            hasDedupOverride = hasDedupOverride,
+                            onToggleDedup = { dedupController?.setOverride(dedupScope, !dedup.enabled) },
+                            onInheritDedup = { dedupController?.setOverride(dedupScope, null) },
+                            onClose = { sortMenuOpen = false },
+                        )
+                    },
+                )
+                if (kindChips) DownloadKindChips(controls.downloadKind, { controls.downloadKind = it })
+                CollectionGenreChips(
+                    counts = genreCounts,
+                    picked = controls.genreFilter,
+                    tagPrefix = "smart",
+                    onPick = { controls.genreFilter = it },
+                )
+                if (dedup.enabled && dedupOutdated) DedupOutdatedLine(enabled = true, modifier = Modifier.padding(vertical = 2.dp))
+            }
+            if (rearrangeUndo != null) {
+                RearrangeUndoBar(
+                    message = rearrangeUndo!!.first,
+                    onUndo = { rearrangeUndo?.second?.invoke(); rearrangeUndo = null },
+                    onDismiss = { rearrangeUndo = null },
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
             // Only the rows on screen: a phone's playlist can hold thousands.
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("smart_songs"),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                itemsIndexed(songs) { idx, song ->
-                    TrackRow(
-                        index = idx,
-                        song = song,
-                        showIndex = true,
-                        showCover = true,
-                        listSize = songs.size,
-                        onClick = {
+                if (rearranging) {
+                    item(key = "rearrange_bar") {
+                        RearrangeTopBar(onDone = { rearranging = false; rearrangeUndo = null; selection.clear() })
+                    }
+                    itemsIndexed(songs, key = { i, s -> "r:${s.id}:$i" }) { idx, song ->
+                        CollectionTrackRow(
+                            index = idx,
+                            song = song,
+                            showIndex = true,
+                            showCover = true,
+                            listSize = songs.size,
+                            onClick = {
+                                val playIdx = playable.indexOfFirst { it.id == song.id }
+                                if (playIdx >= 0) tap(playable, playIdx)
+                            },
+                            onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { onNavigate(Route.Artist(it, ref.name)) } },
+                            songActions = songActions,
+                            selection = selection,
+                            selectIndex = selectIndexById[song.id] ?: idx,
+                            selectableSongs = selectableSongs,
+                            selectScope = selectScope,
+                            reordering = true,
+                            canMoveUp = idx > 0,
+                            canMoveDown = idx < songs.lastIndex,
+                            onMoveUp = { moveSong(song.id, idx - 1) },
+                            onMoveDown = { moveSong(song.id, idx + 1) },
+                            extraActions = buildList {
+                                val current = reordered ?: rawSongs
+                                val at = current.indexOfFirst { it.id == song.id }
+                                if (at > 0) add(SongMenuExtra(tr(R.string.move_to_top), { moveSong(song.id, 0) }, tag = "song_menu_move_top"))
+                                if (at in 0 until current.lastIndex) add(SongMenuExtra(tr(R.string.move_to_bottom), { moveSong(song.id, current.lastIndex) }, tag = "song_menu_move_bottom"))
+                            },
+                            modifier = Modifier.testTag("smart_song_${song.id}"),
+                        )
+                    }
+                } else if (shownSongs.isEmpty()) {
+                    item {
+                        ScreenEmptyState(
+                            title = if (controls.query.isNotBlank()) tr(R.string.no_matches) else tr(R.string.nothing_found),
+                            tag = "smart_no_matches",
+                            modifier = Modifier.fillMaxWidth().height(180.dp),
+                        )
+                    }
+                } else if (grouped) {
+                    genreSections.forEach { (g, sectionSongs) ->
+                        item(key = "h:$g") {
+                            Text(
+                                text = com.prism.music.data.meta.Genres.shown(g),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.material.primary,
+                                modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        itemsIndexed(sectionSongs, key = { i, s -> "g:$g:${s.id}:$i" }) { gi, song ->
                             val playIdx = playable.indexOfFirst { it.id == song.id }
-                            if (playIdx >= 0) tap(playable, playIdx)
-                        },
-                        onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { onNavigate(Route.Artist(it, ref.name)) } },
-                        songActions = songActions,
-                        modifier = Modifier.testTag("smart_song_${song.id}"),
-                    )
+                            CollectionTrackRow(
+                                index = gi,
+                                song = song,
+                                showIndex = true,
+                                showCover = true,
+                                listSize = sectionSongs.size,
+                                onClick = { if (playIdx >= 0) tap(playable, playIdx) },
+                                onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { onNavigate(Route.Artist(it, ref.name)) } },
+                                songActions = songActions,
+                                selection = selection,
+                                selectIndex = selectIndexById[song.id] ?: gi,
+                                selectableSongs = selectableSongs,
+                                selectScope = selectScope,
+                                modifier = Modifier.testTag("smart_song_${song.id}"),
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(dedup.lines, key = { i, line -> "${line.song.id}:$i" }) { idx, line ->
+                        val song = line.song
+                        val remove = if (plain) SongMenuExtra(
+                            label = tr(R.string.remove_from_this_playlist),
+                            onClick = {
+                                scope.launch {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        own.playlists.remove(listId, song.id)
+                                    }
+                                    reordered = null
+                                }
+                            },
+                            tag = "song_menu_remove_playlist_extra",
+                        ) else null
+                        val extra = buildList {
+                            if (line.isGroup && line.groupId != null) add(
+                                SongMenuExtra(
+                                    label = line.groupActionLabel(expandedDedup) ?: tr(R.string.dedup_off),
+                                    onClick = { expandedDedup = toggleDedupGroup(expandedDedup, line.groupId) },
+                                    tag = "dedup_group_action_${song.id}",
+                                ),
+                            )
+                            if (remove != null) add(remove)
+                        }
+                        val badge = line.badgeText()
+                        val badgeTag = when {
+                            line.representative && line.groupId != null -> "dedup_expand_${line.groupId}"
+                            line.alternative -> "dedup_alternative_${song.id}"
+                            else -> ""
+                        }
+                        val badgeClick: (() -> Unit)? = if (line.isGroup && line.groupId != null) {
+                            { expandedDedup = toggleDedupGroup(expandedDedup, line.groupId) }
+                        } else null
+                        CollectionTrackRow(
+                            index = idx,
+                            song = song,
+                            showIndex = true,
+                            showCover = true,
+                            listSize = dedup.lines.size,
+                            onClick = {
+                                val list2 = if (line.alternative) shownSongs.filter { !it.unavailable } else playable
+                                val playIdx = list2.indexOfFirst { it.id == song.id }
+                                if (playIdx >= 0) tap(list2, playIdx)
+                            },
+                            onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { onNavigate(Route.Artist(it, ref.name)) } },
+                            songActions = songActions,
+                            extraActions = extra,
+                            showAlbum = controls.showAlbums && !line.alternative && !line.representative,
+                            representative = line.representative,
+                            badgeText = badge,
+                            onBadgeClick = badgeClick,
+                            badgeTag = badgeTag,
+                            selection = selection,
+                            selectIndex = selectIndexById[song.id] ?: idx,
+                            selectableSongs = selectableSongs,
+                            selectScope = selectScope,
+                            modifier = Modifier.testTag("smart_song_${song.id}"),
+                        )
+                    }
                 }
                 item { Spacer(Modifier.height(spacing.lg)) }
             }
@@ -720,6 +1204,23 @@ fun SmartPlaylistScreen(
             currentSongId = currentSongId,
             onSaved = { editing = false },
             onDismiss = { editing = false },
+        )
+    }
+
+    if (renaming && list != null) {
+        PlaylistNameDialog(
+            title = tr(R.string.rename),
+            confirmLabel = tr(R.string.save),
+            initialName = list.title,
+            onConfirm = { newTitle ->
+                renaming = false
+                scope.launch {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        own.playlists.rename(listId, newTitle, list.description)
+                    }
+                }
+            },
+            onDismiss = { renaming = false },
         )
     }
 
@@ -852,6 +1353,7 @@ fun TagPickerDialog(
 }
 
 /** Tag detail page: lists songs with [tag], lets you play, shuffle, rename, or delete the tag. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagScreen(
     tag: String,
@@ -865,19 +1367,156 @@ fun TagScreen(
     modifier: Modifier = Modifier,
     /** The tag has another name now: the page's place in the history takes it too. */
     onRenamed: (String) -> Unit = {},
+    listening: desktop.data.ListeningData = desktop.data.ListeningData.None,
+    prefs: CollectionPrefs? = null,
+    videoSaved: (Song) -> Boolean = { false },
+    spellings: Map<String, String> = emptyMap(),
+    onPlayNextSongs: ((List<Song>) -> Unit)? = null,
+    onAddToQueueSongs: ((List<Song>) -> Unit)? = null,
+    onAddToPlaylistSongs: ((List<Song>) -> Unit)? = null,
+    onAddTagSongs: ((List<Song>) -> Unit)? = null,
+    onCopyAsPrism: ((String, List<Song>) -> Unit)? = null,
 ) {
     val tap = onPlayTapped ?: onPlaySongs
     val colors = PrismDesktopTheme.colors
     val spacing = PrismDesktopTheme.spacing
+    val settings = PrismDesktopTheme.settings
+    val settingsRepo = LocalSettingsRepository.current
     val scope = rememberCoroutineScope()
+    val offline = desktop.offline.LocalOffline.current
+    val dedupController = LocalDedup.current
 
     var currentTag by remember(tag) { mutableStateOf(tag) }
     // Null until they are read: nothing is said about an empty tag before then.
     val loaded by remember(own, currentTag) { own.tagSongs(currentTag) }.collectAsState(null as List<Song>?)
     val songs = loaded.orEmpty()
-    val playable = remember(songs) { songs.filter { !it.unavailable } }
+    val pageTitle = currentTag
     var renaming by remember(tag) { mutableStateOf(false) }
     var confirmDelete by remember(tag) { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    var selectionShareTarget by remember { mutableStateOf<ShareTarget?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var dedupSheet by remember { mutableStateOf(false) }
+
+    val resolvedPrefs = rememberCollectionPrefs(prefs)
+    val controls = remember(currentTag, resolvedPrefs) {
+        CollectionControlsState(
+            sortKey = collectionSortKeyForTag(currentTag),
+            prefs = resolvedPrefs,
+            initialShowGenres = settings.behavior.playlistGenres,
+            initialSongsOnly = settings.behavior.playlistSongsOnly,
+            initialShowAlbums = settings.view.downloadsAlbums,
+        )
+    }
+    LaunchedEffect(settings.behavior.playlistGenres) {
+        if (controls.showGenres != settings.behavior.playlistGenres) {
+            controls.showGenres = settings.behavior.playlistGenres
+            if (!controls.showGenres) {
+                controls.genreFilter = null
+                if (controls.groupByGenre) controls.toggleGroupByGenre()
+            }
+        }
+    }
+    LaunchedEffect(settings.behavior.playlistSongsOnly) {
+        if (controls.songsOnly != settings.behavior.playlistSongsOnly) controls.songsOnly = settings.behavior.playlistSongsOnly
+    }
+    fun setShowGenres(on: Boolean) {
+        controls.showGenres = on
+        if (!on) {
+            controls.genreFilter = null
+            if (controls.groupByGenre) controls.toggleGroupByGenre()
+        }
+        settingsRepo?.setPlaylistGenres(on)
+    }
+    fun setSongsOnly(on: Boolean) {
+        controls.songsOnly = on
+        settingsRepo?.setPlaylistSongsOnly(on)
+    }
+    fun setShowAlbums(on: Boolean) {
+        controls.showAlbums = on
+        settingsRepo?.setDownloadsAlbums(on)
+    }
+    val genresOn = songs.size > 1 && controls.showGenres
+    LaunchedEffect(songs, genresOn) {
+        if (!genresOn) {
+            controls.genreFilter = null
+            return@LaunchedEffect
+        }
+        var found = emptyMap<String, String>()
+        listening.genres(songs) { batch ->
+            found = found + batch
+            controls.genres = found
+        }
+    }
+    val explicit = settings.behavior.explicitContent
+    val kindChips = remember(songs, videoSaved) { desktop.ui.offline.DownloadKind.worthShowing(songs, videoSaved) }
+    LaunchedEffect(kindChips) {
+        if (!kindChips && controls.downloadKind != desktop.ui.offline.DownloadKind.ALL) {
+            controls.downloadKind = desktop.ui.offline.DownloadKind.ALL
+        }
+    }
+    val shownSongs = remember(songs, controls.query, controls.sort, controls.genreFilter, controls.songsOnly, controls.downloadKind, controls.genres, explicit, spellings) {
+        visibleCollectionSongs(songs, controls, explicit, videoSaved, spellings)
+    }
+    val genreCounts = remember(songs, controls.genres, controls.songsOnly) {
+        collectionGenreCounts(songs, controls.songsOnly, controls::genresOf)
+    }
+    val sortable = songs.size > 1
+    val showGenres = controls.showGenres
+    val grouped = controls.groupByGenre && showGenres
+    val dedupScope = DedupScope.PLAYLISTS
+    var expandedDedup by remember(currentTag) { mutableStateOf(emptySet<String>()) }
+    val dedup = rememberDedupList(shownSongs, dedupScope, expanded = expandedDedup)
+    val dedupOutdated = rememberDedupOutdated(dedupController)
+    val playable = remember(shownSongs, dedup) { dedup.queue(shownSongs.filter { !it.unavailable }) }
+    val hasDedupOverride = settings.behavior.dedup.overrides.split(',').any { it.startsWith("${dedupScope.setting}:") }
+
+    val selection = remember(currentTag) { SongSelection() }
+    val selectScope = remember(currentTag) { SelectScope() }
+    val selectionRemover = remember(currentTag) {
+        SelectionRemover(currentTag, asks = false, label = tr(R.string.remove_this_tag)) { picked ->
+            scope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    own.untag(currentTag, picked.map { it.id })
+                }
+            }
+        }
+    }
+    LaunchedEffect(currentTag, controls.query, controls.sort, controls.genreFilter, controls.groupByGenre, controls.songsOnly, controls.downloadKind) {
+        selection.clear()
+    }
+
+    val shareTarget = collectionShareTarget(
+        ShareCollectionType.TAG, currentTag, pageTitle,
+        art = songs.firstOrNull()?.thumbnail, songs = songs,
+    )
+    val downloadsMap: Map<String, desktop.offline.DownloadInfo> by (
+        offline?.downloads?.downloads?.collectAsState()
+            ?: remember { mutableStateOf(emptyMap<String, desktop.offline.DownloadInfo>()) }
+        )
+    val skips by (offline?.downloads?.skips?.collectAsState() ?: remember { mutableStateOf(emptySet<String>()) })
+    val downloadable = remember(songs) { songs.filter { !it.unavailable } }
+    val allDownloaded = remember(downloadable, downloadsMap, skips) {
+        downloadable.isNotEmpty() && com.prism.music.download.PlaylistDownloads.allDownloaded(downloadable, skips, emptyMap()) {
+            downloadsMap[it]?.state == desktop.offline.DownloadState.DONE
+        }
+    }
+    val rowSongs = if (grouped) shownSongs else dedup.lines.map { it.song }
+    val selectableSongs = rowSongs
+    androidx.compose.runtime.SideEffect {
+        selectScope.songs = selectableSongs
+        selectScope.remover = selectionRemover
+    }
+    val selectIndexById = remember(selectableSongs) {
+        buildMap { selectableSongs.forEachIndexed { i, s -> if (s.id !in this) put(s.id, i) } }
+    }
+    val genreSections = remember(shownSongs, controls.genres, grouped) {
+        if (!grouped) emptyList()
+        else shownSongs
+            .flatMap { s -> controls.genresOf(s.id).ifEmpty { listOf(tr(R.string.sorting)) }.map { it to s } }
+            .groupBy({ it.first }, { it.second }).toList().sortedByDescending { it.second.size }
+    }
 
     Column(
         modifier = modifier
@@ -885,14 +1524,10 @@ fun TagScreen(
             .padding(horizontal = spacing.xl, vertical = spacing.md)
             .testTag("screen_tag"),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth()) {
                 Text(
-                    text = currentTag,
+                    text = pageTitle,
                     style = MaterialTheme.typography.displaySmall,
                     color = colors.material.onSurface,
                     maxLines = 2,
@@ -904,14 +1539,18 @@ fun TagScreen(
                     color = colors.material.onSurfaceVariant,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (playable.isNotEmpty()) {
                     PrimaryActionButton(
                         label = tr(R.string.widget_play),
                         icon = PrismIcons.Play,
                         onClick = { onPlaySongs(playable, 0) },
                         tag = "tag_play",
-                        outlined = PrismDesktopTheme.settings.shapes.playOutlined,
+                        outlined = settings.shapes.playOutlined,
                     )
                     SecondaryActionButton(
                         label = tr(R.string.shuffle),
@@ -920,6 +1559,7 @@ fun TagScreen(
                         tag = "tag_shuffle",
                     )
                 }
+                desktop.ui.offline.DownloadListButton(downloadable, null, "tag_download")
                 SecondaryActionButton(
                     label = tr(R.string.rename),
                     icon = PrismIcons.Plus,
@@ -932,7 +1572,77 @@ fun TagScreen(
                     onClick = { confirmDelete = true },
                     tag = "tag_delete",
                 )
+                SecondaryActionButton(
+                    label = tr(R.string.share),
+                    icon = PhoneIcons.named("Share"),
+                    onClick = { sharing = true },
+                    tag = "tag_share",
+                )
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(PrismDesktopTheme.shapes.pill)
+                            .border(1.dp, colors.chipBorder, PrismDesktopTheme.shapes.pill)
+                            .background(colors.tileSurface)
+                            .clickable { menuOpen = true }
+                            .testTag("tag_menu"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(PrismIcons.MoreVert, tr(R.string.d_playlist_options), Modifier.size(18.dp), tint = colors.material.onSurface)
+                    }
+                    PlayActionsMenu(
+                        expanded = menuOpen,
+                        onDismiss = { menuOpen = false },
+                        onPlay = if (playable.isNotEmpty()) ({ onPlaySongs(playable, 0) }) else null,
+                        onShuffle = if (playable.isNotEmpty()) ({ onShuffleSongs?.invoke(playable) ?: onPlaySongs(playable.shuffled(), 0) }) else null,
+                        onPlayNext = onPlayNextSongs?.let { f -> { f(playable) } },
+                        onAddToQueue = onAddToQueueSongs?.let { f -> { f(playable) } },
+                        onAddToPlaylist = onAddToPlaylistSongs?.let { f -> { f(playable) } },
+                        onCopyAsPrism = onCopyAsPrism?.let { f -> { f(pageTitle, songs) } },
+                        onDownload = if (offline != null && downloadable.isNotEmpty()) {
+                            {
+                                if (allDownloaded) offline.downloads.removeMany(downloadable.map { it.id })
+                                else offline.downloads.downloadAll(downloadable)
+                            }
+                        } else null,
+                        allDownloaded = allDownloaded,
+                        share = shareTarget,
+                        onShareDialog = { sharing = true },
+                        onRenameTag = { renaming = true },
+                        onDeleteTag = { confirmDelete = true },
+                        onDedupManager = dedupController?.let { { dedupSheet = true } },
+                    )
+                }
             }
+        }
+
+        if (selection.selecting) {
+            SelectionBar(
+                selection = selection,
+                modifier = Modifier.padding(top = 6.dp),
+                likedIds = songActions.likedIds,
+                downloaded = { s -> downloadsMap[s.id]?.state == desktop.offline.DownloadState.DONE },
+                onPlayNext = onPlayNextSongs,
+                onAddToQueue = onAddToQueueSongs,
+                onAddToPlaylist = onAddToPlaylistSongs,
+                onAddTag = onAddTagSongs,
+                onSetLiked = if (songActions.enabled) {
+                    { list2, like -> list2.forEach { s -> if ((s.id in songActions.likedIds) != like) songActions.onToggleLike(s) } }
+                } else null,
+                onDownload = if (offline != null) {
+                    { list2, get -> if (get) offline.downloads.downloadAll(list2) else offline.downloads.removeMany(list2.map { it.id }) }
+                } else null,
+                onShare = { list2 ->
+                    selectionShareTarget = shareTarget.copy(
+                        title = pageTitle,
+                        subtitle = trp(R.plurals.n_songs, list2.size, list2.size),
+                        url = null, songs = list2, playlistId = null, privacy = null,
+                    )
+                },
+                onCopy = { list2 -> SongLinks.toClipboard(SelectionPlan.copyText(list2, settings.shareYoutubeLinks)) },
+                youtubeLinks = settings.shareYoutubeLinks,
+            )
         }
 
         Spacer(Modifier.height(spacing.md))
@@ -945,25 +1655,147 @@ fun TagScreen(
                 modifier = Modifier.weight(1f),
             )
         } else {
+            CollectionControlsBar(
+                query = controls.query,
+                onQueryChange = { controls.query = it },
+                searchHint = tr(R.string.search_in, pageTitle),
+                showSearch = true,
+                showSearchField = true,
+                showSortButton = true,
+                sortActive = controls.sort != CollectionSort.DEFAULT || controls.groupByGenre || controls.songsOnly,
+                sortMenuExpanded = sortMenuOpen,
+                onOpenSort = { sortMenuOpen = true },
+                onDismissSort = { sortMenuOpen = false },
+                sortMenu = {
+                    CollectionSortMenuContent(
+                        sortable = sortable,
+                        isDownloads = false,
+                        showGenres = showGenres,
+                        currentSort = controls.sort,
+                        onPickSort = controls::pickSort,
+                        groupByGenre = controls.groupByGenre,
+                        onToggleGroupByGenre = { controls.toggleGroupByGenre() },
+                        onToggleShowGenres = { setShowGenres(!controls.showGenres) },
+                        canFilterSongsOnly = true,
+                        songsOnly = controls.songsOnly,
+                        onToggleSongsOnly = { setSongsOnly(!controls.songsOnly) },
+                        showAlbums = controls.showAlbums,
+                        onToggleShowAlbums = { setShowAlbums(!controls.showAlbums) },
+                        dedupEnabled = dedup.enabled,
+                        hasDedupOverride = hasDedupOverride,
+                        onToggleDedup = { dedupController?.setOverride(dedupScope, !dedup.enabled) },
+                        onInheritDedup = { dedupController?.setOverride(dedupScope, null) },
+                        onClose = { sortMenuOpen = false },
+                    )
+                },
+            )
+            if (kindChips) DownloadKindChips(controls.downloadKind, { controls.downloadKind = it })
+            CollectionGenreChips(
+                counts = genreCounts,
+                picked = controls.genreFilter,
+                tagPrefix = "tag",
+                onPick = { controls.genreFilter = it },
+            )
+            if (dedup.enabled && dedupOutdated) DedupOutdatedLine(enabled = true, modifier = Modifier.padding(vertical = 2.dp))
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("tag_songs"),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                itemsIndexed(songs) { idx, song ->
-                    TrackRow(
-                        index = idx,
-                        song = song,
-                        showIndex = true,
-                        showCover = true,
-                        listSize = songs.size,
-                        onClick = {
+                if (shownSongs.isEmpty()) {
+                    item {
+                        ScreenEmptyState(
+                            title = if (controls.query.isNotBlank()) tr(R.string.no_matches) else tr(R.string.nothing_found),
+                            tag = "tag_no_matches",
+                            modifier = Modifier.fillMaxWidth().height(180.dp),
+                        )
+                    }
+                } else if (grouped) {
+                    genreSections.forEach { (g, sectionSongs) ->
+                        item(key = "h:$g") {
+                            Text(
+                                text = com.prism.music.data.meta.Genres.shown(g),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.material.primary,
+                                modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        itemsIndexed(sectionSongs, key = { i, s -> "g:$g:${s.id}:$i" }) { gi, song ->
                             val playIdx = playable.indexOfFirst { it.id == song.id }
-                            if (playIdx >= 0) tap(playable, playIdx)
-                        },
-                        onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { onNavigate(Route.Artist(it, ref.name)) } },
-                        songActions = songActions,
-                        modifier = Modifier.testTag("tag_song_${song.id}"),
-                    )
+                            CollectionTrackRow(
+                                index = gi,
+                                song = song,
+                                showIndex = true,
+                                showCover = true,
+                                listSize = sectionSongs.size,
+                                onClick = { if (playIdx >= 0) tap(playable, playIdx) },
+                                onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { onNavigate(Route.Artist(it, ref.name)) } },
+                                songActions = songActions,
+                                selection = selection,
+                                selectIndex = selectIndexById[song.id] ?: gi,
+                                selectableSongs = selectableSongs,
+                                selectScope = selectScope,
+                                modifier = Modifier.testTag("tag_song_${song.id}"),
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(dedup.lines, key = { i, line -> "${line.song.id}:$i" }) { idx, line ->
+                        val song = line.song
+                        val extra = buildList {
+                            if (line.isGroup && line.groupId != null) add(
+                                SongMenuExtra(
+                                    label = line.groupActionLabel(expandedDedup) ?: tr(R.string.dedup_off),
+                                    onClick = { expandedDedup = toggleDedupGroup(expandedDedup, line.groupId) },
+                                    tag = "dedup_group_action_${song.id}",
+                                ),
+                            )
+                            add(SongMenuExtra(
+                                label = tr(R.string.remove_this_tag),
+                                onClick = {
+                                    scope.launch {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            own.untag(currentTag, listOf(song.id))
+                                        }
+                                    }
+                                },
+                                tag = "song_menu_remove_tag",
+                            ))
+                        }
+                        val badge = line.badgeText()
+                        val badgeTag = when {
+                            line.representative && line.groupId != null -> "dedup_expand_${line.groupId}"
+                            line.alternative -> "dedup_alternative_${song.id}"
+                            else -> ""
+                        }
+                        val badgeClick: (() -> Unit)? = if (line.isGroup && line.groupId != null) {
+                            { expandedDedup = toggleDedupGroup(expandedDedup, line.groupId) }
+                        } else null
+                        CollectionTrackRow(
+                            index = idx,
+                            song = song,
+                            showIndex = true,
+                            showCover = true,
+                            listSize = dedup.lines.size,
+                            onClick = {
+                                val list2 = if (line.alternative) shownSongs.filter { !it.unavailable } else playable
+                                val playIdx = list2.indexOfFirst { it.id == song.id }
+                                if (playIdx >= 0) tap(list2, playIdx)
+                            },
+                            onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { onNavigate(Route.Artist(it, ref.name)) } },
+                            songActions = songActions,
+                            extraActions = extra,
+                            showAlbum = controls.showAlbums && !line.alternative && !line.representative,
+                            representative = line.representative,
+                            badgeText = badge,
+                            onBadgeClick = badgeClick,
+                            badgeTag = badgeTag,
+                            selection = selection,
+                            selectIndex = selectIndexById[song.id] ?: idx,
+                            selectableSongs = selectableSongs,
+                            selectScope = selectScope,
+                            modifier = Modifier.testTag("tag_song_${song.id}"),
+                        )
+                    }
                 }
                 item { Spacer(Modifier.height(spacing.lg)) }
             }
@@ -1015,4 +1847,8 @@ fun TagScreen(
             },
         )
     }
+
+    if (sharing) ShareDialog(shareTarget, onDismiss = { sharing = false })
+    selectionShareTarget?.let { target -> ShareDialog(target, onDismiss = { selectionShareTarget = null }) }
+    if (dedupSheet && dedupController != null) DedupManagerDialog(dedupController, onDismiss = { dedupSheet = false })
 }

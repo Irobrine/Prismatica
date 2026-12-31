@@ -38,6 +38,16 @@ class QueueStore(
         /** The queue's source ([QueueSource]), so Albums as they are still knows an album after a restart. */
         val sourceKind: String? = null,
         val sourceId: String? = null,
+        /** v3: where the queue came from in words and its seeds (autoplay, radio continuation). */
+        val sourceTitle: String = "",
+        val sourceSeedId: String? = null,
+        val sourceOriginId: String? = null,
+        /** v3: the rich queue flags: the listener's queued songs and Autoplay's boundary (indices), Smart Shuffle's picks. */
+        val queued: List<Int> = emptyList(),
+        val autoplayStart: Int = -1,
+        val smartPicks: List<Int> = emptyList(),
+        val smart: Boolean = false,
+        val smartAdded: Int = 0,
     )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -62,7 +72,15 @@ class QueueStore(
             ?: saved.songs.indices.toList()
         val repeat = RepeatMode.entries.firstOrNull { it.name == saved.repeat } ?: RepeatMode.OFF
         val sourceKind = saved.sourceKind?.let { k -> QueueSource.Kind.entries.firstOrNull { it.name == k } }
-        val source = if (sourceKind == null) QueueSource.NONE else QueueSource(sourceKind, saved.sourceId)
+        val source = if (sourceKind == null) {
+            QueueSource.NONE.copy(title = saved.sourceTitle, seedId = saved.sourceSeedId, originId = saved.sourceOriginId)
+        } else {
+            QueueSource(sourceKind, saved.sourceId, saved.sourceTitle, saved.sourceSeedId, saved.sourceOriginId)
+        }
+        // Rich v3 fields; v1/v2 files have none (defaults), and indices outside the queue are dropped.
+        val queued = saved.queued.filterTo(LinkedHashSet()) { it in saved.songs.indices }
+        val smartPicks = saved.smartPicks.filterTo(LinkedHashSet()) { it in saved.songs.indices }
+        val autoplayStart = saved.autoplayStart.takeIf { it in 0..saved.songs.size } ?: -1
         val info = ResumeInfo(
             songs = saved.songs,
             index = index,
@@ -72,6 +90,11 @@ class QueueStore(
             repeat = repeat,
             volume = saved.volume.coerceIn(0f, 1f),
             source = source,
+            queued = queued,
+            autoplayStart = autoplayStart,
+            smartPicks = smartPicks,
+            smart = saved.smart,
+            smartAdded = saved.smartAdded.coerceAtLeast(0),
         )
         synchronized(lock) {
             lastWritten = saved
@@ -99,7 +122,12 @@ class QueueStore(
                 if (isGuest()) return@collect
                 if (!canPersist(s.queue, s.index)) return@collect
                 if (s.queue.isEmpty() && !hadQueue) return@collect
-                val key = StructuralKey(s.queue, s.index, s.shuffle, s.order, s.repeat, s.volume, s.queueSource)
+                val rich = snapshotOf(player)
+                val key = StructuralKey(
+                    s.queue, s.index, s.shuffle, s.order, s.repeat, s.volume, s.queueSource,
+                    rich?.queued ?: emptySet(), rich?.autoplayStart ?: -1, rich?.smartPicks ?: emptySet(),
+                    rich?.smart ?: s.smartShuffle, rich?.smartAdded ?: 0,
+                )
                 val posBucket = s.positionMs / POSITION_STEP_MS
                 val structuralChanged = key != lastKey
                 val pausedNow = lastPlaying && !s.playing
@@ -149,6 +177,14 @@ class QueueStore(
             volume = info.volume.coerceIn(0f, 1f),
             sourceKind = info.source.kind.name,
             sourceId = info.source.id,
+            sourceTitle = info.source.title,
+            sourceSeedId = info.source.seedId,
+            sourceOriginId = info.source.originId,
+            queued = info.queued.filter { it in info.songs.indices }.sorted(),
+            autoplayStart = info.autoplayStart.takeIf { it in 0..info.songs.size } ?: -1,
+            smartPicks = info.smartPicks.filter { it in info.songs.indices }.sorted(),
+            smart = info.smart,
+            smartAdded = info.smartAdded.coerceAtLeast(0),
         )
         synchronized(lock) {
             hadQueue = true
@@ -182,6 +218,8 @@ class QueueStore(
             repeat = s.repeat,
             volume = s.volume,
             source = s.queueSource,
+            smartPicks = s.smartPicks,
+            smart = s.smartShuffle,
         )
     }
 
@@ -205,11 +243,16 @@ class QueueStore(
         val repeat: RepeatMode,
         val volume: Float,
         val source: QueueSource,
+        val queued: Set<Int>,
+        val autoplayStart: Int,
+        val smartPicks: Set<Int>,
+        val smart: Boolean,
+        val smartAdded: Int,
     )
 
     companion object {
         const val FILE_NAME = "queue.json"
-        const val VERSION = 2
+        const val VERSION = 3
         const val DEFAULT_DEBOUNCE_MS = 2_000L
         private const val POSITION_STEP_MS = 5_000L
 

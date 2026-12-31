@@ -78,7 +78,7 @@ internal object BackupKit {
         File(dir, "backdrops").mkdirs(); File(dir, "backdrops/photo-1.jpg").writeBytes(byteArrayOf(1, 2, 3, 4))
         put("headphone_eq.json", """{"made-up device":"made-up headphones"}""")
         put("loudness.properties", "aaaaaaaaaaa=-9.5\n")
-        put("phone/shared_prefs/artist_prefs.xml", "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"favorites\">[]</string>\n</map>\n")
+        put("prefs/artist_prefs.json", """{"favorites":"[]"}""")
         put("phone/files/library/prism.json", """{"playlists":[{"id":"made-up","name":"Made-up list"}]}""")
         put("phone/files/rewind/2025.json", """{"made":"up"}""")
     }

@@ -37,6 +37,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.testTag
@@ -134,6 +137,8 @@ fun AmbientScreen(
     modifier: Modifier = Modifier,
     nowMs: () -> Long = { System.currentTimeMillis() },
     accentOverride: Color? = null,
+    /** True: any pointer movement/press or key press leaves the ambient screen (idle/screensaver wake). */
+    exitOnActivity: Boolean = false,
 ) {
     val settings = PrismDesktopTheme.settings
     val still = settings.reduceMotion || settings.performanceMode
@@ -178,6 +183,13 @@ fun AmbientScreen(
 
     var pointerMoves by remember { mutableIntStateOf(0) }
     var exitShown by remember { mutableStateOf(true) }
+    var leftByActivity by remember { mutableStateOf(false) }
+    fun activity() {
+        if (exitOnActivity && !hidden && !leftByActivity) {
+            leftByActivity = true
+            onExit()
+        }
+    }
     LaunchedEffect(pointerMoves) {
         exitShown = true
         delay(EXIT_HIDE_MS)
@@ -189,7 +201,11 @@ fun AmbientScreen(
         modifier = modifier
             .fillMaxSize()
             .ambientBackdrop(accent?.copy(alpha = 0.5f))
-            .onPointerEvent(PointerEventType.Move) { pointerMoves++ }
+            .onPointerEvent(PointerEventType.Move) { pointerMoves++; activity() }
+            .onPointerEvent(PointerEventType.Press) { activity() }
+            .onPreviewKeyEvent { e ->
+                if (exitOnActivity && e.type == KeyEventType.KeyDown) { activity(); true } else false
+            }
             .focusable()
             .semantics { contentDescription = screenDesc }
             .testTag(AmbientTags.SCREEN),

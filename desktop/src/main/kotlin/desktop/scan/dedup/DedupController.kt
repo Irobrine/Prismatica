@@ -55,6 +55,12 @@ interface DedupController {
     /** Whether hiding is on for [scope] (its override, or the global default). */
     fun enabled(scope: DedupScope): Boolean
 
+    /**
+     * Stores this page's own hiding choice for [scope]: true hides here, false shows every version here, and null makes
+     * it inherit the global default again. A default no-op keeps simple test fakes source-compatible.
+     */
+    fun setOverride(scope: DedupScope, value: Boolean?) {}
+
     /** The filtered view of a collection with the current groups and decisions. */
     fun views(scope: DedupScope, candidates: List<Candidate>): DedupViews
 

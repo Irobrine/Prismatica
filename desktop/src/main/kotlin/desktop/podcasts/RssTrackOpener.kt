@@ -31,7 +31,17 @@ class RssTrackOpener(
             dec = Decoders.open(src)
             if (startMs > 0) dec.seek(startMs * dec.sampleRate / 1000)
             val format = "${dec.codec} ${dec.sampleRate / 1000.0}".removeSuffix(".0") + " kHz" + (if (dec.channels == 1) " mono" else "")
-            return Track(key, dec, format) { src.close() }
+            val info = desktop.player.TrackInfo(
+                source = "Streaming",
+                videoId = song.id,
+                container = "rss",
+                codec = dec.codec,
+                decoder = dec.javaClass.simpleName,
+                sampleRate = dec.sampleRate,
+                bitDepth = (dec as? desktop.player.HiResInfo)?.bitsPerSample ?: 0,
+                channels = dec.channels,
+            )
+            return Track(key, dec, format, info) { src.close() }
         } catch (e: Exception) {
             if (dec != null) runCatching { dec.close() } else runCatching { src.close() }
             throw e

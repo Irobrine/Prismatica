@@ -518,12 +518,17 @@ fun TrackRow(
     playingMark: Color? = null,
     /** How many rows the list has, so every row's number column is as wide as the longest number needs (titles stay in one column). */
     listSize: Int = 0,
+    /** Additive row actions in the song's ⋯ menu (History's removals); empty keeps the menu as it was. */
+    extraActions: List<SongMenuExtra> = emptyList(),
+    /** Words before the length on the right (History's play time, "3×" for repeated plays). */
+    trailingInfo: String? = null,
 ) {
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
     var menuExpanded by remember(song.id) { mutableStateOf(false) }
     val look = rowLook(PrismDesktopTheme.settings.view.listRows, listPosition)
     val ink = colors.material.onSurface
+    val showMenu = (songActions.enabled || extraActions.isNotEmpty()) && !song.unavailable
 
     Row(
         modifier = modifier
@@ -540,7 +545,7 @@ fun TrackRow(
             .background(if (look == RowLook.CARD) colors.tileSurface else if (look == RowLook.STRIPE) ink.copy(alpha = 0.06f) else Color.Transparent)
             .then(if (!song.unavailable) Modifier.clickable(onClick = onClick) else Modifier)
             .then(
-                if (songActions.enabled && !song.unavailable) {
+                if (showMenu) {
                     Modifier.onSecondaryClick { menuExpanded = true }
                 } else Modifier,
             )
@@ -616,6 +621,14 @@ fun TrackRow(
                 } else Modifier,
             )
         }
+        if (trailingInfo != null) {
+            Text(
+                text = trailingInfo,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.material.onSurfaceVariant,
+                modifier = Modifier.testTag("track_row_trailing"),
+            )
+        }
         val dur = formatDuration(song.durationSec)
         if (dur.isNotEmpty()) {
             Text(
@@ -624,7 +637,7 @@ fun TrackRow(
                 color = colors.material.onSurfaceVariant,
             )
         }
-        if (songActions.enabled && !song.unavailable) {
+        if (showMenu) {
             SongMenuButton(
                 song = song,
                 actions = songActions,
@@ -632,6 +645,7 @@ fun TrackRow(
                 onExpandedChange = { menuExpanded = it },
                 onRemoveFromPlaylist = onRemoveFromPlaylist,
                 onTransition = onTransition,
+                extraActions = extraActions,
             )
         }
     }

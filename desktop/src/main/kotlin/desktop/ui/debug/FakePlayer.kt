@@ -239,20 +239,68 @@ class FakePlayer(
         private set
     override fun partyStopAtEnd(on: Boolean) { stopsAtEnd = on }
     override val followsOthers get() = partyGuest
-    override fun keep() = state.value
-        .let { desktop.player.ResumeInfo(it.queue, it.index, positionNow(), it.shuffle, it.places, it.repeat, it.volume) }
+    override fun keep() = state.value.let {
+        val smartPicks = it.smartPicks.filterTo(HashSet()) { i -> i in it.queue.indices }
+        desktop.player.ResumeInfo(
+            it.queue, it.index, positionNow(), it.shuffle, it.places, it.repeat, it.volume, it.queueSource,
+            smartPicks = smartPicks, smart = it.smartShuffle,
+        )
+    }
     override fun putBack(kept: desktop.player.ResumeInfo?, queueKey: Long) {
         if (state.value.queueKey > queueKey) return
+        val songs = kept?.songs.orEmpty()
+        val index = kept?.index?.coerceIn(0, songs.lastIndex.coerceAtLeast(0)) ?: -1
+        val shuffle = kept?.shuffle == true
+        val k = kept
+        val smart = k != null && k.smart && shuffle && k.source.smartAllowed
+        val picks = if (smart) k!!.smartPicks.filterTo(HashSet()) { it in songs.indices } else emptySet<Int>()
         edit {
-            it.copy(queue = kept?.songs.orEmpty(), index = kept?.index ?: -1, positionMs = kept?.positionMs ?: 0, durationMs = (kept?.songs?.getOrNull(kept.index)?.durationSec ?: 0) * 1000L,
-                playing = false, shuffle = kept?.shuffle == true, repeat = kept?.repeat ?: it.repeat, queueKey = it.queueKey + 1)
+            it.copy(
+                queue = songs, index = if (songs.isEmpty()) -1 else index, positionMs = kept?.positionMs ?: 0,
+                durationMs = (songs.getOrNull(if (songs.isEmpty()) 0 else index)?.durationSec ?: 0) * 1000L,
+                playing = false, shuffle = shuffle, repeat = kept?.repeat ?: it.repeat, queueKey = it.queueKey + 1,
+                queueSource = kept?.source ?: it.queueSource, smartShuffle = smart, smartPicks = picks,
+                order = if (shuffle && kept != null) kept.order else emptyList(),
+            )
         }
     }
     @Volatile override var placed = 0L
         private set
 
-    override fun setParty(on: Boolean, following: Boolean) { party = on; partyGuest = following; if (!on) edit { it.copy(speed = 1f) } }
+    override fun setParty(on: Boolean, following: Boolean) { party = on; partyGuest = following; if (!on) edit { it.copy(speed = it.listenerSpeed()) } }
     override fun partySpeed(speed: Double) { if (party) { partySpeeds += speed; edit { it.copy(speed = speed.toFloat()) } } }
+
+    private fun PlayerState.listenerSpeed(): Float = when {
+        current?.isLive == true -> 1f
+        current?.isEpisode == true -> episodeSpeed
+        else -> musicSpeed
+    }
+
+    override fun setMusicSpeed(speed: Float) = edit { s ->
+        val v = speed.coerceIn(0.5f, 2f)
+        s.copy(musicSpeed = v, speed = if (!party) s.copy(musicSpeed = v).listenerSpeed() else s.speed)
+    }
+
+    override fun setMusicPitch(semitones: Int) = edit { it.copy(musicPitch = semitones.coerceIn(-12, 12)) }
+
+    override fun setEpisodeSpeed(speed: Float) = edit { s ->
+        val v = speed.coerceIn(0.5f, 2f)
+        s.copy(episodeSpeed = v, speed = if (!party) s.copy(episodeSpeed = v).listenerSpeed() else s.speed)
+    }
+
+    /** A snapshot for Stats for nerds when a test gives one (the real player fills its own). */
+    var nerdSnapshot: desktop.player.NerdStats? = null
+    override fun nerdStats(): desktop.player.NerdStats? = nerdSnapshot
+
+    override fun swapCurrentWith(song: Song) {
+        edit { s ->
+            if (s.index !in s.queue.indices) s
+            else {
+                val updated = s.queue.toMutableList().apply { set(s.index, song) }
+                s.copy(queue = updated, durationMs = (song.durationSec.takeIf { it > 0 } ?: 221) * 1000L, error = null)
+            }
+        }
+    }
 
     /** The sleep timer as the player keeps it: when it pauses ([clock] is the wall clock), or at the song's end. */
     var clock: () -> Long = System::currentTimeMillis

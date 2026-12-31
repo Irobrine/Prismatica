@@ -277,7 +277,7 @@ class OfflineSwitchTest {
                 return com.prism.music.data.innertube.YouTubeMusic.LikedRead(emptyList(), true)
             }
             override suspend fun addToPlaylist(playlistId: String, videoId: String) = false
-            override suspend fun createPlaylist(title: String, videoIds: List<String>) = null
+            override suspend fun createPlaylist(title: String, videoIds: List<String>, description: String) = null
             override suspend fun editPlaylist(playlistId: String, title: String) = Unit
             override suspend fun removeFromPlaylist(playlistId: String, videoId: String, setVideoId: String?) = Unit
             override suspend fun deletePlaylist(playlistId: String) = Unit

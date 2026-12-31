@@ -24,7 +24,9 @@ import com.prism.music.sync.SyncSignal
 import com.prism.music.sync.SyncStore
 import com.prism.music.sync.SyncTransport
 import com.prism.music.sync.UserLyricsKind
+import desktop.data.ArtistPrefs
 import desktop.data.DesktopDatabase
+import desktop.data.Dislikes
 import desktop.data.extras.OwnBestParts
 import desktop.data.extras.OwnCovers
 import kotlinx.coroutines.CoroutineScope
@@ -89,11 +91,18 @@ class DesktopSync(
         val bestParts: () -> OwnBestParts? = { null },
         val looks: () -> LookStore? = { null },
         val userLyrics: () -> UserLyricsStore? = { null },
+        /** The live ArtistPrefs store to reload after a synced favorites change; null keeps it disk-only. */
+        val artistPrefs: () -> ArtistPrefs? = { null },
     ) {
         companion object {
             /** The parts as this computer keeps them in [dataDir]. */
-            fun of(dataDir: File, library: PrismLibrary, settings: SettingsRepository, database: DesktopDatabase?, bestParts: () -> OwnBestParts?, looks: () -> LookStore?, userLyrics: () -> UserLyricsStore?) =
-                Parts(library, settings, FilePrefsContext.shared(File(dataDir, "prefs")).let { c -> { name: String -> c.getSharedPreferences(name, 0) } }, database, { OwnCovers.shared }, bestParts, looks, userLyrics)
+            fun of(
+                dataDir: File, library: PrismLibrary, settings: SettingsRepository, database: DesktopDatabase?, bestParts: () -> OwnBestParts?,
+                looks: () -> LookStore?, userLyrics: () -> UserLyricsStore?, artistPrefs: () -> ArtistPrefs? = { null },
+            ) = Parts(
+                library, settings, FilePrefsContext.shared(File(dataDir, "prefs")).let { c -> { name: String -> c.getSharedPreferences(name, 0) } },
+                database, { OwnCovers.shared }, bestParts, looks, userLyrics, artistPrefs,
+            )
         }
     }
 
@@ -198,9 +207,9 @@ class DesktopSync(
             add(PrefsKinds.BestParts({ parts.prefs(BEST_PARTS) }) { parts.bestParts()?.reload() })
             add(PrefsKinds.LyricOffsets({ parts.prefs(LYRIC_OFFSETS) }))
             add(PrefsKinds.SongVersions({ parts.prefs(VERSIONS) }) { SongVersions.shared?.reload() })
-            add(PrefsKinds.Dislikes({ parts.prefs(DISLIKES) }))
+            add(PrefsKinds.Dislikes({ parts.prefs(DISLIKES) }) { Dislikes.reloadAll() })
             add(PrefsKinds.Exclusions({ parts.prefs(EXCLUSIONS) }) { Exclusions.reloadAll() })
-            add(PrefsKinds.FavoriteArtists({ parts.prefs(ARTIST_PREFS) }))
+            add(PrefsKinds.FavoriteArtists({ parts.prefs(ARTIST_PREFS) }) { parts.artistPrefs()?.reload() })
             add(PrefsKinds.Covers(CoverBookOf(parts.covers), store))
             add(PrefsKinds.KeptPlaylists(parts.settings))
             parts.database?.let { db ->

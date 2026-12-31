@@ -144,6 +144,10 @@ class SettingsReachTest {
             File("src/main/kotlin/desktop/scan/analysis/AnalysisScansGroup.kt"),
             File("src/main/kotlin/desktop/scan/dedup/DedupScansGroup.kt"),
         ),
+        // SoundProof's settings sub-page lives in desktop/ui/screens (drawn inline by RecommendationsHistoryPage).
+        SettingsPage.RECOMMENDATIONS_HISTORY to listOf(
+            File("src/main/kotlin/desktop/ui/screens/SoundProofPage.kt"),
+        ),
     )
 
     /** Page (null: the root) → the A/B keys its file writes. */
@@ -173,7 +177,11 @@ class SettingsReachTest {
         // 461: "Songs only" in playlists (playlist_songs_only, 1.9.1 I395 #860), D.
         // 462: the phone's first-run step (setup_step, 1.9.1 N11), X.
         // 463: Listen together's delay for each sound device (party_delays, 1.9.1 N6), A: set on this page in a session.
-        // 465: the TV's "Back stops the music" (tv_stop_on_back, 1.9.1 #887), C; "Show on Replay" (replay_hide_milestones, I446), D.
+        // 465: the TV's "Back stops the music" (tv_stop_on_back, 1.9.1 #887), C; "Show on Replay" (replay_hide_milestones, I446).
+        // Wave 5 reclassifies the newly wired desktop controls: canvas_with_downloads, download_video_on_stream,
+        // download_video_songs, local_skip_folders, local_sections, swipe_feed, replay_hide_milestones, pip_mode,
+        // lyrics_vocab_mining and soundproof_* (8 keys; SoundProof sub-page, map page moved to Recommendations & history),
+        // all B (desktop versions; none class A so the sync list stays the phone's). 17 more reachable: 343 + 17 = 360.
         assertEquals("rows in the map", 519, map.size)
         // 281: "stop when swiped away" is C on a computer (the close button has the desktop's own key, 7 Dec).
         // 284: the equalizer and Prism Spatial (eq, soft_spatial, soft_spatial_amount) are A since the desktop's own sound
@@ -197,7 +205,7 @@ class SettingsReachTest {
         // offline's download_on_stream and download_queue_ahead; analysis's analysis_background, analysis_tagger and
         // sleep_vocals_count; dedup's dedup_enabled and dedup_overrides; scans' keep_sets_scanned.
         // 343: session_buttons is C on desktop (Windows media controls use the standard buttons; key kept for sync).
-        assertEquals("A and B settings in the map", 343, reachable.size)
+        assertEquals("A and B settings in the map", 360, reachable.size)
         assertTrue("setters read from Settings.kt: ${setters.size}", setters.size > 300)
         // Looks holds no setting of its own (a Look is all of the look settings): the map has no rows for it.
         assertEquals("every page of the map is known", phonePages.keys - "Looks", map.map { it.page }.toSet() - "Not on a page")

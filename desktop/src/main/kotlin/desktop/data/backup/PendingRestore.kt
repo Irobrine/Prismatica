@@ -235,7 +235,9 @@ object PendingRestore {
             val mine = runBlocking { store.data.first() }.asMap()
                 .mapNotNull { (k, v) -> if (k.name in SecretKeys.NAMES) null else BackupValue.tag(v)?.let { k.name to it } }.toMap()
             journal.settings(mine)
-            runBlocking { replaceSettings(store, values) }
+            // A phone's backup never holds this computer's own desktop_* choices: keep them. A desktop-made backup
+            // replaces the desktop_* keys it holds, and keeps any key it doesn't know (an older backup, a newer setting).
+            runBlocking { replaceSettings(store, values, restoreDesktop = staged.desktopMade, keepMissing = staged.desktopMade) }
         }
         onStep("done")
     }
@@ -356,7 +358,8 @@ object PendingRestore {
                 when (line.substringBefore(' ')) {
                     "SETTINGS" -> {
                         val before = File(previous, SETTINGS_BEFORE).takeIf { it.isFile }?.let { JSON.decodeFromString(VALUES, it.readText()) }
-                        if (before != null) runBlocking { replaceSettings(DesktopDataStores.forFile(DesktopSettings.file(dataDir)), before) }
+                        // The undo puts back exactly what was there, desktop_* keys included (restoreDesktop = true).
+                        if (before != null) runBlocking { replaceSettings(DesktopDataStores.forFile(DesktopSettings.file(dataDir)), before, restoreDesktop = true) }
                     }
                     // Its old file no longer kept: an undo cut short put that one back already, and it stays.
                     "IN" -> if (kept.exists() || "OUT $rel" !in lines) takeOut(liveFile, rel)
@@ -464,17 +467,45 @@ object PendingRestore {
         }
     }
 
-    /** Every setting but the sign-in replaced by [values] (tagged, the phone's way), in one write. */
-    private suspend fun replaceSettings(store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>, values: Map<String, String>) {
+    /**
+     * Every setting but the sign-in replaced by [values] (tagged, the phone's way), in one write.
+     *
+     * [restoreDesktop] false (a phone's backup): this computer's own `desktop_*` settings stay as they are, and any
+     * `desktop_*` value in the backup is ignored. True (a desktop-made backup, or an undo): `desktop_*` keys are
+     * replaced too. [keepMissing] true keeps this computer's settings that [values] doesn't mention (an older
+     * desktop backup, a setting added since); false replaces the whole set (the exact undo, or a phone's restore).
+     */
+    private suspend fun replaceSettings(
+        store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>,
+        values: Map<String, String>,
+        restoreDesktop: Boolean = true,
+        keepMissing: Boolean = false,
+    ) {
         store.updateData { p ->
             val m = p.toMutablePreferences()
-            m.asMap().keys.filter { it.name !in SecretKeys.NAMES }.forEach {
+            val remove = m.asMap().keys.filter { k ->
+                val name = k.name
+                when {
+                    name in SecretKeys.NAMES -> false
+                    !restoreDesktop && isDesktopSetting(name) -> false
+                    keepMissing && name !in values -> false
+                    else -> true
+                }
+            }
+            remove.forEach {
                 @Suppress("UNCHECKED_CAST") m.remove(it as androidx.datastore.preferences.core.Preferences.Key<Any>)
             }
-            values.forEach { (name, tagged) -> if (name !in SecretKeys.NAMES) BackupValue.put(m, name, tagged) }
+            values.forEach { (name, tagged) ->
+                if (name in SecretKeys.NAMES) return@forEach
+                if (!restoreDesktop && isDesktopSetting(name)) return@forEach
+                BackupValue.put(m, name, tagged)
+            }
             m.toPreferences()
         }
     }
+
+    /** The desktop's own settings live beside the phone's under `desktop_` names (the phone ignores them). */
+    private fun isDesktopSetting(name: String): Boolean = name.startsWith("desktop_")
 
     private const val SETTINGS_BEFORE = "settings-before.json"
     private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }

@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +90,7 @@ import coil3.request.ImageRequest
 import com.prism.music.R
 import com.prism.music.data.BestPart
 import com.prism.music.data.model.ArtistItem
+import com.prism.music.data.MoreFrom
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.hiRes
 import com.prism.music.data.prefs.AppSettings
@@ -129,7 +131,10 @@ import com.prism.music.ui.theme.PrismTokens
 import com.prism.music.ui.theme.glassSamplesThePage
 import com.prism.music.ui.theme.glassSource
 import desktop.os.ScreenAwake
+import desktop.player.NerdStats
+import desktop.ui.player.EpisodeCapsule
 import desktop.player.PlayerState
+import desktop.player.RepeatMode
 import desktop.ui.components.CoverArt
 import desktop.ui.components.accessibleButtonSemantics
 import desktop.ui.components.desktopFocusRing
@@ -148,14 +153,28 @@ import desktop.ui.player.ButtonRowState
 import desktop.ui.player.CoverMouseAction
 import desktop.ui.player.FullWindowView
 import desktop.ui.player.PlayerGestureActions
+import desktop.ui.player.MetadataEditorDialog
+import desktop.ui.player.MoreFromCountDialog
+import desktop.ui.player.NerdStatsDialog
+import desktop.ui.player.NotForMeHook
+import desktop.ui.player.PlayerExtras
 import desktop.ui.player.PlayerLook
 import desktop.ui.player.PlayerMenu
 import desktop.ui.player.PlayerMenuActions
+import desktop.ui.player.PlayerMenuEntry
+import desktop.ui.player.PlayerMenuHooks
 import desktop.ui.player.PlayerProgress
+import desktop.ui.player.PlayerSpeedActions
 import desktop.ui.player.QualityLabel
 import desktop.ui.player.QueuePanel
+import desktop.ui.player.RelatedPlaylistsDialog
+import desktop.ui.player.SpeedPitchDialog
 import desktop.ui.player.TransportControls
 import desktop.ui.player.VolumeRow
+import desktop.ui.player.episodeSpeedLabel
+import desktop.ui.player.stutterNote
+import desktop.ui.settings.pages.pitchText
+import desktop.ui.settings.pages.speedText
 import desktop.ui.player.coverMouse
 import desktop.ui.player.gestureFor
 import desktop.ui.player.runPlayerGesture
@@ -167,8 +186,10 @@ import desktop.ui.state.FullPlayerTab
 import desktop.ui.theme.PrismDesktopTheme
 import desktop.ui.theme.PrismIcons
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** How long the cover takes to fly in from the player bar, and back (Player → Cover animation). */
@@ -254,6 +275,8 @@ fun FullPlayerView(
     away: AwayView? = null,
     /** False: it opens in place, its cover not flying in (another player was open just now). */
     flyIn: Boolean = true,
+    /** Extra sources and hooks for the ⋯ menu (metadata, More from…, related playlists, Speed & pitch, Stats, lyric tools). */
+    playerExtras: PlayerExtras? = null,
 ) {
     // A lyric line clicked keeps the keyboard with the player (Space, Esc and the rest reach the window's shortcuts).
     val keys = remember { FocusRequester() }
@@ -322,6 +345,76 @@ fun FullPlayerView(
     val menuLabels: Map<MenuAction, String> = if (onDownload != null) {
         mapOf(MenuAction.DOWNLOAD to tr(if (removeDownload) R.string.remove_download else R.string.download))
     } else emptyMap()
+
+    // The player's extra dialogs (Speed & pitch, Stats for nerds, Edit metadata, Playlists with this song, More from…).
+    val scope = rememberCoroutineScope()
+    val speedActions: PlayerSpeedActions? = playerExtras?.speed
+    var speedOpen by remember { mutableStateOf(false) }
+    var nerdOpen by remember { mutableStateOf(false) }
+    var metadataOpen by remember { mutableStateOf(false) }
+    var relatedPlaylistsOpen by remember { mutableStateOf(false) }
+    var moreFromCountFor by remember { mutableStateOf<MoreFrom?>(null) }
+    var moreFromCount by remember(playerExtras?.moreFromCount) { mutableStateOf(playerExtras?.moreFromCount ?: MoreFrom.DEFAULT_COUNT) }
+    val launchMoreFrom: (MoreFrom) -> Unit = { from ->
+        val ext = playerExtras
+        val sg = song
+        val svc = ext?.moreFrom
+        if (ext != null && sg != null && svc != null) {
+            scope.launch {
+                val picked = try { svc.songs(sg, from, moreFromCount) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                val songs = picked?.songs.orEmpty()
+                if (songs.isNotEmpty()) ext.playNext(songs)
+                val message = when {
+                    songs.isNotEmpty() -> tr(R.string.more_from_added, com.prism.music.data.model.songCount(songs.size))
+                    picked?.offline == true && from == MoreFrom.ARTIST && sg.primaryArtist.isNotBlank() -> tr(R.string.artist_nothing_on_phone, sg.primaryArtist)
+                    picked?.offline == true -> tr(R.string.more_from_nothing_offline)
+                    else -> tr(R.string.more_from_nothing)
+                }
+                onMessage(message)
+            }
+        }
+    }
+    val onNotForMeAction: () -> Unit = {
+        val sg = song
+        val hook = playerExtras?.notForMe
+        if (sg != null && hook != null) {
+            if (hook.isDisliked(sg)) hook.setDisliked(sg, false)
+            else {
+                hook.setDisliked(sg, true)
+                onMessage(tr(R.string.got_it_prism_will_steer_clear))
+                val hasNext = state.index >= 0 && (state.index + 1 < state.queue.size || state.repeat != RepeatMode.OFF)
+                if (hasNext) (hook.onDisliked ?: { onNext() }).invoke()
+            }
+        }
+    }
+    if (speedOpen && speedActions != null) {
+        val def = speedActions.defaults()
+        SpeedPitchDialog(
+            state.musicSpeed, state.musicPitch, def.first, def.second,
+            speedActions.setMusicSpeed, speedActions.setMusicPitch, speedActions.setMusicDefaults,
+        ) { speedOpen = false }
+    }
+    if (nerdOpen) NerdStatsDialog(
+        stats = { playerExtras?.nerdStats?.invoke() ?: NerdStats(videoId = song?.id.orEmpty()) },
+        onDismiss = { nerdOpen = false },
+        device = outputDevice,
+        sleepScore = playerExtras?.sleepScore,
+    )
+    val metadataStore = playerExtras?.metadata
+    if (metadataOpen && song != null && metadataStore != null) MetadataEditorDialog(
+        song, metadataStore, onDismiss = { metadataOpen = false }, loadGenres = playerExtras?.genres, onMessage = onMessage,
+    )
+    if (relatedPlaylistsOpen && song != null) RelatedPlaylistsDialog(
+        song, playerExtras?.relatedPlaylists, onDismiss = { relatedPlaylistsOpen = false },
+        onOpen = { playerExtras?.onOpenPlaylist?.invoke(it) },
+    )
+    moreFromCountFor?.let { from ->
+        MoreFromCountDialog(
+            from, moreFromCount,
+            onChange = { v -> moreFromCount = v; playerExtras?.onMoreFromCountChange?.invoke(v) },
+            onDismiss = { moreFromCountFor = null },
+        )
+    }
 
     // Keep the screen awake only while the player is open AND playing (the phone's playerKeepsScreenOn).
     val awake = settings.behavior.playerScreenOn && !hidden && state.playing
@@ -509,13 +602,46 @@ fun FullPlayerView(
                         desktop.ui.player.SleepBadge(state, { sleepOpen = true }, ink = colors.fullPlayerMuted)
                     }
                     if (menuOpen) Box {
-                        PlayerMenu(menuOpen, { menuOpen = false }, settings, PlayerMenuActions(menuActions(
-                            settings, song, onAddToPlaylist, onStartRadio, onOpenAlbum, onOpenArtist, { panelOpen = false; lyricsOpen = true }, openQueue,
-                            onPrevious, onNext, prefs, onSleep = if (sleep != null) ({ sleepOpen = true }) else null,
-                            onExtra = if (extras != null) ({ extraOpen = it }) else null, onBestPart = if (extras != null) ({ bestPartOpen = true }) else null,
-                            onSing = onSing, onDownload = onDownload,
-                        ) + lyricToolActions(lyricTools, tools, song, lyrics, state.durationMs) + desktop.canvas.canvasMenuActions(canvasHub, song, canvasArt, settings)),
-                            onAmbient = onOpenAmbient, labels = menuLabels)
+                        val menuEntries = buildPlayerMenuEntries(
+                            settings, song, state, positionNow, onAddToPlaylist, onStartRadio, onOpenAlbum, onOpenArtist,
+                            { panelOpen = false; lyricsOpen = true }, openQueue, onPrevious, onNext, prefs,
+                            onSleep = if (sleep != null) ({ sleepOpen = true }) else null,
+                            onExtra = if (extras != null) ({ extraOpen = it }) else null,
+                            onBestPart = if (extras != null) ({ bestPartOpen = true }) else null,
+                            onSing = onSing, onDownload = onDownload, onDjMode = onDjMode, onMessage = onMessage,
+                            playerExtras = playerExtras, openSpeed = { speedOpen = true }, openStats = { nerdOpen = true },
+                            openMetadata = { metadataOpen = true }, openRelated = { relatedPlaylistsOpen = true },
+                            onMoreFrom = launchMoreFrom, onMoreFromCount = { menuOpen = false; moreFromCountFor = it }, moreFromCount = moreFromCount,
+                            onNotForMe = onNotForMeAction,
+                        )
+                        lyricToolActions(lyricTools, tools, song, lyrics, state.durationMs).forEach { (a, f) ->
+                            if (a !in menuEntries) menuEntries[a] = PlayerMenuEntry(f)
+                        }
+                        desktop.canvas.canvasMenuActions(canvasHub, song, canvasArt, settings).forEach { (a, f) ->
+                            if (a !in menuEntries) menuEntries[a] = PlayerMenuEntry(f)
+                        }
+                        val hooks = playerExtras?.hooks
+                        hooks?.extra?.forEach { (a, e) -> menuEntries[a] = e }
+                        hooks?.entries?.forEach { (a, e) -> menuEntries[a] = e }
+                        val run = LinkedHashMap<MenuAction, () -> Unit>()
+                        val labels = LinkedHashMap<MenuAction, String>()
+                        val values = LinkedHashMap<MenuAction, String>()
+                        val secondary = LinkedHashMap<MenuAction, () -> Unit>()
+                        val secondaryLabels = LinkedHashMap<MenuAction, String>()
+                        val active = LinkedHashSet<MenuAction>()
+                        menuEntries.forEach { (a, e) ->
+                            run[a] = e.onClick
+                            e.label?.let { labels[a] = it }
+                            e.value?.let { values[a] = it }
+                            e.secondary?.let { secondary[a] = it }
+                            e.secondaryLabel?.let { secondaryLabels[a] = it }
+                            if (e.active) active += a
+                        }
+                        PlayerMenu(
+                            menuOpen, { menuOpen = false }, settings,
+                            PlayerMenuActions(run, labels, active, values, secondary, secondaryLabels),
+                            onAmbient = onOpenAmbient, labels = menuLabels,
+                        )
                     }
                     Spacer(Modifier.height(if (roomy) 8.dp else 16.dp))
                     if (!PlayerLook.controlsHidden(settings, lyricsShown)) Column(
@@ -530,6 +656,9 @@ fun FullPlayerView(
                             onStartRadio = onStartRadio,
                             onShare = if (tools != null) ({ lyricTools.shareOpen = true }) else null,
                             onSing = onSing, singOn = singOn, runs = runs, away = away?.player, awayAt = awayAt,
+                            onSpeedPitch = if (playerExtras?.speed != null) ({ speedOpen = true }) else null,
+                            speedOn = state.musicSpeed != 1f || state.musicPitch != 0, playerSpeed = playerExtras?.speed,
+                            onStats = { nerdOpen = true },
                         )
                         if (settings.shows(PlayerPart.OUTPUT) && outputDevice != null) OutputLine(outputDevice)
                     }
@@ -740,36 +869,131 @@ internal object PlayerLookBleed {
     fun shows(layout: PlayerLayout) = layout != PlayerLayout.VINYL && layout != PlayerLayout.CASSETTE && layout != PlayerLayout.MINIMAL
 }
 
-/** The ⋯ menu's actions the desktop has now, for [song]. */
-private fun menuActions(
-    s: AppSettings, song: Song?, onAddToPlaylist: (() -> Unit)?, onStartRadio: (() -> Unit)?, onOpenAlbum: (String, String) -> Unit,
-    onOpenArtist: (ArtistItem) -> Unit, openLyrics: () -> Unit, openQueue: () -> Unit, previous: () -> Unit, next: () -> Unit, prefs: SettingsRepository?,
+/** The ⋯ menu's actions the desktop has now, for [song] (episodes get their own branch: speed cycle, queue, stats). */
+private fun buildPlayerMenuEntries(
+    s: AppSettings, song: Song?, state: PlayerState, positionNow: () -> Long,
+    onAddToPlaylist: (() -> Unit)?, onStartRadio: (() -> Unit)?, onOpenAlbum: (String, String) -> Unit,
+    onOpenArtist: (ArtistItem) -> Unit, openLyrics: () -> Unit, openQueue: () -> Unit, previous: () -> Unit, next: () -> Unit,
+    prefs: SettingsRepository?,
     onSleep: (() -> Unit)? = null,
     onExtra: ((desktop.ui.extras.SongExtra) -> Unit)? = null,
     onBestPart: (() -> Unit)? = null,
     onSing: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
-): Map<MenuAction, () -> Unit> = buildMap {
-    if (song == null) return@buildMap
-    onAddToPlaylist?.let { put(MenuAction.ADD_TO_PLAYLIST, it) }
-    onStartRadio?.let { put(MenuAction.RADIO, it) }
-    onDownload?.let { put(MenuAction.DOWNLOAD, it) }
-    song.album?.id?.let { id -> put(MenuAction.ALBUM) { onOpenAlbum(id, song.album!!.title) } }
-    song.artists.firstOrNull { it.id != null }?.let { a -> put(MenuAction.ARTIST) { onOpenArtist(ArtistItem(a.id!!, a.name, "", null)) } }
-    put(MenuAction.OPEN_LYRICS, openLyrics)
-    put(MenuAction.OPEN_QUEUE, openQueue)
-    put(MenuAction.PREVIOUS, previous)
-    put(MenuAction.NEXT, next)
-    if (prefs != null) put(MenuAction.IMMERSIVE) { prefs.setImmersivePlayer(!s.immersivePlayer) }
-    onSleep?.let { put(MenuAction.SLEEP, it) }
-    onExtra?.let { open ->
-        put(MenuAction.CREDITS) { open(desktop.ui.extras.SongExtra.CREDITS) }
-        put(MenuAction.DETAILS) { open(desktop.ui.extras.SongExtra.DETAILS) }
-        if (!song.isLocal && !song.isEpisode) put(MenuAction.VERSION) { open(desktop.ui.extras.SongExtra.VERSIONS) }
-        put(MenuAction.COVER) { open(desktop.ui.extras.SongExtra.COVER) }
+    onDjMode: ((Boolean) -> Unit)? = null,
+    onMessage: (String) -> Unit = {},
+    playerExtras: PlayerExtras? = null,
+    openSpeed: () -> Unit = {},
+    openStats: () -> Unit = {},
+    openMetadata: () -> Unit = {},
+    openRelated: () -> Unit = {},
+    onMoreFrom: (MoreFrom) -> Unit = {},
+    onMoreFromCount: (MoreFrom) -> Unit = {},
+    moreFromCount: Int = MoreFrom.DEFAULT_COUNT,
+    onNotForMe: () -> Unit = {},
+): LinkedHashMap<MenuAction, PlayerMenuEntry> {
+    val entries = LinkedHashMap<MenuAction, PlayerMenuEntry>()
+    if (song == null) return entries
+    fun put(a: MenuAction, e: PlayerMenuEntry?) { if (e != null) entries[a] = e }
+    val hooks = playerExtras?.hooks ?: PlayerMenuHooks()
+    val ext = playerExtras
+    if (song.isEpisode) {
+        // An episode's menu: its speed cycles (no Speed & pitch sheet), its queue while hidden, stats, download/sleep.
+        onDownload?.let { put(MenuAction.DOWNLOAD, PlayerMenuEntry(it)) }
+        onSleep?.let { put(MenuAction.SLEEP, PlayerMenuEntry(it)) }
+        ext?.speed?.let { sp ->
+            put(MenuAction.SPEED_PITCH, PlayerMenuEntry(
+                onClick = { sp.cycleEpisode(state.episodeSpeed) },
+                label = tr(R.string.playback_speed_2),
+                value = episodeSpeedLabel(state.episodeSpeed),
+                active = state.episodeSpeed != 1f,
+            ))
+        }
+        put(MenuAction.OPEN_QUEUE, PlayerMenuEntry(openQueue))
+        put(MenuAction.STATS, PlayerMenuEntry(openStats))
+        return entries
     }
-    onBestPart?.let { put(MenuAction.BEST_PART, it) }
-    onSing?.let { put(MenuAction.SING, it) }
+
+    // This song
+    onAddToPlaylist?.let { put(MenuAction.ADD_TO_PLAYLIST, PlayerMenuEntry(it)) }
+    hooks.tags?.let { put(MenuAction.TAGS, PlayerMenuEntry(it, label = tr(R.string.add_a_tag))) }
+    ext?.metadata?.let { meta -> put(MenuAction.EDIT_METADATA, PlayerMenuEntry(openMetadata, active = meta.of(song.id) != null)) }
+    onStartRadio?.let { put(MenuAction.RADIO, PlayerMenuEntry(it)) }
+    onDownload?.let { put(MenuAction.DOWNLOAD, PlayerMenuEntry(it)) }
+    song.album?.id?.let { id -> put(MenuAction.ALBUM, PlayerMenuEntry({ onOpenAlbum(id, song.album!!.title) })) }
+    song.artists.firstOrNull { it.id != null }?.let { a -> put(MenuAction.ARTIST, PlayerMenuEntry({ onOpenArtist(ArtistItem(a.id!!, a.name, "", null)) })) }
+    if (ext?.moreFrom != null) {
+        if (song.artists.isNotEmpty()) put(MenuAction.MORE_FROM_ARTIST, PlayerMenuEntry(
+            onClick = { onMoreFrom(MoreFrom.ARTIST) },
+            value = com.prism.music.data.model.songCount(moreFromCount),
+            secondary = { onMoreFromCount(MoreFrom.ARTIST) },
+        ))
+        if (song.album != null && (song.album?.id != null || song.isLocal)) put(MenuAction.MORE_FROM_ALBUM, PlayerMenuEntry(
+            onClick = { onMoreFrom(MoreFrom.ALBUM) },
+            value = com.prism.music.data.model.songCount(moreFromCount),
+            secondary = { onMoreFromCount(MoreFrom.ALBUM) },
+        ))
+    }
+    if (ext?.relatedPlaylists != null && !song.isLocal && !song.isLive && !song.isUpload) put(MenuAction.PLAYLISTS_WITH_SONG, PlayerMenuEntry(openRelated))
+    onExtra?.let { open ->
+        put(MenuAction.CREDITS, PlayerMenuEntry({ open(desktop.ui.extras.SongExtra.CREDITS) }))
+        put(MenuAction.DETAILS, PlayerMenuEntry({ open(desktop.ui.extras.SongExtra.DETAILS) }))
+        if (!song.isLocal && !song.isEpisode) put(MenuAction.VERSION, PlayerMenuEntry({ open(desktop.ui.extras.SongExtra.VERSIONS) }))
+        put(MenuAction.COVER, PlayerMenuEntry({ open(desktop.ui.extras.SongExtra.COVER) }))
+    }
+    hooks.soundProfile?.let { put(MenuAction.SOUND_PROFILE, PlayerMenuEntry(it)) }
+    ext?.notForMe?.let { hook -> put(MenuAction.NOT_FOR_ME, PlayerMenuEntry(onClick = onNotForMe, active = hook.isDisliked(song))) }
+
+    // Lyrics and their tools (only what integration supplied; no dead actions)
+    onSing?.let { put(MenuAction.SING, PlayerMenuEntry(it)) }
+    hooks.lyricsSource?.let { put(MenuAction.LYRICS_SOURCE, PlayerMenuEntry(it)) }
+    hooks.lyricsTiming?.let { put(MenuAction.LYRICS_TIMING, PlayerMenuEntry(it)) }
+    hooks.translate?.let { put(MenuAction.TRANSLATE, PlayerMenuEntry(it)) }
+    hooks.romanize?.let { put(MenuAction.ROMANIZE, PlayerMenuEntry(it)) }
+    hooks.enhance?.let { put(MenuAction.ENHANCE, PlayerMenuEntry(it)) }
+    hooks.lyricsAgain?.let { put(MenuAction.LYRICS_AGAIN, PlayerMenuEntry(it)) }
+    hooks.lyricsIntoFile?.let { put(MenuAction.LYRICS_INTO_FILE, PlayerMenuEntry(it)) }
+    hooks.lyricsOnVideos?.let { put(MenuAction.LYRICS_ON_VIDEOS, PlayerMenuEntry(it)) }
+    hooks.vocabMining?.let { put(MenuAction.VOCAB_MINING, PlayerMenuEntry(it)) }
+
+    // Playing: first what the player's hidden parts did, then the rest
+    put(MenuAction.OPEN_LYRICS, PlayerMenuEntry(openLyrics))
+    put(MenuAction.OPEN_QUEUE, PlayerMenuEntry(openQueue))
+    if (ext?.onVideoMode != null && !song.isLocal && (ext.videoAvailable || ext.videoMode)) {
+        val mode = ext.videoMode
+        put(MenuAction.VIDEO_SWITCH, PlayerMenuEntry(
+            onClick = { ext.onVideoMode(!mode) },
+            label = if (mode) tr(R.string.back_to_the_song) else tr(R.string.music_video_3),
+            active = mode,
+        ))
+    }
+    put(MenuAction.PREVIOUS, PlayerMenuEntry(previous))
+    put(MenuAction.NEXT, PlayerMenuEntry(next))
+    if (onDjMode != null) put(MenuAction.DJ, PlayerMenuEntry(onClick = { onDjMode(!state.djOn) }, active = state.djOn))
+    ext?.onEqualizer?.let { put(MenuAction.EQUALIZER, PlayerMenuEntry(it)) }
+    onSleep?.let { put(MenuAction.SLEEP, PlayerMenuEntry(it)) }
+    if (ext?.speed != null && !song.isLocal && !song.isLive) {
+        val on = state.musicSpeed != 1f || state.musicPitch != 0
+        put(MenuAction.SPEED_PITCH, PlayerMenuEntry(
+            onClick = openSpeed,
+            value = if (on) "${speedText(state.musicSpeed)} · ${pitchText(state.musicPitch)}" else null,
+            active = on,
+        ))
+    }
+    if (prefs != null) put(MenuAction.IMMERSIVE, PlayerMenuEntry({ prefs.setImmersivePlayer(!s.immersivePlayer) }))
+    if (hooks.videoDownload != null && !song.isLocal) put(MenuAction.VIDEO_DOWNLOAD, PlayerMenuEntry(hooks.videoDownload))
+    ext?.onListenTogether?.let { together ->
+        val on = ext.listenTogetherOn()
+        put(MenuAction.LISTEN_TOGETHER, PlayerMenuEntry(together, value = if (on) tr(R.string.on_2) else null, active = on))
+    }
+    onBestPart?.let { put(MenuAction.BEST_PART, PlayerMenuEntry(it)) }
+    put(MenuAction.STATS, PlayerMenuEntry(openStats))
+    if (s.audioDiagnostics) put(MenuAction.MARK_STUTTER, PlayerMenuEntry({
+        val at = positionNow()
+        com.prism.music.playback.AudioDiagnostics.log("mark", stutterNote(song.title, song.artistText, song.id, at))
+        onMessage(tr(R.string.marked_at_d_02d).format(at / 60_000, at / 1000 % 60))
+    }))
+    return entries
 }
 
 /** The small cover beside the lyrics, with "click plays or pauses" on: a click plays or pauses, a right-click closes the lyrics. */
@@ -794,13 +1018,18 @@ private fun Deck(
     onShare: (() -> Unit)? = null,
     onSing: (() -> Unit)? = null,
     singOn: Boolean = false,
+    /** The Speed & pitch dialog (null: no speed actions, the button isn't drawn). */
+    onSpeedPitch: (() -> Unit)? = null,
+    speedOn: Boolean = false,
+    playerSpeed: PlayerSpeedActions? = null,
+    onStats: () -> Unit = {},
     /** The song moves ([state] playing, for this computer's own). */
     runs: Boolean,
     /** The phone's player, and its moving place: read only by the progress bar. */
     away: AwayPlayer? = null,
     awayAt: State<Long>? = null,
 ) {
-    val buttons = PlayerLook.buttons(s).filter { b ->
+    val buttons = PlayerLook.buttons(s, speedAvailable = onSpeedPitch != null).filter { b ->
         away == null || b == PlayerButton.LYRICS || b == PlayerButton.QUEUE || (b == PlayerButton.LIKE && away.canLike)
     }
     val parts = PlayerLook.deckParts(s, lyricsOpen).filter { part ->
@@ -811,19 +1040,27 @@ private fun Deck(
             DeckPart.STRIP -> Box(Modifier.fillMaxWidth().testTag("full_player_lyric_line")) {
                 lyrics.state?.let { CurrentLyricStrip(it, runs, onClick = onToggleLyrics) }
             }
-            DeckPart.SCRUBBER -> Scrubber(s, state, awayAt, runs, song?.thumbnail, onSeek, prefs, bestMs, small, lengthKnown = away == null || away.lengthKnown)
+            DeckPart.SCRUBBER -> Scrubber(
+                s, state, awayAt, runs, song?.thumbnail, onSeek, prefs, bestMs, small,
+                lengthKnown = away == null || away.lengthKnown, onStats = onStats,
+            )
             DeckPart.TRANSPORT -> TransportControls(
                 state.playing, state.shuffle, state.repeat, onPrevious, onTogglePlay, onNext, seekBy, onToggleShuffle, onCycleRepeat,
                 small = small, minimal = s.player.layout == PlayerLayout.MINIMAL, smartShuffle = state.smartShuffle,
                 modes = away == null,
             )
             DeckPart.VOLUME -> VolumeRow(state.volume, onVolumeChange, song?.thumbnail)
-            DeckPart.BUTTONS -> ButtonRow(
+            DeckPart.BUTTONS -> if (song?.isEpisode == true) EpisodeCapsule(
+                speed = state.episodeSpeed,
+                queueOn = queueOn,
+                onSpeed = { playerSpeed?.cycleEpisode(state.episodeSpeed) },
+                onQueue = onQueue,
+            ) else ButtonRow(
                 buttons, s.view.buttonsPill,
                 ButtonRowState(
                     lyricsOpen, queueOn, liked, onToggleLyrics, onQueue, onToggleLike, onAddToPlaylist,
                     onShare = song?.let { sg -> onShare ?: { copyLink(sg, s.shareYoutubeLinks) } }, onRadio = onStartRadio,
-                    onSing = onSing, singOn = singOn,
+                    onSing = onSing, singOn = singOn, onSpeed = onSpeedPitch, speedOn = speedOn,
                 ),
             )
         }
@@ -835,7 +1072,7 @@ private fun Deck(
 @Composable
 private fun Scrubber(
     s: AppSettings, state: PlayerState, awayAt: State<Long>?, runs: Boolean, cover: String?, onSeek: (Long) -> Unit, prefs: SettingsRepository?,
-    bestMs: Long?, small: Boolean, lengthKnown: Boolean,
+    bestMs: Long?, small: Boolean, lengthKnown: Boolean, onStats: () -> Unit = {},
 ) {
     val duration = state.durationMs
     val at = awayAt?.value ?: state.positionMs
@@ -844,17 +1081,17 @@ private fun Scrubber(
         onToggleLength = { prefs?.setShowTrackLength(!s.showTrackLength) },
         bestMark = bestMs?.takeIf { s.shows(PlayerPart.BEST_PART) && duration > 0 }?.let { (it.toFloat() / duration).takeIf { f -> f in 0.01f..0.99f } },
         small = small, lengthKnown = lengthKnown,
-    ) { Center(s, state, at, bestMs.takeIf { lengthKnown }, onSeek) }
+    ) { Center(s, state, at, bestMs.takeIf { lengthKnown }, onSeek, onStats) }
 }
 
 /** Between the times: the best part while it's still ahead in the song's first seconds, else the stream's quality. */
 @Composable
-private fun BoxScope.Center(s: AppSettings, state: PlayerState, at: Long, bestMs: Long?, onSeek: (Long) -> Unit) {
+private fun BoxScope.Center(s: AppSettings, state: PlayerState, at: Long, bestMs: Long?, onSeek: (Long) -> Unit, onStats: () -> Unit = {}) {
     if (bestMs != null && s.shows(PlayerPart.BEST_PART) && at < 30_000L && at < bestMs - 3_000L) {
         BestPartChip { onSeek(bestMs) }
         return
     }
-    if (s.shows(PlayerPart.QUALITY)) PlayerLook.qualityText(state.format)?.let { QualityLabel(it) }
+    if (s.shows(PlayerPart.QUALITY)) PlayerLook.qualityText(state.format)?.let { QualityLabel(it, onClick = onStats) }
 }
 
 /** The song's link on the clipboard (Share): music.youtube.com, or youtube.com with "Share youtube.com links". */

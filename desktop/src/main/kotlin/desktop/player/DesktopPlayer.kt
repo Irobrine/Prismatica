@@ -39,6 +39,16 @@ data class ResumeInfo(
     val volume: Float,
     /** Where the queue came from (album, playlist, radio…), kept so Albums as they are still works after a restore. */
     val source: QueueSource = QueueSource.NONE,
+    /** The listener's queued song indices ("Next in queue"), kept across a restore. */
+    val queued: Set<Int> = emptySet(),
+    /** The first queue index Autoplay added (its suggestions follow), or -1 when none. */
+    val autoplayStart: Int = -1,
+    /** Smart Shuffle's pick indices (marked in the queue). */
+    val smartPicks: Set<Int> = emptySet(),
+    /** Smart Shuffle was on for the queue. */
+    val smart: Boolean = false,
+    /** Smart Shuffle's picks put in since the queue started (its recommendation pacing). */
+    val smartAdded: Int = 0,
 )
 
 /** Numbers for Stats for nerds and the checks. */
@@ -107,10 +117,18 @@ class DesktopPlayer(
     private val fileMatchedOf: (Song) -> String? = { null },
     /** Looks a song up by id when only its id is known (scans/analysis form resolution); null when unavailable. */
     private val songOf: (String) -> Song? = { null },
-    /** The music video whose sound plays in a song's place (#93); empty on the desktop for now. */
+    /** The music video whose sound plays in a song's place (#93, AppContainer.soundFrom / SoundFrom.playbackMap). */
     private val soundFrom: () -> Map<String, String> = { emptyMap() },
+    /** The player fell back to [videoId]'s sound for song [songId] (#93): record it in the run's map. */
+    private val onSoundFrom: (String, String) -> Unit = { _, _ -> },
+    /** Looks up a song's music video (id and length in seconds) for the fallback; blocking, called on a loader thread. */
+    private val videoSoundFor: (Song) -> SoundVideo? = { null },
     /** YouTube's loudness figure for a form (the recording heard); null: falls back to [youtubeLoudness]. */
     private val youtubeLoudnessForForm: ((String, Song) -> Float?)? = null,
+    /** Episodes' speed picked in the player changes ([setEpisodeSpeed]): DesktopPodcasts keeps the one source. */
+    private val onEpisodeSpeedChanged: (Float) -> Unit = {},
+    /** The sound output's name for Stats for nerds (null: not known), read only when a snapshot is taken. */
+    private val outputDevice: () -> String? = { null },
 ) : PlayerController, Closeable {
     val engine = AudioEngine(output)
     /** Mix it yourself's parts, for its editor (desktop.ui.mix): where transitions are kept, the scans, the opener. */
@@ -228,8 +246,14 @@ class DesktopPlayer(
     @Volatile private var prepared: Prepared? = null
 
     // Settings: the ones last applied, and the queue's source (Keep shuffle on, Played songs, Albums as they are).
-    /** Read on the deck's thread too (what skip silence does to each song). */
+    /** Read on the deck's thread too (what skip silence does to each song). Effective settings (session speed overrides). */
     @Volatile private var applied = PlayerPrefs()
+    /** The raw settings read last (before this session's speed/pitch/episode-speed overrides). */
+    private var appliedRaw = PlayerPrefs()
+    /** This session's speed and pitch for songs and speed for episodes (Speed & pitch sheet, started from the defaults). */
+    @Volatile private var musicSpeed = 1f
+    @Volatile private var musicPitch = 0
+    @Volatile private var episodeSpeed = 1f
     private var source = QueueSource.NONE
 
     // Smart Shuffle (the phone's PlaybackService.smartAhead): turned on per queue, its picks from [smartSource].
@@ -255,14 +279,23 @@ class DesktopPlayer(
     private val keyGainDb = HashMap<Long, Float>()
     /** Songs seen by id, for resolving a matched local file on demand (its metadata is needed, the match is never cached). */
     private val knownSongs = ConcurrentHashMap<String, Song>()
+    /** Music videos the player fell back to for songs (#93), merged with the externally supplied map and rebuilt on change. */
+    private val soundFromLocal = ConcurrentHashMap<String, String>()
+    private fun currentSoundFrom(): Map<String, String> =
+        HashMap(runCatching { soundFrom() }.getOrDefault(emptyMap())).apply { putAll(soundFromLocal) }
+
     /** The form-aware loudness index over [loudness]'s figures (picked version, matched file, soundFrom). */
-    private val loudnessIndex: Loudness by lazy {
-        loudness.index(
-            pickedOf = pickedOf,
-            fileMatchedId = { id -> matchedForm(id) },
-            soundFrom = runCatching { soundFrom() }.getOrDefault(emptyMap()),
-        )
-    }
+    @Volatile private var loudnessIndex: Loudness = buildLoudnessIndex()
+    private fun buildLoudnessIndex(): Loudness = loudness.index(
+        pickedOf = pickedOf,
+        fileMatchedId = { id -> matchedForm(id) },
+        soundFrom = currentSoundFrom(),
+    )
+    private fun rebuildLoudnessIndex() { loudnessIndex = buildLoudnessIndex() }
+
+    /** Stats for nerds' snapshot for what is playing now (updated as songs open, level, and the player publishes). */
+    @Volatile private var nerdSnapshot = NerdStats()
+    override fun nerdStats(): NerdStats = nerdSnapshot
     /** The 20 s catch-up window (first-play measured figure) and the current form's listen state. */
     private val catchUp = LoudnessCatchUp()
     private var heardForm: String? = null
@@ -307,7 +340,12 @@ class DesktopPlayer(
 
     init {
         engine.volume = initialVolume
-        applied = prefs()
+        val start = prefs()
+        appliedRaw = start
+        musicSpeed = start.speed.coerceIn(0.5f, 2f)
+        musicPitch = start.semitones.coerceIn(-12, 12)
+        episodeSpeed = start.episodeSpeed.coerceIn(0.5f, 2f)
+        applied = effectiveFor(start)
         applyEffects(applied)
         applyVolumePrefs(applied)
         for (d in engine.decks) {
@@ -524,6 +562,58 @@ class DesktopPlayer(
         if (expectedSongId != null && cur.song.id != expectedSongId) return@post
         cancelPrepared()
         startCurrent(positionNowLocked(), play = playWhenReady, newPlay = false)
+    }
+
+    override fun swapCurrentWith(song: Song) = post {
+        settleStart()
+        val entry = queue.current ?: return@post
+        val at = positionNowLocked()
+        val wasPlaying = playWhenReady
+        queue.replaceSong(entry.uid, song)
+        rememberMatched(song)
+        // Keep the same queue entry (uid, order, index) and play state; the new song opens where the old one was.
+        if (currentKey >= 0) {
+            keySong[currentKey] = song
+            if (song.durationSec > 0) keyLengthUs[currentKey] = song.durationSec * 1_000_000L
+        }
+        diag("swapped the current song to ${song.id} at $at ms")
+        cancelPrepared()
+        startCurrent(at, play = wasPlaying, newPlay = false)
+    }
+
+    override fun setMusicSpeed(speed: Float) = post {
+        val v = speed.coerceIn(0.5f, 2f)
+        if (v == musicSpeed) { publish(); return@post }
+        musicSpeed = v
+        sessionSpeedChanged { song -> !song.isEpisode && !song.isLive }
+    }
+
+    override fun setMusicPitch(semitones: Int) = post {
+        val v = semitones.coerceIn(-12, 12)
+        if (v == musicPitch) { publish(); return@post }
+        musicPitch = v
+        sessionSpeedChanged { song -> !song.isEpisode && !song.isLive }
+    }
+
+    override fun setEpisodeSpeed(speed: Float) = post {
+        val v = speed.coerceIn(0.5f, 2f)
+        if (v == episodeSpeed) { publish(); return@post }
+        episodeSpeed = v
+        runCatching { onEpisodeSpeedChanged(v) }
+        sessionSpeedChanged { song -> song.isEpisode && !song.isLive }
+    }
+
+    /** A session speed/pitch pick reached the sound: party keeps its own speed; otherwise the current song's chain is reapplied. */
+    private fun sessionSpeedChanged(affected: (Song) -> Boolean) {
+        if (!party) applied = effectiveFor(appliedRaw)
+        val song = queue.current?.song
+        diag("session speed $musicSpeed, pitch $musicPitch, episode $episodeSpeed")
+        if (!party && song != null && affected(song)) {
+            cancelPrepared()
+            chainFor(song)
+            if (currentTrack != null && deck.currentKey == currentKey) seekLocked(positionNowLocked())
+        }
+        publish()
     }
 
     override fun setCastSilent(on: Boolean) { engine.silent = on }
@@ -833,9 +923,20 @@ class DesktopPlayer(
     private fun restoreLocked(info: ResumeInfo) {
         pendingStart = null
         info.songs.forEach(::rememberMatched)
-        queue.restore(info.songs, info.index, info.shuffle, info.order)
+        val queued = info.queued.filterTo(HashSet()) { it in info.songs.indices }
+        val autoplayStart = info.autoplayStart.takeIf { it in 0..info.songs.size } ?: -1
+        val smartValid = info.smart && info.shuffle && info.source.smartAllowed
+        val smartPicks: Set<Int> = if (smartValid) info.smartPicks.filterTo(HashSet()) { it in info.songs.indices } else emptySet()
+        queue.restore(
+            info.songs, info.index, info.shuffle, info.order,
+            queued = queued, autoplayStart = autoplayStart, smartPicks = smartPicks, smart = smartValid,
+            smartAdded = if (smartValid) info.smartAdded else 0,
+        )
         source = info.source
-        smart = false
+        smart = smartValid
+        // Keep the restored picks as they are until the songs move on: no immediate replenish on the first tick.
+        smartLookedAt = queue.current?.uid ?: -1
+        smartPool.clear(); smartPoolFor = null; smartAsking = false
         queue.repeat = info.repeat
         failuresInARow = 0
         heardForm = null; heardFormAt = 0L; normalizeGainDb = 0f; catchUp.start(null, 0L); normalizeAskedFor = -1L
@@ -963,6 +1064,10 @@ class DesktopPlayer(
         videoSongs[song.id] = java.util.Optional.ofNullable(found)
         return found ?: song
     }
+
+    /** The settings as this session actually plays them: its speed/pitch/episode-speed picks on top of [raw]. */
+    private fun effectiveFor(raw: PlayerPrefs): PlayerPrefs =
+        if (party) raw else raw.copy(speed = musicSpeed, semitones = musicPitch, episodeSpeed = episodeSpeed)
 
     /** [uid]'s video gave way to its song [song]: the queue shows it and the key is it. */
     private fun swapped(uid: Long, key: Long, song: Song) {
@@ -1232,7 +1337,7 @@ class DesktopPlayer(
             GainReason.FIGURE -> if (elapsed >= SETTLE_MS) catchUpWanted
                 else !(underWay && kotlin.math.abs(gain - currentDb) < MIN_MIDSONG_CHANGE_DB)
         }
-        if (!apply) return
+        if (!apply) { updateNerdStats(); return }
         val glide = when {
             !underWay -> 0.1f
             catchUpWanted -> CATCHUP_GLIDE_SEC
@@ -1243,6 +1348,7 @@ class DesktopPlayer(
         if (catchUpWanted) catchUp.took(form, figure) else catchUp.note(form, figure)
         normalizeGainDb = gain
         if (gain != was) diag("leveling $form: %.1f dB (${if (album != null) "the album's" else figure.source.label})")
+        updateNerdStats()
     }
 
     /** Opens a form's listen window (a new song joined gaplessly, without a flush): its catch-up clock starts here. */
@@ -1381,6 +1487,7 @@ class DesktopPlayer(
             t.decoder.durationUs.takeIf { it > 0 }?.let { durationMs = it / 1000; keyLengthUs[key] = it }
             applyLevel(key, GainReason.FORM)
             askLoudness(key)
+            updateNerdStats()
             deck.load(t)
             val run = skipRun
             if (blend && run != null && run.toKey == key) {
@@ -1582,7 +1689,56 @@ class DesktopPlayer(
             playOnFrom(entry, key, atMs)
             return
         }
+        if (trySoundFrom(entry, key, e, atMs, midSong)) return
         waitOrSkip(entry, key, e, atMs, midSong)
+    }
+
+    /** Songs whose music-video sound lookup is in flight (by queue uid), so one failure asks once. */
+    private val soundFromAsking: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * #93: a song YouTube won't play where the listener is, though its music video plays there: the video's sound
+     * takes its place (the song stays the song: its lyrics, likes and history are its own). The lookup and the length
+     * check run on a loader thread; only a video of the same length (within [SoundFromRules.SLACK_SEC]) is taken.
+     * Returns true when a lookup was started (its outcome restarts the song or carries on to [waitOrSkip]).
+     */
+    private fun trySoundFrom(entry: QueueEntry, key: Long, e: Exception, atMs: Long, midSong: Boolean): Boolean {
+        val song = entry.song
+        if (!SoundFromRules.eligible(song)) return false
+        if (song.id.isBlank() || currentSoundFrom().containsKey(song.id)) return false
+        if (!SoundFromRules.wontPlayHere(e, refused = SoundFromRules.refused(e))) return false
+        if (!soundFromAsking.add(entry.uid)) return false
+        val myToken = token
+        val uid = entry.uid
+        diag("song ${song.id} won't play here: looking for its music video's sound")
+        loader.execute {
+            val video = runCatching { videoSoundFor(song) }.getOrNull()
+            post {
+                soundFromAsking.remove(uid)
+                // Guard the current song: the listener may have moved on while the video was looked up.
+                if (myToken != token || uid != currentUid || queue.current?.uid != uid) return@post
+                if (video == null || video.id.isBlank() || video.id == song.id || !SoundFromRules.fits(song.durationSec.toLong(), video.durationSec)) {
+                    diag(song.id
+                        .let { id -> if (video == null) "$id isn't available here and no music video was found" else "$id's music video ${video.id} runs ${video.durationSec}s, not ${song.durationSec}s: not played in its place" })
+                    waitOrSkip(entry, key, e, atMs, midSong)
+                    return@post
+                }
+                soundFromLocal[song.id] = video.id
+                runCatching { onSoundFrom(song.id, video.id) }
+                rebuildLoudnessIndex()
+                val here = SoundFromRules.unavailableHere(e)
+                diag("song ${song.id} ${if (here) "isn't available here" else "won't play"}: playing its music video ${video.id}'s sound")
+                error = tr(R.string.so_its_music_video_s_sound, song.title, if (here) tr(R.string.isn_t_available_where_you_are) else tr(R.string.wouldn_t_play))
+                retries.remove(uid)
+                lastFailMs = -1
+                failuresInARow = 0
+                // Keep the loudness/scan on the new form (the video's sound), restarting at the same place in the song.
+                runCatching { scans?.want(listOf(song), false) }
+                startCurrent(atMs, play = playWhenReady, newPlay = false, auto = true)
+                publish()
+            }
+        }
+        return true
     }
 
     /** Opens the current song again at [atMs], where its stream broke off; what the deck still has plays meanwhile. */
@@ -1921,9 +2077,63 @@ class DesktopPlayer(
         effects.setSpatial(pr.spatial, pr.spatialAmount)
     }
 
+    /** The headphone correction's profile name last seen, for Stats for nerds' effects line. */
+    @Volatile private var correctionName: String? = null
+
+    /** Rebuilds the Stats for nerds snapshot from what is playing now (decoder, output, loudness, effects). */
+    private fun updateNerdStats() {
+        if (currentKey < 0) { nerdSnapshot = NerdStats(); return }
+        val t = currentTrack
+        val song = keySong[currentKey]
+        val info = t?.info
+        val dec = t?.decoder
+        val figure = song?.let { loudnessIndex.figure(it.id, null, applied.normalizeTarget.toFloat()) }
+        val shown = figure?.level?.takeIf { figure.source != Loudness.Source.MEASURED_FALLBACK }
+        val device = runCatching { outputDevice() }.getOrNull().orEmpty()
+        nerdSnapshot = NerdStats(
+            videoId = song?.id.orEmpty(),
+            source = info?.source?.takeIf { it.isNotBlank() } ?: if (t != null) "Streaming" else "—",
+            itag = info?.itag ?: 0,
+            container = info?.container.orEmpty(),
+            codec = info?.codec?.takeIf { it.isNotBlank() } ?: dec?.codec.orEmpty(),
+            decoder = info?.decoder?.takeIf { it.isNotBlank() } ?: dec?.javaClass?.simpleName.orEmpty(),
+            streamBitrateKbps = info?.streamBitrateKbps ?: 0,
+            sampleRate = info?.sampleRate?.takeIf { it > 0 } ?: dec?.sampleRate ?: 0,
+            bitDepth = info?.bitDepth?.takeIf { it > 0 } ?: (dec as? HiResInfo)?.bitsPerSample ?: 0,
+            channels = info?.channels?.takeIf { it > 0 } ?: dec?.channels ?: 0,
+            contentLength = info?.contentLength ?: 0,
+            client = info?.client.orEmpty(),
+            outputEncoding = "PCM float",
+            outputSampleRate = engine.rate,
+            bufferMs = if (t != null) deck.readyFrames * 1000L / engine.rate else 0L,
+            loudnessDb = shown?.toDouble(),
+            loudnessMeasured = figure?.source == Loudness.Source.MEASURED,
+            normalizationGainDb = keyGainDb[currentKey] ?: 0f,
+            outputDevice = device,
+            spatializer = effects.spatializer,
+            effects = effects.effectsSummary(correctionName),
+            underruns = engine.underruns,
+        )
+    }
+
+    /** The sound-from map changed outside the player (e.g. a version pick cleared): rebuild the form index. */
+    fun refreshSoundFrom() = post {
+        rebuildLoudnessIndex()
+        if (currentKey >= 0) applyLevel(currentKey, GainReason.FORM)
+        publish()
+    }
+
     /** The settings as they are now, applied first if they changed since the last tick (a command right after a change). */
     private fun freshPrefs(): PlayerPrefs {
-        val pr = prefs()
+        val raw = prefs()
+        // Settings' new speed/pitch defaults (or podcasts' speed pick) are followed live; the session picks stay otherwise.
+        if (!party) {
+            if (raw.speed != appliedRaw.speed) musicSpeed = raw.speed.coerceIn(0.5f, 2f)
+            if (raw.semitones != appliedRaw.semitones) musicPitch = raw.semitones.coerceIn(-12, 12)
+            if (raw.episodeSpeed != appliedRaw.episodeSpeed) episodeSpeed = raw.episodeSpeed.coerceIn(0.5f, 2f)
+            appliedRaw = raw
+        }
+        val pr = effectiveFor(raw)
         if (pr != applied) settingsChanged(applied, pr)
         return pr
     }
@@ -1962,7 +2172,7 @@ class DesktopPlayer(
         freshPrefs()
         // Smart Shuffle looks ahead once for each song that plays.
         if (smart && queue.current != null && queue.current?.uid != smartLookedAt) smartAhead()
-        correction().let { (profile, strength) -> effects.setCorrection(profile, strength) }
+        correction().let { (profile, strength) -> effects.setCorrection(profile, strength); correctionName = profile?.name }
         val p = engine.position()
         if (p != null) {
             val uid = keyUid[p.first]
@@ -2068,6 +2278,7 @@ class DesktopPlayer(
         engine.pause()
         currentTrack = null; currentKey = -1; currentUid = -1
         playWhenReady = false; positionMs = 0; durationMs = 0; format = null
+        updateNerdStats()
         publish()
     }
 
@@ -2076,8 +2287,20 @@ class DesktopPlayer(
         val buffering = playWhenReady && !ended && failing == null && (currentTrack == null || engine.position()?.first != currentKey ||
             deck.readyFrames == 0 && (recovering || !deck.drained))
         val blendNow = engine.blendNow
+        updateNerdStats()
+        val queued = HashSet<Int>()
+        val smartPicksNow = HashSet<Int>()
+        var autoStart = -1
+        queue.entries.forEachIndexed { i, e ->
+            if (e.queued) queued += i
+            if (e.smart) smartPicksNow += i
+            if (e.auto && autoStart < 0) autoStart = i
+        }
         // (Before the state: whoever waits for the queue to be there, a party about to keep it, reads this next.)
-        resumeInfo = ResumeInfo(queue.songs(), queue.index, positionMs, queue.shuffle, queue.playOrder(), repeatAfter ?: queue.repeat, engine.volume, source)
+        resumeInfo = ResumeInfo(
+            queue.songs(), queue.index, positionMs, queue.shuffle, queue.playOrder(), repeatAfter ?: queue.repeat, engine.volume, source,
+            queued = queued, autoplayStart = autoStart, smartPicks = smartPicksNow, smart = smart, smartAdded = queue.smartAdded,
+        )
         _state.value = PlayerState(
             queue = queue.songs(),
             index = queue.index,
@@ -2100,6 +2323,9 @@ class DesktopPlayer(
             smartShuffle = smart,
             smartPicks = if (smart || queue.entries.any { it.smart }) queue.entries.indices.filterTo(HashSet()) { queue.entries[it].smart } else emptySet(),
             speed = speedNow.toFloat(),
+            musicSpeed = musicSpeed,
+            musicPitch = musicPitch,
+            episodeSpeed = episodeSpeed,
             sleepAtMs = sleepAt,
             sleepEndOfSong = sleepEndOfSong,
             crossfadeAtMs = if (prepared?.blend != null) blendAtMs else -1,

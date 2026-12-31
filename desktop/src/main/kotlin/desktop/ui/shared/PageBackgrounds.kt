@@ -51,13 +51,15 @@ import desktop.ui.theme.desktopColorsOf
  * and the pages it opens. Album, artist, playlist and mix pages draw their own page colors there, so none here.
  */
 fun backdropScreenOf(route: Route): BackdropScreen? = when (route) {
-    Route.Home -> BackdropScreen.HOME
-    is Route.Search, Route.Explore, is Route.Mood -> BackdropScreen.SEARCH
+    Route.Home, Route.NewReleases, is Route.GenrePlaylists -> BackdropScreen.HOME
+    is Route.Search, Route.Explore, is Route.Mood, Route.Moods, Route.Feed -> BackdropScreen.SEARCH
     Route.Library, Route.Uploads, Route.Podcasts, is Route.Podcast, is Route.SmartPlaylist, is Route.TagPage, Route.Blend, is Route.BlendDetail,
-    Route.Downloads, Route.LocalFiles -> BackdropScreen.LIBRARY
+    Route.Downloads, Route.LocalFiles, is Route.Folder, Route.SavedWhilePlaying -> BackdropScreen.LIBRARY
     Route.Replay -> BackdropScreen.REPLAY
-    is Route.Settings, Route.About, Route.SignIn, Route.Guide -> BackdropScreen.SETTINGS
-    else -> null
+    is Route.Settings, Route.About, Route.SignIn, Route.Guide, Route.Setup, Route.Welcome, is Route.PrismAccount,
+    is Route.PickArtists, Route.Exclusions, Route.SoundProof -> BackdropScreen.SETTINGS
+    // Album, artist, playlist and mix pages draw their own page colours.
+    is Route.Album, is Route.Artist, is Route.PlaylistPage, is Route.Mix -> null
 }
 
 /** The theme a window is drawn in (its colors and the accent's seed): a solid page's colors are made from it. */

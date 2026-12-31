@@ -82,6 +82,14 @@ internal enum class VideoPolicy(val label: String) {
     }
 }
 
+/**
+ * Optional live callbacks for Settings → Playback's speed/pitch defaults: the host provides this CompositionLocal so
+ * the running player's session speed/pitch follow a default changed here (null in tests and without a player).
+ */
+class PlaybackLiveDefaults(val onMusicDefaults: (Float, Int) -> Unit = { _, _ -> })
+
+val LocalPlaybackLiveDefaults = androidx.compose.runtime.staticCompositionLocalOf<PlaybackLiveDefaults?> { null }
+
 /** "1.25×" (the phone's speedText). */
 internal fun speedText(speed: Float): String = "%.2f".format(java.util.Locale.US, speed).trimEnd('0').trimEnd('.') + "×"
 
@@ -119,6 +127,7 @@ object PlaybackPage : PageSpec {
         val prefs = ctx.prefs
         val queueEnd = QueueEnd.of(s)
         val videos = VideoPolicy.of(s)
+        val liveDefaults = LocalPlaybackLiveDefaults.current
         val minutes: (Int) -> String = { if (it <= 0) tr(R.string.autoplay_no_length_limit) else tr(R.string.min, it) }
         val fade: (Int) -> String = { if (it < 1) tr(R.string.off) else "$it s" }
         SettingsPageFrame(SettingsPage.PLAYBACK, ctx, keys) {
@@ -235,11 +244,20 @@ object PlaybackPage : PageSpec {
                 SliderRow(
                     tr(R.string.speed_when_prism_starts), s.sound.musicSpeed, 0.5f..2f, { speedText(it) }, steps = 29,
                     info = tr(R.string.songs_start_at_this_speed_each), changed = s.sound.musicSpeed != d.sound.musicSpeed,
-                ) { prefs.setMusicDefaults(it, s.sound.musicPitch) }
+                ) {
+                    prefs.setMusicDefaults(it, s.sound.musicPitch)
+                    liveDefaults?.onMusicDefaults(it, s.sound.musicPitch)
+                    ctx.actions.onMusicSpeedChanged?.invoke(it)
+                }
                 SliderRow(
                     tr(R.string.pitch_when_prism_starts), s.sound.musicPitch.toFloat(), -12f..12f, { pitchText(it.roundToInt()) }, steps = 23,
                     info = tr(R.string.moves_every_song_up_or_down), changed = s.sound.musicPitch != d.sound.musicPitch,
-                ) { prefs.setMusicDefaults(s.sound.musicSpeed, it.roundToInt()) }
+                ) {
+                    val pitch = it.roundToInt()
+                    prefs.setMusicDefaults(s.sound.musicSpeed, pitch)
+                    liveDefaults?.onMusicDefaults(s.sound.musicSpeed, pitch)
+                    ctx.actions.onMusicPitchChanged?.invoke(pitch)
+                }
             }
             Group(tr(R.string.stopping_and_pausing)) {
                 SliderRow(

@@ -32,6 +32,7 @@ import com.prism.music.ui.screens.Period
 import com.prism.music.ui.screens.range
 import com.prism.music.ui.screens.rangeBefore
 import com.prism.music.ui.screens.toSong
+import desktop.replay.ui.StoryAudioFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -60,6 +61,11 @@ class Replay(
      * the desktop unless started with -Dprism.rewindEarly=true, for trying it out.
      */
     val early: Boolean = System.getProperty("prism.rewindEarly") == "true",
+    /**
+     * The story's own sound and main-player pause/resume hooks (desktop.replay.ui.StoryAudioFactory); null keeps the
+     * story silent (tests, no player). ReplaySetup takes it as an optional parameter and ReplayPage reads it.
+     */
+    val storyAudio: StoryAudioFactory? = null,
 ) {
     private val keeper = rewindDir?.let { RewindKeeper(RewindStore(it), clock) }
 

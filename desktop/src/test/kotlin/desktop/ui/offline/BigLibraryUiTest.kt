@@ -67,7 +67,8 @@ class BigLibraryUiTest {
         val made = rowsMade("local_song_")
         assertTrue("only the rows on screen are made: $made", made in 1..200)
         rule.onNodeWithTag(LocalFilesTags.LIST).performScrollToIndex(n - 1)
-        rule.onNodeWithTag(LocalFilesTags.song(tracks.last().id)).assertIsDisplayed()
+        val lastByTitle = tracks.maxByOrNull { it.title.lowercase() }!!
+        rule.onNodeWithTag(LocalFilesTags.song(lastByTitle.id)).assertIsDisplayed()
         val took = System.currentTimeMillis() - started
         assertTrue("opened and scrolled in ${took} ms", took < 20_000)
         lib.close()

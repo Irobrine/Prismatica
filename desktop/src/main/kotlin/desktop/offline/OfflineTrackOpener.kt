@@ -72,7 +72,17 @@ class OfflineTrackOpener(
             try {
                 val dec = decoderFor(src, f.mime)
                 if (startMs > 0) dec.seek(startMs * dec.sampleRate / 1000)
-                return Track(key, dec, "${f.label} · ${Decoders.describe(dec)}") { src.close() }
+                val info = desktop.player.TrackInfo(
+                    source = f.label,
+                    container = f.mime.orEmpty(),
+                    codec = dec.codec,
+                    decoder = dec.javaClass.simpleName,
+                    sampleRate = dec.sampleRate,
+                    bitDepth = (dec as? desktop.player.HiResInfo)?.bitsPerSample ?: 0,
+                    channels = dec.channels,
+                    contentLength = f.file.length(),
+                )
+                return Track(key, dec, "${f.label} · ${Decoders.describe(dec)}", info) { src.close() }
             } catch (e: Throwable) {
                 // Errors too (a damaged file that ran out of memory): the file is never left open, so it can be
                 // deleted, moved or downloaded again.

@@ -72,6 +72,9 @@ class DesktopCanvas(
      * B30: the loops from music videos ([DesktopClips]); sets [loops], and the song's own "Use:" choice and the early
      * look-up beside the cover's come from it. Null without a database (the loops' choices are kept there).
      */
+    /** Offline source hook (DesktopCanvasStore): a saved Prism animated cover file to show without the network; null none. */
+    @Volatile var offlineArtwork: ((Song) -> CanvasArtwork?)? = null
+
     @Volatile var clips: DesktopClips? = null
         set(value) {
             field = value
@@ -106,6 +109,12 @@ class DesktopCanvas(
         // A picture already known for the song shows at once; else the still cover until one is found.
         _shown.value = null
         job = scope.launch {
+            // A saved cover file kept with the download shows at once, offline too (the phone's saved store first).
+            val saved = runCatching { offlineArtwork?.invoke(song) }.getOrNull()
+            if (saved != null) {
+                if (following?.id == song.id) _shown.value = saved
+                return@launch
+            }
             val s = settings()
             val loopHidden = song.id in repo.hiddenLoops.value
             val coverHidden = song.id in repo.hidden.value

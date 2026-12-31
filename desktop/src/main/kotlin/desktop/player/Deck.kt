@@ -4,6 +4,22 @@ import java.io.InterruptedIOException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+/** What an opener knows of the stream or file behind a [Track], for Stats for nerds. */
+data class TrackInfo(
+    val source: String = "",
+    val videoId: String = "",
+    val itag: Int = 0,
+    val container: String = "",
+    val codec: String = "",
+    val decoder: String = "",
+    val streamBitrateKbps: Int = 0,
+    val sampleRate: Int = 0,
+    val bitDepth: Int = 0,
+    val channels: Int = 0,
+    val contentLength: Long = 0,
+    val client: String = "",
+)
+
 /** An opened song on its way to a deck: its decoder (already at its start position) and what to call it. */
 class Track(
     /** Unique per opening; the player maps it to the queue entry. */
@@ -11,6 +27,8 @@ class Track(
     val decoder: Decoder,
     /** For Stats for nerds: "itag 251 opus 160 kbps 48 kHz". */
     val format: String = decoder.codec,
+    /** What the opener knows of the source (itag, bitrate, container, bit depth…), for Stats for nerds. */
+    val info: TrackInfo = TrackInfo(),
     /** Called once when the deck is done with it (closes the network reader). */
     private val onClose: () -> Unit = {},
 ) {

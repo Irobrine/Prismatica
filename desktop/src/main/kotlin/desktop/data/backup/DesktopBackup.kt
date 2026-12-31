@@ -73,17 +73,18 @@ class DesktopBackup(
                 runBlocking { settings.forBackup(settings = BackupPart.SETTINGS in parts, accounts = BackupPart.ACCOUNTS in parts) }
             } else emptyMap()
             val liveEntries = LinkedHashSet<String>()
+            val desktopPrefs = prefsFiles(dataDir)
             ZipOutputStream(part.outputStream().buffered()).use { zip ->
                 fun put(name: String, bytes: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry() }
                 fun putFile(name: String, f: File) { zip.putNextEntry(ZipEntry(name)); f.inputStream().use { it.copyTo(zip) }; zip.closeEntry() }
                 fun putIfFile(name: String, f: File) { if (f.isFile) { putFile(name, f); liveEntries += name } }
-                fun putTree(prefix: String, root: File, skip: (String) -> Boolean = { false }) {
+                fun putTree(prefix: String, root: File, markLive: Boolean = true, skip: (String) -> Boolean = { false }) {
                     for ((rel, f) in filesUnder(root)) {
                         val path = rel.removePrefix("/")
                         if (skip(path)) continue
                         val name = prefix + if (path.isEmpty()) "" else "/$path"
                         putFile(name, f)
-                        liveEntries += name
+                        if (markLive) liveEntries += name
                     }
                 }
 
@@ -98,7 +99,7 @@ class DesktopBackup(
                     put(BackupLibrary.BLENDS_ENTRY, BackupLibrary.blendsJson(data.blends).toByteArray())
                     put(BackupLibrary.VIDEO_SONGS_ENTRY, BackupLibrary.videoSongsJson(data.videoSongs).toByteArray())
                 }
-                for ((dir, name, file) in prefsFiles(dataDir)) {
+                for ((dir, name, file) in desktopPrefs) {
                     if (PhoneParts.prefsPart(name) !in parts) continue
                     putFile("$DESKTOP/$dir/$name.json", file)
                     val kinds = DesktopParts.PHONE_KINDS[name]
@@ -130,11 +131,22 @@ class DesktopBackup(
                     putTree("files/fonts", File(dataDir, "fonts"))
                     putTree("files/backdrops", File(dataDir, "backdrops"))
                 }
+                // The Prism Account is restored on the phone from files/account (its own desktop copy travels in own/).
+                if (BackupPart.ACCOUNTS in parts) putTree("files/account", File(dataDir, "account"), markLive = false)
                 for ((rel, f) in filesUnder(File(dataDir, DesktopParts.PHONE_DIR))) {
                     val name = rel.removePrefix("/")
+                    // The Prism Account goes out from the live account folder (files/account above), never a kept copy.
+                    if (name == "files/account" || name.startsWith("files/account/")) continue
                     val p = PhoneParts.partOf(name) ?: continue
                     if (p !in parts || p == BackupPart.DOWNLOADS) continue
                     if (mappedToLive(name) && name in liveEntries) continue
+                    // A kept phone preference the desktop now maps live is written from prefs/ above; never add it twice.
+                    if (name.startsWith(PhoneParts.SHARED_PREFS) && name.endsWith(".xml") && name.count { it == '/' } == 1) {
+                        val pref = name.removePrefix(PhoneParts.SHARED_PREFS).removeSuffix(".xml")
+                        if (pref in DesktopParts.PHONE_KINDS || pref in DesktopParts.MIXED_PHONE_PREFS) {
+                            if (desktopPrefs.any { it.second == pref }) continue
+                        }
+                    }
                     putFile(name, f)
                 }
                 // Which entries were written from the desktop's own live files (so a restore here puts them back there).
@@ -174,7 +186,7 @@ class DesktopBackup(
         if (rel == "files/library/prism.json" || rel == "files/library/blends.json" || rel == "files/library/video_songs.json") return true
         if (rel == "shared_prefs/playlist_covers.xml") return true
         return listOf("files/waves/", "files/user_lyrics/", "files/rewind/", "files/stems/", "files/looks/", "files/fonts/",
-            "files/backdrops/", "files/offline/", "files/covers/").any { rel.startsWith(it) }
+            "files/backdrops/", "files/offline/", "files/covers/", "files/account/").any { rel.startsWith(it) }
     }
 
     /** About how big a backup of [parts] would be, in bytes (the files it takes; the settings are small). */
@@ -210,6 +222,7 @@ class DesktopBackup(
         /** The desktop's preference files: (folder, name, file) for each `<name>.json` in [DesktopParts.PREFS_DIRS]. */
         internal fun prefsFiles(dataDir: File): List<Triple<String, String, File>> = DesktopParts.PREFS_DIRS.flatMap { dir ->
             File(dataDir, dir).listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }
+                .filter { dir != "canvas" || it.name.removeSuffix(".json") in DesktopParts.CANVAS_PREFS }
                 .sortedBy { it.name }.map { Triple(dir, it.name.removeSuffix(".json"), it) }
         }
 

@@ -78,10 +78,16 @@ object PlayerLook {
         PlayerButton.LYRICS, PlayerButton.QUEUE, PlayerButton.LIKE, PlayerButton.ADD_TO_PLAYLIST, PlayerButton.SHARE, PlayerButton.RADIO,
         // desktop/sing (B44).
         PlayerButton.SING,
+        // The Speed & pitch sheet: drawn only while the player has its speed actions (PlayerExtras.speed).
+        PlayerButton.SPEED,
     )
 
-    /** The row's buttons as they show here, in the listener's order. */
-    fun buttons(s: AppSettings): List<PlayerButton> = s.rowButtons().filter { it in DESKTOP_BUTTONS }
+    /**
+     * The row's buttons as they show here, in the listener's order. Speed is left out unless the player gave its
+     * [speedAvailable] actions (so a pick never shows a dead button).
+     */
+    fun buttons(s: AppSettings, speedAvailable: Boolean = false): List<PlayerButton> =
+        s.rowButtons().filter { it in DESKTOP_BUTTONS && (it != PlayerButton.SPEED || speedAvailable) }
 
     /** The gap after each part when another follows (the phone's DECK_GAP_AFTER), halved for Small. */
     fun gapAfter(part: DeckPart, small: Boolean): Dp {

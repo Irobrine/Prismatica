@@ -3,12 +3,14 @@ package desktop.ui.library
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.prism.music.data.db.SongTraitsEntity
@@ -197,7 +199,9 @@ class SmartAndTagsUiTest {
             }
         }
         runBlocking { own.tag("late night", listOf(fastSong)) }
-        rule.onNodeWithTag("tag_rename").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("tag_rename").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
         rule.onNodeWithTag("dialog_playlist_name_input").performTextReplacement("early morning")
         rule.onNodeWithTag("dialog_playlist_name_confirm").performClick()
         rule.waitUntil(5_000) { renamed != null }

@@ -60,7 +60,7 @@ class SongCache(
     @Volatile private var playing: String? = null
 
     init {
-        downloads.onCached = { trim() }
+        downloads.onCached = { runCatching { trim() } }
     }
 
     /**
@@ -80,13 +80,14 @@ class SongCache(
         trim()
     }
 
-    /** Brings the cache within its space now (after the space shrank, or the picks grew). */
+    /** Brings the cache within its space now (after the space shrank, or the picks grew). Safe when a file is locked. */
+    @Synchronized
     fun trim() {
         val total = spaceBytes()
         val left = total - downloads.smartBytes()
         val likes = liked()
         val keep = wanted + listOfNotNull(playing)
         val out = CacheRoom.toEvict(downloads.cacheItems(), left, total, { it in likes }, keep)
-        if (out.isNotEmpty()) downloads.evict(out)
+        if (out.isNotEmpty()) runCatching { downloads.evict(out) }
     }
 }

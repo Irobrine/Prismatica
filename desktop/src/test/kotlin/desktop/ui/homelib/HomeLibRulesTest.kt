@@ -92,16 +92,23 @@ class HomeLibRulesTest {
     @Test
     fun searchTabsFollowTheChips() {
         assertEquals(SearchTab.entries.toList(), searchTabOrder(emptyList()))
-        assertEquals(listOf(SearchTab.ARTISTS, SearchTab.PLAYLISTS, SearchTab.ALL, SearchTab.SONGS, SearchTab.ALBUMS), searchTabOrder(listOf("ARTISTS", "FEATURED_PLAYLISTS", "VIDEOS")))
+        assertEquals(listOf(SearchTab.ARTISTS, SearchTab.PLAYLISTS, SearchTab.ALL, SearchTab.SONGS, SearchTab.ALBUMS, SearchTab.PHONE), searchTabOrder(listOf("ARTISTS", "FEATURED_PLAYLISTS", "VIDEOS")))
     }
 
     @Test
     fun libraryTabsAndWhereItOpens() {
         val tabs = visibleLibraryTabs(setOf("SONGS", "PLAYLISTS"))
-        assertEquals(listOf(LibraryTab.PLAYLISTS, LibraryTab.ALBUMS, LibraryTab.ARTISTS, LibraryTab.HISTORY), tabs)
+        assertEquals(listOf(LibraryTab.PLAYLISTS, LibraryTab.ALBUMS, LibraryTab.ARTISTS, LibraryTab.HISTORY, LibraryTab.DOWNLOADS), tabs)
         assertEquals(LibraryTab.HISTORY, libraryStartTab(tabs, "HISTORY"))
         assertEquals(LibraryTab.PLAYLISTS, libraryStartTab(tabs, "SONGS"))
-        assertEquals(LibraryTab.PLAYLISTS, libraryStartTab(tabs, "DOWNLOADS"))
+        assertEquals(LibraryTab.DOWNLOADS, libraryStartTab(tabs, "DOWNLOADS"))
+        // Tags shows only once the listener has a tag, and is never the tab Library opens on (not even as LAST).
+        val withTags = visibleLibraryTabs(emptySet(), hasTags = true)
+        assertEquals(LibraryTab.TAGS, withTags.last())
+        assertEquals(LibraryTab.PLAYLISTS, libraryStartTab(withTags, "TAGS"))
+        assertEquals(LibraryTab.PLAYLISTS, libraryStartTab(withTags, "LAST", last = "TAGS"))
+        assertEquals(LibraryTab.HISTORY, libraryStartTab(withTags, "LAST", last = "HISTORY"))
+        assertEquals(LibraryTab.DOWNLOADS, libraryStartTab(withTags, "LAST", last = "DOWNLOADS"))
     }
 
     @Test

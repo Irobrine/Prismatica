@@ -728,6 +728,26 @@ interface LyricsDao {
     suspend fun put(e: LyricsEntity)
 }
 
+/** Saved lyrics searched by content (desktop/search: lyric-line hits and lyrics mode, the phone's LyricsSearchDao). */
+@Dao
+interface LyricsSearchDao {
+    /** Saved lyrics with [word] in them (LIKE ignores ASCII case). */
+    @Query("SELECT songId, content FROM lyrics WHERE content LIKE '%' || :word || '%' LIMIT :limit")
+    suspend fun containing(word: String, limit: Int): List<LyricsText>
+
+    /**
+     * Saved lyrics (and misses, which take a source's lyrics away) after [row], a page at a time: lyrics mode reads the
+     * table once, then only what was saved since. A saved row (a REPLACE too) gets a rowid above every other, so the
+     * new ones are found by rowid alone, a seek rather than a scan.
+     */
+    @Query("SELECT rowid AS rowNumber, songId, source, content, fetchedAt FROM lyrics WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    suspend fun savedAfter(after: Long, limit: Int): List<LyricsRow>
+}
+
+data class LyricsText(val songId: String, val content: String)
+
+data class LyricsRow(@ColumnInfo(name = "rowNumber") val row: Long, val songId: String, val source: String, val content: String, val fetchedAt: Long)
+
 /** What each song's saved lyrics are at, without reading them (I122): how many rows, and the newest one's time. */
 @Dao
 interface LyricsStampDao {
@@ -809,6 +829,26 @@ interface CanvasClipDao {
     suspend fun count(): Int
 }
 
+/** Releases found on the listener's artists' pages (Release Radar; the phone's ReleaseDao, query for query). */
+@Dao
+interface ReleaseDao {
+    @Query("SELECT id FROM releases WHERE artistId = :artistId")
+    suspend fun idsFor(artistId: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(releases: List<ReleaseEntity>)
+
+    @Query("UPDATE releases SET notifiedAt = :at WHERE id IN (:ids)")
+    suspend fun setNotified(ids: List<String>, at: Long)
+
+    /** Releases that aren't back catalogue, newest first (by date where known, else when they were first seen). */
+    @Query("SELECT * FROM releases WHERE baseline = 0 AND year >= :minYear ORDER BY COALESCE(releaseDate, '') DESC, firstSeenAt DESC")
+    suspend fun fresh(minYear: Int): List<ReleaseEntity>
+
+    @Query("SELECT * FROM releases WHERE baseline = 0 AND year >= :minYear ORDER BY COALESCE(releaseDate, '') DESC, firstSeenAt DESC")
+    fun freshFlow(minYear: Int): Flow<List<ReleaseEntity>>
+}
+
 @kotlinx.serialization.Serializable
 @Entity(tableName = "video_songs")
 data class VideoSongEntity(
@@ -883,6 +923,40 @@ data class VocabBookmarkEntity(
     }
 }
 
+/** Lightweight projection for underline rendering in lyrics (id + mastery level). */
+data class VocabBookmarkStatus(val id: String, val mastery: Int)
+
+/** The phone's VocabBookmarkDao, query for query (desktop/anki, B13). */
+@Dao
+interface VocabBookmarkDao {
+    @Query("SELECT * FROM vocab_bookmarks ORDER BY createdAt DESC")
+    fun allFlow(): Flow<List<VocabBookmarkEntity>>
+
+    @Query("SELECT id FROM vocab_bookmarks")
+    fun idsFlow(): Flow<List<String>>
+
+    @Query("SELECT id, mastery FROM vocab_bookmarks")
+    fun statusesFlow(): Flow<List<VocabBookmarkStatus>>
+
+    @Query("SELECT * FROM vocab_bookmarks ORDER BY createdAt DESC")
+    suspend fun all(): List<VocabBookmarkEntity>
+
+    @Query("SELECT * FROM vocab_bookmarks WHERE id = :id")
+    suspend fun get(id: String): VocabBookmarkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(bookmark: VocabBookmarkEntity)
+
+    @Query("UPDATE vocab_bookmarks SET mastery = :mastery, reviewCount = :reviewCount, nextReviewAt = :nextReviewAt WHERE id = :id")
+    suspend fun updateReview(id: String, mastery: Int, reviewCount: Int, nextReviewAt: Long)
+
+    @Query("DELETE FROM vocab_bookmarks WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM vocab_bookmarks")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [SongEntity::class, PlayEventEntity::class, LyricsEntity::class, GenreEntity::class, MotionArtEntity::class, HeatmapEntity::class,
         RomanizedEntity::class, ReleaseEntity::class, MixEntity::class, BlendEntity::class, RecognitionEntity::class,
@@ -898,7 +972,10 @@ abstract class PrismDatabase : RoomDatabase() {
     abstract fun plays(): PlayEventDao
     abstract fun romanized(): RomanizedDao
     abstract fun lyrics(): LyricsDao
+    abstract fun lyricsSearch(): LyricsSearchDao
     abstract fun lyricsStamps(): LyricsStampDao
+    /** Release Radar's releases (the phone's ReleaseDao; desktop NewReleases keeps its own file, backups/readers can use this). */
+    abstract fun releases(): ReleaseDao
     abstract fun desktopLibrary(): DesktopLibraryDao
     abstract fun mixes(): MixDao
     abstract fun discover(): DiscoverDao
@@ -922,6 +999,8 @@ abstract class PrismDatabase : RoomDatabase() {
     abstract fun canvasClips(): CanvasClipDao
     /** Sound analysis: descriptors, machine tags, sleep votes and listening signals (the phone's AnalysisDao). */
     abstract fun analysis(): AnalysisDao
+    /** Japanese vocabulary words bookmarked from lyrics (desktop/anki, B13; the phone's VocabBookmarkDao). */
+    abstract fun vocabBookmarks(): VocabBookmarkDao
 
     companion object {
         /** The schema version this build reads and writes (the phone's newest exported schema). */

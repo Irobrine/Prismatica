@@ -1,5 +1,6 @@
 package desktop.ui.player
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.test.assertIsDisplayed
@@ -7,6 +8,9 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import com.prism.music.data.lyrics.LyricLine
 import com.prism.music.data.lyrics.Lyrics
 import com.prism.music.data.prefs.LyricsSource
@@ -131,6 +135,48 @@ class AmbientScreenTest {
     }
 
     @Test
+    fun ambientScreenCanExitOnPointerActivity() {
+        val player = FakePlayer.withDemoQueue().apply { setVolume(0f) }
+        var exited = false
+        rule.setContent {
+            PrismDesktopTheme {
+                AmbientScreen(
+                    state = player.state.value,
+                    onExit = { exited = true },
+                    exitOnActivity = true,
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(AmbientTags.SCREEN).performMouseInput { moveTo(center) }
+        rule.waitForIdle()
+        assertTrue("pointer movement should exit when exitOnActivity is on", exited)
+    }
+
+    @Test
+    fun shellHoistedAmbientStateOpensAndClosesThroughCallback() {
+        val player = FakePlayer.withDemoQueue().apply { setVolume(0f) }
+        val search = SearchSource { SearchSections() }
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent {
+            PrismDesktopTheme {
+                PrismDesktopShell(
+                    player = player,
+                    searchSource = search,
+                    ambientOpen = open.value,
+                    onAmbientOpenChange = { open.value = it },
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(AmbientTags.SCREEN).assertIsDisplayed()
+        rule.onNodeWithTag(AmbientTags.EXIT).performClick()
+        rule.waitForIdle()
+        assertFalse("exit should report the closed state to the hoisted owner", open.value)
+        rule.onNodeWithTag(AmbientTags.SCREEN).assertDoesNotExist()
+    }
+
+    @Test
     fun fullPlayerMenuOpensAmbientScreenAndExitClosesIt() {
         val player = FakePlayer.withDemoQueue().apply { setVolume(0f) }
         val search = SearchSource { SearchSections() }
@@ -147,7 +193,7 @@ class AmbientScreenTest {
 
         rule.onNodeWithTag("full_player_menu").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("player_menu_ambient").performClick()
+        rule.onNodeWithTag("player_menu_ambient").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
 
         rule.onNodeWithTag(AmbientTags.SCREEN).assertIsDisplayed()

@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,7 +89,7 @@ import desktop.ui.components.SecondaryActionButton
 import desktop.ui.components.TrackRow
 import desktop.ui.state.Route
 import desktop.ui.theme.PrismDesktopTheme
-import desktop.ui.theme.PrismIcons
+import com.prism.music.ui.theme.PrismIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,6 +108,8 @@ object ReplayPageTags {
     const val PLAY = "replay_play"
     const val SHUFFLE = "replay_shuffle"
     const val OTHER_DATES = "replay_other_dates"
+    const val SAVE_PLAYLIST = "replay_save_playlist"
+    const val STATUS = "replay_status"
     const val SONG = "replay_song"
     const val MORE_SONGS = "replay_more_songs"
     fun chip(key: String) = "replay_chip_$key"
@@ -160,6 +161,15 @@ fun ReplayPage(
     genresOf: suspend (List<Song>) -> Map<String, String> = replay.genresOf,
     /** Stories move on by themselves (the phone's); tests step through them by hand. */
     storyAutoAdvance: Boolean = true,
+    /** Signed in to YouTube Music: shows "Save as a playlist" when [savePlaylist] is given. */
+    signedIn: Boolean = false,
+    /**
+     * Saves [songs] (already capped to 100) as a new playlist [title] with [description]; returns its id, or null on
+     * failure. Main wires this to LibraryActions' createPlaylistFrom; absent hides the button.
+     */
+    savePlaylist: (suspend (title: String, songs: List<Song>, description: String) -> String?)? = null,
+    /** The story's own sound and main-player pause/resume hooks (ReplaySetup's optional storyAudio; null is silent). */
+    storyAudioFactory: StoryAudioFactory? = replay.storyAudio,
 ) {
     val colors = PrismDesktopTheme.colors
     val spacing = PrismDesktopTheme.spacing
@@ -192,7 +202,9 @@ fun ReplayPage(
         val p = Period.of(key)
         if (!p.isYear || replay.isOpen(p.year)) open(p)
     }
-    story?.let { s -> StoryOverlay(s, onClose = { story = null }, onPlay = { songs -> onPlaySongs(songs, 0) }, autoAdvance = storyAutoAdvance) }
+    story?.let { s ->
+        StoryOverlay(s, onClose = { story = null }, onPlay = { songs -> onPlaySongs(songs, 0) }, autoAdvance = storyAutoAdvance, storyAudioFactory = storyAudioFactory)
+    }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = spacing.xl, vertical = spacing.md).testTag(ReplayPageTags.SCREEN),
@@ -211,7 +223,10 @@ fun ReplayPage(
         when {
             d == null -> ScreenLoadingState(label = tr(R.string.replay_2), tag = "replay_loading")
             d.plays == 0 -> ScreenEmptyState(tr(R.string.nothing_to_replay_yet), tr(R.string.listen_for_a_while_songs_you), tag = ReplayPageTags.EMPTY)
-            else -> ReplayBody(replay, d, period, storyLoading, onOpen = { open(period) }, onPlaySongs, onNavigate)
+            else -> ReplayBody(
+                replay, d, period, storyLoading, onOpen = { open(period) }, onPlaySongs, onNavigate,
+                signedIn = signedIn, savePlaylist = savePlaylist,
+            )
         }
         Spacer(Modifier.height(spacing.lg))
     }
@@ -226,24 +241,25 @@ private fun PeriodChips(replay: Replay, years: List<Int>, period: Period, onPick
     val lastMonth = Period.lastMonth(today)
     val presets = replayPresets(years, today)
     val chips = presets + (if (period !in presets) listOf(period) else emptyList())
-    var months by remember { mutableStateOf<List<Period>?>(null) }
+    var months by remember(replay) { mutableStateOf<List<Period>?>(null) }
+    var datesOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         chips.forEach { p -> FilterPill(chipLabel(p, lastMonth), p == period, { onPick(p) }, ReplayPageTags.chip(p.key)) }
-        Box {
-            FilterPill(tr(R.string.other_dates_2), false, {
-                scope.launch {
-                    months = runCatching { replay.stats.monthly(0, replay.now()) }.getOrDefault(emptyList())
-                        .mapNotNull { m -> m.month.split("-").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 }?.let { (y, mo) -> Period.monthOf(y, mo - 1) } }
-                        .reversed()
-                }
-            }, ReplayPageTags.OTHER_DATES)
-            DropdownMenu(expanded = months != null, onDismissRequest = { months = null }) {
-                Text(tr(R.string.a_month), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                months.orEmpty().forEach { m -> DropdownMenuItem(text = { Text(m.label) }, onClick = { months = null; onPick(m) }) }
+        FilterPill(tr(R.string.other_dates_2), false, {
+            datesOpen = true
+            if (months == null) scope.launch {
+                months = runCatching { replay.stats.monthly(0, replay.now()) }.getOrDefault(emptyList()).let(::replayMonthPeriods)
             }
-        }
+        }, ReplayPageTags.OTHER_DATES)
     }
+    if (datesOpen) ReplayDatesDialog(
+        months = months.orEmpty(),
+        today = today,
+        initial = period,
+        onPick = { datesOpen = false; onPick(it) },
+        onDismiss = { datesOpen = false },
+    )
 }
 
 @Composable
@@ -255,15 +271,48 @@ private fun ReplayBody(
     onOpen: () -> Unit,
     onPlaySongs: (List<Song>, Int) -> Unit,
     onNavigate: (Route) -> Unit,
+    signedIn: Boolean = false,
+    savePlaylist: (suspend (title: String, songs: List<Song>, description: String) -> String?)? = null,
 ) {
     val colors = PrismDesktopTheme.colors
     val settings = PrismDesktopTheme.settings
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var saving by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
     val notYet = period.isYear && !replay.isOpen(period.year)
     HeroCard(d, period, notYet, storyLoading, onOpen)
     val songs = remember(d) { d.top250.map { it.toSong() } }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PrimaryActionButton(tr(R.string.widget_play), PrismIcons.Play, { onPlaySongs(songs, 0) }, ReplayPageTags.PLAY, enabled = songs.isNotEmpty())
         SecondaryActionButton(tr(R.string.shuffle), PrismIcons.Shuffle, { onPlaySongs(songs.shuffled(), 0) }, ReplayPageTags.SHUFFLE, enabled = songs.isNotEmpty())
+        val save = savePlaylist
+        if (signedIn && save != null) {
+            SecondaryActionButton(
+                tr(R.string.save_as_a_playlist), PrismIcons.PlaylistAdd,
+                onClick = {
+                    if (!saving) {
+                        saving = true
+                        status = null
+                        val title = if (period.isYear) tr(R.string.top_songs_of, period.year) else tr(R.string.replay_3, period.label)
+                        val picked = songs.take(100)
+                        scope.launch {
+                            val id = runCatching { save(title, picked, tr(R.string.made_with_prism_replay)) }.getOrNull()?.takeIf { it.isNotBlank() }
+                            saving = false
+                            val message = if (id != null) tr(R.string.saved_to_youtube_music, title) else tr(R.string.couldn_t_create_playlist)
+                            status = message
+                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                            if (id != null) onNavigate(Route.PlaylistPage(id, title))
+                        }
+                    }
+                },
+                tag = ReplayPageTags.SAVE_PLAYLIST,
+                enabled = songs.isNotEmpty() && !saving,
+            )
+        }
+    }
+    status?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.material.onSurfaceVariant, modifier = Modifier.testTag(ReplayPageTags.STATUS))
     }
     val t = d.timeline
     if (t != null) Section(t.heading()) { TimelineChart(t, Modifier.fillMaxWidth().height(196.dp)) }
@@ -308,7 +357,9 @@ private fun ReplayBody(
             }
         }
     }
-    MilestonesSection(replay)
+    // I446: Replay leaves out its Milestones section when the listener hides it (their notices keep their own switch;
+    // the story's Milestones slide is unaffected).
+    if (!settings.behavior.replayHidesMilestones) MilestonesSection(replay)
     // "Finish the lyric": the phone's own card and game (nothing unless its setting is on and enough lyrics are saved).
     CompositionLocalProvider(LocalContainer provides replay.container) { FinishLyricCard(Modifier.widthIn(max = 720.dp)) }
     TopSongs(replay, d, period, onPlaySongs)

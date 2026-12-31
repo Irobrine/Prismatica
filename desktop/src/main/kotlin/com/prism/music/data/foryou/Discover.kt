@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.prism.music.R
 import com.prism.music.data.model.Song
+import com.prism.music.data.soundproof.SoundProofSurface
 import com.prism.music.tr
 import desktop.data.DesktopDatabase
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,8 @@ class Discover(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     /** YouTube can be asked now. */
     private val online: () -> Boolean = { true },
+    /** SoundProof's filter for mixes (the phone's `c.soundProof.blocks(song, MIXES)`); false when SoundProof is off. */
+    private val soundProof: (Song, SoundProofSurface) -> Boolean = { _, _ -> false },
 ) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val lock = Mutex()
@@ -102,7 +105,7 @@ class Discover(
         val dislikes = disliked()
         return Discovery.Listener(
             favorites, Discovery.lovedArtists(favorites, emptyList()), heard(db),
-            refused = { s -> s.id in dislikes || ex.blocks(s) || ex.isSongExcluded(s.id) || fb.turnedDown(s.id, known = false) },
+            refused = { s -> s.id in dislikes || ex.blocks(s) || ex.isSongExcluded(s.id) || soundProof(s, SoundProofSurface.MIXES) || fb.turnedDown(s.id, known = false) },
             artistDoubt = fb::artistDoubt,
             servedDaysAgo = fb::servedDaysAgo,
             lastWeeks = offered(id).values.flatten().toSet(),

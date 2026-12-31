@@ -90,13 +90,15 @@ private fun viewsText(s: AppSettings): String {
 }
 
 /** The search chips in their order: the saved ones, then the rest (the phone's chipOrder; "PHONE" is on-this-phone). */
-private fun chipOrder(saved: List<String>): List<String> {
-    val all = SearchFilter.entries.map { it.name }
+internal fun chipOrder(saved: List<String>): List<String> {
+    val all = SearchFilter.entries.map { it.name } + desktop.ui.screens.PHONE_CHIP
     val picked = saved.filter { it in all }.distinct()
     return picked + all.filter { it !in picked }
 }
 
-private fun chipLabel(name: String): String = SearchFilter.entries.firstOrNull { it.name == name }?.label ?: name
+internal fun chipLabel(name: String): String =
+    if (name == desktop.ui.screens.PHONE_CHIP) tr(R.string.on_this_phone)
+    else SearchFilter.entries.firstOrNull { it.name == name }?.label ?: name
 
 /**
  * Settings → Home & library, as on the phone: Home (with Customize Home in a sheet: the top of Home, sections,
@@ -193,9 +195,11 @@ object HomeLibraryPage : PageSpec {
                     info = tr(R.string.hl_library_tabs_info), changed = s.library.hiddenTabs != d.library.hiddenTabs,
                 )
                 val visible = libraryTabs.filter { it.first == "PLAYLISTS" || it.first !in s.library.hiddenTabs }
-                val start = s.library.startTab.takeIf { k -> visible.any { it.first == k } } ?: "PLAYLISTS"
+                val startChoices = visible.map { it.first } + SettingLimits.LIBRARY_START_LAST
+                val start = s.library.startTab.takeIf { it in startChoices } ?: "PLAYLISTS"
                 PickListRow(
-                    tr(R.string.open_library_on), visible.map { it.first }, start, { k -> libraryTabs.firstOrNull { it.first == k }?.second ?: k },
+                    tr(R.string.open_library_on), startChoices, start,
+                    { k -> if (k == SettingLimits.LIBRARY_START_LAST) tr(R.string.last_used) else libraryTabs.firstOrNull { it.first == k }?.second ?: k },
                     changed = s.library.startTab != d.library.startTab, searchable = false,
                 ) { prefs.setLibraryStartTab(it) }
                 SwitchRow(

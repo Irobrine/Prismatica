@@ -39,6 +39,8 @@ class QueueModel(private val random: Random = Random.Default) {
     var index = -1; private set
     var shuffle = false; private set
     var repeat = RepeatMode.OFF
+    /** Smart Shuffle as restored or set by the player; kept here with the queue's other flags. */
+    var smart = false; private set
 
     val current: QueueEntry? get() = list.getOrNull(index)
     fun indexOf(uid: Long) = list.indexOfFirst { it.uid == uid }
@@ -61,6 +63,7 @@ class QueueModel(private val random: Random = Random.Default) {
     fun set(songs: List<Song>, start: Int, shuffled: Boolean = shuffle) {
         list.clear(); list += newEntries(songs)
         smartAdded = 0
+        smart = false
         index = if (list.isEmpty()) -1 else start.coerceIn(0, list.size - 1)
         shuffle = shuffled
         order = if (shuffle) shuffled(list.size, index) else IntArray(list.size) { it }
@@ -72,10 +75,36 @@ class QueueModel(private val random: Random = Random.Default) {
     /** The queue index of a song already played (before the playing one in the play order) that is [id], the latest; or null. */
     fun playedIndexOf(id: String): Int? = if (index < 0) null else order.take(pos(index)).lastOrNull { list[it].song.id == id }
 
-    /** Restores a saved queue as it was, play order and all. */
-    fun restore(songs: List<Song>, index: Int, shuffle: Boolean, order: List<Int>?) {
-        list.clear(); list += newEntries(songs)
-        smartAdded = 0
+    /**
+     * Restores a saved queue as it was, play order and all. The rich flags ([queued] and [smartPicks] are queue
+     * indices; [autoplayStart] the first index Autoplay added; [smartAdded] its picks' count) keep each entry's mark
+     * in the listener's order; invalid indices are ignored.
+     */
+    fun restore(
+        songs: List<Song>,
+        index: Int,
+        shuffle: Boolean,
+        order: List<Int>?,
+        queued: Set<Int> = emptySet(),
+        autoplayStart: Int = -1,
+        smartPicks: Set<Int> = emptySet(),
+        smart: Boolean = false,
+        smartAdded: Int = 0,
+    ) {
+        val q = queued.filterTo(HashSet()) { it in songs.indices }
+        val sp = smartPicks.filterTo(HashSet()) { it in songs.indices }
+        val autoFrom = autoplayStart.takeIf { it in 0..songs.size } ?: -1
+        list.clear()
+        list += songs.mapIndexed { i, s ->
+            QueueEntry(
+                uidSeq++, s,
+                queued = i in q,
+                auto = autoFrom >= 0 && i >= autoFrom && i !in q && i !in sp,
+                smart = i in sp,
+            )
+        }
+        this.smartAdded = smartAdded.coerceAtLeast(0)
+        this.smart = smart
         this.index = if (list.isEmpty()) -1 else index.coerceIn(0, list.size - 1)
         this.shuffle = shuffle
         this.order = order?.takeIf { o -> o.size == list.size && o.toSet() == list.indices.toSet() }?.toIntArray()

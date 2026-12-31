@@ -27,6 +27,11 @@ class QueueEndRadio(
     /** The phone's radio rules ([RadioFeeder.more]); null or empty: nothing to add. */
     private val more: suspend (queue: List<Song>, seed: String, continuation: String?, songRadio: Boolean) -> RadioTopUp.Answer?,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Which songs the radio may add (not disliked, not excluded, not blocked by SoundProof's AUTOPLAY surface; the
+     * host wires this with the same rules as [RadioFeeder]). Defaults to everything.
+     */
+    private val allowed: (Song) -> Boolean = { true },
     /** The phone's Autoplay setting (on by default there). */
     private val autoplay: () -> Boolean = { true },
 ) {
@@ -120,8 +125,10 @@ class QueueEndRadio(
                 if (!isRadios(player.state.value.queue.map { it.id }, asked)) return@launch
                 if (!autoplay() && !songRadio || player.followsOthers) return@launch
                 if (answer == null || answer.add.isEmpty()) return@launch
-                run = Run((current?.songs ?: asked) + answer.add.map { it.id }, answer.seed, answer.continuation, songRadio)
-                player.addAutoplay(answer.add)
+                val accepted = answer.add.filter(allowed)
+                if (accepted.isEmpty()) return@launch
+                run = Run((current?.songs ?: asked) + accepted.map { it.id }, answer.seed, answer.continuation, songRadio)
+                player.addAutoplay(accepted)
             }
         }
     }

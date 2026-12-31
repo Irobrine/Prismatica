@@ -6,15 +6,23 @@ import com.prism.music.R
 import com.prism.music.data.db.MixEntity
 import com.prism.music.data.db.PlayEventEntity
 import com.prism.music.data.model.Song
+import com.prism.music.data.soundproof.SoundProofSurface
 import com.prism.music.download.PlayLikelihood
 import com.prism.music.tr
+import com.prism.music.data.openHelper
+import com.prism.music.data.runInTransaction
 import desktop.data.DesktopDatabase
+import desktop.foryou.CustomGenreLogic
+import desktop.foryou.CustomGenrePlaylist
+import desktop.foryou.CustomGenrePlaylists
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -83,6 +91,17 @@ class ForYou(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     /** YouTube can be asked now, or the listener chose Offline mode (their mixes are then made without it). */
     private val online: () -> Boolean = { true },
+    /** SoundProof's filter for mixes (the phone's `c.soundProof.blocks(song, MIXES)`); false when SoundProof is off. */
+    private val soundProof: (Song, SoundProofSurface) -> Boolean = { _, _ -> false },
+    /** User-configured genre playlists (the phone's `c.customGenrePlaylists`), in the same prefs file by default. */
+    val customGenrePlaylists: CustomGenrePlaylists = CustomGenrePlaylists(
+        context.getSharedPreferences(CustomGenrePlaylists.PREFS_NAME, Context.MODE_PRIVATE),
+    ),
+    /**
+     * YouTube Music's genre search for custom genre playlists (the phone's `discoverGenreSongs`); ForYouService wires
+     * the real search, tests inject a fake, and the default answers nothing.
+     */
+    private val genreSongs: suspend (genres: List<String>, seed: Long) -> List<Song> = { _, _ -> emptyList() },
 ) {
     private val prefs = context.getSharedPreferences("for_you", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
@@ -101,10 +120,19 @@ class ForYou(
     /** New to you and Deep cuts ([Discover]): their own sections, not part of Made for you. */
     val discovered: StateFlow<Map<String, Mix>> = _discovered
 
-    /** Reads the saved mixes again into [mixes] and [discovered]. */
+    private val _buildingCustomIds = MutableStateFlow<Set<String>>(emptySet())
+    /** Custom genre playlist IDs currently being built (the phone's `ForYou.buildingCustomIds`). */
+    val buildingCustomIds: StateFlow<Set<String>> = _buildingCustomIds
+
+    /** Reads the saved mixes again into [mixes] and [discovered], keeping custom genre mixes in playlist order. */
     suspend fun reload() {
         val all = withContext(Dispatchers.IO) { database.read { it.mixes().all() } }
-        _mixes.value = all.filterNot { Discover.isDiscover(it.id) }.map(::toMix).sortedBy(::order)
+        val custom = customGenrePlaylists.playlists.value
+        val customOrder = custom.withIndex().associate { MadeForYou.customGenre(it.value.id) to it.index }
+        _mixes.value = all
+            .filterNot { Discover.isDiscover(it.id) || (MadeForYou.isCustomGenre(it.id) && it.id !in customOrder) }
+            .map(::toMix)
+            .sortedBy { order(it, customOrder) }
         _discovered.value = all.filter { Discover.isDiscover(it.id) }.map(::toMix).associateBy { it.id }
     }
 
@@ -112,14 +140,16 @@ class ForYou(
 
     private fun toMix(e: MixEntity) = Mix(
         e.id, e.title, e.subtitle, e.seedArtists.split('|').filter { it.isNotBlank() }, e.color, e.createdAt,
-        runCatching { json.decodeFromString(songList, e.songsJson) }.getOrDefault(emptyList()),
+        runCatching { json.decodeFromString(songList, e.songsJson) }.getOrDefault(emptyList())
+            .filterNot { soundProof(it, SoundProofSurface.MIXES) },
     )
 
-    /** Time-of-day first, then Daily Mixes, then Release Radar. */
-    private fun order(m: Mix) = when {
+    /** Time-of-day first, then Daily Mixes, then user-configured genre playlists (in user order), then the rest. */
+    private fun order(m: Mix, customOrder: Map<String, Int> = emptyMap()) = when {
         m.id == MadeForYou.TIME -> 0
         m.id.startsWith("daily:") -> 1 + (m.id.substringAfter(':').toIntOrNull() ?: 9)
-        else -> 20
+        MadeForYou.isCustomGenre(m.id) -> 20 + (customOrder[m.id] ?: 900)
+        else -> 1000
     }
 
     fun saveMix(id: String, title: String, subtitle: String, artists: List<String>, color: Int, songs: List<Song>) {
@@ -132,7 +162,10 @@ class ForYou(
     private fun today(): LocalDate = Instant.ofEpochMilli(now()).atZone(zone()).toLocalDate()
     private fun hourOf(at: Long): Int = Instant.ofEpochMilli(at).atZone(zone()).hour
 
-    /** Makes whatever is due: the Daily Mixes once a day, the time-of-day mix when the part of the day changes. */
+    /**
+     * Makes whatever is due: the Daily Mixes once a day, custom genre playlists once a day, and the time-of-day mix
+     * when the part of the day changes.
+     */
     suspend fun refresh(force: Boolean = false) {
         lock.withLock {
             // New history (a phone's library brought in): New to you and Deep cuts are made again too.
@@ -141,15 +174,18 @@ class ForYou(
             val bucket = MadeForYou.TimeBucket.of(hourOf(now()))
             val dailyDue = force || prefs.getString(DAILY_DAY, null) != today
             val timeDue = force || prefs.getString(TIME_KEY, null) != "$today|${bucket.name}"
+            val customPlaylists = customGenrePlaylists.playlists.value
+            val customDue = customPlaylists.isNotEmpty() && (force || prefs.getString(CUSTOM_DAY, null) != today)
             // Asked each time Home opens: the name is looked at again every ten minutes.
             if (!timeDue && now() - retitledAt > 10 * 60_000L) {
                 retitledAt = now()
                 runCatching { retitleTimeMix() }.onFailure { Log.w(TAG, "time mix title failed", it) }
             }
-            if (dailyDue || timeDue) {
+            if (dailyDue || timeDue || customDue) {
                 val online = online()
-                // Mixes made with nothing reachable would take the good ones' place.
-                if (!force && !online && withContext(Dispatchers.IO) { database.read { it.mixes().all() } }.any { !Discover.isDiscover(it.id) }) return@withLock
+                // Mixes made with nothing reachable would take the good ones' place. Custom genre playlists alone can
+                // still be built from YouTube's genre search when online (the phone's rule).
+                if (!force && !online && !customDue && withContext(Dispatchers.IO) { database.read { it.mixes().all() } }.any { !Discover.isDiscover(it.id) }) return@withLock
                 val data = withContext(Dispatchers.IO) { load() }
                 if (data != null) {
                     // Made offline: not counted as done, so they're made again once online.
@@ -158,10 +194,172 @@ class ForYou(
                     if (timeDue) runCatching { makeTimeMix(data, bucket) }.onFailure { Log.w(TAG, "time mix failed", it) }
                         .onSuccess { prefs.edit().putString(TIME_KEY, "$today|${bucket.name}".takeIf { online }).apply() }
                 }
+                if (customDue) runCatching { makeCustomGenres(customPlaylists, data, today) }
+                    .onFailure { Log.w(TAG, "custom genre mixes failed", it) }
+                    .onSuccess { prefs.edit().putString(CUSTOM_DAY, today.takeIf { online }).apply() }
             }
         }
         reload()
     }
+
+    /** Builds or refreshes a single user-configured genre playlist immediately (after create, edit, or manual refresh). */
+    suspend fun refreshCustomGenre(id: String, freshDraw: Boolean = false) {
+        val playlist = customGenrePlaylists.byId(id) ?: return
+        _buildingCustomIds.update { it + id }
+        try {
+            val data = withContext(Dispatchers.IO) { load() }
+            val day = today().toString() + if (freshDraw) "|${now()}" else ""
+            buildCustomGenreMix(
+                playlist, data, day, MixMaker(sources()),
+                data?.let { taste(it) },
+                data?.let { genres.cachedGenres(it.songs.values.toList()) },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "custom genre mix $id failed", t)
+        } finally {
+            _buildingCustomIds.update { it - id }
+            runCatching { reload() }
+        }
+    }
+
+    /** Deletes a custom genre playlist configuration and its generated mix from the database. */
+    suspend fun deleteCustomGenre(id: String) {
+        customGenrePlaylists.delete(id)
+        val mixId = MadeForYou.customGenre(id)
+        withContext(Dispatchers.IO) {
+            database.read { db ->
+                db.runInTransaction {
+                    db.openHelper.writableDatabase.execSQL("DELETE FROM mixes WHERE id = ?", arrayOf<Any?>(mixId))
+                }
+            }
+        }
+        reload()
+    }
+
+    /** Builds every user-configured genre playlist and prunes removed ones from the database. */
+    private suspend fun makeCustomGenres(playlists: List<CustomGenrePlaylist>, data: Listening?, day: String) {
+        val maker = MixMaker(sources())
+        val taste = data?.let { taste(it) }
+        val bySong = data?.let { genres.cachedGenres(it.songs.values.toList()) }
+        val keep = ArrayList<String>(playlists.size)
+        for (pl in playlists) {
+            keep += pl.mixId
+            try {
+                buildCustomGenreMix(pl, data, day, maker, taste, bySong)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "custom genre mix ${pl.id} failed", t)
+            }
+        }
+        deleteOthers("${MadeForYou.CUSTOM_GENRE_PREFIX}%", keep.ifEmpty { listOf("-") })
+    }
+
+    /**
+     * Builds one customizable genre playlist (the phone's buildCustomGenreMix):
+     * - Broad Prism genres match familiar songs from the listener's history directly and blend with [MixMaker] discoveries.
+     * - Specific MusicBrainz subgenres (or sparse libraries) also search YouTube Music directly for each selected genre.
+     */
+    private suspend fun buildCustomGenreMix(
+        playlist: CustomGenrePlaylist,
+        data: Listening?,
+        day: String,
+        maker: MixMaker,
+        taste: MixMaker.Taste?,
+        bySong: Map<String, String>?,
+    ) {
+        val recipe = CustomGenreLogic.recipe(playlist)
+        val sel = CustomGenreLogic.classify(playlist.genres)
+        val seed = Variety.daySeed(day, recipe.id)
+        val libraryOnly = recipe.freshShare <= 0.05
+
+        // Familiar songs matching the selected genre(s) from the listener's history.
+        val familiarPool: List<MixMaker.Known> = if (taste != null && bySong != null) {
+            val matchCategories = if (libraryOnly || sel.directCore.isNotEmpty()) {
+                sel.directCore + if (libraryOnly) sel.fallbackCore else emptySet()
+            } else {
+                emptySet()
+            }
+            taste.known.filter { k ->
+                val g = bySong[k.song.id]
+                g != null && g in matchCategories && isUsableMixSong(k.song) && !taste.refused(k.song, true)
+            }.distinctBy { LocalRadio.sameSong(it.song) }
+        } else {
+            emptyList()
+        }
+
+        val wantFamiliar = if (libraryOnly) recipe.size else (recipe.size * (1.0 - recipe.freshShare)).toInt() + 4
+        val familiar = if (familiarPool.isNotEmpty() && wantFamiliar > 0) {
+            Variety.sample(familiarPool, wantFamiliar, seed, sharpness = 1.5) {
+                it.score * Variety.rest(it.playsLately, it.hoursSinceLast, it.servedDaysAgo)
+            }.map { it.song }
+        } else {
+            emptyList()
+        }
+
+        // Fresh songs: from MixMaker radio/related when we have direct familiar seeds, plus YouTube Music genre search
+        // for specific MusicBrainz subgenres or whenever we need more songs.
+        val fresh = ArrayList<Song>()
+        val seenKeys = familiar.map { LocalRadio.sameSong(it) }.toMutableSet()
+        if (!libraryOnly) {
+            val wantFresh = (recipe.size * recipe.freshShare).toInt() + 10
+            if (taste != null && familiar.isNotEmpty() && sel.directCore.isNotEmpty() && !sel.hasSubgenres) {
+                val seeds = Variety.roundRobin(familiar) { it.primaryArtist }.take(recipe.seeds)
+                val mixArtists = familiarPool.map { it.song.primaryArtist.lowercase() }.toSet()
+                val discovered = maker.discover(seeds, recipe, taste, mixArtists, seed, exclude = seenKeys, want = wantFresh)
+                for (s in discovered) if (seenKeys.add(LocalRadio.sameSong(s))) fresh += s
+            }
+            if (fresh.size < wantFresh) {
+                val searched = discoverGenreSongs(playlist.genres, seed)
+                val fb = recFeedback
+                val filtered = searched.filter { s ->
+                    isUsableMixSong(s) &&
+                        !exclusions.isSongExcluded(s.id) &&
+                        !fb.turnedDown(s.id, false) &&
+                        seenKeys.add(LocalRadio.sameSong(s))
+                }
+                val sampled = Variety.sample(filtered, (wantFresh - fresh.size).coerceAtLeast(recipe.size), seed + 7, sharpness = 1.1) { s ->
+                    val served = fb.servedDaysAgo(s.id)?.let { d -> if (d <= 1) 0.25 else if (d <= 3) 0.6 else 1.0 } ?: 1.0
+                    served * (1.0 - fb.artistDoubt(s.primaryArtist))
+                }
+                fresh += sampled
+            }
+        }
+
+        val effectiveShare = when {
+            familiar.isEmpty() -> 1.0
+            fresh.isEmpty() -> 0.0
+            else -> recipe.freshShare
+        }
+        val songs = Variety.arrange(familiar, fresh, recipe.size, effectiveShare, recipe.perArtist) { it.primaryArtist.lowercase() }
+        if (songs.isEmpty()) return
+
+        val artists = songs.map { it.primaryArtist }.filter { it.isNotBlank() }.distinct()
+        val title = playlist.resolvedTitle { g -> tr(R.string.genre_mix_default, com.prism.music.data.meta.Genres.shown(g)) }
+        val subtitle = MadeForYou.namesLine(artists).ifBlank { playlist.genres.joinToString(", ") }
+        saveMix(playlist.mixId, title, subtitle, artists.take(4), playlist.resolvedColor(), songs)
+        recFeedback.served(songs.map { it.id })
+        Log.i(TAG, "custom genre mix ${playlist.id} ($title): ${familiar.size} known, ${fresh.size} new -> ${songs.size} songs")
+    }
+
+    /** The genre search for custom playlists (the phone's discoverGenreSongs); the fetch itself is injected. */
+    internal suspend fun discoverGenreSongs(genres: List<String>, seed: Long): List<Song> {
+        if (genres.isEmpty()) return emptyList()
+        val found = try {
+            genreSongs(genres.take(6), seed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "genre search failed", t)
+            emptyList()
+        }
+        return found.distinctBy { LocalRadio.sameSong(it) }
+    }
+
+    private fun isUsableMixSong(s: Song) =
+        ok(s, disliked()) && !s.isVideo && (s.durationSec == 0 || s.durationSec in 60..900)
 
     /** What the mixes are made from: 90 days of plays that count towards taste, the songs, likes, and a play model. */
     private class Listening(
@@ -186,7 +384,9 @@ class ForYou(
         return Listening(events, songs, liked, PlayLikelihood(events, songs, liked.map { it.id }.toSet(), now), now)
     }
 
-    private fun ok(s: Song, dislikes: Set<String>) = !s.isLocal && !s.isEpisode && !s.isLive && s.id !in dislikes && !exclusions.blocks(s)
+    private fun ok(s: Song, dislikes: Set<String>) =
+        !s.isLocal && !s.isEpisode && !s.isLive && s.id !in dislikes && !exclusions.blocks(s) &&
+            !soundProof(s, SoundProofSurface.MIXES)
 
     /**
      * The listener as the mix maker sees them: every song they know scored, with how much it's been heard and served
@@ -302,12 +502,13 @@ class ForYou(
     }
 
     companion object {
-        /** A queue started from one of Prism's mixes (a Daily Mix, the time mix, Release Radar, a mix from your music). */
-        fun isMixId(id: String) = id.startsWith("daily:") || id == MadeForYou.TIME || id == MadeForYou.RADAR || id.startsWith("lib:") || Discover.isDiscover(id)
+        /** A queue started from one of Prism's mixes (a Daily Mix, the time mix, Release Radar, custom genre mixes, or a mix from your music). */
+        fun isMixId(id: String) = id.startsWith("daily:") || id == MadeForYou.TIME || id == MadeForYou.RADAR || MadeForYou.isCustomGenre(id) || id.startsWith("lib:") || Discover.isDiscover(id)
 
         private const val TAG = "ForYou"
         private const val DAILY_DAY = "daily_day"
         private const val TIME_KEY = "time_key"
+        private const val CUSTOM_DAY = "custom_genre_day"
         private const val DAY = 86_400_000L
         private val COLORS = listOf(0xFFE0533D, 0xFF3D7BE0, 0xFF8E44AD, 0xFF27AE60, 0xFFD4A017, 0xFFD6336C).map { it.toInt() }
         private val TIME_COLORS = mapOf(

@@ -49,6 +49,39 @@ sealed interface Route {
     // desktop/offline: Library → Downloads (B22) and Library → Local files, your music folders (B25).
     data object Downloads : Route
     data object LocalFiles : Route
+    // Wave 5: new desktop pages and onboarding flows.
+    /** A playlist folder opened as its own page (name is the title while it loads). */
+    data class Folder(val id: String, val name: String = "") : Route
+    /** Every mood and genre YouTube Music offers (phone MoodsScreen). */
+    data object Moods : Route
+    /** Songs saved whole while playing from streams (phone SavedWhilePlayingScreen). */
+    data object SavedWhilePlaying : Route
+    /** The Prism Account page; [onboarding] starts it from the welcome/set-up flow. */
+    data class PrismAccount(val onboarding: Boolean = false) : Route
+    /** First-run set-up: language, look and music (phone FirstRunSetup). */
+    data object Setup : Route
+    /** Welcome screen for an install that is not new but has not been set up yet. */
+    data object Welcome : Route
+    /** Pick artists (onboarding or from Settings). */
+    data class PickArtists(val onboarding: Boolean = false) : Route
+    /** Artists, playlists and songs left out of Prism's recommendations. */
+    data object Exclusions : Route
+    /** Explore's swipe feed (phone FeedScreen). */
+    data object Feed : Route
+    /** New releases and Release Radar filters (phone NewReleasesScreen). */
+    data object NewReleases : Route
+    /** Custom genre playlists (phone GenrePlaylistsScreen); [editId] opens one for editing. */
+    data class GenrePlaylists(val editId: String? = null) : Route
+    /** SoundProof settings and status (phone SoundProofPage). */
+    data object SoundProof : Route
+}
+
+/** Whether [this] route is part of the first-run onboarding flow (chrome is hidden on the phone there). */
+fun Route.isOnboardingRoute(): Boolean = when (this) {
+    Route.Setup, Route.Welcome -> true
+    is Route.PrismAccount -> onboarding
+    is Route.PickArtists -> onboarding
+    else -> false
 }
 
 enum class FullPlayerTab(private val labelId: Int) {

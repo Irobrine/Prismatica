@@ -330,13 +330,13 @@ fun BoxScope.BestPartChip(onClick: () -> Unit) {
     }
 }
 
-/** The stream's quality under the bar ("Opus · 160 kbps"). */
+/** The stream's quality under the bar ("Opus · 160 kbps"); a click opens Stats for nerds when [onClick] is given. */
 @Composable
-fun BoxScope.QualityLabel(text: String) {
-    Text(
-        text, style = MaterialTheme.typography.labelSmall, color = PrismDesktopTheme.colors.fullPlayerMuted,
-        modifier = Modifier.align(Alignment.Center).testTag("full_player_quality"),
-    )
+fun BoxScope.QualityLabel(text: String, onClick: (() -> Unit)? = null) {
+    val base = Modifier.align(Alignment.Center).then(
+        if (onClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick) else Modifier,
+    ).testTag("full_player_quality")
+    Text(text, style = MaterialTheme.typography.labelSmall, color = PrismDesktopTheme.colors.fullPlayerMuted, modifier = base)
 }
 
 /** Holding previous or next this long seeks instead (the phone's HOLD_TO_SEEK_MS), again every [HOLD_REPEAT_MS]. */
@@ -512,6 +512,9 @@ class ButtonRowState(
     /** desktop/sing: Sing's window (null: Sing isn't offered). */
     val onSing: (() -> Unit)? = null,
     val singOn: Boolean = false,
+    /** The Speed & pitch dialog (null: no speed actions, the button isn't drawn). */
+    val onSpeed: (() -> Unit)? = null,
+    val speedOn: Boolean = false,
 )
 
 /**
@@ -540,7 +543,51 @@ fun ButtonRow(buttons: List<PlayerButton>, pill: Boolean, st: ButtonRowState, mo
                 PlayerButton.SHARE -> st.onShare?.let { RowGlyph("Share", tr(R.string.share), false, width, "share", it) }
                 PlayerButton.RADIO -> st.onRadio?.let { RowGlyph("Radio", tr(R.string.start_radio), false, width, "radio", it) }
                 PlayerButton.SING -> st.onSing?.let { RowGlyph("Mic", tr(R.string.sing), st.singOn, width, "sing", it) }
+                PlayerButton.SPEED -> st.onSpeed?.let { RowGlyph("Speed", tr(R.string.speed), st.speedOn, width, "speed", it) }
                 else -> {}
+            }
+        }
+    }
+}
+
+/** "1×", "1.25×": an episode's speed as the capsule shows it. */
+fun episodeSpeedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"
+
+/**
+ * A podcast episode's capsule (the phone's EpisodeCapsule): its playback speed, a tap away (1× → 1.25× → 1.5× → 1.75×
+ * → 2× → 0.75× → 1×, [onSpeed]) and the queue button. Shown in place of the song action row for episodes.
+ */
+@Composable
+fun EpisodeCapsule(
+    speed: Float,
+    queueOn: Boolean,
+    onSpeed: () -> Unit,
+    onQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = ink()
+    Box(modifier.fillMaxWidth().testTag("full_player_episode_capsule"), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.clip(CircleShape).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.16f), CircleShape).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.height(40.dp).clip(CircleShape)
+                    .background(if (speed != 1f) c.copy(alpha = 0.16f) else Color.Transparent)
+                    .clickable(onClick = onSpeed).padding(horizontal = 18.dp)
+                    .testTag("full_player_episode_speed"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(episodeSpeedLabel(speed), color = c, style = MaterialTheme.typography.labelLarge)
+            }
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onQueue).testTag("full_player_episode_queue"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Glyphs.named("Queue"), tr(R.string.up_next),
+                    tint = c.copy(alpha = if (queueOn) 1f else 0.7f), modifier = Modifier.size(22.dp),
+                )
             }
         }
     }

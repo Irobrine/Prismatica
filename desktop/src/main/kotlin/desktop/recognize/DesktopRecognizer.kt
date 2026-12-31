@@ -49,6 +49,8 @@ class DesktopRecognizer(
     private val now: () -> Long = System::currentTimeMillis,
     /** How many samples count as nothing heard at all (Windows hands silence to blocked apps). */
     private val silentAfterMs: Long = 2_000,
+    /** A fingerprint kept offline that was found now (only pending lookups, called after its row is stored). */
+    private val onPendingFound: (RecognitionEntity) -> Unit = {},
 ) {
     sealed interface State {
         data object Idle : State
@@ -194,7 +196,9 @@ class DesktopRecognizer(
             when (r) {
                 is ShazamResult.Match -> {
                     val song = runCatching { findSong(r) }.getOrNull()
-                    dao.put(p.copy(status = "found", title = r.title, artist = r.artist, album = r.album, cover = r.cover, shazamKey = r.key, videoId = song?.id, signature = null))
+                    val row = p.copy(status = "found", title = r.title, artist = r.artist, album = r.album, cover = r.cover, shazamKey = r.key, videoId = song?.id, signature = null)
+                    dao.put(row)
+                    runCatching { onPendingFound(row) }
                     found++
                 }
                 ShazamResult.NoMatch -> dao.put(p.copy(status = "none", signature = null))

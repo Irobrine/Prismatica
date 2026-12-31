@@ -27,7 +27,18 @@ class LiveTrackOpener(
             }
         }
         val dec = open(pickSound(manifest(song.id)), "live ${song.id}")
-        return Track(key, if (dec.durationFrames <= 0) OnAir(dec, startMs) else dec, formatOf(dec))
+        val info = TrackInfo(
+            source = "Streaming",
+            videoId = song.id,
+            container = "live",
+            codec = dec.codec,
+            decoder = dec.javaClass.simpleName,
+            streamBitrateKbps = (dec as? FfmpegAudioDecoder)?.kbps?.takeIf { it > 0 } ?: 0,
+            sampleRate = dec.sampleRate,
+            bitDepth = (dec as? HiResInfo)?.bitsPerSample ?: 0,
+            channels = dec.channels,
+        )
+        return Track(key, if (dec.durationFrames <= 0) OnAir(dec, startMs) else dec, formatOf(dec), info)
     }
 
     override fun forget(song: Song, refused: Boolean, unavailable: Boolean) = inner.forget(song, refused, unavailable)

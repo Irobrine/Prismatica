@@ -83,7 +83,7 @@ class BackupPartsTest {
 
     @Test fun desktopPreferencesAreMappedToTheirPhonePartsAndKinds() {
         DesktopParts.PREFS_HOME.forEach { (name, dir) ->
-            assertTrue("$name in $dir", dir == "prefs" || dir == "looks")
+            assertTrue("$name in $dir", dir == "prefs" || dir == "looks" || dir == "canvas")
             assertTrue("$name has no phone part", PhoneParts.prefsPart(name) != null)
         }
         DesktopParts.PHONE_KINDS.keys.forEach { assertTrue("$it has no prefs home", it in DesktopParts.PREFS_HOME) }

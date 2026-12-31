@@ -155,14 +155,21 @@ class DesktopBackupTest {
         assertEquals(mapOf("artists" to """[{"id":"UCmadeup","name":"Made & Up"}]"""), DesktopBackup.readPrefs(File(b, "prefs/exclusions.json")))
         assertEquals(mapOf("basis" to "phone-look", "seasons_ended" to """["winter-2025"]"""), DesktopBackup.readPrefs(File(b, "looks/looks.json")))
         assertEquals(mapOf("pack" to "CLASSIC", "like_star" to "true"), DesktopBackup.readPrefs(File(b, "looks/icon_style.json")))
+        // Artist choices, library order/search and the other prefs the desktop keeps live restore into its own files.
+        assertEquals(
+            mapOf("favorites" to """[{"id":"UCmadeup"}]""", "saved_at" to "12345"),
+            DesktopBackup.readPrefs(File(b, "prefs/artist_prefs.json")),
+        )
+        // Prism Account's own files land in the desktop's account folder.
+        assertEquals("""{"secret":"made-up-account-secret"}""", File(b, "account/prism-account.json").readText())
         // What the desktop has no use for yet is kept as it came.
         val phoneZip = BackupKit.entries(zip)
-        for (n in listOf("shared_prefs/artist_prefs.xml", "files/library/prism.json", "files/rewind/2025.json")) {
+        for (n in listOf("files/library/prism.json", "files/rewind/2025.json")) {
             assertEquals(n, phoneZip.getValue(n), File(b, "phone/$n").readBytes().toList())
         }
         // Never kept as phone files: the phone's raw download cache (only finished audio is imported), the other
-        // accounts' keys, Discord's sign-in, the old settings store.
-        for (n in listOf("files/downloads", "files/account", "files/datastore", "shared_prefs/lastfm.xml", "shared_prefs/discord.xml", "shared_prefs/download_skips.xml")) {
+        // accounts' keys, Discord's sign-in, the old settings store, and prefs the desktop keeps itself.
+        for (n in listOf("files/downloads", "files/account", "files/datastore", "shared_prefs/lastfm.xml", "shared_prefs/discord.xml", "shared_prefs/download_skips.xml", "shared_prefs/artist_prefs.xml")) {
             assertFalse(n, File(b, "phone/$n").exists())
         }
         assertFalse(File(b, "phone/files/library/tags.json").exists())
@@ -177,7 +184,10 @@ class DesktopBackupTest {
         val db = DesktopDatabase.open(File(b, "prism.db")).closeLater()
         val out = File(work, "back-to-phone.zip").also { DesktopBackup(b, db, DesktopSettings.open(b)).export(it, ALL) }
         val back = BackupKit.entries(out)
-        for (n in listOf("shared_prefs/artist_prefs.xml", "files/library/prism.json", "files/rewind/2025.json")) assertEquals(n, phoneZip.getValue(n), back.getValue(n))
+        for (n in listOf("files/library/prism.json", "files/rewind/2025.json")) assertEquals(n, phoneZip.getValue(n), back.getValue(n))
+        val artist = AndroidPrefs.read(back.getValue("shared_prefs/artist_prefs.xml").toByteArray().inputStream())
+        assertEquals(AndroidPrefs.Value(AndroidPrefs.Kind.STRING, """[{"id":"UCmadeup"}]"""), artist["favorites"])
+        assertEquals("the Prism Account goes back to the phone as files/account", phoneZip.getValue("files/account/prism-account.json"), back.getValue("files/account/prism-account.json"))
         val exclusions = AndroidPrefs.read(back.getValue("shared_prefs/exclusions.xml").toByteArray().inputStream())
         assertEquals(AndroidPrefs.Value(AndroidPrefs.Kind.STRING, """[{"id":"UCmadeup","name":"Made & Up"}]"""), exclusions["artists"])
         val looks = AndroidPrefs.read(back.getValue("shared_prefs/looks.xml").toByteArray().inputStream())

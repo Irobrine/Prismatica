@@ -44,6 +44,21 @@ sealed interface LaunchTarget {
     data class Party(val text: String) : LaunchTarget
 }
 
+/** Shell commands Prism understands besides links/files (tray, Jump List, hotkeys, screensaver, ambient). */
+enum class ShellCommand(val id: String) {
+    AMBIENT("ambient"),
+    PLAY_PAUSE("play_pause"),
+    NEXT("next"),
+    PREVIOUS("previous"),
+    TOGGLE_LIKE("toggle_like"),
+    SCREENSAVER_START("screensaver"),
+    SCREENSAVER_PREVIEW("screensaver_preview"),
+    SCREENSAVER_CONFIG("screensaver_config"),
+}
+
+/** A parsed shell command, with the parent window handle for Windows' screensaver `/p`/`/c` forms when given. */
+data class ShellLaunch(val command: ShellCommand, val hwnd: Long? = null)
+
 /** Supported music file extensions registered by the Windows installer and accepted by drag-and-drop / CLI. */
 val SUPPORTED_AUDIO_EXTENSIONS: Set<String> = setOf(
     "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "webm",
@@ -85,12 +100,79 @@ object LaunchLinks {
      * Parses command-line arguments (or single-instance handoff arguments) into [LaunchTarget]s.
      * Local audio files are grouped into a single [LaunchTarget.Files] entry.
      */
+    /**
+     * Parses Prism's shell commands from arguments: `--ambient`; the Jump List/hotkey actions `--play-pause`,
+     * `--next`, `--previous`, `--toggle-like`; and Windows' screensaver forms `/s` (start), `/p [hwnd]` (preview) and
+     * `/c [hwnd]` (configure). Null when [args] hold no shell command.
+     */
+    fun parseShell(args: List<String>): ShellLaunch? {
+        val cleaned = args.map { it.trim().trim('"') }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return null
+        val lower = cleaned.map { it.lowercase() }
+        if (lower.any { it == "--ambient" }) return ShellLaunch(ShellCommand.AMBIENT)
+        if (lower.any { it == "--play-pause" }) return ShellLaunch(ShellCommand.PLAY_PAUSE)
+        if (lower.any { it == "--next" }) return ShellLaunch(ShellCommand.NEXT)
+        if (lower.any { it == "--previous" }) return ShellLaunch(ShellCommand.PREVIOUS)
+        if (lower.any { it == "--toggle-like" || it == "--like" }) return ShellLaunch(ShellCommand.TOGGLE_LIKE)
+        for ((i, a) in lower.withIndex()) {
+            when {
+                a == "/s" || a == "-s" || a == "--screensaver" -> return ShellLaunch(ShellCommand.SCREENSAVER_START)
+                a == "/p" || a == "-p" || a.startsWith("/p:") -> {
+                    val inline = if (a.startsWith("/p:")) cleaned[i].substringAfter(':') else cleaned.getOrNull(i + 1)
+                    return ShellLaunch(ShellCommand.SCREENSAVER_PREVIEW, parseHwnd(inline))
+                }
+                a == "/c" || a == "-c" || a == "--screensaver-config" || a.startsWith("/c:") -> {
+                    val inline = if (a.startsWith("/c:")) cleaned[i].substringAfter(':') else cleaned.getOrNull(i + 1)
+                    return ShellLaunch(ShellCommand.SCREENSAVER_CONFIG, parseHwnd(inline))
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseHwnd(raw: String?): Long? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        return if (s.startsWith("0x", ignoreCase = true)) s.drop(2).toLongOrNull(16) else s.toLongOrNull()
+    }
+
+    /**
+     * Whether launching Prism with [args] is a background command: it should run in the already-running Prism without
+     * bringing its main window to the front (screensaver start/preview, ambient, and player/hotkey actions).
+     */
+    fun isBackgroundLaunch(args: List<String>): Boolean = when (parseShell(args)?.command) {
+        ShellCommand.AMBIENT, ShellCommand.PLAY_PAUSE, ShellCommand.NEXT, ShellCommand.PREVIOUS, ShellCommand.TOGGLE_LIKE,
+        ShellCommand.SCREENSAVER_START, ShellCommand.SCREENSAVER_PREVIEW -> true
+        else -> false
+    }
+
+    /**
+     * Whether a notification link needs the window's own link handling (a YouTube/YouTube Music song or list, or any
+     * non-Replay Prism deep link such as releases/account/recognize) rather than only [desktop.services.routeOf]'s route.
+     */
+    fun notificationLinkHandledByWindow(link: String): Boolean = when (val t = parseLink(link)) {
+        is LaunchTarget.Song, is LaunchTarget.Videos, is LaunchTarget.Playlist, is LaunchTarget.Album,
+        is LaunchTarget.Artist, is LaunchTarget.Podcast -> true
+        is LaunchTarget.PrismRoute -> t.replayLink == null
+        else -> false
+    }
+
+    /** Whether a notification link is a Replay/Rewind/Recap one, which opens its story on Replay instead of a route. */
+    fun isReplayNotificationLink(link: String): Boolean {
+        val t = parseLink(link)
+        if (t is LaunchTarget.PrismRoute && t.replayLink != null) return true
+        val host = link.trim().substringAfter("prism://", "").substringBefore('?').substringBefore('/')
+        return host in setOf("replay", "rewind", "recap")
+    }
+
     fun parseArgs(args: List<String>): List<LaunchTarget> {
         val targets = mutableListOf<LaunchTarget>()
         val files = mutableListOf<Path>()
         for (raw in args) {
             val arg = raw.trim().trim('"')
             if (arg.isEmpty()) continue
+            // Shell flags and screensaver commands aren't links or files (parseShell reads them separately).
+            if (parseShell(listOf(arg)) != null) continue
             val link = parseLink(arg)
             if (link != null) {
                 targets += link
@@ -216,11 +298,22 @@ object LaunchLinks {
             "search" -> LaunchTarget.PrismRoute(Route.Search(q["q"].orEmpty()))
             "liked" -> LaunchTarget.PrismRoute(Route.PlaylistPage("LM"))
             "replay", "rewind", "recap" -> LaunchTarget.PrismRoute(Route.Replay, replayLink = raw)
-            "releases", "home" -> LaunchTarget.PrismRoute(Route.Home)
+            "releases" -> LaunchTarget.PrismRoute(Route.NewReleases)
+            "home" -> LaunchTarget.PrismRoute(Route.Home)
             "explore" -> LaunchTarget.PrismRoute(Route.Explore)
             "library" -> LaunchTarget.PrismRoute(Route.Library)
             "podcasts" -> LaunchTarget.PrismRoute(Route.Podcasts)
             "downloads" -> LaunchTarget.PrismRoute(Route.Downloads)
+            "saved", "saved-while-playing" -> LaunchTarget.PrismRoute(Route.SavedWhilePlaying)
+            "moods" -> LaunchTarget.PrismRoute(Route.Moods)
+            "feed" -> LaunchTarget.PrismRoute(Route.Feed)
+            "account", "prism-account" -> LaunchTarget.PrismRoute(Route.PrismAccount(onboarding = false))
+            "pick-artists", "pickartists" -> LaunchTarget.PrismRoute(Route.PickArtists(onboarding = false))
+            "exclusions" -> LaunchTarget.PrismRoute(Route.Exclusions)
+            "genres", "genre-playlists" -> LaunchTarget.PrismRoute(Route.GenrePlaylists(editId = path.firstOrNull()))
+            "soundproof" -> LaunchTarget.PrismRoute(Route.SoundProof)
+            "setup" -> LaunchTarget.PrismRoute(Route.Setup)
+            "welcome" -> LaunchTarget.PrismRoute(Route.Welcome)
             "import" -> LaunchTarget.PrismRoute(Route.Settings("accounts_sharing"))
             "recognize" -> LaunchTarget.PrismRoute(route = null, recognize = true)
             "recognized" -> LaunchTarget.PrismRoute(route = null, recognizeHistory = true)

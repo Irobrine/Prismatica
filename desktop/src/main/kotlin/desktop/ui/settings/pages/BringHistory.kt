@@ -45,8 +45,10 @@ import com.prism.music.data.model.Song
 import com.prism.music.tr
 import com.prism.music.trp
 import com.prism.music.ui.theme.PrismIcons
+import com.prism.music.ui.screens.settings.ChoiceRow
 import com.prism.music.ui.screens.settings.LinkRow
 import com.prism.music.ui.screens.settings.SwitchRow
+import desktop.data.imports.DesktopImportReminders
 import desktop.data.imports.DesktopImports
 import desktop.ui.settings.Group
 import desktop.ui.settings.StateLine
@@ -83,6 +85,9 @@ object BringHistoryTags {
     const val REVIEW_PAGE = "bring_history_review_page"
     const val TAKE_ALL = "bring_history_take_all"
     const val TAKE_ALL_YES = "bring_history_take_all_yes"
+    const val KEEP_CURRENT = "bring_history_keep_current"
+    const val REMIND = "bring_history_remind"
+    fun requestFresh(s: ImportSource) = "bring_history_request_fresh_${s.key}"
     fun remove(s: ImportSource) = "bring_history_remove_${s.key}"
     fun pick(key: String, index: Int) = "bring_history_pick_${key}_$index"
     fun none(key: String) = "bring_history_none_$key"
@@ -90,6 +95,16 @@ object BringHistoryTags {
 
 private fun count(n: Int): String = NumberFormat.getIntegerInstance().format(n)
 private fun day(ms: Long?): String = ms?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) } ?: "–"
+
+/** "today", "1 day ago", "31 days ago": calendar days since [ms] (the phone's BringHistoryScreen.ago). */
+private fun ago(ms: Long, now: Long = System.currentTimeMillis()): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val days = java.time.temporal.ChronoUnit.DAYS.between(
+        java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate(),
+        java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate(),
+    ).toInt().coerceAtLeast(0)
+    return if (days == 0) tr(R.string.imp_today) else trp(R.plurals.imp_days_ago, days)
+}
 
 /** What an import brought, said after it (the phone's words, but for what the desktop brings: plays). */
 internal fun broughtMessage(stats: HistoryImporter.Stats?): String {
@@ -133,7 +148,13 @@ internal fun pickedMessage(p: ImportPreview?): String? = when {
  * going, "Needs a look", and removing a source. The phone's page and words, for what the desktop brings.
  */
 @Composable
-fun BringHistoryPage(actions: ImportActions, onBack: () -> Unit) {
+fun BringHistoryPage(
+    actions: ImportActions,
+    onBack: () -> Unit,
+    openLink: (String) -> Unit = { url ->
+        runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+    },
+) {
     val imports = actions.imports
     val scope = rememberCoroutineScope()
     var reviewing by remember { mutableStateOf(false) }
@@ -294,6 +315,31 @@ fun BringHistoryPage(actions: ImportActions, onBack: () -> Unit) {
                     }
                     TextButton(onClick = { removing = src }, modifier = Modifier.testTag(BringHistoryTags.remove(src))) { Text(tr(R.string.remove)) }
                 }
+            }
+        }
+        // Spotify and Takeout come as downloads: when the last was brought in, where to ask for a fresh one, a reminder.
+        val remind by imports.remindMonths.collectAsState()
+        val downloads = DesktopImportReminders.SOURCES.mapNotNull { s -> lastImports[s]?.let { s to it } }
+        if (downloads.isNotEmpty()) Group(tr(R.string.imp_keep_current), info = tr(R.string.imp_keep_current_info)) {
+            Column(Modifier.testTag(BringHistoryTags.KEEP_CURRENT)) {
+                downloads.forEach { (src, at) ->
+                    StateLine(tr(R.string.imp_last_import, src.label, day(at), ago(at)))
+                    LinkRow(
+                        tr(R.string.imp_request_fresh),
+                        Modifier.testTag(BringHistoryTags.requestFresh(src)),
+                        value = src.label,
+                        action = true,
+                    ) { DesktopImportReminders.requestUrl(src)?.let(openLink) }
+                }
+                ChoiceRow(
+                    tr(R.string.imp_remind),
+                    DesktopImportReminders.CHOICES,
+                    remind.takeIf { it in DesktopImportReminders.CHOICES } ?: DesktopImportReminders.DEFAULT_MONTHS,
+                    { m -> if (m == 0) tr(R.string.off) else trp(R.plurals.imp_months, m) },
+                    modifier = Modifier.testTag(BringHistoryTags.REMIND),
+                    info = tr(R.string.imp_remind_info),
+                    changed = remind != DesktopImportReminders.DEFAULT_MONTHS,
+                ) { imports.setRemindMonths(it) }
             }
         }
         // "Count history from" (the phone's, on Recommendations & history there): Replay and Rewind count a history brought

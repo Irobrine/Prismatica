@@ -126,6 +126,36 @@ class SettingsActions(
     val openDownloads: (() -> Unit)? = null,
     /** The account's playlists for Keep playlists downloaded; empty when signed out / unreadable. */
     val accountPlaylists: suspend () -> List<com.prism.music.data.model.PlaylistItem> = { emptyList() },
+    // ------------------------------------------------ wave 5 integration (all optional/defaulted)
+    /** Downloads & data → Saved while playing opens this (often a Library/Downloads route or page). */
+    val openSavedWhilePlaying: () -> Unit = {},
+    /** Shared SoundProof repository for the inline settings sub-page; null hides the page unless [openSoundProof] is set. */
+    val soundProof: desktop.soundproof.SoundProofRepository? = null,
+    /** Called after SoundProof is switched on/off (the host schedules or cancels the periodic dump sync). */
+    val onSoundProofEnabled: ((Boolean) -> Unit)? = null,
+    /** Opens a SoundProof settings route instead of the inline sub-page; optional. */
+    val openSoundProof: (() -> Unit)? = null,
+    /** The Prism Account store (name + picture) for Accounts & sharing; null hides the row unless [openAccount] is set. */
+    val prismAccount: desktop.data.PrismAccount? = null,
+    /** Opens the Prism Account screen (Route.Account); optional if the row isn't shown. */
+    val openAccount: (() -> Unit)? = null,
+    /** Recommendations & history → Your artists opens Pick artists (Route.PickArtists). */
+    val openPickArtists: (() -> Unit)? = null,
+    /** Recommendations & history → Exclusions opens the Exclusions page. */
+    val openExclusions: (() -> Unit)? = null,
+    /** Recommendations & history → Genre playlists opens the genre playlists screen. */
+    val openGenrePlaylists: (() -> Unit)? = null,
+    /** How many custom genre playlists exist, shown beside the Genre playlists row when > 0. */
+    val genrePlaylistCount: Int = 0,
+    /** Home & library / elsewhere → New releases opens the releases screen when a route is available. */
+    val openNewReleases: (() -> Unit)? = null,
+    /** Opens the first-run setup flow again (optional; not shown unless a caller wires it). */
+    val openSetup: (() -> Unit)? = null,
+    /** Playback → speed/pitch defaults changed: live player session callbacks (optional). */
+    val onMusicSpeedChanged: ((Float) -> Unit)? = null,
+    val onMusicPitchChanged: ((Int) -> Unit)? = null,
+    /** Batch "Save lyrics into your music files" action (L3 LyricsToFiles); null hides the row. */
+    val lyricsToFiles: desktop.offline.LyricsToFiles? = null,
 )
 
 /** The group a search result opened its page at: it scrolls into view and is ringed for a moment. */
@@ -235,12 +265,22 @@ internal fun changedKeys(stored: Preferences, keys: List<String>): List<String> 
 /** A stored key's name in words: a Look's label where it has one. */
 internal fun keyTitle(key: String): String = LookLabels.title(key)
 
-/** Puts [keys] back to how Prism comes: look settings as the phone's reset does, the rest cleared. */
+/**
+ * Puts [keys] back to how Prism comes: look settings as the phone's reset does, the rest cleared. `volume_control` is
+ * special on a computer: clearing it would read back as the phone's default (PHONE), so Reset this page writes the
+ * desktop default (PRISM) instead (DesktopDefaults).
+ */
 suspend fun resetKeys(prefs: SettingsRepository, keys: List<String>) {
     val look = keys.filter { it in prefs.lookKinds }
     if (look.isNotEmpty()) prefs.resetLookKeys(look)
     val rest = keys.filter { it !in prefs.lookKinds }.toSet()
-    if (rest.isNotEmpty()) prefs.editNow { p -> p.asMap().keys.filter { it.name in rest }.forEach { p.remove(it) } }
+    if (rest.isNotEmpty()) prefs.editNow { p ->
+        p.asMap().keys.filter { it.name in rest }.forEach { p.remove(it) }
+        if (desktop.app.DesktopDefaults.VOLUME_CONTROL in rest) {
+            p[androidx.datastore.preferences.core.stringPreferencesKey(desktop.app.DesktopDefaults.VOLUME_CONTROL)] =
+                desktop.app.DesktopDefaults.desktopVolumeDefault.name
+        }
+    }
 }
 
 /**

@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
 import com.prism.music.data.prefs.AppSettings
@@ -37,11 +36,11 @@ import com.prism.music.ui.theme.LocalArtworkColor
 import com.prism.music.ui.theme.Schemes
 import com.prism.music.ui.theme.SpectrumPresets
 import com.prism.music.ui.theme.ThemeColors
-import com.prism.music.ui.theme.dynamicSchemes
 import com.prism.music.ui.theme.seedFor
 import com.prism.music.ui.theme.themeColors
 import desktop.ui.settings.Group
 import desktop.ui.settings.PageContext
+import desktop.ui.theme.desktopDynamicSchemes
 
 /*
  * The settings pages' examples: small Prism pages drawn in the colors and shapes a choice would give, worked out by the
@@ -54,7 +53,6 @@ import desktop.ui.settings.PageContext
  */
 @Composable
 fun rememberColors(s: AppSettings, dark: Boolean): ThemeColors {
-    val context = LocalContext.current
     val seed = seedFor(s, dark, LocalArtworkColor.current)
     val coverStops = if (s.spectrumPreset == SpectrumPresets.COVER) SpectrumPresets.coverStops else null
     val schemeLight = remember(s.shapes.scheme, s.shapes.schemeVariant, s.themeMode, dark) {
@@ -64,7 +62,7 @@ fun rememberColors(s: AppSettings, dark: Boolean): ThemeColors {
         SpectrumPresets.light(s.spectrumPreset, s.spectrumStops, s.spectrumBands)
     }
     val light = schemeLight ?: presetLight
-    return remember(s, dark, seed, light) { themeColors(s, dark, seed, dynamicSchemes(s, context), light) }
+    return remember(s, dark, seed, light) { themeColors(s, dark, seed, desktopDynamicSchemes(s), light) }
 }
 
 /** A light in a pick sheet: its ring and strip on the page's own background. [empty]: your own, with no colors yet. */

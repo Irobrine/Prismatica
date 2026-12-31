@@ -56,7 +56,6 @@ import com.prism.music.ui.screens.settings.SliderRow
 import com.prism.music.ui.screens.settings.SwitchRow
 import com.prism.music.ui.theme.ColorMath
 import com.prism.music.ui.theme.LocalIsDark
-import com.prism.music.ui.theme.MaterialYou
 import com.prism.music.ui.theme.Schemes
 import com.prism.music.ui.theme.SpectrumPresets
 import com.prism.music.ui.theme.isNeutralSeed
@@ -69,6 +68,8 @@ import desktop.ui.settings.SettingsPage
 import desktop.ui.settings.SettingsPageFrame
 import desktop.ui.settings.SheetOfRows
 import desktop.ui.settings.onOff
+import desktop.ui.theme.desktopPalettePreviewScheme
+import desktop.ui.theme.desktopPaletteSeed
 import desktop.ui.theme.isDesktopDark
 import kotlin.math.roundToInt
 
@@ -447,8 +448,9 @@ private fun AppSettings.withoutScheme(): AppSettings =
  */
 @Composable
 private fun MaterialPaletteSample(s: AppSettings, palette: MaterialPalette, dark: Boolean) {
-    val seed = Color(if (!dark && s.accentLight != 0) s.accentLight else s.accent)
-    val scheme = remember(seed, palette, dark) { MaterialYou.tonalScheme(seed, dark, palette) }
+    // Under "Wallpaper" the seed is Windows' accent, not the stored pick; contrast and pure black apply as the theme does.
+    val seed = desktopPaletteSeed(s, dark)
+    val scheme = remember(s, seed, palette, dark) { desktopPalettePreviewScheme(s, palette, dark) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(scheme.surfaceContainerLow).padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(

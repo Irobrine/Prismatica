@@ -88,7 +88,10 @@ object SingSetup {
     /** Song recognition with this computer's microphone (opened only when the listener asks), Shazam and YouTube Music. */
     fun recognize(
         http: OkHttpClient, ytm: YouTubeMusic, history: () -> com.prism.music.data.db.RecognitionDao?, player: PlayerController,
-        scope: CoroutineScope, browse: (String) -> Unit,
+        scope: CoroutineScope,
+        /** A fingerprint kept offline that was found later (only pending lookups, after its row is stored). */
+        onPendingFound: (com.prism.music.data.db.RecognitionEntity) -> Unit = {},
+        browse: (String) -> Unit,
     ): RecognizeParts {
         val shazam = Shazam(http)
         val recognizer = DesktopRecognizer(
@@ -102,6 +105,7 @@ object SingSetup {
             scope = scope,
             playing = { player.state.value.playing },
             setPlaying = { if (it) player.play() else player.pause() },
+            onPendingFound = onPendingFound,
         )
         return RecognizeParts(
             recognizer,
