@@ -341,7 +341,7 @@ class YouTubeLiveTest {
     @Test fun countHistoryFromListsEverySource() {
         val none = CountSources.rows(emptyList(), emptySet(), emptySet())
         assertEquals(
-            listOf(ImportSource.SPOTIFY, ImportSource.TAKEOUT, ImportSource.LASTFM, ImportSource.SPOTIFY_LIVE, ImportSource.YOUTUBE_LIVE),
+            listOf(ImportSource.SPOTIFY, ImportSource.TAKEOUT, ImportSource.LASTFM, ImportSource.SPOTIFY_LIVE, ImportSource.YOUTUBE_LIVE, ImportSource.CLIENT),
             none.map { it.source },
         )
         assertTrue(none.all { it.state == CountSources.State.MISSING && !it.counted })
