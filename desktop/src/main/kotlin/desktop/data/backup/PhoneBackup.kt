@@ -2,6 +2,7 @@ package desktop.data.backup
 
 import com.prism.music.R
 import com.prism.music.data.db.PrismDatabase
+import com.prism.music.data.model.Song
 import com.prism.music.tr
 import desktop.data.DesktopDatabase
 import desktop.data.DesktopPaths
@@ -49,7 +50,7 @@ class PhoneBackup private constructor(
     private val workDir: File,
 ) : AutoCloseable {
 
-    /** What's written first in every backup (the phone's BackupManifest; its download list isn't read). */
+    /** What's written first in every backup (the phone's BackupManifest). */
     @Serializable
     data class Manifest(
         val format: Int = 1,
@@ -58,6 +59,8 @@ class PhoneBackup private constructor(
         val versionName: String = "",
         val createdAt: Long = 0,
         val withDownloads: Boolean = false,
+        /** The phone's finished downloads (their song metadata), used when a download row's own data doesn't read. */
+        val downloads: List<Song> = emptyList(),
         val parts: List<String>? = null,
         val bring: Boolean = false,
         /** 1 when the backup carries the trailing integrity list. */

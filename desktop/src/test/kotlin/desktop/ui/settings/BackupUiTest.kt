@@ -107,6 +107,17 @@ class BackupUiTest {
         assertEquals(1, restarted)
     }
 
+    @Test fun aBackupWithOnlyPhoneDownloadsCanBeRestored() {
+        show(actions(parts = { setOf(BackupPart.DOWNLOADS) }))
+        rule.onNodeWithTag(BackupTags.RESTORE).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(BackupTags.CONFIRM).assertIsDisplayed()
+        rule.onNodeWithText("Downloaded songs", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(BackupTags.OK).performClick()
+        rule.waitForIdle()
+        assertEquals(1, restarted)
+    }
+
     @Test fun whenPrismCantStartItselfItSaysSoFirst() {
         show(actions(canRelaunch = false))
         rule.onNodeWithTag(BackupTags.RESTORE).performScrollTo().performClick()

@@ -145,7 +145,7 @@ class DesktopBackupTest {
         assertTrue("restored: $r", r is PendingRestore.Result.Done)
         val staged = (r as PendingRestore.Result.Done).staged
         assertFalse(staged.desktopMade)
-        assertEquals(ALL, staged.partSet)
+        assertEquals(ALL + BackupPart.DOWNLOADS, staged.partSet)
 
         // The phone's database, with its tag.
         val rows = BackupKit.contents(File(b, "prism.db"))
@@ -160,7 +160,8 @@ class DesktopBackupTest {
         for (n in listOf("shared_prefs/artist_prefs.xml", "files/library/prism.json", "files/rewind/2025.json")) {
             assertEquals(n, phoneZip.getValue(n), File(b, "phone/$n").readBytes().toList())
         }
-        // Never taken: downloads, the other accounts' keys, Discord's sign-in, the old settings store.
+        // Never kept as phone files: the phone's raw download cache (only finished audio is imported), the other
+        // accounts' keys, Discord's sign-in, the old settings store.
         for (n in listOf("files/downloads", "files/account", "files/datastore", "shared_prefs/lastfm.xml", "shared_prefs/discord.xml", "shared_prefs/download_skips.xml")) {
             assertFalse(n, File(b, "phone/$n").exists())
         }

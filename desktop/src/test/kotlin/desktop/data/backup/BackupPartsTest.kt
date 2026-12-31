@@ -88,6 +88,14 @@ class BackupPartsTest {
             assertFalse(bad, BackupRestore.takes(bad, all))
         }
         assertFalse(BackupRestore.takes("files/downloads/a.m4a", all + BackupPart.DOWNLOADS))
+        // The phone's Media3 cache and download metadata are read for the desktop's own download store.
+        assertTrue(BackupRestore.takes("databases/exoplayer_internal.db", all + BackupPart.DOWNLOADS))
+        assertTrue(BackupRestore.takes("files/downloads/0/12.0.34.v3.exo", all + BackupPart.DOWNLOADS))
+        assertTrue(BackupRestore.takes("files/downloads/1a2b.uid", all + BackupPart.DOWNLOADS))
+        assertTrue(BackupRestore.takes("shared_prefs/download_formats.xml", all + BackupPart.DOWNLOADS))
+        assertFalse(BackupRestore.takes("files/downloads/0/12.0.34.v3.exo", all))
+        assertFalse(BackupRestore.takes("databases/exoplayer_internal.db", all))
+        assertFalse(BackupRestore.takes("shared_prefs/download_formats.xml", all))
         assertFalse(BackupRestore.takes("shared_prefs/lastfm.xml", all))
         assertFalse(BackupRestore.takes("files/library/prism.json", all - BackupPart.LIBRARY))
         assertTrue(BackupRestore.takes("desktop/prefs/exclusions.json", all))

@@ -470,6 +470,8 @@ class DesktopDownloads(
     fun recover() {
         val roots = roots()
         val realOf = HashMap<java.nio.file.Path, java.nio.file.Path>()
+        // A restore of a phone backup's Downloads part left finished audio and its list to take in (before the queue starts).
+        applyPendingImport(roots)
         if (index.wasUnreadable) refind(roots)
         val all = index.all()
         val fixed = ArrayList<DownloadEntry>()
@@ -502,6 +504,53 @@ class DesktopDownloads(
             }
         }
         index.all().filter { it.state == DownloadState.QUEUED }.forEach { start(it.id) }
+    }
+
+    /**
+     * Takes in the finished phone downloads a restore staged ([DownloadImport.FILE]): their audio is already in the
+     * default downloads folder. A song this computer already has finished stays as it is (its own audio is kept); a
+     * queued/failed one is replaced by the finished imported file. Called before [refind], so an unreadable old list
+     * still brings this computer's other finished files back too. A list that doesn't read is dropped, not left to
+     * fail every start.
+     */
+    private fun applyPendingImport(roots: Set<java.nio.file.Path>) {
+        val file = File(dataDir, DownloadImport.FILE)
+        if (!file.isFile) return
+        val pending = runCatching { DownloadImport.decode(file.readText()) }.getOrElse {
+            System.err.println("downloads: couldn't read ${file.name}: $it")
+            file.delete()
+            return
+        }
+        if (pending.isEmpty()) {
+            file.delete()
+            return
+        }
+        val added = ArrayList<DownloadEntry>()
+        val replaced = ArrayList<File>()
+        for (p in pending) {
+            val own = ownFile(File(defaultFolder, p.file), roots) ?: continue
+            if (!own.isFile) continue
+            val existing = index[p.id]
+            if (existing != null && existing.kind == KeptKind.DOWNLOAD && existing.state == DownloadState.DONE &&
+                existing.file?.let(::File)?.isFile == true
+            ) continue
+            existing?.file?.let(::File)?.takeIf { it.path != own.path }?.let { replaced += it }
+            added += DownloadEntry(
+                id = p.id, song = p.song, state = DownloadState.DONE, kind = KeptKind.DOWNLOAD,
+                file = own.path, mime = p.mime, itag = p.itag, bitrate = p.bitrate,
+                length = p.bytes, bytes = own.length(), addedAt = p.addedAt,
+            )
+        }
+        if (added.isNotEmpty() && !index.putAll(added)) return
+        // Imported files not taken in (this computer already had the song, or the file was missing) go again, and so
+        // does a replaced cache/queued entry's old file when nothing names it any more.
+        val referenced = index.all().mapNotNull { it.file }.toSet()
+        for (p in pending) {
+            val f = ownFile(File(defaultFolder, p.file), roots) ?: continue
+            if (f.path !in referenced) runCatching { f.delete() }
+        }
+        for (old in replaced) if (old.path !in referenced) deleteOwn(old, roots)
+        file.delete()
     }
 
     /**

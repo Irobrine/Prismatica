@@ -92,11 +92,12 @@ class DownloadIndex(private val file: File) {
         save()
     }
 
-    @Synchronized fun putAll(list: Collection<DownloadEntry>) {
+    /** Puts [list] in and writes the list; false when the file couldn't be written (the list in memory still has them). */
+    @Synchronized fun putAll(list: Collection<DownloadEntry>): Boolean {
         load()
-        if (list.isEmpty()) return
+        if (list.isEmpty()) return true
         list.forEach { entries[it.id] = it }
-        save()
+        return save()
     }
 
     /** Changes [id]'s entry (if there is one) and writes the list; returns the new entry. */
@@ -120,11 +121,13 @@ class DownloadIndex(private val file: File) {
      * memory, written whole at the next change: never an exception out of a list change, so callers' error paths
      * (and the screens they update) always finish.
      */
-    private fun save() {
-        try {
+    private fun save(): Boolean {
+        return try {
             writeWhole(file, JSON.encodeToString(SERIALIZER, entries.values.toList()))
+            true
         } catch (e: Exception) {
             System.err.println("downloads: couldn't write ${file.name}: $e")
+            false
         }
     }
 

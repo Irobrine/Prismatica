@@ -5,6 +5,8 @@ import androidx.datastore.preferences.SecretKeys
 import com.prism.music.data.prefs.BackupValue
 import desktop.data.DesktopDatabase
 import desktop.data.DesktopSettings
+import desktop.offline.DownloadImport
+import desktop.offline.PendingDownload
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.MapSerializer
@@ -162,6 +164,11 @@ object PendingRestore {
             File(pending, "own/$name").takeIf { it.exists() }?.let { journal.putIn(it, dataDir, name) }
         }
 
+        // The phone's finished downloads: their audio files go into the desktop's default downloads folder and a small
+        // hand-over file lets DesktopDownloads put them in its own list at the next start (after its own recovery).
+        onStep("downloads")
+        importDownloads(dataDir, pending, journal)
+
         // Phone files the desktop keeps itself (its playlists, waves, lyrics, Rewinds, Sing's stems, looks, fonts,
         // backdrops, offline pages, covers, loudness): a whole folder for the folders that replace theirs, file by file
         // for looks/covers/library so this computer's own prefs and caches there stay.
@@ -202,6 +209,57 @@ object PendingRestore {
             runBlocking { replaceSettings(store, values) }
         }
         onStep("done")
+    }
+
+    /**
+     * Moves the staged phone downloads ([DownloadImport.STAGED]) into `<data>/downloads` and merges their entries into
+     * the hand-over file [DownloadImport.FILE] for [desktop.offline.DesktopDownloads]. Existing files are never
+     * overwritten: a name already taken gets a `-phone` suffix. Every move is journaled, so a failed restore puts the
+     * folder and hand-over file back as they were.
+     */
+    private fun importDownloads(dataDir: File, pending: File, journal: Journal) {
+        val stagedManifest = File(pending, DownloadImport.STAGED)
+        if (!stagedManifest.isFile) return
+        val fresh = runCatching { DownloadImport.decode(stagedManifest.readText()) }.getOrElse {
+            System.err.println("restore: the staged downloads list didn't read: $it")
+            return
+        }
+        if (fresh.isEmpty()) return
+        val handOver = File(dataDir, DownloadImport.FILE)
+        val existing = handOver.takeIf { it.isFile }?.let { f ->
+            runCatching { DownloadImport.decode(f.readText()) }.getOrNull()
+        }.orEmpty()
+        val merged = LinkedHashMap<String, PendingDownload>()
+        existing.forEach { merged[it.id] = it }
+        val downloadsDir = File(dataDir, "downloads")
+        val stagedDir = File(pending, DownloadImport.STAGED_DIR)
+        var moved = 0
+        for (p in fresh) {
+            if (p.file.isEmpty() || p.file.contains('/') || p.file.contains('\\') || p.file == "." || p.file == "..") continue
+            val src = File(stagedDir, p.file)
+            if (!src.isFile) continue
+            val finalName = uniqueDownloadName(downloadsDir, p.file)
+            val entry = p.copy(file = finalName)
+            journal.putIn(src, dataDir, "downloads/$finalName")
+            merged[entry.id] = entry
+            moved++
+        }
+        if (moved == 0) return
+        val out = File(pending, "downloads_import.merged.json")
+        out.writeText(DownloadImport.encode(merged.values.toList()))
+        journal.moveOut(dataDir, DownloadImport.FILE)
+        journal.putIn(out, dataDir, DownloadImport.FILE)
+    }
+
+    private fun uniqueDownloadName(dir: File, name: String): String {
+        if (!File(dir, name).exists()) return name
+        val base = name.substringBeforeLast('.', name)
+        val ext = name.substringAfterLast('.', "")
+        for (n in 1..100_000) {
+            val candidate = "$base-phone" + (if (n == 1) "" else "-$n") + if (ext.isEmpty()) "" else ".$ext"
+            if (!File(dir, candidate).exists()) return candidate
+        }
+        error("too many downloads with the same name")
     }
 
     /** Whether there's a database at [file] with anything in it. */

@@ -210,6 +210,10 @@ class FileFetcher(
             mime.contains("webm", true) -> "webm"
             mime.contains("mp4", true) -> "m4a"
             mime.contains("mpeg", true) -> "mp3"
+            mime.contains("flac", true) -> "flac"
+            mime.contains("wav", true) -> "wav"
+            mime.contains("opus", true) -> "opus"
+            mime.contains("ogg", true) -> "ogg"
             else -> "bin"
         }
 
@@ -218,6 +222,10 @@ class FileFetcher(
             "webm" -> "audio/webm"
             "m4a" -> "audio/mp4"
             "mp3" -> "audio/mpeg"
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "opus" -> "audio/opus"
+            "ogg", "oga" -> "audio/ogg"
             else -> null
         }
     }

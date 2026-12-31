@@ -66,9 +66,14 @@ class BackupActions(
 
 /** The desktop's words for backing up (phone strings where they fit, else `d_` ones). */
 object BackupWords {
-    /** The parts a computer backs up and restores (downloads stay on the phone), in the phone's order. */
+    /** The parts a computer backs up (downloads stay on the phone), in the phone's order. */
     val PARTS = listOf(
         BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.SCANS, BackupPart.ACCOUNTS, BackupPart.VOCAL_STEMS,
+    )
+    /** The parts a restore can bring: a phone backup's finished downloads are copied into this computer's downloads. */
+    val RESTORE_PARTS = listOf(
+        BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.SCANS, BackupPart.ACCOUNTS,
+        BackupPart.DOWNLOADS, BackupPart.VOCAL_STEMS,
     )
     /** Ticked by default: the phone's own defaults (accounts and the large vocal stems are opt-in). */
     val DEFAULT_PARTS = setOf(BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.ACCOUNTS)
@@ -221,7 +226,7 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
                 onDismissRequest = { step = BackupStep.Idle },
                 modifier = Modifier.testTag(BackupTags.CONFIRM),
                 title = { Text(tr(R.string.restore_this_backup)) },
-                text = { Text(tr(R.string.d_restore_it_holds, LookLabels.listed(BackupWords.PARTS.filter { it in s.parts }.map(BackupWords::label)))) },
+                text = { Text(tr(R.string.d_restore_it_holds, LookLabels.listed(BackupWords.RESTORE_PARTS.filter { it in s.parts }.map(BackupWords::label)))) },
                 confirmButton = {
                     TextButton(onClick = { confirmRestore(s.file, s.password) }, enabled = s.parts.isNotEmpty(), modifier = Modifier.testTag(BackupTags.OK)) {
                         Text(tr(R.string.restore))

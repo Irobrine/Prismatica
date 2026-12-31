@@ -46,7 +46,8 @@ object BackupRestore {
         val database: Long = 4L shl 30,
         val wal: Long = 1L shl 30,
         val file: Long = 512L shl 20,
-        val total: Long = 8L shl 30,
+        // A backup with the phone's downloaded audio can be tens of gigabytes.
+        val total: Long = 64L shl 30,
     )
 
     /** What a staged restore holds ([PendingRestore] reads it). */
@@ -79,7 +80,7 @@ object BackupRestore {
     /** Whether [zip] is a password-protected phone backup (its first bytes say so). */
     fun isEncrypted(zip: File): Boolean = PhoneBackup.isEncrypted(zip)
 
-    /** The parts the backup at [zip] holds that this computer restores (Downloads stay on the phone); throws when it isn't one. */
+    /** The parts the backup at [zip] holds that this computer restores; throws when it isn't one. */
     fun partsOf(zip: File, password: CharArray? = null): Set<BackupPart> {
         val temp = if (isEncrypted(zip)) Files.createTempFile("prism-backup-", ".zip").toFile() else null
         try {
@@ -89,7 +90,7 @@ object BackupRestore {
             } catch (e: IOException) {
                 throw refused(e)
             }
-            return z.use { readManifest(it, Limits()).parts - BackupPart.DOWNLOADS }
+            return z.use { readManifest(it, Limits()).parts }
         } finally {
             temp?.delete()
         }
@@ -147,7 +148,7 @@ object BackupRestore {
             val read = readManifest(z, limits)
             val manifest = read.manifest
             val holds = read.parts
-            val parts = holds - BackupPart.DOWNLOADS
+            val parts = holds
             val split = manifest.scans >= 1
             val desktopMade = manifest.app == DesktopBackup.APP
             if (manifest.integrity > 1) throw refused()
@@ -162,6 +163,8 @@ object BackupRestore {
                     PhoneBackup.SETTINGS_ENTRY -> limits.settings
                     PhoneBackup.DB_ENTRY -> limits.database
                     PhoneBackup.WAL_ENTRY -> limits.wal
+                    PhoneDownloads.EXO_DB -> limits.database
+                    PhoneDownloads.EXO_DB_WAL, PhoneDownloads.EXO_DB_JOURNAL -> limits.wal
                     else -> limits.file
                 }
                 val target = safeFile(zipDir, e.name) ?: continue
@@ -194,7 +197,7 @@ object BackupRestore {
                 createdAt = manifest.createdAt, versionName = manifest.versionName.take(40),
                 splitScans = split,
             )
-            build(zipDir, into, staged)
+            build(zipDir, into, staged, manifest.downloads)
             zipDir.deleteRecursively()
             File(into, STAGED_MANIFEST).writeText(JSON.encodeToString(Staged.serializer(), staged))
             return staged
@@ -205,10 +208,11 @@ object BackupRestore {
      * The staged restore, from the unpacked [zipDir], in [into]: `settings.json` (checked), `db/prism.db` (migrated to
      * this version and checked), `library/` (tags, transitions, Blends, video matches), `prefs/<folder>/<name>.json`
      * (the desktop's preference files of the parts), `live/` (phone files the desktop keeps itself: its playlists,
-     * waves, lyrics, Rewinds, Sing's stems, looks, fonts, backdrops, offline pages, covers and loudness),
-     * `own/` (the desktop's own files) and `phone/` (what the desktop keeps for the phone).
+     * waves, lyrics, Rewinds, Sing's stems, looks, fonts, backdrops, offline pages, covers and loudness), `downloads/`
+     * and `downloads_import.json` (the phone's finished downloads copied out of its Media3 cache for the desktop's
+     * download store), `own/` (the desktop's own files) and `phone/` (what the desktop keeps for the phone).
      */
-    private fun build(zipDir: File, into: File, staged: Staged) {
+    private fun build(zipDir: File, into: File, staged: Staged, manifestDownloads: List<com.prism.music.data.model.Song>) {
         val parts = staged.partSet
         val split = staged.splitScans
         File(zipDir, PhoneBackup.SETTINGS_ENTRY).takeIf { it.isFile }?.let { f ->
@@ -261,7 +265,10 @@ object BackupRestore {
         val sharedPrefs = File(zipDir, PhoneParts.SHARED_PREFS.removeSuffix("/"))
         sharedPrefs.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".xml") }.forEach { f ->
             val name = f.name.removeSuffix(".xml")
-            if (PhoneParts.partOf("shared_prefs/${f.name}", split) !in parts) return@forEach
+            val part = PhoneParts.partOf("shared_prefs/${f.name}", split)
+            if (part !in parts) return@forEach
+            // Downloads' preferences are read by the download importer; none is kept for the phone.
+            if (part == BackupPart.DOWNLOADS) return@forEach
             if (name == "playlist_covers") {
                 // A desktop-made backup's covers come from its own desktop/covers folder (restored above as own/).
                 if (!staged.desktopMade) stageCovers(zipDir, into, f)
@@ -285,6 +292,9 @@ object BackupRestore {
         }
         // The phone's loudness figures, as the desktop's own loudness file (YouTube's and the measured ones).
         if (!staged.desktopMade) stageLoudness(zipDir, into, split)
+        // The phone's finished downloads: their audio is copied out of Media3's cache for the desktop's own download
+        // store; partial/failed downloads and the phone's video side parts are left out.
+        if (BackupPart.DOWNLOADS in parts && !staged.desktopMade) PhoneDownloads.stage(zipDir, into, manifestDownloads)
         // The phone's files: compatible ones go to where the desktop keeps them (live/) as well as being kept for the
         // phone; the library's tags/transitions/Blends/video matches went into the database above.
         val files = File(zipDir, PhoneParts.FILES_DIR.removeSuffix("/"))
@@ -294,6 +304,8 @@ object BackupRestore {
                 rel == BackupLibrary.BLENDS_ENTRY || rel == BackupLibrary.VIDEO_SONGS_ENTRY
             ) return@forEach
             if (rel == "files/scan_files.json") return@forEach
+            // The cache spans the importer just turned into the desktop's own downloads aren't kept as phone files.
+            if (PhoneParts.partOf(rel, split) == BackupPart.DOWNLOADS) return@forEach
             val live = liveTarget(rel)
             val ownHandled = rel.startsWith("files/backdrops/") || rel.startsWith("files/covers/") || rel == "files/backdrops" || rel == "files/covers"
             if (staged.desktopMade && ownHandled) return@forEach // the desktop's own folder (own/) restores these
@@ -434,8 +446,17 @@ object BackupRestore {
             name == PhoneBackup.MANIFEST || name == INTEGRITY -> false
             name == PhoneBackup.SETTINGS_ENTRY -> BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts
             name == PhoneBackup.DB_ENTRY || name == PhoneBackup.WAL_ENTRY -> BackupPart.HISTORY in parts || BackupPart.SCANS in parts
+            name == PhoneDownloads.EXO_DB || name == PhoneDownloads.EXO_DB_WAL || name == PhoneDownloads.EXO_DB_JOURNAL ->
+                BackupPart.DOWNLOADS in parts
             // The phone's own media index names its local files: never the computer's.
             name == "files/scan_files.json" -> false
+            // The phone's Media3 download cache: only its spans and uid file are read (into the desktop's downloads).
+            name.startsWith(PhoneDownloads.PREFIX) ->
+                BackupPart.DOWNLOADS in parts && PhoneDownloads.isCacheEntry(name.removePrefix(PhoneDownloads.PREFIX))
+            // The download importer's own metadata; other Downloads preferences aren't used on the computer.
+            name.startsWith(PhoneDownloads.PREFS) && name.count { it == '/' } == 1 && name.endsWith(".xml") &&
+                name.removePrefix(PhoneDownloads.PREFS).removeSuffix(".xml") in PhoneDownloads.PREF_NAMES ->
+                BackupPart.DOWNLOADS in parts
             name.startsWith("${DesktopBackup.DESKTOP}/") -> {
                 val rest = name.removePrefix("${DesktopBackup.DESKTOP}/")
                 val top = rest.substringBefore('/')
@@ -453,10 +474,11 @@ object BackupRestore {
     }
 
     /**
-     * Whether a phone file of [part] is taken. Never Downloads (the audio stays on the phone) and never the Accounts
-     * part's files: those are the Last.fm, Spotify and Prism Account connections, keys to those accounts, which the
-     * computer would have to keep in plain files. Only the YouTube Music sign-in comes over (sealed, from `settings.json`);
-     * the others are connected again on the computer.
+     * Whether a phone file of [part] is taken as a plain phone file. Downloads are handled by [PhoneDownloads] (only
+     * its cache spans and metadata are read) and the Accounts part's files are never taken: those are the Last.fm,
+     * Spotify and Prism Account connections, keys to those accounts, which the computer would have to keep in plain
+     * files. Only the YouTube Music sign-in comes over (sealed, from `settings.json`); the others are connected again on
+     * the computer.
      */
     private fun keeps(part: BackupPart?, parts: Set<BackupPart>) =
         part != null && part != BackupPart.DOWNLOADS && part != BackupPart.ACCOUNTS && part in parts
