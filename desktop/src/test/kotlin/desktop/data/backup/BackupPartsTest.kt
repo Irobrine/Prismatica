@@ -142,6 +142,13 @@ class BackupPartsTest {
         // Text the phone's file can't hold is dropped; tabs and line breaks survive.
         val odd = mapOf("k" to AndroidPrefs.Value(AndroidPrefs.Kind.STRING, "a\u0001b\tc\nd"))
         assertEquals("ab\tc\nd", AndroidPrefs.read(AndroidPrefs.write(odd).byteInputStream())["k"]?.text)
+        // Android writes a control character as a numeric reference; a preference file holding one still reads.
+        val control = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="k">a&#1;b&#x1F;c</string>
+</map>
+"""
+        assertEquals("abc", AndroidPrefs.read(control.byteInputStream())["k"]?.text)
     }
 
     @Test fun aPreferenceFileNeverReachesOutside() {

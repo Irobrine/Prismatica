@@ -4,7 +4,9 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.w3c.dom.Element
+import org.xml.sax.InputSource
 import java.io.InputStream
+import java.io.StringReader
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -36,7 +38,7 @@ object AndroidPrefs {
             isXIncludeAware = false
             isNamespaceAware = false
         }
-        val doc = f.newDocumentBuilder().parse(input)
+        val doc = f.newDocumentBuilder().parse(InputSource(StringReader(sanitizeXml(input.bufferedReader(Charsets.UTF_8).use { it.readText() }))))
         val root = doc.documentElement ?: error("no root")
         require(root.tagName == "map") { "not a preferences file" }
         val out = LinkedHashMap<String, Value>()
@@ -61,6 +63,32 @@ object AndroidPrefs {
         }
         return out
     }
+
+    /**
+     * Android's `XmlUtils` writes a control character it can't put in XML as a numeric reference such as `&#1;`, which
+     * a strict XML parser (the desktop's) refuses. Drop those characters and references, as [escape] does on write, so
+     * a phone preference file with one still restores.
+     */
+    private fun sanitizeXml(text: String): String {
+        val replaced = CHAR_REF.replace(text) { m ->
+            val cp = m.groupValues[1].takeIf { it.isNotEmpty() }?.toIntOrNull(16)
+                ?: m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull()
+            if (cp != null && validXmlChar(cp)) m.value else ""
+        }
+        val out = StringBuilder(replaced.length)
+        var i = 0
+        while (i < replaced.length) {
+            val cp = replaced.codePointAt(i)
+            if (validXmlChar(cp)) out.appendCodePoint(cp)
+            i += Character.charCount(cp)
+        }
+        return out.toString()
+    }
+
+    private fun validXmlChar(cp: Int): Boolean =
+        cp == 0x9 || cp == 0xA || cp == 0xD || cp in 0x20..0xD7FF || cp in 0xE000..0xFFFD || cp in 0x10000..0x10FFFF
+
+    private val CHAR_REF = Regex("&#(?:x([0-9A-Fa-f]+)|([0-9]+));")
 
     /** In a kinds map: the kind of every key not named (a file keyed by song ids, all one kind). */
     const val ANY_KEY = "*"
