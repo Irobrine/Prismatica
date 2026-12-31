@@ -27,23 +27,32 @@ enum class IconWeight(val label: String, val scale: Float) { THIN(tr(R.string.th
 
 /**
  * The icon style picked on the phone (Settings → Text & icons → Icons), as the phone's IconStyle keeps it: in the
- * `icon_style` prefs, read at start. The desktop draws its icons as they're asked for, so a pack picked (or brought by a
- * Look) shows at once, without the phone's restart: [pack] is Compose state.
+ * `icon_style` prefs, read at start. The desktop draws its icons as they're asked for, so the pack and style picked (or
+ * brought by a Look) show at once, without the phone's restart: every field is Compose state.
  */
 object IconStyle {
     private const val PREFS = "icon_style"
-    @Volatile var weight = IconWeight.REGULAR
-        private set
-    @Volatile var rounded = true
-        private set
+    private val weightState = androidx.compose.runtime.mutableStateOf(IconWeight.REGULAR)
+    var weight: IconWeight
+        get() = weightState.value
+        private set(v) { weightState.value = v }
+    private val roundedState = androidx.compose.runtime.mutableStateOf(true)
+    var rounded: Boolean
+        get() = roundedState.value
+        private set(v) { roundedState.value = v }
     private val packState = androidx.compose.runtime.mutableStateOf(IconPack.PRISM)
     var pack: IconPack
         get() = packState.value
         private set(v) { packState.value = v }
-    @Volatile var likeStar = false
-        private set
-    @Volatile var fill = IconFill.OUTLINE
-        private set
+    /** Likes drawn as a star instead of a heart. */
+    private val likeStarState = androidx.compose.runtime.mutableStateOf(false)
+    var likeStar: Boolean
+        get() = likeStarState.value
+        private set(v) { likeStarState.value = v }
+    private val fillState = androidx.compose.runtime.mutableStateOf(IconFill.OUTLINE)
+    var fill: IconFill
+        get() = fillState.value
+        private set(v) { fillState.value = v }
 
     fun load(context: android.content.Context) {
         val (w, r) = saved(context)
@@ -58,11 +67,17 @@ object IconStyle {
     fun savedFill(context: android.content.Context): IconFill =
         prefs(context).getString("fill", null)?.let { n -> IconFill.entries.firstOrNull { it.name == n } } ?: IconFill.OUTLINE
 
-    fun saveFill(context: android.content.Context, f: IconFill) { prefs(context).edit().putString("fill", f.name).apply() }
+    fun saveFill(context: android.content.Context, f: IconFill) {
+        prefs(context).edit().putString("fill", f.name).apply()
+        this.fill = f
+    }
 
     fun savedLikeStar(context: android.content.Context): Boolean = prefs(context).getBoolean("like_star", false)
 
-    fun saveLikeStar(context: android.content.Context, on: Boolean) { prefs(context).edit().putBoolean("like_star", on).apply() }
+    fun saveLikeStar(context: android.content.Context, on: Boolean) {
+        prefs(context).edit().putBoolean("like_star", on).apply()
+        this.likeStar = on
+    }
 
     fun savedPack(context: android.content.Context): IconPack =
         IconPack.entries.firstOrNull { it.name == prefs(context).getString("pack", null) } ?: IconPack.PRISM
@@ -80,5 +95,7 @@ object IconStyle {
 
     fun save(context: android.content.Context, weight: IconWeight, rounded: Boolean) {
         prefs(context).edit().putString("weight", weight.name).putBoolean("rounded", rounded).apply()
+        this.weight = weight
+        this.rounded = rounded
     }
 }

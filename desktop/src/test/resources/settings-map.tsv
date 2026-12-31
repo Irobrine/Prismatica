@@ -103,7 +103,7 @@ Player	player_nav_band	C	look	Band behind Android navigation bar
 Player	visualizer	A	look	Visualizer style	Needs audio levels from desktop audio
 Player	visualizer_color	A	look	Visualizer color	
 Player	immersive_background	B	look	Background in immersive mode	Full-window view
-Player	volume_control	B		Slider changes phone or Prism volume	Windows volume or Prism volume
+Player	volume_control	B		Slider changes phone or Prism volume	Desktop slider always controls Prism's own volume (squared curve, composes app_volume); stored key kept for sync/backup; Windows volume isn't touched
 Player	panel_player	B	look	Controls while lyrics/queue are open	Full view auto-hide / compact controls
 Player	queue_headings	A	look	Played / Up next headings	
 Player	queue_dj_chip	D	look	DJ button in queue	DJ mode
@@ -310,8 +310,8 @@ Playback	queue_tap_skips	A		Queue click skips songs above
 Playback	face_down_pause	C		Face-down phone pauses	
 Playback	pause_on_duck	C		Pause for navigation voice	No clear Windows equivalent
 Playback	crossfade_curve	A		Crossfade curve	Mix
-Playback	music_speed	A		Default playback speed	Needs time-stretching in desktop audio
-Playback	music_pitch	A		Default pitch	Needs pitch shifting in desktop audio
+Playback	music_speed	A		Default playback speed	Default speed; time-stretching implemented in desktop audio (in-player session UI pending)
+Playback	music_pitch	A		Default pitch	Default pitch; pitch shifting implemented in desktop audio (in-player session UI pending)
 Playback	sleep_fade	A		Sleep timer fade	
 Playback	pause_fade	A		Fade on pause	
 Playback	skip_blend	A		Blend when skipping	Mix
@@ -323,7 +323,7 @@ Sound & quality	premium_stream	A		Premium 256 kbps streams
 Sound & quality	lossless	A		Always the best stream	Check output format support
 Sound & quality	lossless_local	A		Play matching lossless local files	
 Sound & quality	normalize	A		Volume leveling	
-Sound & quality	skip_silence	A		Skip silence	Needs processing in desktop audio
+Sound & quality	skip_silence	A		Skip silence	Skip silence implemented in desktop audio
 Sound & quality	video_max_height	A		Video resolution limit	Music videos (desktop/picture)
 Sound & quality	eq	A		Equalizer settings	
 Sound & quality	eq_compatible	C		Android-compatible equalizer mode	
@@ -335,7 +335,7 @@ Gestures & buttons	car_lyrics_on_phone	C		Lyrics in phone notification
 Gestures & buttons	hold_seek_seconds	B		Hold skip to seek	Hold skip button / arrow key
 Gestures & buttons	double_tap_seek_seconds	B		Double-tap cover to seek	Double-click sides / arrow-key step
 Gestures & buttons	swipe_tabs	C		Swipe between tabs	
-Gestures & buttons	session_buttons	B		Notification and lock screen buttons	Tray menu / mini window buttons
+Gestures & buttons	session_buttons	C		Notification and lock screen buttons	Windows uses the standard previous/play/next media controls; stored key kept for sync/backup
 Gestures & buttons	cover_tap	B		Cover tap action	Cover click
 Gestures & buttons	cover_swipe_left	B		Cover swipe left	Keyboard shortcut / trackpad swipe
 Gestures & buttons	cover_swipe_right	B		Cover swipe right	Keyboard shortcut / trackpad swipe
@@ -372,7 +372,7 @@ Downloads & data	download_quality	A		Download quality	1.9.1 (N4): wired on Windo
 Downloads & data	local_sections	D		Local files sections	Local files
 Downloads & data	no_video_on_data	C		No video on mobile data	
 Downloads & data	local_skip_folders	D		Folders left out	Local files
-Downloads & data	kept_playlists	D		Playlists kept downloaded	Downloads
+Downloads & data	kept_playlists	D		Playlists kept downloaded	Row on Downloads & data; not reset (phone note)
 Downloads & data	own_lossy_files	A		Use own song files	
 Recommendations & history	release_notifications	B		New release notification	Windows notification
 Recommendations & history	rewind_notification	B		Rewind ready notification	Windows notification
@@ -424,7 +424,7 @@ Not on a page	cache_size_mb	X		Pre-1.6.3 cache size (legacy)
 Not on a page	smart_download_gb	X		Pre-1.6.3 space (legacy)	
 Not on a page	local_sort	D		Local files sort	Local files
 Not on a page	lyrics_everywhere	X	look	Dead key (still in Looks)	
-Not on a page	app_volume	A		Prism's own volume level	Player bar volume
+Not on a page	app_volume	A		Prism's own volume level	Composed (squared) with Prism's own volume
 Not on a page	cast_mark	X	look	Dead key (still in Looks)	
 Not on a page	tv_ambient_minutes	C		TV ambient delay	TV only
 Not on a page	tv_lyrics_scale	C		TV lyric size	TV only
@@ -466,30 +466,18 @@ Recommendations & history	skip_ai_songs	D		Skips songs by AI-made artists (1.9.0
 Not on a page	playlist_songs_only	D		Hide music videos in playlists (1.9.1 I395 #860)	Playlist sort menu; waits for the filter on the desktop
 Not on a page	tv_stop_on_back	C		Back out of the TV app stops the music (1.9.1 I441 #887)	TV only
 Recommendations & history	replay_hide_milestones	D		Show on Replay: Milestones (1.9.1 I446)	Not on Windows yet: its Replay page always shows them
-Settings root	analysis_background	C
-Settings root	analysis_charging	C
-Settings root	analysis_tagger	C
 Settings root	append_to_play_next	C
 Settings root	cap_action	C
 Settings root	cap_reset_day	C
 Settings root	data_saver_by_cap	C
-Settings root	dedup_enabled	C
-Settings root	dedup_overrides	C
-Settings root	dedup_scan_cellular	C
-Settings root	design_language	C
-Settings root	download_on_stream	C
-Settings root	download_queue_ahead	C
 Settings root	download_video_on_stream	C
-Settings root	download_video_songs	C
 Settings root	enhance_align_with_vocals	C
 Settings root	enhance_audio_mb	C
 Settings root	force_tv	C
 Settings root	japanese_engine	C
-Settings root	keep_sets_scanned	C
 Settings root	lyrics_furigana	C
 Settings root	lyrics_furigana_parts	C
 Settings root	lyrics_vocab_mining	C
-Settings root	material_palette	C
 Settings root	mobile_data_cap_mb	C
 Settings root	more_from_count	C
 Settings root	offline_first_mobile	C
@@ -504,10 +492,7 @@ Settings root	player_menu_order_local	C
 Settings root	player_menu_tiles_local	C
 Settings root	previous_always_back	C
 Settings root	resume_on_return	C
-Settings root	scheme_family	C
-Settings root	scheme_variant	C
 Settings root	search_keyboard_second_tap	C
-Settings root	sleep_vocals_count	C
 Settings root	song_swipe_left	C
 Settings root	song_swipe_library	C
 Settings root	song_swipe_right	C
@@ -521,3 +506,18 @@ Settings root	soundproof_min_votes	C
 Settings root	soundproof_show_badge	C
 Settings root	start_shuffled	C
 Settings root	switch_devices	C
+Theme & colors	design_language	A	look	Prism or Material You design language	
+Theme & colors	material_palette	A	look	Material You palette variant	
+Theme & colors	scheme_family	A	look	Named color scheme	
+Theme & colors	scheme_variant	A	look	Named color scheme's variant	
+Downloads & data	download_on_stream	B		Download songs when you play them	Wired via Offline.watch (desktop build)
+Downloads & data	download_queue_ahead	B		Download songs ahead (0-5)	Wired via Offline.watch (desktop build)
+Scans	keep_sets_scanned	A		Keep sets scanned	Desktop watcher scans new songs in marked sets (prefs kept_scans.json)
+Scans	analysis_background	A		Analyse songs in the background	Desktop daily job while Prism is open/tray
+Scans	analysis_charging	C		Only while charging	No battery rule on desktop; omitted
+Scans	analysis_tagger	A		Tag genres, moods and instruments	Desktop downloads/runs YAMNet on bundled ONNX Runtime
+Scans	sleep_vocals_count	A		Vocals lower the sleep score	
+Scans	dedup_enabled	A		Hide duplicates	Desktop dedup engine (prism_dedup.db)
+Scans	dedup_overrides	A		Duplicates per section	Desktop dedup engine (prism_dedup.db)
+Scans	dedup_scan_cellular	C		Duplicate scan on mobile data	No metered data on desktop; omitted
+Scans	download_video_songs	C		Also download each music video's song	Desktop streams video pictures; no video downloads

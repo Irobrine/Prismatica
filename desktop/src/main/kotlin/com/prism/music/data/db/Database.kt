@@ -91,9 +91,10 @@ fun Song.toEntity(base: SongEntity? = null) = SongEntity(
     artistName = artistText,
     primaryArtist = primaryArtist,
     artistsJson = artistsJsonFormat.encodeToString(artistListSerializer, artists),
-    artistId = artists.firstOrNull()?.id,
-    albumTitle = album?.title,
-    albumId = album?.id,
+    // What a list's row leaves out (an album, the artist's link) stays as known before (the phone's own rule).
+    artistId = artists.firstOrNull()?.id ?: base?.artistId?.takeIf { base.primaryArtist == primaryArtist },
+    albumTitle = album?.title ?: base?.albumTitle,
+    albumId = if (album == null) base?.albumId else album?.id,
     durationSec = durationSec.takeIf { it > 0 } ?: (base?.durationSec ?: 0),
     thumbnail = thumbnail ?: base?.thumbnail,
     isVideo = isVideo,
@@ -919,6 +920,8 @@ abstract class PrismDatabase : RoomDatabase() {
     abstract fun recognitions(): RecognitionDao
     /** desktop/picture (B30): Canvas loops cut from music videos, and the listener's choices for them (the phone's). */
     abstract fun canvasClips(): CanvasClipDao
+    /** Sound analysis: descriptors, machine tags, sleep votes and listening signals (the phone's AnalysisDao). */
+    abstract fun analysis(): AnalysisDao
 
     companion object {
         /** The schema version this build reads and writes (the phone's newest exported schema). */

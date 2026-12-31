@@ -45,6 +45,7 @@ class SettingsReachTest {
         "Sound & quality" to SettingsPage.SOUND_QUALITY,
         "Gestures & buttons" to SettingsPage.KEYS_MOUSE,
         "Downloads & data" to SettingsPage.DOWNLOADS_DATA,
+        "Scans" to SettingsPage.SCANS,
         "Recommendations & history" to SettingsPage.RECOMMENDATIONS_HISTORY,
         "Car" to SettingsPage.CAR,
         "Accounts & sharing" to SettingsPage.ACCOUNTS_SHARING,
@@ -137,9 +138,22 @@ class SettingsReachTest {
 
     private val rootFile = File(desktop, "SettingsScreen.kt")
 
+    /** Page components drawn in files outside desktop/ui/settings/pages (ScansPage calls these agents' groups). */
+    private val extraPageFiles: Map<SettingsPage, List<File>> = mapOf(
+        SettingsPage.SCANS to listOf(
+            File("src/main/kotlin/desktop/scan/analysis/AnalysisScansGroup.kt"),
+            File("src/main/kotlin/desktop/scan/dedup/DedupScansGroup.kt"),
+        ),
+    )
+
     /** Page (null: the root) → the A/B keys its file writes. */
     private val written: Map<SettingsPage?, Set<String>> by lazy {
-        val pages = SettingsPage.entries.filter { it.shown }.associateWith { keysWritten(stripComments(fileOf(it).readText())) intersect reachable }
+        val pages = SettingsPage.entries.filter { it.shown }.associateWith { page ->
+            val own = keysWritten(stripComments(fileOf(page).readText()))
+            val extra = extraPageFiles[page].orEmpty().filter { it.isFile }
+                .flatMap { keysWritten(stripComments(it.readText())) }.toSet()
+            (own + extra) intersect reachable
+        }
         pages + (null to (keysWritten(stripComments(rootFile.readText())) intersect reachable))
     }
 
@@ -179,7 +193,11 @@ class SettingsReachTest {
         // 331: Offline mode and Download quality (offline_mode, download_quality; 1.9.1 N3 and N4), Downloads & data.
         // 332: the live view's switch (live_view).
         // 333: Listen together's delay for each sound device (party_delays), Speakers, TVs & browser → Listen together.
-        assertEquals("A and B settings in the map", 332, reachable.size)
+        // 344: theming's four Theme & colors keys (design_language, material_palette, scheme_family, scheme_variant);
+        // offline's download_on_stream and download_queue_ahead; analysis's analysis_background, analysis_tagger and
+        // sleep_vocals_count; dedup's dedup_enabled and dedup_overrides; scans' keep_sets_scanned.
+        // 343: session_buttons is C on desktop (Windows media controls use the standard buttons; key kept for sync).
+        assertEquals("A and B settings in the map", 343, reachable.size)
         assertTrue("setters read from Settings.kt: ${setters.size}", setters.size > 300)
         // Looks holds no setting of its own (a Look is all of the look settings): the map has no rows for it.
         assertEquals("every page of the map is known", phonePages.keys - "Looks", map.map { it.page }.toSet() - "Not on a page")

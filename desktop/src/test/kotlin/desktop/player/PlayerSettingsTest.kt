@@ -3,9 +3,11 @@ package desktop.player
 import com.prism.music.data.model.AlbumRef
 import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.AddToQueue
+import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.ExplicitContent
 import com.prism.music.data.prefs.PlayedTap
 import com.prism.music.data.prefs.TapSong
+import com.prism.music.data.prefs.VolumeControl
 import com.prism.music.playback.SessionHeard
 import desktop.player.DesktopPlayer.Companion.MuteStep
 import org.junit.After
@@ -177,12 +179,13 @@ class PlayerSettingsTest {
 
     // ------------------------------------------------------------ volume leveling
 
-    /** The left side's RMS of what was heard of [key] from [fromSec] of it on. */
-    private fun rmsOf(cap: PlayerTest.Capture, key: Long, fromSec: Double): Double {
+    /** The left side's RMS of what was heard of [key] from [fromSec] of it on, optionally only up to [toSec]. */
+    private fun rmsOf(cap: PlayerTest.Capture, key: Long, fromSec: Double, toSec: Double? = null): Double {
         val pcm = cap.samples()
         val blocks = synchronized(cap) { cap.blocks.toList() }
         val start = blocks.first { it.second == key && it.third >= fromSec * 1e6 }.first
-        val end = blocks.last { it.second == key }.first
+        val end = if (toSec == null) blocks.last { it.second == key }.first
+        else blocks.last { it.second == key && it.third <= toSec * 1e6 }.first
         return Signal.rms(pcm, start, end)
     }
 
@@ -227,13 +230,16 @@ class PlayerSettingsTest {
         playedThrough(p)
         assertEquals(listOf("y"), asked.toList())
         assertEquals(4f, store.youtube("y"))
-        val db = 20 * Math.log10(rmsOf(cap, cap.blocks.first().second, 1.0) / fullRms)
+        // Sample before the deck reaches the song's end: measuring the whole synthetic tone there lands a measured
+        // figure and (intentionally) catches the level up, which is covered by NormalizationPlayerTest.
+        val db = 20 * Math.log10(rmsOf(cap, cap.blocks.first().second, 1.0, toSec = 3.0) / fullRms)
         assertEquals("YouTube says +4 dB: 4 dB down", -4.0, db, 0.2)
     }
 
     @Test fun anAlbumPlaysAtOneLevel() {
-        val files = mapOf("a1" to tone("alb1", 2.0), "a2" to tone("alb2", 2.0))
-        val songs = listOf(song("a1", 2, album = "alb"), song("a2", 2, album = "alb"))
+        // Longer than a deck's 1.5 s read-ahead so the whole-song measurement lands after the sampled stretch.
+        val files = mapOf("a1" to tone("alb1", 4.0), "a2" to tone("alb2", 4.0))
+        val songs = listOf(song("a1", 4, album = "alb"), song("a2", 4, album = "alb"))
         val src = QueueSource(QueueSource.Kind.ALBUM, "alb")
         for ((albums, want) in listOf(false to -2.0, true to -6.0)) {
             prefs = PlayerPrefs(normalize = true, normalizeAlbums = albums)
@@ -244,7 +250,7 @@ class PlayerSettingsTest {
             await("the second song") { p.state.value.index == 1 }
             playedThrough(p)
             val second = cap.blocks.map { it.second }.distinct().last()
-            val db = 20 * Math.log10(rmsOf(cap, second, 0.3) / fullRms)
+            val db = 20 * Math.log10(rmsOf(cap, second, 0.3, toSec = 2.0) / fullRms)
             println("albums as they are $albums: the quieter song at %.2f dB".format(db))
             assertEquals("albums as they are: $albums", want, db, 0.2)
         }
@@ -354,6 +360,20 @@ class PlayerSettingsTest {
         p.setVolume(0f)
         Thread.sleep(150)
         assertTrue(p.state.value.playing)
+    }
+
+    /** Default stored `volume_control=PHONE` still plays at Prism's own `app_volume` (squared), as the UI says. */
+    @Test fun defaultStoredPhoneVolumeControlAppliesPrismsOwnAppVolumeSquared() {
+        val s = AppSettings().copy(volumeControl = VolumeControl.PHONE, appVolume = 0.5f)
+        assertEquals(VolumeControl.PHONE, s.volumeControl)
+        prefs = PlayerPrefs.of(s)
+        assertEquals("the UI's effective choice is Prism's own volume", VolumeControl.PRISM, prefs.volumeControl)
+        val p = player(emptyMap())
+        assertEquals("app_volume is applied squared", NormalizerStage.volumeFor(0.5f), p.engine.appVolume, 1e-6f)
+        assertEquals(0.25f, p.engine.appVolume, 1e-6f)
+        // Even a prefs value still carrying the stored PHONE choice applies app_volume (the desktop is always Prism's).
+        prefs = prefs.copy(volumeControl = VolumeControl.PHONE, appVolume = 0.25f)
+        await("the changed app volume is applied squared") { abs(p.engine.appVolume - 0.0625f) < 1e-6f }
     }
 
     // ------------------------------------------------------------ the queue

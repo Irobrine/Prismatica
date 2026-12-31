@@ -606,6 +606,10 @@ fun SmartPlaylistScreen(
         val songs = if (plain) list.songs else result?.songs ?: list.songs
         val unmeasured = result?.unmeasured ?: 0
         val playable = remember(songs) { songs.filter { !it.unavailable } }
+        // Kept downloaded (B23): whatever the open Prism playlist has loaded comes down as it loads.
+        val offline = desktop.offline.LocalOffline.current
+        val keptNow = com.prism.music.download.PlaylistDownloads.keepKey(listId) in PrismDesktopTheme.settings.behavior.keptPlaylists
+        LaunchedEffect(listId, songs, keptNow) { offline?.kept?.fromPage(listId, songs) }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -642,6 +646,10 @@ fun SmartPlaylistScreen(
                         tag = "smart_shuffle",
                     )
                 }
+                // desktop/offline (B22, B23): a Prism playlist's Download and explicit Keep downloaded (already a kept one
+                // downloads newly added songs by itself, with fromPage below).
+                desktop.ui.offline.DownloadListButton(playable, listId, "smart_download")
+                desktop.ui.offline.PlaylistKeepButton(listId, "smart_keep")
                 // Deleting one made on the phone would take it off the phone too: that's done there.
                 if (!plain) SecondaryActionButton(
                     label = tr(R.string.edit_rules),

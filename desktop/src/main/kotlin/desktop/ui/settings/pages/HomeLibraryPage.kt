@@ -203,6 +203,11 @@ object HomeLibraryPage : PageSpec {
                     info = tr(R.string.liked_both_they_show_once_as) + ". " + tr(R.string.when_you_ve_liked_a_song),
                     changed = s.mergeLikedVideos != d.mergeLikedVideos,
                 ) { prefs.setMergeLikedVideos(it) }
+                LinkRow(
+                    tr(R.string.dedup_settings),
+                    value = tr(if (s.behavior.dedup.enabled) R.string.dedup_on else R.string.dedup_off),
+                    icon = PrismIcons.Copy,
+                ) { ctx.actions.openScans?.invoke(tr(R.string.dedup_settings)) }
             }
             Group(tr(R.string.hl_lists)) {
                 ShowChipsRow(

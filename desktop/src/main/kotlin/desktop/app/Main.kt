@@ -36,6 +36,7 @@ import desktop.signin.onAccountLeft
 import desktop.data.YouTubeLibraryRemote
 import desktop.data.YouTubeMusicSource
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +100,10 @@ internal fun createPlayerController(
     val youtubeLoudness: (com.prism.music.data.model.Song) -> Float? = { song ->
         ytm?.let { y -> kotlinx.coroutines.runBlocking { y.playerExtras(song.id, resolver.signatureTimestamp()).loudnessDb?.toFloat() } }
     }
+    // YouTube's figure for the form actually heard (picked version/video/local file), filed under the form id.
+    val youtubeLoudnessForForm: (String, com.prism.music.data.model.Song) -> Float? = { form, _ ->
+        ytm?.let { y -> kotlinx.coroutines.runBlocking { y.playerExtras(form, resolver.signatureTimestamp()).loudnessDb?.toFloat() } }
+    }
     // desktop/picture (B43): live stations open their HLS playlist through FFmpeg; everything else as before (and your
     // own files stand in for streams first: desktop/offline).
     val songOpener = desktop.player.StreamTrackOpener(resolver, net.streamHttp).let { offline?.opener(it) ?: it }
@@ -109,7 +114,15 @@ internal fun createPlayerController(
     // desktop/sound (B19): the song scan, for Crossfade, Automix and DJ mode; it waits while the player is busy. It reads
     // songs only (a live station has no end to read to).
     var scanFor: desktop.player.DesktopPlayer? = null
-    val scanner = dataDir?.let { dir -> desktop.player.SongScanner.create(dir, database, { s -> songOpener.open(s, 0, -1) }) { scanFor?.busy == true } }
+    val scanner = dataDir?.let { dir ->
+        desktop.player.SongScanner.create(
+            dir, database, { s -> songOpener.open(s, 0, -1) }, { scanFor?.busy == true },
+            formOf = { id -> scanFor?.formIdOf(id) ?: id },
+            onDevice = { song, form ->
+                form.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) || offline?.playFile(song) != null
+            },
+        )
+    }
     return desktop.player.DesktopPlayer(
         podcasts?.opener(baseOpener) ?: baseOpener,
         output = desktop.player.defaultAudioOutput(),
@@ -124,7 +137,14 @@ internal fun createPlayerController(
                 )
             }.let { desktop.sing.SingSetup.withSing(it, sing) }
         },
-        loudness = loudness, youtubeLoudness = youtubeLoudness, heard = heard,
+        loudness = loudness, youtubeLoudness = youtubeLoudness, youtubeLoudnessForForm = youtubeLoudnessForForm, heard = heard,
+        pickedOf = { id -> com.prism.music.data.SongVersions.shared?.of(id) },
+        fileMatchedOf = { song -> offline?.matchedFileId(song) },
+        songOf = { id ->
+            if (id.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX)) null
+            else runCatching { database?.read { db -> db.songs().get(id)?.toSong() } }.getOrNull()
+                ?: offline?.songsHere()?.firstOrNull { it.id == id }
+        },
         songForVideo = { v -> ytm?.let { y -> kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8_000) { y.songForVideo(v) } } } },
         correction = { corrections?.activeNow()?.let { it.profile to it.strength } ?: (null to 1f) },
         resumeAt = podcasts?.let { it::resumeAt } ?: { 0L },
@@ -257,6 +277,7 @@ fun main(args: Array<String>) {
             }
             // The downloads are made further down (they read the likes): a like reaches them once they're there.
             val likeDownloads = remember { java.util.concurrent.atomic.AtomicReference<desktop.offline.DesktopDownloads?>() }
+            val offlineRef = remember { java.util.concurrent.atomic.AtomicReference<desktop.offline.Offline?>() }
             // Sync with the phone (desktop.sync), made further down once its stores are: plays reach it once it's there.
             val sync = remember { java.util.concurrent.atomic.AtomicReference<desktop.sync.DesktopSync?>() }
             val libraryActions = remember(ytm, database, signIn) {
@@ -269,6 +290,7 @@ fun main(args: Array<String>) {
                     download = { song -> likeDownloads.get()?.download(song) },
                     // Before the account's likes come in: home sync stops carrying likes (signed in, they're the account's).
                     likesOff = { desktop.sync.DesktopSync.likesOff(dataDir, sync.get()) },
+                    onPlaylistAdded = { id, song -> offlineRef.get()?.addedToPlaylist(id, listOf(song)) },
                 ).also { signIn.followLikes(it) }
             }
             // Notifications, background jobs, Last.fm and the Discord status (desktop.services); likes also reach Last.fm.
@@ -293,8 +315,14 @@ fun main(args: Array<String>) {
                 )
             }
             val imageLoader = remember { DesktopImageLoader(net.http, cacheDir = File(dataDir, "cache/covers")) }
-            // Songs' loudness (volume leveling) and the songs heard this session (No repeats), shared by the player and the radio.
-            val loudness = remember { desktop.player.LoudnessStore(File(dataDir, "loudness.properties")) }
+            // SongScanner scans ahead for Normalize: same canonical loudness prefs as the player/flight/UI test.
+            val loudnessPrefs = remember(dataDir) { android.content.FilePrefsContext.shared(File(dataDir, "prefs")) }
+            val loudness = remember {
+                desktop.player.LoudnessStore(
+                    { name -> loudnessPrefs.getSharedPreferences(name, 0) },
+                    legacyFile = File(dataDir, "loudness.properties"),
+                )
+            }
             val heard = remember { com.prism.music.playback.SessionHeard() }
             // Headphone correction (AutoEq), kept for each sound device Windows plays to.
             val corrections = remember {
@@ -350,7 +378,23 @@ fun main(args: Array<String>) {
                     radio = { song -> ytm.next(song.id, "RDAMVM${song.id}").songs },
                     likedIds = { libraryActions.likedIds.value },
                     onOfflineOn = { podcasts.cancelInternetCalls() },
+                    ownLibrary = ownLibrary,
+                    onDownloaded = { song ->
+                        // Download-time YouTube loudness for the form that will play (the phone's Downloads.kt).
+                        val form = com.prism.music.data.SongVersions.shared?.of(song.id) ?: song.id
+                        if (!form.startsWith(com.prism.music.data.model.Song.LOCAL_PREFIX) &&
+                            !loudness.hasYoutube(form) && loudness.measured(form) == null
+                        ) {
+                            appScope.launch(Dispatchers.IO) {
+                                val db = runCatching {
+                                    ytm.playerExtras(form, net.resolver?.signatureTimestamp()).loudnessDb?.toFloat()
+                                }.getOrNull() ?: return@launch
+                                if (db.isFinite()) loudness.putYouTube(form, db)
+                            }
+                        }
+                    },
                 ).also { o ->
+                    offlineRef.set(o)
                     o.likedSongs = { database?.read { db -> db.songs().liked() }?.map { it.toSong() }.orEmpty() }
                     likeDownloads.set(o.downloads)
                     // The library and pages kept for offline are the account's: they go with it, as on the phone.
@@ -363,6 +407,120 @@ fun main(args: Array<String>) {
                 offline.musicSource(musicSource, signedIn = { signIn.account.value != null }) { database?.read { db -> db.songs().liked() }?.map { it.toSong() }.orEmpty() }
             }
             val player = remember { createPlayerController(net, settingsRepo, inner, ytm, loudness, heard, corrections, eqPresets, podcasts, dataDir, database, offline = offline, sing = singParts.sing).also { shutdown.player.set(it as? AutoCloseable) } }
+            // The recording actually heard for a song (pick, matched local file, soundFrom): one resolver shared by the
+            // scans, the analysis walk/job and the background scanner.
+            val formIdOf: (String) -> String = { id -> (player as? desktop.player.DesktopPlayer)?.formIdOf(id) ?: id }
+            val playingOrBuffering = remember(player) {
+                player.state.map { it.playing || it.buffering }.distinctUntilChanged()
+            }
+            val playsAtOneLevel: () -> Boolean = {
+                val s = settingsRepo.current
+                s.normalize || s.sound.normalizeAlbums
+            }
+
+            // desktop/analysis: sound analysis store, tagger, "Analyse now" walk and the daily job.
+            val analysisModel = remember(database) {
+                if (database != null) desktop.scan.analysis.YamnetAnalysisTagger(dataDir, net.http)
+                else desktop.scan.analysis.NoTaggerModel
+            }
+            val analysisDao = remember(database) { database?.let { desktop.scan.analysis.DesktopAnalysisDao(it) } }
+            val analysisStore = remember(analysisDao) {
+                analysisDao?.let { dao ->
+                    desktop.scan.analysis.AnalysisStore(
+                        dao, analysisModel, { settingsRepo.current.behavior.analysis }, appScope,
+                        normalizeTarget = {
+                            if (settingsRepo.current.normalize || settingsRepo.current.sound.normalizeAlbums)
+                                settingsRepo.current.sound.normalizeTarget.toFloat()
+                            else null
+                        },
+                    )
+                }
+            }
+            val analyzerScanner = remember(player) {
+                (player as? desktop.player.DesktopPlayer)?.songScans as? desktop.player.SongScanner
+            }
+            LaunchedEffect(analysisStore, analyzerScanner) {
+                analyzerScanner?.analyzer = analysisStore
+                analysisStore?.let { s -> withContext(Dispatchers.IO) { runCatching { s.load() } } }
+            }
+            DisposableEffect(analysisStore) { onDispose { analysisStore?.closeTagger() } }
+            val analysisCheckpoints = remember(dataDir) {
+                com.prism.music.data.scan.ScanCheckpointStore(File(dataDir, com.prism.music.data.scan.ScanCheckpointStore.DIR))
+            }
+            val analysisService = remember(analysisStore, analyzerScanner, database) {
+                if (analysisStore == null || analyzerScanner == null) null else {
+                    desktop.scan.analysis.AnalysisScanService(
+                        scope = appScope,
+                        store = analysisStore,
+                        measure = { form, songId, sourceSongId, network, analyse ->
+                            val song = withContext(Dispatchers.IO) {
+                                database?.read { db -> db.songs().get(songId)?.toSong() }
+                            } ?: com.prism.music.data.model.Song(id = songId, title = songId)
+                            analyzerScanner.measure(
+                                form, song, sourceSongId = sourceSongId ?: songId,
+                                network = network, analyse = analyse, peak = true,
+                            )
+                        },
+                        formOf = formIdOf,
+                        playsAtOneLevel = playsAtOneLevel,
+                        normalizationReady = { form -> analyzerScanner.normalizationReady(form) },
+                        width = { 2 },
+                        online = { !com.prism.music.data.OfflineMode.active && runCatching { offline.network.isOnline() }.getOrDefault(true) },
+                        skipped = { analyzerScanner.skipped(it) },
+                        skip = { ids -> ids.forEach { analyzerScanner.skip(it) } },
+                        unskipAll = { analyzerScanner.unskipAll() },
+                        forgetFailed = { ids -> analyzerScanner.forgetFailed(ids) },
+                        checkpoints = analysisCheckpoints,
+                        playing = playingOrBuffering,
+                        reviewCountFlow = database?.live { it.analysis().reviewCount() } ?: kotlinx.coroutines.flow.flowOf(0),
+                    )
+                }
+            }
+            val analysisScopes = remember(database, offline) {
+                desktop.scan.analysis.AnalysisScopes(
+                    library = {
+                        withContext(Dispatchers.IO) {
+                            database?.read { db ->
+                                (db.songs().liked().map { it.id } + db.plays().mostPlayedIds(0, 5_000)).distinct()
+                            }.orEmpty()
+                        }
+                    },
+                    downloaded = { withContext(Dispatchers.IO) { offline.downloads.completedSongs().map { it.id } } },
+                    local = { withContext(Dispatchers.IO) { offline.local?.tracks?.value?.map { it.song.id }.orEmpty() } },
+                    liked = { withContext(Dispatchers.IO) { database?.read { db -> db.songs().liked().map { it.id } }.orEmpty() } },
+                    ensureLocal = { withContext(Dispatchers.IO) { offline.local?.scan() } },
+                )
+            }
+            val analysisController = remember(analysisStore, analysisService, analysisModel, analysisScopes) {
+                if (analysisStore == null || analysisService == null) null else {
+                    desktop.scan.analysis.AnalysisController(
+                        store = analysisStore, service = analysisService, tagger = analysisModel, scopes = analysisScopes,
+                        titleOf = { id -> withContext(Dispatchers.IO) { database?.read { db -> db.songs().get(id)?.title } } ?: id },
+                    )
+                }
+            }
+            val analysisJob = remember(analysisStore, analysisService, offline) {
+                if (analysisStore != null && analysisService != null) {
+                    desktop.scan.analysis.AnalysisJob(
+                        service = analysisService, analysis = analysisStore, settings = { settingsRepo.current },
+                        candidateIds = {
+                            desktop.scan.analysis.AnalysisJob.candidates(
+                                database = database,
+                                downloadedIds = { offline.downloads.completedSongs().map { it.id } },
+                                localIds = { offline.local?.tracks?.value?.map { it.song.id }.orEmpty() },
+                                availableOffline = { offline.downloads.hasFile(it) },
+                                ensureLocal = { withContext(Dispatchers.IO) { offline.local?.scan() } },
+                            )
+                        },
+                        formOf = formIdOf,
+                        playsAtOneLevel = playsAtOneLevel,
+                        normalizationReady = { form -> analyzerScanner?.normalizationReady(form) == true },
+                        skipped = { analyzerScanner?.skipped(it) == true },
+                        playing = { player.state.value.playing || player.state.value.buffering },
+                        offline = { com.prism.music.data.OfflineMode.active },
+                    ).also { it.register(services.jobs) }
+                } else null
+            }
             val connectRef = remember { java.util.concurrent.atomic.AtomicReference<desktop.connect.DesktopConnect?>(null) }
             // I433: keep the queue across restarts (paused at start; not a Listen Together host's or a party by link's songs, or a live station).
             val queueStore = remember(player) {
@@ -515,6 +673,37 @@ fun main(args: Array<String>) {
                 val plays = database?.let { desktop.replay.DatabaseReplay(it) }
                 desktop.data.extras.SongExtrasSetup.create(dataDir, ytm, player, net.resolver) { id -> plays?.playsOf(id, System.currentTimeMillis()) ?: 0 }
             }
+            // Duplicate songs (dedup): the separate prism_dedup.db, LocalLibrary + DesktopDownloads files, likes/playlists,
+            // SongVersions picks; refreshes on folder/download changes and drives the manual scan walk.
+            // Bringing a phone's library replaces prism_dedup.db, so the manager is closed before the import and a fresh
+            // one opened after it (dedupGeneration counts those imports).
+            val dedupRef = remember { java.util.concurrent.atomic.AtomicReference<desktop.scan.dedup.DedupManager?>() }
+            val dedupEpoch = remember { MutableStateFlow(0) }
+            val dedupGeneration by dedupEpoch.collectAsState()
+            val dedup = remember(dataDir, offline, player, songExtras, database, settingsRepo, dedupGeneration) {
+                desktop.scan.dedup.DedupManager(
+                    dataDir = dataDir,
+                    settings = settingsRepo,
+                    scope = appScope,
+                    sources = desktop.scan.dedup.DesktopDedupSources(
+                        database = database,
+                        local = offline.local,
+                        downloads = offline.downloads,
+                        queueSongs = { player.state.value.queue },
+                        likedSongs = { database?.read { db -> db.songs().liked() }?.map { it.toSong() }.orEmpty() },
+                        playlistSongs = { ownLibrary.lists.value.flatMap { it.songs } },
+                        pickIds = { songExtras.versions.picks.value.mapValues { it.value.id } },
+                        play = { songs -> player.playQueue(songs, 0) },
+                    ),
+                ).also { dedupRef.set(it) }
+            }
+            DisposableEffect(dedup) {
+                shutdown.background.set(AutoCloseable {
+                    runCatching { desktop.app.AppShutdown.stopScope(appScope).close() }
+                    runCatching { dedup.close() }
+                })
+                onDispose { dedup.close() }
+            }
             // The page Prism opens on (Sidebar & player bar → Open Prism on), as the phone picks it.
             val navigator = remember { DesktopNavigator(desktop.ui.chrome.startRoute(settingsRepo.current)) }
             // A phone backup's library brought into this computer's database (the account page).
@@ -528,7 +717,25 @@ fun main(args: Array<String>) {
                     scope = appScope,
                 )
             }
-            val libraryImporter = remember { database?.let { desktop.data.backup.LibraryImporter(it, appScope) } }
+            val libraryImporter = remember {
+                database?.let {
+                    desktop.data.backup.LibraryImporter(
+                        it, appScope,
+                        io = AroundImportDispatcher(
+                            Dispatchers.IO,
+                            before = {
+                                // Let go of prism_dedup.db before the phone's library (and its dedup database) is put
+                                // in its place: Windows won't move a file that is still open.
+                                dedupRef.getAndSet(null)?.let { d ->
+                                    runCatching { d.checkpoint() }
+                                    runCatching { d.close() }
+                                }
+                            },
+                            after = { dedupEpoch.value = dedupEpoch.value + 1 },
+                        ),
+                    )
+                }
+            }
             // Backing up and restoring (Settings → Backup & about): the phone's format both ways; a restore goes in place
             // at the next start (desktop.data.backup.PendingRestore), so Prism quits (and starts again) after one is staged.
             val phoneTransfer = remember(dataDir) { desktop.data.backup.PhoneUsbTransfer(dataDir) }
@@ -634,8 +841,21 @@ fun main(args: Array<String>) {
             // Prism's settings, live: the theme follows them (the theme menu, a Look code, later the settings pages).
             val appSettings by settingsRepo.flow.collectAsState()
             val looks = remember(settingsRepo) { desktop.ui.theme.DesktopLooks(settingsRepo) }
-            // Saved Looks, history and day/night (the phone's LookStore), kept in <data>\looks.
-            val looksContext = remember { android.content.FilePrefsContext(File(dataDir, "looks")) }
+            // Saved Looks, history and day/night (the phone's LookStore), kept in <data>\looks, and the shared AppFonts/
+            // LookStore assets under <data> (so imported fonts resolve from <data>\fonts and Looks' photos/fonts live in
+            // <data>\looks\assets). The prefs files stay in <data>\looks (looks.json, icon_style.json).
+            val dataContext = remember(dataDir) { android.content.Context(dataDir) }
+            val looksPrefs = remember { android.content.FilePrefsContext(File(dataDir, "looks")) }
+            val looksContext = remember(dataDir) {
+                object : android.content.Context(dataDir) {
+                    override val filesDir: File get() = dataDir
+                    override fun getSharedPreferences(name: String, mode: Int) = looksPrefs.getSharedPreferences(name, mode)
+                }
+            }
+            remember(dataContext) {
+                com.prism.music.ui.theme.AppFonts.init(dataContext)
+                Unit
+            }
             val lookStore = remember(settingsRepo) {
                 // The icon pack a Look brought (kept beside the Looks, as the phone keeps it): drawn from this start on.
                 com.prism.music.ui.theme.IconStyle.load(looksContext)
@@ -707,6 +927,97 @@ fun main(args: Array<String>) {
             LaunchedEffect(connect) {
                 snapshotFlow { seen }.collect { connect?.shown?.value = it }
             }
+
+            // desktop/scan: the app's Scans services (FullScan, Measure songs, Lyrics pass, Video walk, Keep sets scanned).
+            val scanVisible = remember { MutableStateFlow(mainVisible) }
+            LaunchedEffect(seen) { scanVisible.value = seen }
+            val noLocalTracks = remember { MutableStateFlow<List<desktop.offline.LocalTrack>>(emptyList()) }
+            val videoListSongs = remember(dataDir) {
+                com.prism.music.data.VideoListSongs(android.content.FilePrefsContext.shared(File(dataDir, "prefs")))
+            }
+            // Shared primitives for video matching/song versions: "Songs, not videos → Everywhere" follows the settings.
+            LaunchedEffect(songExtras, settingsRepo) {
+                settingsRepo.flow.map { it.radioSongsOnly && it.songsEverywhere }.distinctUntilChanged()
+                    .collect { songExtras.versions.setVideosAsSongs(it) }
+            }
+            val analysisWork = remember(analysisService) {
+                analysisService?.let { s ->
+                    object : desktop.scan.WalkWork {
+                        override val running get() = s.running
+                        override val progress get() = s.progress
+                        override val underWay get() = s.underWay
+                        override val couldnt get() = s.couldnt
+                        override fun pending(songIds: List<String>) = s.pending(songIds)
+                        override fun kept(songIds: List<String>) = s.kept(songIds)
+                        override fun skipFailed(form: String, song: String) = s.skipFailed(form, song)
+                        override fun scanAgain() = s.scanAgain()
+                        override fun network(cellular: Boolean) = s.network(cellular)
+                        override fun start(
+                            pairs: List<Pair<String, String>>, network: Boolean, cellular: Boolean,
+                            owner: String?, runId: String?, gentle: Boolean,
+                        ) = s.start(pairs, network, cellular, owner, runId, gentle)
+                        override fun resume(owner: String?, runId: String?) = s.resume(owner, runId)
+                        override fun stop(expectedRunId: String?, requireMatch: Boolean) = s.stop(expectedRunId, requireMatch)
+                        override fun restoreInterrupted(expectedOwner: String?, expectedRunId: String?) =
+                            s.restoreInterrupted(expectedOwner, expectedRunId)
+                    }
+                }
+            }
+            val dedupWork = remember {
+                val idleRunning = MutableStateFlow(false)
+                val idleProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+                object : desktop.scan.DedupWork {
+                    override val running get() = dedupRef.get()?.running ?: idleRunning
+                    override val progress get() = dedupRef.get()?.progress ?: idleProgress
+                    override fun start(owner: String?, runId: String?) { dedupRef.get()?.start(owner, runId) }
+                    override fun stop(expectedRunId: String?, requireMatch: Boolean) {
+                        dedupRef.get()?.stop(expectedRunId, requireMatch)
+                    }
+                    override fun restoreInterrupted(expectedOwner: String?, expectedRunId: String?): Boolean =
+                        dedupRef.get()?.restoreInterrupted(expectedOwner, expectedRunId) ?: false
+                }
+            }
+            val scanServices = remember(
+                dataDir, player, offline, database, settingsRepo, lyricsRepo, ytm, videoListSongs, analysisService,
+            ) {
+                desktop.scan.ScanServices.create(
+                    dataDir = dataDir,
+                    scope = appScope,
+                    settings = settingsRepo,
+                    scanner = { (player as? desktop.player.DesktopPlayer)?.songScans as? desktop.player.SongScanner },
+                    online = { offline.network.isOnline() },
+                    onlineFlow = offline.network.online,
+                    playing = playingOrBuffering,
+                    visible = scanVisible,
+                    localTracks = offline.local?.tracks ?: noLocalTracks,
+                    likedIds = libraryActions.likedIds,
+                    likedSongs = { offline.likedSongs() },
+                    downloadedIds = offline.downloads.downloads
+                        .map { m -> m.values.filter { it.state == desktop.offline.DownloadState.DONE }.map { it.song.id }.toSet() }
+                        .distinctUntilChanged(),
+                    downloadsSongs = { offline.downloads.completedSongs() },
+                    recentPlay = database?.live { db -> db.songs().recentFlow(1).map { rows -> rows.firstOrNull()?.id } } ?: kotlinx.coroutines.flow.flowOf(null),
+                    librarySongs = { desktop.scan.DesktopScanSources.librarySongs(database) },
+                    songsByIds = { ids -> desktop.scan.DesktopScanSources.songsByIds(database, ids) },
+                    lyrics = desktop.scan.RepoLyricsProvider(lyricsRepo),
+                    matchVideo = { video ->
+                        val song = runCatching { ytm.songForVideo(video, anyLength = true) }.getOrNull()
+                        if (song != null) videoListSongs.put(video.id, song)
+                        song
+                    },
+                    dedup = dedupWork,
+                    analyse = analysisWork,
+                    ensureLocal = { kotlinx.coroutines.withContext(Dispatchers.IO) { offline.local?.scan() } },
+                    analysisNeeds = { id -> analysisStore?.needs(id) ?: true },
+                    beforeAnalyse = { analysisStore?.load() },
+                    formOf = formIdOf,
+                )
+            }
+            LaunchedEffect(scanServices) {
+                scanServices.start()
+                runCatching { scanServices.restoreInterrupted() }
+            }
+            DisposableEffect(scanServices) { onDispose { scanServices.close() } }
             // Not the playhead: here, above the windows, five states a second had everything below composed again, in the tray too.
             val playerState by player.steadyState()
             // "Playing on your other device" (desktop.ui.live): null with its switch off, when nothing follows the phone.
@@ -766,7 +1077,12 @@ fun main(args: Array<String>) {
                 onOpenMain = {
                     // A click on a notification reaches Prism as a click on the tray icon: open where it pointed.
                     services.notifier.takeLink()?.let { link ->
-                        desktop.services.routeOf(link)?.let { navigator.navigate(it) }
+                        // Recognize/Recognized open the dialog through the shell's link handler.
+                        if (link.startsWith("prism://recognize")) {
+                            incomingArgs.offer(listOf(link))
+                        } else {
+                            desktop.services.routeOf(link)?.let { navigator.navigate(it) }
+                        }
                         // A Rewind or recap notice opens its story on Replay.
                         replay.open(link)
                     }
@@ -792,8 +1108,20 @@ fun main(args: Array<String>) {
                 onQuit = ::quitApp,
             )
 
-            CompositionLocalProvider(LocalDesktopImageLoader provides imageLoader, desktop.ui.shared.LocalSharedParts provides sharedParts, desktop.connect.LocalConnect provides connect, desktop.offline.LocalOffline provides offline, desktop.enhance.LocalEnhance provides enhanceParts) {
-                PrismDesktopTheme(settings = appSettings, artworkColor = artworkColor, systemDark = systemDark, inWindow = false, seen = seen) {
+            CompositionLocalProvider(
+                LocalDesktopImageLoader provides imageLoader,
+                desktop.ui.shared.LocalSharedParts provides sharedParts,
+                desktop.connect.LocalConnect provides connect,
+                desktop.offline.LocalOffline provides offline,
+                desktop.enhance.LocalEnhance provides enhanceParts,
+                desktop.scan.dedup.LocalDedup provides dedup,
+                desktop.scan.LocalScanUi provides scanServices.ui,
+                desktop.scan.analysis.LocalAnalysis provides analysisController,
+            ) {
+                PrismDesktopTheme(
+                    settings = appSettings, artworkColor = artworkColor, systemDark = systemDark,
+                    inWindow = false, seen = seen, fontContext = dataContext,
+                ) {
                     if (mainVisible) {
                         Window(
                             onCloseRequest = ::closeMainWindow,
@@ -878,7 +1206,10 @@ fun main(args: Array<String>) {
                                                     t.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor) -> {
                                                         @Suppress("UNCHECKED_CAST")
                                                         val dropped = (t.getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) as? List<File>).orEmpty()
-                                                        val audio = desktop.app.LaunchLinks.filterAudioPaths(dropped.map { it.toPath() })
+                                                        val paths = dropped.map { it.toPath() }
+                                                        val looks = desktop.app.LaunchLinks.filterLookPaths(paths)
+                                                        if (looks.isNotEmpty()) incomingArgs.offer(looks.map { it.toString() })
+                                                        val audio = desktop.app.LaunchLinks.filterAudioPaths(paths)
                                                         if (audio.isNotEmpty()) {
                                                             desktop.app.openFiles(audio)
                                                         }
@@ -987,12 +1318,36 @@ fun main(args: Array<String>) {
                                 tourStore = tourStore,
                                 whatsNewRequests = whatsNewRequests,
                                 live = live,
+                                openLookFile = { path ->
+                                    appScope.launch(Dispatchers.IO) {
+                                        val result = runCatching {
+                                            path.toFile().inputStream().use { lookStore.readFile(it) }
+                                        }
+                                        val words = if (result.isSuccess) {
+                                            val applied = runCatching { lookStore.apply(result.getOrThrow()) }
+                                            if (applied.isSuccess) {
+                                                com.prism.music.tr(com.prism.music.R.string.d_look_file_imported)
+                                            } else {
+                                                applied.exceptionOrNull()?.message
+                                                    ?: com.prism.music.tr(com.prism.music.R.string.d_look_file_failed)
+                                            }
+                                        } else {
+                                            result.exceptionOrNull()?.message
+                                                ?: com.prism.music.tr(com.prism.music.R.string.d_look_file_failed)
+                                        }
+                                        android.widget.Toast.makeText(android.content.Context(), words, 0).show()
+                                    }
+                                },
                                 settingsContent = { page, onPage ->
+                                    val currentSettings = navigator.current as? Route.Settings
+                                    val resolved = desktop.ui.settings.SettingsRoutes.resolve(currentSettings?.page ?: page, currentSettings?.find)
                                     desktop.ui.settings.SettingsScreen(
                                         prefs = settingsRepo,
-                                        page = desktop.ui.settings.SettingsPage.of(page) ?: desktop.ui.settings.SettingsPage.LOOKS,
+                                        // Unknown pages land on the settings root with no page selected (never Looks).
+                                        page = if (resolved.known) resolved.page else null,
                                         onPage = { onPage(it.key) },
                                         looks = lookStore,
+                                        initialFind = resolved.find,
                                         actions = desktop.ui.settings.SettingsActions(
                                             openAbout = { navigator.navigate(desktop.ui.state.Route.About) },
                                             openSignIn = { navigator.navigate(desktop.ui.state.Route.SignIn) },
@@ -1015,6 +1370,14 @@ fun main(args: Array<String>) {
                                             openGuide = { navigator.navigate(Route.Guide) },
                                             openWhatsNew = { whatsNewRequests++ },
                                             checkUpdates = updates?.let { u -> suspend { u.checkNow()?.version } },
+                                            openPage = { p -> navigator.navigate(Route.Settings(p.key)) },
+                                            openScans = { group ->
+                                                navigator.navigate(Route.Settings(desktop.ui.settings.SettingsPage.SCANS.key, group))
+                                            },
+                                            openDownloads = { navigator.navigate(Route.Downloads) },
+                                            accountPlaylists = {
+                                                runCatching { browseSource.library().playlists }.getOrDefault(emptyList())
+                                            },
                                         ),
                                     )
                                 },
@@ -1064,4 +1427,26 @@ fun main(args: Array<String>) {
     Relaunch.runIfAsked()
     // Nothing may keep the process alive with no window (a non-daemon thread of AWT's or a library's).
     exitProcess(0)
+}
+
+/**
+ * Runs a phone backup's library import on [base] with [before] just before the import starts and [after] once it has
+ * ended (whether it worked or not): Main closes the duplicate-songs manager before the library and its dedup database
+ * are swapped in, and opens a fresh one after, so no file handle blocks the swap on Windows.
+ */
+private class AroundImportDispatcher(
+    private val base: CoroutineDispatcher,
+    private val before: () -> Unit,
+    private val after: () -> Unit,
+) : CoroutineDispatcher() {
+    override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+        base.dispatch(context, Runnable {
+            before()
+            try {
+                block.run()
+            } finally {
+                after()
+            }
+        })
+    }
 }

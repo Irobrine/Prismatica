@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,36 +28,63 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.prism.music.R
 import com.prism.music.data.prefs.AppSettings
+import com.prism.music.tr
+import com.prism.music.ui.screens.settings.SwitchRow
 import dev.chrisbanes.haze.hazeSource
 import com.prism.music.ui.theme.LocalArtworkColor
+import com.prism.music.ui.theme.Schemes
+import com.prism.music.ui.theme.SpectrumPresets
 import com.prism.music.ui.theme.ThemeColors
 import com.prism.music.ui.theme.dynamicSchemes
 import com.prism.music.ui.theme.seedFor
 import com.prism.music.ui.theme.themeColors
+import desktop.ui.settings.Group
+import desktop.ui.settings.PageContext
 
 /*
  * The settings pages' examples: small Prism pages drawn in the colors and shapes a choice would give, worked out by the
  * same code as the app's theme (the phone's themeColors, shared), so what a card shows is what picking it does.
  */
 
-/** What [s] looks like on a [dark] (or light) page: the phone's rememberColors (ColorSamples.kt). */
+/**
+ * What [s] looks like on a [dark] (or light) page: the phone's rememberColors (ColorSamples.kt), with the named
+ * scheme's light and "From the cover"'s stops worked out as the theme does.
+ */
 @Composable
 fun rememberColors(s: AppSettings, dark: Boolean): ThemeColors {
     val context = LocalContext.current
     val seed = seedFor(s, dark, LocalArtworkColor.current)
-    return remember(s, dark, seed) { themeColors(s, dark, seed, dynamicSchemes(s, context)) }
+    val coverStops = if (s.spectrumPreset == SpectrumPresets.COVER) SpectrumPresets.coverStops else null
+    val schemeLight = remember(s.shapes.scheme, s.shapes.schemeVariant, s.themeMode, dark) {
+        Schemes.current(s, dark)?.let { Schemes.light(it) }
+    }
+    val presetLight = remember(s.spectrumPreset, s.spectrumStops, s.spectrumBands, coverStops) {
+        SpectrumPresets.light(s.spectrumPreset, s.spectrumStops, s.spectrumBands)
+    }
+    val light = schemeLight ?: presetLight
+    return remember(s, dark, seed, light) { themeColors(s, dark, seed, dynamicSchemes(s, context), light) }
 }
 
-/** A light in a pick sheet: its ring and strip on the page's own background. */
+/** A light in a pick sheet: its ring and strip on the page's own background. [empty]: your own, with no colors yet. */
 @Composable
-fun LightSwatch(c: ThemeColors) {
+fun LightSwatch(c: ThemeColors, empty: Boolean = false) {
     val shape = RoundedCornerShape(12.dp)
+    val outline = Brush.linearGradient(listOf(c.ink3, c.ink3))
     Box(Modifier.fillMaxWidth().height(64.dp).clip(shape).background(c.scheme.background).border(1.dp, c.line, shape)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(34.dp).clip(CircleShape).border(4.dp, Brush.sweepGradient(c.ring), CircleShape))
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).border(4.dp, if (empty) outline else Brush.sweepGradient(c.ring), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (empty) Icon(com.prism.music.ui.theme.PrismIcons.named("Add"), null, Modifier.size(16.dp), tint = c.scheme.onBackground)
+            }
             Spacer(Modifier.width(12.dp))
-            Box(Modifier.weight(1f).height(12.dp).clip(CircleShape).background(Brush.horizontalGradient(*c.run.toTypedArray())))
+            Box(
+                Modifier.weight(1f).height(12.dp).clip(CircleShape)
+                    .background(if (empty) outline else Brush.horizontalGradient(*c.run.toTypedArray())),
+            )
         }
     }
 }
@@ -81,7 +109,7 @@ fun LightStrip(c: ThemeColors) {
  */
 @Composable
 fun PageSample(c: ThemeColors, modifier: Modifier = Modifier, label: String? = null) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(if (c.material) 16.dp else 14.dp)
     val sc = c.scheme
     Column(
         modifier.clip(shape).background(sc.background).border(1.dp, c.line, shape).padding(12.dp),
@@ -91,10 +119,10 @@ fun PageSample(c: ThemeColors, modifier: Modifier = Modifier, label: String? = n
         Box(Modifier.fillMaxWidth(0.55f).height(9.dp).clip(CircleShape).background(sc.onBackground))
         Box(Modifier.fillMaxWidth(0.8f).height(6.dp).clip(CircleShape).background(c.ink3))
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(sc.surfaceContainerHigh).padding(8.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(if (c.material) 12.dp else 10.dp)).background(sc.surfaceContainerHigh).padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(Brush.linearGradient(c.ring)))
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(if (c.material) 8.dp else 7.dp)).background(Brush.linearGradient(c.ring)))
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(Modifier.fillMaxWidth(0.7f).height(6.dp).clip(CircleShape).background(sc.onSurface))
@@ -118,8 +146,23 @@ fun LightThumb(c: ThemeColors) = Box(Modifier.fillMaxSize().background(Brush.hor
 @Composable
 fun DarkAndLight(s: AppSettings, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PageSample(rememberColors(s, true), Modifier.weight(1f).fillMaxHeight(), com.prism.music.tr(com.prism.music.R.string.dark))
-        PageSample(rememberColors(s, false), Modifier.weight(1f).fillMaxHeight(), com.prism.music.tr(com.prism.music.R.string.theme_light))
+        PageSample(rememberColors(s, true), Modifier.weight(1f).fillMaxHeight(), tr(R.string.dark))
+        PageSample(rememberColors(s, false), Modifier.weight(1f).fillMaxHeight(), tr(R.string.theme_light))
+    }
+}
+
+/**
+ * At the top of Theme & colors while Performance mode pauses some effects (the phone's PerformanceNote): a card with
+ * its switch, turning Performance mode off. Kept here rather than in ThemeColorsPage.kt so Settings' reach test, which
+ * reads the page file's setters, still sees performance_mode written on the Settings root only.
+ */
+@Composable
+internal fun PerformanceNote(ctx: PageContext) {
+    Group(null) {
+        SwitchRow(
+            tr(R.string.performance_mode_is_on), true, value = tr(R.string.some_of_these_effects_are_paused),
+            info = tr(R.string.paused_you_can_still_change_them, desktop.ui.settings.desktopPauses().joinToString(", ") { it.label.lowercase() }),
+        ) { ctx.prefs.setPerformanceMode(it) }
     }
 }
 

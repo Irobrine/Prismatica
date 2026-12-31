@@ -43,6 +43,15 @@ object DownloadFailureText {
     }
 
     /** Failed because the network was gone: tried again by itself when it's back. */
-    fun wasOffline(e: Throwable?): Boolean =
-        e != null && generateSequence(e) { it.cause }.take(10).any { it is UnknownHostException || it is ConnectException || it is NoRouteToHostException }
+    fun wasOffline(e: Throwable?): Boolean = kindOf(e) == DownloadFailureKind.OFFLINE
+
+    /** What kind of failure [e] was, in structure rather than words (for automatic retry). */
+    fun kindOf(e: Throwable?): DownloadFailureKind {
+        if (e == null) return DownloadFailureKind.OTHER
+        val chain = generateSequence(e) { it.cause }.take(10).toList()
+        val http = chain.firstNotNullOfOrNull { it as? FetchRefusedException }
+        if (http?.code == 403) return DownloadFailureKind.REFUSED_403
+        if (chain.any { it is UnknownHostException || it is ConnectException || it is NoRouteToHostException }) return DownloadFailureKind.OFFLINE
+        return DownloadFailureKind.OTHER
+    }
 }

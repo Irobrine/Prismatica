@@ -56,16 +56,19 @@ fun PlayerMenu(
     s: AppSettings,
     actions: PlayerMenuActions,
     onAmbient: (() -> Unit)? = null,
+    /** Actions whose word changes with their state (e.g. Download / Remove download); others use [menuLabel]. */
+    labels: Map<MenuAction, String> = emptyMap(),
 ) {
     val layout = playerMenuLayout(s, actions.run.keys)
     var more by remember(expanded) { mutableStateOf(false) }
+    fun word(a: MenuAction): String = labels[a] ?: menuLabel(a)
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.testTag("player_menu")) {
         fun go(a: MenuAction) { onDismiss(); actions.run[a]?.invoke() }
         if (layout.tiles.isNotEmpty()) {
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 layout.tiles.forEach { a ->
                     Text(
-                        menuLabel(a), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        word(a), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.width(84.dp).clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant).clickable { go(a) }
                             .padding(horizontal = 6.dp, vertical = 10.dp).testTag("player_menu_tile_${a.name.lowercase()}"),
@@ -76,7 +79,7 @@ fun PlayerMenu(
         layout.groups.forEachIndexed { i, (_, list) ->
             if (i > 0 || layout.tiles.isNotEmpty()) HorizontalDivider()
             list.forEach { a ->
-                DropdownMenuItem(text = { Text(menuLabel(a)) }, onClick = { go(a) }, modifier = Modifier.testTag("player_menu_${a.name.lowercase()}"))
+                DropdownMenuItem(text = { Text(word(a)) }, onClick = { go(a) }, modifier = Modifier.testTag("player_menu_${a.name.lowercase()}"))
             }
         }
         if (onAmbient != null) {
@@ -92,7 +95,7 @@ fun PlayerMenu(
             if (!more) DropdownMenuItem(text = { Text(tr(R.string.more)) }, onClick = { more = true }, modifier = Modifier.testTag("player_menu_more"))
             else Column {
                 layout.more.forEach { a ->
-                    DropdownMenuItem(text = { Text(menuLabel(a)) }, onClick = { go(a) }, modifier = Modifier.testTag("player_menu_${a.name.lowercase()}"))
+                    DropdownMenuItem(text = { Text(word(a)) }, onClick = { go(a) }, modifier = Modifier.testTag("player_menu_${a.name.lowercase()}"))
                 }
             }
         }

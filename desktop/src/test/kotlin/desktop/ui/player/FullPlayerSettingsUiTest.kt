@@ -591,16 +591,24 @@ class FullPlayerSettingsUiTest {
         ScreenAwake.call = { calls += it }
         try {
             var open by mutableStateOf(true)
+            var playing by mutableStateOf(true)
             val s = base.copy(behavior = base.behavior.copy(playerScreenOn = true))
             rule.setContent {
                 PrismDesktopTheme(settings = s, systemDark = true) {
-                    if (open) FullPlayerView(state(), false, FullPlayerTab.UP_NEXT, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> })
+                    if (open) FullPlayerView(state(playing), false, FullPlayerTab.UP_NEXT, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> })
                 }
             }
+            // The phone's playerKeepsScreenOn: held only while the player is open AND playing.
             assertEquals(listOf(ScreenAwake.HOLD_FLAGS), calls)
-            open = false
+            playing = false
             rule.waitForIdle()
             assertEquals(listOf(ScreenAwake.HOLD_FLAGS, ScreenAwake.RELEASE_FLAGS), calls)
+            playing = true
+            rule.waitForIdle()
+            assertEquals(listOf(ScreenAwake.HOLD_FLAGS, ScreenAwake.RELEASE_FLAGS, ScreenAwake.HOLD_FLAGS), calls)
+            open = false
+            rule.waitForIdle()
+            assertEquals(listOf(ScreenAwake.HOLD_FLAGS, ScreenAwake.RELEASE_FLAGS, ScreenAwake.HOLD_FLAGS, ScreenAwake.RELEASE_FLAGS), calls)
         } finally { ScreenAwake.call = before }
     }
 

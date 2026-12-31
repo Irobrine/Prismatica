@@ -8,6 +8,7 @@ import com.prism.music.data.prefs.ExplicitContent
 import com.prism.music.data.prefs.PlayedTap
 import com.prism.music.data.prefs.TapSong
 import com.prism.music.data.prefs.ShuffleButton
+import com.prism.music.data.prefs.VolumeControl
 
 /**
  * The Playback and Sound & quality settings the player follows (read from [AppSettings] by [of]; tests give their own).
@@ -50,6 +51,13 @@ data class PlayerPrefs(
     val mix: MixSettings = MixSettings(),
     /** DJ mode's energy curve (`dj_flow`, set in the queue). */
     val djFlow: com.prism.music.playback.DjFlow = com.prism.music.playback.DjFlow.STEADY,
+    /**
+     * Which volume the phone's slider controls (`volume_control`); the desktop always uses Prism's own volume, so
+     * [of] maps the stored choice to [VolumeControl.PRISM] (the stored key itself is kept for backup/sync).
+     */
+    val volumeControl: VolumeControl = VolumeControl.PRISM,
+    /** Prism's own volume (`app_volume`), always applied on the desktop (squared, through the player's volume stage). */
+    val appVolume: Float = 1f,
 ) {
     /**
      * The speed and pitch [song] plays at: the picked ones for songs, the episode speed for episodes (the player's
@@ -103,6 +111,10 @@ data class PlayerPrefs(
             shuffleButton = s.behavior.shuffleButton,
             mix = MixSettings.of(s),
             djFlow = s.djFlow,
+            // On a computer Prism always uses its own volume (its slider is Prism's gain, squared); the stored
+            // phone choice stays in the settings for backup/sync, but is not what the desktop player follows.
+            volumeControl = VolumeControl.PRISM,
+            appVolume = s.appVolume,
         )
     }
 }

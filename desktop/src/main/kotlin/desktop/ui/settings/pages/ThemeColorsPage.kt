@@ -1,13 +1,29 @@
 package desktop.ui.settings.pages
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
@@ -18,9 +34,13 @@ import com.prism.music.data.prefs.ArtworkChange
 import com.prism.music.data.prefs.ArtworkSwatch
 import com.prism.music.data.prefs.ColorSource
 import com.prism.music.data.prefs.ContrastLevel
+import com.prism.music.data.prefs.DesignLanguage
 import com.prism.music.data.prefs.GlassLook
 import com.prism.music.data.prefs.LightStyle
+import com.prism.music.data.prefs.MaterialPalette
+import com.prism.music.data.prefs.SchemeFamily
 import com.prism.music.data.prefs.SurfaceTint
+import com.prism.music.data.prefs.ThemeMode
 import com.prism.music.tr
 import com.prism.music.trp
 import com.prism.music.ui.screens.GlassChoice
@@ -36,6 +56,8 @@ import com.prism.music.ui.screens.settings.SliderRow
 import com.prism.music.ui.screens.settings.SwitchRow
 import com.prism.music.ui.theme.ColorMath
 import com.prism.music.ui.theme.LocalIsDark
+import com.prism.music.ui.theme.MaterialYou
+import com.prism.music.ui.theme.Schemes
 import com.prism.music.ui.theme.SpectrumPresets
 import com.prism.music.ui.theme.isNeutralSeed
 import desktop.ui.settings.ColorPickDialog
@@ -47,6 +69,7 @@ import desktop.ui.settings.SettingsPage
 import desktop.ui.settings.SettingsPageFrame
 import desktop.ui.settings.SheetOfRows
 import desktop.ui.settings.onOff
+import desktop.ui.theme.isDesktopDark
 import kotlin.math.roundToInt
 
 /** The light preset that is the White light ([LightStyle.WHITE]) rather than a split-light preset (the phone's). */
@@ -99,7 +122,8 @@ private fun strengthText(v: Float): String {
  */
 object ThemeColorsPage : PageSpec {
     override val keys = listOf(
-        "theme_mode", "pure_black", "page_slide", "screen_fades", "reduce_motion",
+        "theme_mode", "pure_black", "scheme_family", "scheme_variant", "design_language", "material_palette",
+        "page_slide", "screen_fades", "reduce_motion",
         "light_style", "spectrum_preset", "spectrum_stops", "spectrum_bands",
         "color_source", "accent", "accent_exact", "accent_light", "artwork_swatch", "artwork_vivid", "artwork_change",
         "surface_tint", "surface_color", "surface_tint_strength", "contrast_level", "page_picture_accent", "playing_page_color",
@@ -107,7 +131,7 @@ object ThemeColorsPage : PageSpec {
         "backdrops", "backdrop_dim", "backdrop_motion", "backdrop_fade",
     )
 
-    override fun value(s: AppSettings): String = listOf(themeOf(s).label, sourceLabel(s.colorSource)).joinToString(" · ")
+    override fun value(s: AppSettings): String = themeColorsValue(s, isDesktopDark(s, false))
 
     @Composable
     override fun Content(ctx: PageContext) {
@@ -116,6 +140,7 @@ object ThemeColorsPage : PageSpec {
         val prefs = ctx.prefs
         val dark = LocalIsDark.current
         val white = s.lightStyle == LightStyle.WHITE
+        val prism = s.shapes.design == DesignLanguage.PRISM
         // Screen backgrounds, in this page's place (the phone's own screen, opened from the Pages group).
         var backgrounds by remember { mutableStateOf(false) }
         if (backgrounds) {
@@ -126,19 +151,49 @@ object ThemeColorsPage : PageSpec {
             return
         }
         SettingsPageFrame(SettingsPage.THEME_COLORS, ctx, keys) {
+            if (s.performanceMode) PerformanceNote(ctx)
             // The pinned preview: Prism as it is now, dark and light.
             DarkAndLight(s, Modifier.fillMaxWidth().height(150.dp))
 
-            Group(tr(R.string.tl_theme_and_motion)) {
+            Group(
+                tr(R.string.tl_theme_and_motion),
+                info = listOf(
+                    rowInfo(tr(R.string.color_scheme), tr(R.string.color_scheme_info)),
+                    tr(R.string.d_override_theme_info),
+                    tr(R.string.material_you_info),
+                    rowInfo(tr(R.string.changing_screens), tr(R.string.changing_screens_info)),
+                    rowInfo(tr(R.string.reduce_motion), tr(R.string.no_drifting_backgrounds_no_artwork_bounce)),
+                ).joinToString("\n\n"),
+            ) {
+                // A named color scheme (Catppuccin, Tokyo Night…): colors only, worn over Prism's own.
+                PickCardsRow(
+                    tr(R.string.color_scheme), SchemeFamily.entries, s.shapes.scheme, { it.label },
+                    changed = Schemes.name(s, dark) != Schemes.name(d, dark),
+                    value = Schemes.name(s, dark),
+                    thumbnail = { family -> SchemeThumb(family, s, dark) },
+                    onPick = { family ->
+                        if (family == SchemeFamily.PRISM) prefs.setScheme(family)
+                        else prefs.setScheme(family, family.forMode(dark, s.shapes.schemeVariant) ?: family.variants.first())
+                    },
+                ) { family -> SchemePreview(family, s, dark) }
+                // The palettes with more than one for the mode Prism is in (flavors, storms): picked in place.
+                val variants = s.shapes.scheme.variants.filter { it.dark == dark }
+                if (variants.size > 1) {
+                    val now = Schemes.current(s, dark) ?: variants.first()
+                    ChoiceRow(
+                        tr(R.string.scheme_variant), variants, now, { it.name },
+                        changed = now.id != s.shapes.scheme.forMode(dark, null)?.id,
+                    ) { prefs.setScheme(s.shapes.scheme, it) }
+                }
                 ChoiceRow(
                     tr(R.string.theme), ThemeChoice.entries, themeOf(s), { it.label }, info = tr(R.string.d_override_theme_info),
                     changed = s.themeMode != d.themeMode || s.pureBlack != d.pureBlack,
                 ) { picked ->
                     when (picked) {
-                        ThemeChoice.SYSTEM -> prefs.setThemeMode(com.prism.music.data.prefs.ThemeMode.SYSTEM)
-                        ThemeChoice.LIGHT -> prefs.setThemeMode(com.prism.music.data.prefs.ThemeMode.LIGHT)
-                        ThemeChoice.DARK -> { prefs.setThemeMode(com.prism.music.data.prefs.ThemeMode.DARK); prefs.setPureBlack(false) }
-                        ThemeChoice.BLACK -> { prefs.setThemeMode(com.prism.music.data.prefs.ThemeMode.DARK); prefs.setPureBlack(true) }
+                        ThemeChoice.SYSTEM -> prefs.setThemeMode(ThemeMode.SYSTEM)
+                        ThemeChoice.LIGHT -> prefs.setThemeMode(ThemeMode.LIGHT)
+                        ThemeChoice.DARK -> { prefs.setThemeMode(ThemeMode.DARK); prefs.setPureBlack(false) }
+                        ThemeChoice.BLACK -> { prefs.setThemeMode(ThemeMode.DARK); prefs.setPureBlack(true) }
                     }
                 }
                 val change = LookChoices.screenChange(s)
@@ -146,13 +201,25 @@ object ThemeColorsPage : PageSpec {
                     tr(R.string.changing_screens), ScreenChange.entries, change, { it.label }, info = tr(R.string.changing_screens_info),
                     changed = change != LookChoices.screenChange(d),
                 ) { LookChoices.setScreenChange(prefs, it) }
+                // Prism's own design or Material You's (the rest of the page follows the pick below).
+                ChoiceRow(
+                    tr(R.string.design_language), DesignLanguage.entries, s.shapes.design, { it.label },
+                    info = tr(R.string.material_you_info), changed = s.shapes.design != d.shapes.design,
+                ) { prefs.setDesignLanguage(it) }
+                // Material You's palette variant (the seed and contrast are the Accent and Pages rows below).
+                if (s.shapes.design == DesignLanguage.MATERIAL_YOU) PickCardsRow(
+                    tr(R.string.palette), MaterialPalette.entries, s.shapes.palette, { it.label },
+                    changed = s.shapes.palette != d.shapes.palette, exampleScale = 1f,
+                    onPick = { prefs.setMaterialPalette(it) },
+                ) { palette -> MaterialPaletteSample(s, palette, dark) }
                 SwitchRow(
                     tr(R.string.reduce_motion), s.reduceMotion, value = tr(R.string.calmer_quicker_animations),
                     info = tr(R.string.no_drifting_backgrounds_no_artwork_bounce), changed = s.reduceMotion != d.reduceMotion,
                 ) { prefs.setReduceMotion(it) }
             }
 
-            Group(tr(R.string.the_light), info = tr(R.string.tl_colors_intro)) {
+            // Prism's split light and glass are its own design: Material You draws a tonal palette and flat surfaces instead.
+            if (prism) Group(tr(R.string.the_light), info = tr(R.string.tl_colors_intro)) {
                 val now = lightKey(s)
                 val today = remember { com.prism.music.data.looks.Seasons.today() }
                 val presets = remember(today, now) {
@@ -175,7 +242,7 @@ object ThemeColorsPage : PageSpec {
                             else -> { prefs.setSpectrumPreset(key); prefs.setLightStyle(LightStyle.SPECTRUM) }
                         }
                     },
-                ) { key -> LightSwatch(rememberColors(with(key), dark)) }
+                ) { key -> LightSwatch(rememberColors(with(key), dark), empty = key == OWN_LIGHT && s.spectrumStops.size < 2) }
                 if (!white && s.spectrumPreset == OWN_LIGHT) OwnLightRow(ctx)
                 if (!white) PickCardsRow(
                     tr(R.string.smooth_or_bands), listOf(false, true), s.spectrumBands, { if (it) tr(R.string.bands) else tr(R.string.smooth) },
@@ -183,7 +250,17 @@ object ThemeColorsPage : PageSpec {
                 ) { LightStrip(rememberColors(s.copy(spectrumBands = it), dark)) }
             }
 
-            Group(tr(R.string.accent)) {
+            Group(
+                tr(R.string.accent),
+                info = listOfNotNull(
+                    if (s.colorSource == ColorSource.CUSTOM && !isNeutralSeed(s.accent))
+                        rowInfo(tr(R.string.how_it_s_used), tr(R.string.prism_can_soften_it_to_suit)) else null,
+                    if (s.colorSource == ColorSource.CUSTOM)
+                        rowInfo(tr(R.string.light_mode_accent), tr(R.string.light_pages_get_an_accent_of)) else null,
+                    if (s.colorSource == ColorSource.ARTWORK)
+                        rowInfo(tr(R.string.which_of_its_colors), tr(R.string.which_of_the_cover_s_colors)) else null,
+                ).joinToString("\n\n").takeIf { it.isNotBlank() },
+            ) {
                 ChoiceRow(tr(R.string.accent_from), ColorSource.entries, s.colorSource, ::sourceLabel, changed = s.colorSource != d.colorSource) { prefs.setColorSource(it) }
                 when (s.colorSource) {
                     ColorSource.CUSTOM -> {
@@ -218,13 +295,16 @@ object ThemeColorsPage : PageSpec {
             }
 
             Group(tr(R.string.pages)) {
-                val tints = SurfaceTint.entries.filter { !(white && it == SurfaceTint.NEUTRAL && s.surfaceTint != SurfaceTint.NEUTRAL) }
-                ChoiceRow(tr(R.string.page_background), tints, s.surfaceTint, ::tintLabel, changed = s.surfaceTint != d.surfaceTint) { prefs.setSurfaceTint(it) }
-                if (s.surfaceTint == SurfaceTint.CUSTOM) ColorRow(tr(R.string.background_color), s.surfaceColor, changed = s.surfaceColor != d.surfaceColor) { prefs.setSurfaceColor(it) }
-                if (s.surfaceTint == SurfaceTint.ACCENT || s.surfaceTint == SurfaceTint.CUSTOM) SliderRow(
-                    tr(R.string.tint_strength), s.surfaceTintStrength, 0.2f..3f, ::strengthText,
-                    changed = s.surfaceTintStrength != d.surfaceTintStrength,
-                ) { prefs.setSurfaceTintStrength(it) }
+                // Material You's surfaces are its tonal palette: Prism's tint rows don't apply (Contrast does).
+                if (prism) {
+                    val tints = SurfaceTint.entries.filter { !(white && it == SurfaceTint.NEUTRAL && s.surfaceTint != SurfaceTint.NEUTRAL) }
+                    ChoiceRow(tr(R.string.page_background), tints, s.surfaceTint, ::tintLabel, changed = s.surfaceTint != d.surfaceTint) { prefs.setSurfaceTint(it) }
+                    if (s.surfaceTint == SurfaceTint.CUSTOM) ColorRow(tr(R.string.background_color), s.surfaceColor, changed = s.surfaceColor != d.surfaceColor) { prefs.setSurfaceColor(it) }
+                    if (s.surfaceTint == SurfaceTint.ACCENT || s.surfaceTint == SurfaceTint.CUSTOM) SliderRow(
+                        tr(R.string.tint_strength), s.surfaceTintStrength, 0.2f..3f, ::strengthText,
+                        changed = s.surfaceTintStrength != d.surfaceTintStrength,
+                    ) { prefs.setSurfaceTintStrength(it) }
+                }
                 ChoiceRow(
                     tr(R.string.text_contrast), ContrastLevel.entries, s.contrast, { it.label },
                     changed = s.contrast != d.contrast,
@@ -243,7 +323,7 @@ object ThemeColorsPage : PageSpec {
                 ) { backgrounds = true }
             }
 
-            Group(tr(R.string.glass)) {
+            if (prism) Group(tr(R.string.glass)) {
                 val choice = LookChoices.glass(s)
                 val look = s.view.glass
                 PickCardsRow(
@@ -273,6 +353,122 @@ object ThemeColorsPage : PageSpec {
                     changed = look.more != d.view.glass.more || s.frostedPages != d.frostedPages,
                 )
             }
+        }
+    }
+}
+
+/** A row's explanation inside its group's one info: led by the row's name. */
+private fun rowInfo(row: String, text: String): String = "$row: $text"
+
+/**
+ * The root's line for Theme & colors: the scheme, the design language (or glass) and the theme
+ * ("Catppuccin · Mocha · Material You · Black"). The phone's themeColorsValue.
+ */
+fun themeColorsValue(s: AppSettings, dark: Boolean): String = buildList {
+    if (s.shapes.scheme != SchemeFamily.PRISM) add(Schemes.name(s, dark))
+    add(
+        if (s.shapes.design == DesignLanguage.MATERIAL_YOU) tr(R.string.material_you)
+        else when {
+            s.liquidGlass -> tr(R.string.liquid_glass)
+            s.frostedGlass -> tr(R.string.frosted_glass)
+            else -> tr(R.string.solid_bars)
+        },
+    )
+    add(themeOf(s).label)
+}.joinToString(" · ")
+
+/** A scheme's own little page: its three accents over its background, two lines of its ink. Prism shows what it wears now. */
+@Composable
+private fun SchemePreview(family: SchemeFamily, s: AppSettings, dark: Boolean) {
+    val shape = RoundedCornerShape(10.dp)
+    if (family == SchemeFamily.PRISM) {
+        // Prism's own card shows Prism's colors, even while another scheme is worn.
+        val c = rememberColors(s.withoutScheme(), dark)
+        val light = if (dark) c.light.colors else c.light.deep
+        Column(
+            Modifier.fillMaxWidth().height(64.dp).clip(shape).background(c.scheme.background)
+                .border(1.dp, c.scheme.outlineVariant, shape).padding(8.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                light.take(4).forEach { Box(Modifier.size(10.dp).clip(CircleShape).background(it.second)) }
+            }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.fillMaxWidth(0.82f).height(5.dp).clip(CircleShape).background(c.scheme.onBackground.copy(alpha = 0.85f)))
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(CircleShape).background(c.scheme.onBackground.copy(alpha = 0.45f)))
+        }
+    } else {
+        val v = family.forMode(dark, s.shapes.schemeVariant.takeIf { family == s.shapes.scheme }) ?: return
+        Column(
+            Modifier.fillMaxWidth().height(64.dp).clip(shape).background(Color(v.background.toInt()))
+                .border(1.dp, Color(v.outline.toInt()), shape).padding(8.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(v.accent, v.accent2, v.accent3).forEach {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(it.toInt())))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.fillMaxWidth(0.82f).height(5.dp).clip(CircleShape).background(Color(v.foreground.toInt()).copy(alpha = 0.9f)))
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(CircleShape).background(Color(v.subtext.toInt()).copy(alpha = 0.8f)))
+        }
+    }
+}
+
+/** The scheme row's thumbnail: its page, its accent and its second accent. */
+@Composable
+private fun SchemeThumb(family: SchemeFamily, s: AppSettings, dark: Boolean) {
+    if (family == SchemeFamily.PRISM) {
+        // Prism's own card shows Prism's colors, even while another scheme is worn.
+        val c = rememberColors(s.withoutScheme(), dark)
+        Row(Modifier.fillMaxWidth().height(30.dp)) {
+            Box(Modifier.weight(1f).fillMaxHeight().background(c.scheme.background))
+            Box(Modifier.weight(1f).fillMaxHeight().background(c.scheme.primary))
+            Box(Modifier.weight(1f).fillMaxHeight().background(c.scheme.tertiary))
+        }
+    } else {
+        val v = family.forMode(dark, s.shapes.schemeVariant.takeIf { family == s.shapes.scheme }) ?: return
+        Row(Modifier.fillMaxWidth().height(30.dp)) {
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color(v.background.toInt())))
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color(v.accent.toInt())))
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color(v.accent2.toInt())))
+        }
+    }
+}
+
+/** These settings with Prism's own colors, for the card that shows what Prism looks like without a scheme. */
+private fun AppSettings.withoutScheme(): AppSettings =
+    if (shapes.scheme == SchemeFamily.PRISM) this else copy(shapes = shapes.copy(scheme = SchemeFamily.PRISM, schemeVariant = ""))
+
+/**
+ * A palette in its cards: the five roles that show at a glance (primary, secondary, tertiary, and two containers)
+ * over its real surface, as Material 3 would draw them. Uses the same tonal generator as PrismDesktopTheme.
+ */
+@Composable
+private fun MaterialPaletteSample(s: AppSettings, palette: MaterialPalette, dark: Boolean) {
+    val seed = Color(if (!dark && s.accentLight != 0) s.accentLight else s.accent)
+    val scheme = remember(seed, palette, dark) { MaterialYou.tonalScheme(seed, dark, palette) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(scheme.surfaceContainerLow).padding(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                scheme.primary to scheme.onPrimary,
+                scheme.secondary to scheme.onSecondary,
+                scheme.tertiary to scheme.onTertiary,
+                scheme.primaryContainer to scheme.onPrimaryContainer,
+                scheme.secondaryContainer to scheme.onSecondaryContainer,
+            ).forEach { (fill, ink) ->
+                Box(Modifier.size(34.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+                    Text("A", color = ink, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(scheme.primary))
+            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(scheme.secondary))
+            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(scheme.tertiary))
+            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(scheme.outlineVariant))
         }
     }
 }

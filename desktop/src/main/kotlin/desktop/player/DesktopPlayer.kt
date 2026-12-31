@@ -37,6 +37,8 @@ data class ResumeInfo(
     val order: List<Int>,
     val repeat: RepeatMode,
     val volume: Float,
+    /** Where the queue came from (album, playlist, radio…), kept so Albums as they are still works after a restore. */
+    val source: QueueSource = QueueSource.NONE,
 )
 
 /** Numbers for Stats for nerds and the checks. */
@@ -99,6 +101,16 @@ class DesktopPlayer(
     /** How long it waits before each new try while the network is said to be there (shorter in tests). */
     private val onlineWaitsMs: List<Long> = NetworkWait.ONLINE_WAITS_MS,
     private val moveOnMs: Long = NetworkWait.MOVE_ON_MS,
+    /** SongVersions.of: the recording picked for a song (a streamed version, or a local file). */
+    private val pickedOf: (String) -> String? = { null },
+    /** The local file matched to a song (OwnFileMatcher), or null: when one is, that file is what plays. */
+    private val fileMatchedOf: (Song) -> String? = { null },
+    /** Looks a song up by id when only its id is known (scans/analysis form resolution); null when unavailable. */
+    private val songOf: (String) -> Song? = { null },
+    /** The music video whose sound plays in a song's place (#93); empty on the desktop for now. */
+    private val soundFrom: () -> Map<String, String> = { emptyMap() },
+    /** YouTube's loudness figure for a form (the recording heard); null: falls back to [youtubeLoudness]. */
+    private val youtubeLoudnessForForm: ((String, Song) -> Float?)? = null,
 ) : PlayerController, Closeable {
     val engine = AudioEngine(output)
     /** Mix it yourself's parts, for its editor (desktop.ui.mix): where transitions are kept, the scans, the opener. */
@@ -241,6 +253,24 @@ class DesktopPlayer(
     private var speedNow = 1.0
     /** Each key's leveling gain (dB), as last set. */
     private val keyGainDb = HashMap<Long, Float>()
+    /** Songs seen by id, for resolving a matched local file on demand (its metadata is needed, the match is never cached). */
+    private val knownSongs = ConcurrentHashMap<String, Song>()
+    /** The form-aware loudness index over [loudness]'s figures (picked version, matched file, soundFrom). */
+    private val loudnessIndex: Loudness by lazy {
+        loudness.index(
+            pickedOf = pickedOf,
+            fileMatchedId = { id -> matchedForm(id) },
+            soundFrom = runCatching { soundFrom() }.getOrDefault(emptyMap()),
+        )
+    }
+    /** The 20 s catch-up window (first-play measured figure) and the current form's listen state. */
+    private val catchUp = LoudnessCatchUp()
+    private var heardForm: String? = null
+    private var heardFormAt = 0L
+    private var normalizeGainDb = 0f
+    private var normalizeAskedFor = -1L
+    private val youtubeAsking = ConcurrentHashMap.newKeySet<String>()
+    private enum class GainReason { FORM, FIGURE, SETTINGS, PREPARED }
 
     /** Each music video's song as looked up (null: it has none), so a video is asked about once. */
     private val videoSongs = ConcurrentHashMap<String, java.util.Optional<Song>>()
@@ -279,6 +309,7 @@ class DesktopPlayer(
         engine.volume = initialVolume
         applied = prefs()
         applyEffects(applied)
+        applyVolumePrefs(applied)
         for (d in engine.decks) {
             d.trim.kindOf = { key -> keySong[key]?.let { applied.silenceOf(it) } ?: SilenceTrim.Kind.NONE }
             d.trim.lengthUsOf = { key -> keyLengthUs[key] ?: 0L }
@@ -305,9 +336,20 @@ class DesktopPlayer(
             }
             override fun onMeasured(deck: Deck, key: Long, loudness: Measured) {
                 val song = keySong[key] ?: return
-                if (song.isLive || song.id.isBlank()) return
-                this@DesktopPlayer.loudness.putMeasured(song.id, loudness)
-                post { diag("measured ${song.id}: %.1f LUFS, peak %s dBFS".format(loudness.lufs, loudness.peakDb?.let { "%.1f".format(it) } ?: "?")) }
+                if (song.isLive || song.isEpisode || song.isRss || song.id.isBlank()) return
+                post {
+                    val s = keySong[key] ?: song
+                    if (s.isLive || s.isEpisode || s.isRss || s.id.isBlank()) return@post
+                    rememberMatched(s)
+                    val form = loudnessIndex.formId(s.id)
+                    this@DesktopPlayer.loudness.putMeasured(form, loudness)
+                    diag("measured $form: %.1f LUFS, peak %s dBFS".format(loudness.lufs, loudness.peakDb?.let { "%.1f".format(it) } ?: "?"))
+                    // A measured figure landing while the form is still in its catch-up window sets its volume.
+                    if (currentKey >= 0) {
+                        keySong[currentKey]?.let { cur -> if (loudnessIndex.formId(cur.id) == form) applyLevel(currentKey, GainReason.FIGURE) }
+                    }
+                    prepared?.let { p -> keySong[p.key]?.let { ps -> if (loudnessIndex.formId(ps.id) == form) applyLevel(p.key, GainReason.PREPARED) } }
+                }
             }
         }
         engine.decks.forEach { it.listener = deckListener }
@@ -368,6 +410,7 @@ class DesktopPlayer(
         val wasEmpty = queue.current == null
         if (wasEmpty) failuresInARow = 0
         if (pr.addToQueue == AddToQueue.NEXT_IN_ORDER) queue.addInOrder(allowed) else queue.add(allowed)
+        allowed.forEach(::rememberMatched)
         if (wasEmpty && queue.current != null) startCurrent(0, play = true) else { refreshNext(); publish() }
     }
 
@@ -375,6 +418,7 @@ class DesktopPlayer(
         settleStart(queueOnly = true)
         val wasEmpty = queue.current == null
         queue.addAutoplay(songs)
+        songs.forEach(::rememberMatched)
         if (wasEmpty && queue.current != null) startCurrent(0, play = true) else { refreshNext(); publish() }
     }
 
@@ -584,11 +628,14 @@ class DesktopPlayer(
         refreshNext(); publish()
     }
 
-    /** A song's scan came in ([SongScanner.onScanned]): DJ mode may order it in now. */
+    /**
+     * A song's scan came in ([SongScanner.onScanned]): its measured loudness may still be in the form's catch-up window
+     * (first play lands at the same level as every later one), and DJ mode may order it in now.
+     */
     fun scanLanded() = post {
-        if (!djOn) return@post
-        djResequence()
-        publish()
+        if (currentKey >= 0) applyLevel(currentKey, GainReason.FIGURE)
+        prepared?.let { if (it.key != currentKey) applyLevel(it.key, GainReason.PREPARED) }
+        if (djOn) { djResequence(); publish() }
     }
 
     /** DJ mode: the playing song and those ahead asked to be scanned, and put in order as far as they're known. */
@@ -785,11 +832,14 @@ class DesktopPlayer(
 
     private fun restoreLocked(info: ResumeInfo) {
         pendingStart = null
+        info.songs.forEach(::rememberMatched)
         queue.restore(info.songs, info.index, info.shuffle, info.order)
-        source = QueueSource.NONE
+        source = info.source
         smart = false
         queue.repeat = info.repeat
         failuresInARow = 0
+        heardForm = null; heardFormAt = 0L; normalizeGainDb = 0f; catchUp.start(null, 0L); normalizeAskedFor = -1L
+        keyGainDb.clear()
         engine.volume = info.volume.coerceIn(0f, 1f)
         // Left at its very end: from its start, else Play would only end it again.
         val endMs = (queue.current?.song?.durationSec ?: 0) * 1000L
@@ -863,7 +913,29 @@ class DesktopPlayer(
         queue.entries.getOrNull(queue.indexOf(uid))?.song?.let { s ->
             keySong[key] = s
             if (s.durationSec > 0) keyLengthUs[key] = s.durationSec * 1_000_000L
+            rememberMatched(s)
         }
+    }
+
+    /** Keeps [song]'s metadata by id so a later matched-file lookup works even when only its id is known. */
+    private fun rememberMatched(song: Song) {
+        if (song.id.isNotBlank()) knownSongs[song.id] = song
+    }
+
+    private fun lookupSong(id: String): Song? =
+        knownSongs[id] ?: runCatching { songOf(id) }.getOrNull()?.also { knownSongs[id] = it }
+
+    /** Resolves the local file matched to [id] from the current matcher, never from a stale cache. */
+    private fun matchedForm(id: String): String? {
+        val song = lookupSong(id) ?: return null
+        if (song.isLocal || song.isLive || song.isEpisode || song.isRss || song.id.isBlank()) return null
+        return runCatching { fileMatchedOf(song) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /** The form id ([Loudness.formId]) for [songId]: the recording actually heard (picked version, matched file…). */
+    fun formIdOf(songId: String): String {
+        if (songId.isNotBlank() && !knownSongs.containsKey(songId)) lookupSong(songId)
+        return loudnessIndex.formId(songId)
     }
 
     private fun playLocked() {
@@ -896,6 +968,7 @@ class DesktopPlayer(
     private fun swapped(uid: Long, key: Long, song: Song) {
         queue.replaceSong(uid, song)
         keySong[key] = song
+        rememberMatched(song)
         if (song.durationSec > 0 && !keyLengthUs.containsKey(key)) keyLengthUs[key] = song.durationSec * 1_000_000L
         diag("playing the song ${song.id} for its video")
         publish()
@@ -1009,6 +1082,7 @@ class DesktopPlayer(
         smart = mode == ShuffleMode.SMART
         smartLookedAt = -1
         failuresInARow = 0
+        songs.forEach(::rememberMatched)
         queue.set(songs, start, shuffled)
         queueKey++
         if (note != null) error = note
@@ -1047,6 +1121,7 @@ class DesktopPlayer(
     private fun settingsChanged(old: PlayerPrefs, now: PlayerPrefs) {
         applied = now
         if (old.eq != now.eq || old.spatial != now.spatial || old.spatialAmount != now.spatialAmount) applyEffects(now)
+        if (old.volumeControl != now.volumeControl || old.appVolume != now.appVolume) applyVolumePrefs(now)
         val song = queue.current?.song
         val chain = old.speedOf(song) != now.speedOf(song) || old.silenceOn != now.silenceOn || old.skipSilence != now.skipSilence ||
             old.skipSilenceEpisodes != now.skipSilenceEpisodes
@@ -1067,43 +1142,160 @@ class DesktopPlayer(
             cancelPrepared()
         }
         if (old.normalize != now.normalize || old.normalizeTarget != now.normalizeTarget || old.normalizeAlbums != now.normalizeAlbums) {
-            if (currentKey >= 0) applyLevel(currentKey, midSong = true)
-            prepared?.let { applyLevel(it.key, midSong = false) }
+            normalizeAskedFor = -1L
+            if (currentKey >= 0) applyLevel(currentKey, GainReason.SETTINGS)
+            prepared?.let { applyLevel(it.key, GainReason.PREPARED) }
         }
     }
 
     /**
-     * Volume leveling for [key] (its song): the phone's normalizationGain. [midSong]: once the song is under way, a
-     * change eases in over two seconds, and one under 1.5 dB isn't made at all.
+     * Prism's own volume setting (`app_volume`): on a computer the listener's volume is always Prism's own (the stored
+     * `volume_control` is kept for backup/sync only), so the phone's `NormalizerProcessor.appVolume` is the setting's
+     * squared value whatever the stored choice says; the desktop's own slider always composes too.
      */
-    private fun applyLevel(key: Long, midSong: Boolean) {
-        val song = keySong[key] ?: return
-        val pr = applied
-        val album = if (pr.normalizeAlbums && source.kind == QueueSource.Kind.ALBUM) song.album?.id?.let { id ->
-            Leveling.album(queue.entries.map { it.song }.filter { it.album?.id == id }.map { loudness.measured(it.id) })
-        } else null
-        val db = Leveling.gainDb(pr.normalize, pr.normalizeTarget.toFloat(), loudness.measured(song.id), loudness.youtube(song.id), album)
-        val underWay = midSong && key == currentKey && playWhenReady && positionNowLocked() > 400
-        val was = keyGainDb[key]
-        if (underWay && was != null && kotlin.math.abs(db - was) < MIN_MIDSONG_CHANGE_DB) return
-        keyGainDb[key] = db
-        engine.setSongGain(key, db, if (underWay) 2f else 0.1f)
-        if (db != was) diag("leveling ${song.id}: %.1f dB".format(db))
+    private fun applyVolumePrefs(pr: PlayerPrefs) {
+        engine.appVolume = NormalizerStage.volumeFor(pr.appVolume)
     }
 
-    /** Asks YouTube's loudness figure for [key]'s song when leveling needs one; it's put on while the song is still starting. */
-    private fun askLoudness(key: Long) {
+    /** What "Albums as they are" groups songs by: the album id, or (a local album) its title and artist, lowercased. */
+    private fun albumKey(song: Song): String? = song.album?.let { a ->
+        a.id?.takeIf { it.isNotBlank() } ?: "${song.primaryArtist}\u0000${a.title}".lowercase()
+    }
+
+    /**
+     * The album's normalization figure for [song] among the queue's songs, or null: only with "Albums as they are" on
+     * an album queue. Each song is heard as its form ([Loudness.formId]); unmeasured forms are left out (so an
+     * unmeasured song plays its own/0 dB until measured), the loudest current measured LUFS wins, and its peak is null
+     * if any measured form lacks one (the phone's albumLoudness).
+     */
+    private fun albumLoudness(pr: PlayerPrefs, song: Song): Pair<Float, Float?>? {
+        if (!pr.normalizeAlbums || source.kind != QueueSource.Kind.ALBUM) return null
+        val album = albumKey(song) ?: return null
+        fun current(id: String): Float? = loudnessIndex.measured(id)?.takeIf { loudnessIndex.measuredCurrent(id) && it.isFinite() }
+        fun heardAs(s: Song): String? {
+            rememberMatched(s)
+            val form = loudnessIndex.formId(s.id)
+            return if (current(form) != null) form else null
+        }
+        val forms = queue.entries.map { it.song }.filter { albumKey(it) == album }.mapNotNull(::heardAs)
+        val loudest = forms.mapNotNull { current(it) }.maxOrNull() ?: return null
+        val peaks = forms.map { loudnessIndex.peak(it) }
+        return loudest to (if (null in peaks) null else peaks.maxOf { it!! })
+    }
+
+    /**
+     * Volume leveling for [key] (its song), the phone's normalizationGain: its form's figure (measured best, YouTube's
+     * until then), or with "Albums as they are" its album's. A form starting gets its gain at once (0.1 s glide before
+     * its sound is under way); a better figure landing within [CATCHUP_MS] takes over once (gliding over
+     * [CATCHUP_GLIDE_SEC]); a setting change or a figure late in the song only moves the level when it's worth hearing
+     * (>= [MIN_MIDSONG_CHANGE_DB]) and then over two seconds.
+     */
+    private fun applyLevel(key: Long, reason: GainReason) {
         val song = keySong[key] ?: return
-        if (!applied.normalize || song.isLive || song.id.isBlank() || loudness.measured(song.id) != null || loudness.youtube(song.id) != null) return
+        val pr = applied
+        rememberMatched(song)
+        val form = loudnessIndex.formId(song.id)
+        val target = pr.normalizeTarget.toFloat()
+        val figure = loudnessIndex.figure(song.id, null, target)
+        val album = albumLoudness(pr, song)
+        val gain = when {
+            !pr.normalize -> 0f
+            album != null -> Leveling.gainFor(target, album.first, album.second)
+            else -> figure.gainDb
+        }
+        // The next song (prepared ahead): its own gain ready on the engine, no catch-up state for the current listen.
+        if (key != currentKey) {
+            val was = keyGainDb[key]
+            if (was == gain) return
+            keyGainDb[key] = gain
+            engine.setSongGain(key, gain, 0.1f)
+            if (gain != was) diag("leveling $form (next): %.1f dB (${if (album != null) "album" else figure.source.label})")
+            return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (reason == GainReason.FORM || form != heardForm) {
+            heardForm = form
+            heardFormAt = now
+            catchUp.start(form, now)
+        }
+        val underWay = playWhenReady && positionNowLocked() > 400
+        val was = keyGainDb[key]
+        val currentDb = was ?: normalizeGainDb
+        val elapsed = now - heardFormAt
+        // A better figure still moves the volume once, in the form's first CATCHUP_MS; a setting changed later eases in
+        // over two seconds when it's worth hearing; and one that isn't worth hearing mid-form is left alone.
+        val catchUpWanted = reason == GainReason.FIGURE && elapsed >= SETTLE_MS && catchUp.wants(form, figure, normalizeGainDb, now)
+        val apply = when (reason) {
+            GainReason.FORM -> true
+            GainReason.PREPARED -> false
+            GainReason.SETTINGS -> !(underWay && kotlin.math.abs(gain - currentDb) < MIN_MIDSONG_CHANGE_DB)
+            GainReason.FIGURE -> if (elapsed >= SETTLE_MS) catchUpWanted
+                else !(underWay && kotlin.math.abs(gain - currentDb) < MIN_MIDSONG_CHANGE_DB)
+        }
+        if (!apply) return
+        val glide = when {
+            !underWay -> 0.1f
+            catchUpWanted -> CATCHUP_GLIDE_SEC
+            else -> 2f
+        }
+        keyGainDb[key] = gain
+        engine.setSongGain(key, gain, glide)
+        if (catchUpWanted) catchUp.took(form, figure) else catchUp.note(form, figure)
+        normalizeGainDb = gain
+        if (gain != was) diag("leveling $form: %.1f dB (${if (album != null) "the album's" else figure.source.label})")
+    }
+
+    /** Opens a form's listen window (a new song joined gaplessly, without a flush): its catch-up clock starts here. */
+    private fun startListen(key: Long) {
+        val song = keySong[key] ?: return
+        rememberMatched(song)
+        val form = loudnessIndex.formId(song.id)
+        val now = android.os.SystemClock.elapsedRealtime()
+        heardForm = form
+        heardFormAt = now
+        catchUp.start(form, now)
+        val figure = loudnessIndex.figure(song.id, null, applied.normalizeTarget.toFloat())
+        catchUp.note(form, figure)
+        normalizeGainDb = keyGainDb[key] ?: 0f
+    }
+
+    /** The form's YouTube figure: the form itself when the opener can ask for it, else the song's (compatibility). */
+    private fun youtubeFor(form: String, song: Song): Float? =
+        youtubeLoudnessForForm?.let { runCatching { it(form, song) }.getOrNull() } ?: youtubeLoudness(song)
+
+    /**
+     * Asks YouTube's loudness figure for [form] when leveling has no measured figure for it yet; the result is filed
+     * under the form and applied to the current/prepared song while its catch-up window allows (or as its start level).
+     */
+    private fun requestYoutube(form: String, song: Song) {
+        if (form.isBlank() || song.isLive || song.isEpisode || song.isRss) return
+        if (loudnessIndex.isLocal(form) || loudnessIndex.hasYoutube(form) || loudnessIndex.measured(form) != null) return
+        if (!youtubeAsking.add(form)) return
         extras.execute {
-            val db = runCatching { youtubeLoudness(song) }.getOrNull() ?: return@execute
-            loudness.putYouTube(song.id, db)
-            post {
-                // A song well under way keeps its level (the phone's SETTLE_MS).
-                if (key == currentKey && positionNowLocked() > SETTLE_MS) return@post
-                if (key == currentKey || key == prepared?.key) applyLevel(key, midSong = key == currentKey)
+            try {
+                val db = runCatching { youtubeFor(form, song) }.getOrNull()?.takeIf { it.isFinite() } ?: return@execute
+                loudness.putYouTube(form, db)
+                post {
+                    if (currentKey >= 0) {
+                        keySong[currentKey]?.let { cur ->
+                            if (loudnessIndex.formId(cur.id) == form) applyLevel(currentKey, GainReason.FIGURE)
+                        }
+                    }
+                    prepared?.let { p ->
+                        keySong[p.key]?.let { ps -> if (loudnessIndex.formId(ps.id) == form) applyLevel(p.key, GainReason.PREPARED) }
+                    }
+                }
+            } finally {
+                youtubeAsking.remove(form)
             }
         }
+    }
+
+    /** Asks YouTube's loudness figure for [key]'s song/form when leveling needs one. */
+    private fun askLoudness(key: Long) {
+        val song = keySong[key] ?: return
+        if (!applied.normalize || song.isLive || song.isEpisode || song.isRss || song.id.isBlank()) return
+        requestYoutube(loudnessIndex.formId(song.id), song)
     }
 
     /**
@@ -1187,7 +1379,7 @@ class DesktopPlayer(
             format = t.format
             if (offlineSaid) { offlineSaid = false; error = null }
             t.decoder.durationUs.takeIf { it > 0 }?.let { durationMs = it / 1000; keyLengthUs[key] = it }
-            applyLevel(key, midSong = false)
+            applyLevel(key, GainReason.FORM)
             askLoudness(key)
             deck.load(t)
             val run = skipRun
@@ -1614,7 +1806,7 @@ class DesktopPlayer(
                 r.onSuccess { t ->
                     p.track = t
                     t.decoder.durationUs.takeIf { it > 0 }?.let { keyLengthUs[key] = it }
-                    applyLevel(key, midSong = false)
+                    applyLevel(key, GainReason.PREPARED)
                     askLoudness(key)
                     if (plan != null) armEndBlend(p, t, plan) else deck.setNext(t)
                 }
@@ -1736,6 +1928,36 @@ class DesktopPlayer(
         return pr
     }
 
+    /**
+     * Scans ahead for Normalize: the form heard now, the next few in play order ([NORMALIZE_QUEUE_AHEAD]) and, with
+     * "Albums as they are" on an album queue, every song of that album. YouTube's figure is prefetched for the forms
+     * ahead that have no measurement yet (the current and prepared forms ask beside their opening).
+     */
+    private fun requestNormalizeScans() {
+        val cur = queue.current?.song ?: return
+        val targets = LinkedHashMap<String, Song>()
+        fun add(s: Song) {
+            if (s.id.isBlank() || s.isLive || s.isEpisode || s.isRss) return
+            rememberMatched(s)
+            targets.putIfAbsent(s.id, s)
+        }
+        add(cur)
+        queue.ahead().take(NORMALIZE_QUEUE_AHEAD).forEach { queue.entries.getOrNull(it)?.song?.let(::add) }
+        if (applied.normalizeAlbums && source.kind == QueueSource.Kind.ALBUM) {
+            val key = albumKey(cur)
+            if (key != null) queue.entries.map { it.song }.filter { albumKey(it) == key }.forEach(::add)
+        }
+        if (targets.isEmpty()) return
+        runCatching { scans?.want(targets.values.toList(), false) }
+        val currentForm = loudnessIndex.formId(cur.id)
+        val preparedForm = prepared?.let { p -> keySong[p.key]?.let { loudnessIndex.formId(it.id) } }
+        for (s in targets.values) {
+            val form = loudnessIndex.formId(s.id)
+            if (form == currentForm || form == preparedForm) continue
+            requestYoutube(form, s)
+        }
+    }
+
     private fun tick() {
         freshPrefs()
         // Smart Shuffle looks ahead once for each song that plays.
@@ -1766,6 +1988,12 @@ class DesktopPlayer(
             scanAskedFor = currentUid
             val songs = listOfNotNull(queue.current?.song, queue.nextIndex(auto = true)?.let { queue.entries.getOrNull(it)?.song })
             runCatching { scans?.want(songs, false) }
+        }
+        // Normalize measures the form heard and the queue ahead (and the whole album with "Albums as they are"), once
+        // per song; YouTube's figure for the forms ahead is prefetched too.
+        if (applied.normalize && t != null && currentUid != normalizeAskedFor) {
+            normalizeAskedFor = currentUid
+            requestNormalizeScans()
         }
         // Casting or Sing came on with a blend armed and not yet heard: it won't be (the next song opens afresh, gapless).
         if (blendsHeld && prepared?.blend != null && !engine.blendHeard) { diag("no blend: casting or singing"); cancelPrepared() }
@@ -1802,6 +2030,8 @@ class DesktopPlayer(
         format = currentTrack?.format
         durationMs = currentTrack?.decoder?.durationUs?.takeIf { it > 0 }?.div(1000) ?: (queue.current!!.song.durationSec * 1000L)
         error = null
+        // A gapless join is a new listen of a new form: its catch-up window opens here.
+        startListen(key)
         diag("now playing ${queue.current?.song?.id} (gapless)")
     }
 
@@ -1847,7 +2077,7 @@ class DesktopPlayer(
             deck.readyFrames == 0 && (recovering || !deck.drained))
         val blendNow = engine.blendNow
         // (Before the state: whoever waits for the queue to be there, a party about to keep it, reads this next.)
-        resumeInfo = ResumeInfo(queue.songs(), queue.index, positionMs, queue.shuffle, queue.playOrder(), repeatAfter ?: queue.repeat, engine.volume)
+        resumeInfo = ResumeInfo(queue.songs(), queue.index, positionMs, queue.shuffle, queue.playOrder(), repeatAfter ?: queue.repeat, engine.volume, source)
         _state.value = PlayerState(
             queue = queue.songs(),
             index = queue.index,
@@ -1877,6 +2107,7 @@ class DesktopPlayer(
             mixWhy = mixWhy,
             djOn = djOn,
             djProgress = djProgress(),
+            queueSource = source,
         )
         if (placing > 0) { placed += placing; placing = 0 }
     }
@@ -1912,6 +2143,8 @@ class DesktopPlayer(
         const val BEAT_SETTLE_MS = 4_000L
         /** Mid-song, a smaller change of level isn't worth one heard (the phone's MIN_MIDSONG_CHANGE_DB). */
         const val MIN_MIDSONG_CHANGE_DB = 1.5f
+        /** Queued songs ahead Normalize measures (the phone's QUEUE_AHEAD). */
+        const val NORMALIZE_QUEUE_AHEAD = 3
 
         /** What a new queue is, for [carryShuffle] (the phone's StartKind, without DJ sets and videos). */
         enum class StartKind { LIST, SINGLE, RADIO, SPOKEN }

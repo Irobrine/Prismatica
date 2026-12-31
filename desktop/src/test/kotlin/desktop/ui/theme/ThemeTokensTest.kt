@@ -1,32 +1,59 @@
 package desktop.ui.theme
 
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import com.prism.music.FONT_FILES
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.ColorSource
+import com.prism.music.data.prefs.ContrastLevel
 import com.prism.music.data.prefs.CoverShape
+import com.prism.music.data.prefs.DesignLanguage
 import com.prism.music.data.prefs.FontChoice
+import com.prism.music.data.prefs.MaterialPalette
+import com.prism.music.data.prefs.SchemeFamily
 import com.prism.music.data.prefs.SettingsRepository
 import com.prism.music.data.prefs.ThemeMode
 import com.prism.music.data.prefs.TitleSize
 import com.prism.music.ui.theme.AppFonts
+import com.prism.music.ui.theme.LocalUi
+import com.prism.music.ui.theme.MaterialYou
+import com.prism.music.ui.theme.PrismTokens
 import com.prism.music.ui.theme.PrismUi
+import com.prism.music.ui.theme.Schemes
+import com.prism.music.ui.theme.SpectrumPresets
+import com.prism.music.ui.theme.ThemeColors
+import com.prism.music.ui.theme.contrastRatio
+import com.prism.music.ui.theme.seedFor
+import com.prism.music.ui.theme.solidIsDark
+import com.prism.music.ui.theme.solidScheme
 import com.prism.music.ui.theme.themeColors
 import desktop.test.TestSettings
+import desktop.ui.shared.LocalDesktopThemeParts
+import desktop.ui.shared.solidPageTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -159,5 +186,308 @@ class ThemeTokensTest {
         rule.waitForIdle()
         assertEquals(s, seen)
         assertEquals(true, phoneDark)
+    }
+
+    @Test
+    fun materialYouSetsTokensAndTones() {
+        val s = AppSettings().copy(
+            themeMode = ThemeMode.LIGHT, accent = 0xFF2E7D32.toInt(),
+            shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU),
+        )
+        var scheme: ColorScheme? = null
+        var theme: ThemeColors? = null
+        var ui: PrismUi? = null
+        rule.setContent {
+            PrismDesktopTheme(settings = s, systemDark = false) {
+                scheme = MaterialTheme.colorScheme
+                theme = LocalDesktopThemeParts.current?.theme
+                ui = LocalUi.current
+            }
+        }
+        rule.waitForIdle()
+        val sc = scheme!!
+        val th = theme!!
+        assertTrue(PrismTokens.material)
+        assertTrue(PrismTokens.white)
+        assertEquals(sc.primary, PrismTokens.whiteAccent?.now)
+        assertEquals(
+            listOf(sc.primary, sc.secondary, sc.tertiary, sc.primaryContainer, sc.secondaryContainer, sc.tertiaryContainer, sc.outlineVariant),
+            PrismTokens.materialHues,
+        )
+        assertEquals(
+            listOf(sc.onPrimary, sc.onSecondary, sc.onTertiary, sc.onPrimaryContainer, sc.onSecondaryContainer, sc.onTertiaryContainer, sc.onSurfaceVariant),
+            PrismTokens.materialOnHues,
+        )
+        assertEquals(sc.tertiary, PrismTokens.materialTertiary)
+        assertEquals(sc.primary, PrismTokens.hue(0))
+        assertEquals(sc.secondary, PrismTokens.hue(1))
+        assertEquals(sc.tertiary, PrismTokens.hue(2))
+        assertEquals(sc.onPrimary, PrismTokens.onHue(0))
+        assertEquals(listOf(0f to sc.primary, 1f to sc.primary), PrismTokens.spectrumColors(true))
+        assertEquals(sc.primary, PrismTokens.spectrumAt(0f))
+        assertEquals(sc.tertiary, PrismTokens.spectrumAt(1f))
+        assertTrue(th.material)
+        assertEquals(sc.onSurfaceVariant, th.ink2)
+        assertEquals(sc.onSurfaceVariant, th.ink3)
+        assertEquals(sc.outlineVariant, th.line)
+        assertEquals(true, ui!!.material)
+        // The desktop's own tokens are Material's roles, not Prism's translucent ink.
+        assertEquals(sc.background, th.scheme.background)
+        val colors = desktopColorsOf(th, Color(s.accent))
+        assertEquals(sc.onSurfaceVariant, colors.navText)
+        assertEquals(sc.secondaryContainer, colors.navActiveBg)
+        assertEquals(sc.onSecondaryContainer, colors.navActiveText)
+        assertEquals(sc.secondaryContainer, colors.chipActiveBg)
+        assertEquals(sc.onSecondaryContainer, colors.chipActiveText)
+        assertEquals(sc.primary, colors.likeActive)
+    }
+
+    @Test
+    fun namedSchemeLightAndWhiteFollowScheme() {
+        val variant = SchemeFamily.CATPPUCCIN.forMode(true, "mocha")!!
+        val s = AppSettings().copy(
+            themeMode = ThemeMode.DARK, accent = variant.accent.toInt(),
+            shapes = AppSettings().shapes.copy(design = DesignLanguage.PRISM, scheme = SchemeFamily.CATPPUCCIN, schemeVariant = "mocha"),
+        )
+        var scheme: ColorScheme? = null
+        var theme: ThemeColors? = null
+        rule.setContent {
+            PrismDesktopTheme(settings = s, systemDark = false) {
+                scheme = MaterialTheme.colorScheme
+                theme = LocalDesktopThemeParts.current?.theme
+            }
+        }
+        rule.waitForIdle()
+        val expectedLight = Schemes.light(variant)
+        val th = theme!!
+        assertFalse(PrismTokens.material)
+        assertFalse(PrismTokens.white)
+        assertNull(PrismTokens.whiteAccent)
+        assertEquals(expectedLight.colors, PrismTokens.light.colors)
+        assertEquals(expectedLight.ring, PrismTokens.light.ring)
+        assertEquals(Color(variant.background.toInt()), th.scheme.background)
+        assertEquals(Color(variant.background.toInt()), scheme!!.background)
+        assertEquals(expectedLight.colors.map { it.second }, PrismTokens.spectrumColors(true).map { it.second })
+        assertNotEquals(SpectrumPresets.PRISM_LIGHT.colors, PrismTokens.light.colors)
+        assertFalse(th.white)
+        // Named scheme inside Material You: Material shapes/type with the scheme's own pages, ink and light.
+        assertFalse(PrismTokens.material)
+    }
+
+    @Test
+    fun namedSchemeInsideMaterialYouKeepsNamedColors() {
+        val variant = SchemeFamily.CATPPUCCIN.forMode(true, "mocha")!!
+        val s = AppSettings().copy(
+            themeMode = ThemeMode.DARK, accent = variant.accent.toInt(),
+            shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU, scheme = SchemeFamily.CATPPUCCIN, schemeVariant = "mocha"),
+        )
+        var scheme: ColorScheme? = null
+        var theme: ThemeColors? = null
+        rule.setContent {
+            PrismDesktopTheme(settings = s, systemDark = false) {
+                scheme = MaterialTheme.colorScheme
+                theme = LocalDesktopThemeParts.current?.theme
+            }
+        }
+        rule.waitForIdle()
+        val expectedLight = Schemes.light(variant)
+        val th = theme!!
+        assertTrue(PrismTokens.material)
+        assertTrue(th.material)
+        assertFalse(PrismTokens.white)
+        assertFalse(th.white)
+        assertNull(PrismTokens.whiteAccent)
+        assertEquals(expectedLight.colors, PrismTokens.light.colors)
+        assertEquals(Color(variant.background.toInt()), scheme!!.background)
+        assertEquals(expectedLight.colors.map { it.second }, PrismTokens.spectrumColors(true).map { it.second })
+        assertEquals(
+            listOf(scheme!!.primary, scheme!!.secondary, scheme!!.tertiary, scheme!!.primaryContainer, scheme!!.secondaryContainer, scheme!!.tertiaryContainer, scheme!!.outlineVariant),
+            PrismTokens.materialHues,
+        )
+    }
+
+    @Test
+    fun materialYouTypographyAndShapeSwitchImmediately() {
+        val state = mutableStateOf(AppSettings().copy(themeMode = ThemeMode.LIGHT))
+        var bodySize: TextUnit? = null
+        var bodyLine: TextUnit? = null
+        var materialFlag: Boolean? = null
+        var cardShape: Shape? = null
+        var tokensMaterial: Boolean? = null
+        rule.setContent {
+            PrismDesktopTheme(settings = state.value, systemDark = false) {
+                val t = MaterialTheme.typography
+                bodySize = t.bodyLarge.fontSize
+                bodyLine = t.bodyLarge.lineHeight
+                materialFlag = LocalUi.current.material
+                cardShape = PrismDesktopTheme.shapes.card
+                tokensMaterial = PrismTokens.material
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(22.sp, bodyLine)
+        assertEquals(false, materialFlag)
+        assertEquals(false, tokensMaterial)
+        val prismCard = PrismUi.from(state.value).card
+        assertEquals(prismCard, cardShape)
+
+        state.value = state.value.copy(shapes = state.value.shapes.copy(design = DesignLanguage.MATERIAL_YOU))
+        rule.waitForIdle()
+        assertEquals(true, materialFlag)
+        assertEquals(true, tokensMaterial)
+        // Material 3's type scale: bodyLarge is 16 sp on 24 sp (Prism's is on 22 sp until the design changes).
+        val materialType = MaterialYou.typography(AppFonts.family(FontChoice.PRISM))
+        assertEquals(materialType.bodyLarge.fontSize, bodySize)
+        assertEquals(materialType.bodyLarge.lineHeight, bodyLine)
+        assertEquals(24.sp, bodyLine)
+        val materialUi = PrismUi.from(state.value)
+        assertEquals(materialUi.card, cardShape)
+        assertEquals(RoundedCornerShape(materialUi.m(16.dp)), cardShape)
+
+        state.value = state.value.copy(shapes = state.value.shapes.copy(design = DesignLanguage.PRISM))
+        rule.waitForIdle()
+        assertEquals(false, materialFlag)
+        assertEquals(22.sp, bodyLine)
+        assertEquals(prismCard, cardShape)
+    }
+
+    @Test
+    fun coverLightUpdatesThemeWithoutNewSeed() {
+        val before = SpectrumPresets.coverStops
+        try {
+            SpectrumPresets.coverStops = emptyList()
+            val s = AppSettings().copy(
+                themeMode = ThemeMode.DARK, colorSource = ColorSource.CUSTOM, accent = 0xFF3A86FF.toInt(),
+                spectrumPreset = SpectrumPresets.COVER,
+            )
+            var spectrum: List<Color>? = null
+            rule.setContent {
+                PrismDesktopTheme(settings = s, systemDark = false) { spectrum = PrismDesktopTheme.colors.spectrum }
+            }
+            rule.waitForIdle()
+            val initialLight = PrismTokens.light
+            val initialSpectrum = spectrum!!.toList()
+            val stops = listOf(0xFFFF0000.toInt(), 0xFF0000FF.toInt())
+            SpectrumPresets.coverStops = stops
+            rule.waitUntil(5_000) { PrismTokens.light.colors != initialLight.colors }
+            rule.waitUntil(5_000) { spectrum!!.toList() != initialSpectrum }
+            val expected = SpectrumPresets.light("CUSTOM", stops, false)
+            assertEquals(expected.colors, PrismTokens.light.colors)
+            assertEquals(expected.colors.map { it.second }, spectrum!!.take(expected.colors.size).map { it })
+        } finally {
+            SpectrumPresets.coverStops = before
+        }
+    }
+
+    @Test
+    fun solidPagePreservesMaterialRoles() {
+        val s = AppSettings().copy(shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU))
+        val base = themeColors(s, false, Color(s.accent), null)
+        val solid = Color(0xFF102030)
+        val scheme = solidScheme(base.scheme, solid, 4.5f)
+        val solidTheme = solidPageTheme(base, scheme, solidIsDark(solid))
+        assertTrue(solidTheme.material)
+        assertEquals(solid, solidTheme.scheme.background)
+        assertEquals(base.light, solidTheme.light)
+        assertEquals(base.white, solidTheme.white)
+        assertEquals(base.settings, solidTheme.settings)
+        assertNotNull(solidTheme.whiteAccent)
+        assertEquals(scheme.primary, solidTheme.whiteAccent?.now)
+        // A named scheme's light survives the swap too.
+        val named = AppSettings().copy(shapes = s.shapes.copy(scheme = SchemeFamily.CATPPUCCIN, schemeVariant = "latte"))
+        val namedBase = themeColors(named, false, Color(named.accent), null)
+        val kept = solidPageTheme(namedBase, scheme, solidIsDark(solid))
+        assertTrue(kept.material)
+        assertEquals(namedBase.light, kept.light)
+        assertEquals(scheme.primary, kept.whiteAccent?.now)
+        // Prism design with a named scheme keeps no Material accent (its named light survives).
+        val prismNamed = AppSettings().copy(shapes = s.shapes.copy(design = DesignLanguage.PRISM, scheme = SchemeFamily.CATPPUCCIN, schemeVariant = "latte"))
+        val prismBase = themeColors(prismNamed, false, Color(prismNamed.accent), null)
+        val prismKept = solidPageTheme(prismBase, scheme, solidIsDark(solid))
+        assertFalse(prismKept.material)
+        assertEquals(prismBase.light, prismKept.light)
+        assertNull(prismKept.whiteAccent)
+    }
+
+    @Test
+    fun materialYouAndNamedSchemesKeepReadableContrast() {
+        val cases = listOf(
+            AppSettings().copy(themeMode = ThemeMode.LIGHT, shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU)),
+            AppSettings().copy(themeMode = ThemeMode.DARK, shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU)),
+            // Picking a named scheme also sets its signature accent (SettingsRepository.setScheme).
+            AppSettings().copy(
+                themeMode = ThemeMode.LIGHT, accent = SchemeFamily.CATPPUCCIN.forMode(false, "latte")!!.accent.toInt(),
+                shapes = AppSettings().shapes.copy(scheme = SchemeFamily.CATPPUCCIN, schemeVariant = "latte"),
+            ),
+            AppSettings().copy(
+                themeMode = ThemeMode.DARK, accent = SchemeFamily.CATPPUCCIN.forMode(true, "mocha")!!.accent.toInt(),
+                shapes = AppSettings().shapes.copy(scheme = SchemeFamily.CATPPUCCIN, schemeVariant = "mocha"),
+            ),
+            AppSettings().copy(
+                themeMode = ThemeMode.DARK, contrast = ContrastLevel.HIGH,
+                shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU, palette = MaterialPalette.VIBRANT),
+            ),
+        )
+        for (s in cases) {
+            val dark = s.themeMode == ThemeMode.DARK
+            val theme = themeColors(s, dark, Color(s.accent), null)
+            val c = desktopColorsOf(theme, Color(s.accent))
+            val label = "${s.shapes.design}/${s.shapes.scheme}/${s.themeMode}/${s.contrast}"
+            val bg = c.material.background
+            fun ok(name: String, fg: Color, on: Color, min: Float = 4.5f) =
+                assertTrue("$label $name: ${contrastRatio(fg, on)}", contrastRatio(fg, on) >= min)
+            ok("titleBarText", c.titleBarText, bg)
+            ok("searchPlaceholder", c.searchPlaceholder, c.searchFieldBg)
+            ok("keycapText", c.keycapText, c.searchFieldBg)
+            ok("sectionEyebrow", c.sectionEyebrow, bg)
+            ok("navText", c.navText, bg)
+            ok("navActiveText", c.navActiveText, c.navActiveBg)
+            ok("chipActiveText", c.chipActiveText, c.chipActiveBg)
+            ok("fullPlayerOnBg", c.fullPlayerOnBg, c.fullPlayerBg)
+            ok("fullPlayerMuted", c.fullPlayerMuted, c.fullPlayerBg)
+            ok("miniPlayerOnBg", c.miniPlayerOnBg, c.miniPlayerBgStart)
+            ok("playButtonIcon", c.playButtonIcon, c.playButtonBg)
+        }
+    }
+
+    @Test
+    fun dynamicColorSchemeIsMaterialTonalFromWindowsAccent() {
+        val before = androidx.compose.material3.WindowsAccent.override
+        val accent = Color(0xFFE056FD)
+        androidx.compose.material3.WindowsAccent.override = { accent }
+        try {
+            val context = android.content.Context()
+            // ColorScheme is not a data class (identity equality): compare its roles through toString.
+            assertEquals(MaterialYou.tonalScheme(accent, false, MaterialPalette.TONAL_SPOT).toString(), dynamicLightColorScheme(context).toString())
+            assertEquals(MaterialYou.tonalScheme(accent, true, MaterialPalette.TONAL_SPOT).toString(), dynamicDarkColorScheme(context).toString())
+            // Material You + wallpaper uses that tonal palette (not Prism's HSL scheme) whatever the palette cards say,
+            // like the phone; contrast still firms the roles and pure black keeps black pages.
+            val s = AppSettings().copy(
+                themeMode = ThemeMode.LIGHT, colorSource = ColorSource.DYNAMIC,
+                shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU, palette = MaterialPalette.VIBRANT),
+            )
+            val dynamic = com.prism.music.ui.theme.dynamicSchemes(s, context)
+            assertNotNull(dynamic)
+            val scheme = themeColors(s, false, Color(s.accent), dynamic).scheme
+            assertEquals(MaterialYou.tonalScheme(accent, false, MaterialPalette.TONAL_SPOT).toString(), scheme.toString())
+            val high = s.copy(contrast = ContrastLevel.HIGH)
+            val firmed = themeColors(high, false, Color(high.accent), com.prism.music.ui.theme.dynamicSchemes(high, context)).scheme
+            assertNotEquals(scheme.toString(), firmed.toString())
+            val black = s.copy(themeMode = ThemeMode.DARK, pureBlack = true)
+            val pure = themeColors(black, true, Color(black.accent), com.prism.music.ui.theme.dynamicSchemes(black, context)).scheme
+            assertEquals(Color.Black, pure.background)
+            assertEquals(Color.Black, pure.surfaceContainerLowest)
+            assertNotEquals(MaterialYou.tonalScheme(Color(0xFF3A86FF), false, MaterialPalette.TONAL_SPOT).toString(), scheme.toString())
+        } finally {
+            androidx.compose.material3.WindowsAccent.override = before
+        }
+    }
+
+    @Test
+    fun desktopTypographyFollowsTheActiveLanguageForJoinedLetters() {
+        val ar = com.prism.music.Strings.withLanguage("ar") { desktopTypography(AppSettings()) }
+        assertTrue(ar.displayLarge.letterSpacing.value >= 0f)
+        val en = com.prism.music.Strings.withLanguage("en") { desktopTypography(AppSettings()) }
+        assertTrue(en.displayLarge.letterSpacing.value < 0f)
     }
 }

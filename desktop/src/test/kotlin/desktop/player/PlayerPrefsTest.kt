@@ -8,6 +8,7 @@ import com.prism.music.data.prefs.AudioQuality
 import com.prism.music.data.prefs.ExplicitContent
 import com.prism.music.data.prefs.PlayedTap
 import com.prism.music.data.prefs.TapSong
+import com.prism.music.data.prefs.VolumeControl
 import com.prism.music.data.stream.StreamResolver
 import desktop.test.TestSettings
 import okhttp3.OkHttpClient
@@ -43,6 +44,15 @@ class PlayerPrefsTest {
         assertEquals(false, p.eq.enabled)
         assertEquals(false, p.spatial)
         assertEquals(SilenceTrim.Kind.NONE, p.silenceOf(Song("a", "A")))
+    }
+
+    /** The stored phone choice stays PHONE, but the desktop's effective choice is always Prism's own volume. */
+    @Test fun storedPhoneVolumeControlMapsToPrismsOwnChoice() {
+        val s = AppSettings().copy(volumeControl = VolumeControl.PHONE, appVolume = 0.4f)
+        val p = PlayerPrefs.of(s)
+        assertEquals("the stored key is kept", VolumeControl.PHONE, s.volumeControl)
+        assertEquals("the desktop always follows Prism's own volume", VolumeControl.PRISM, p.volumeControl)
+        assertEquals(0.4f, p.appVolume, 0f)
     }
 
     /**

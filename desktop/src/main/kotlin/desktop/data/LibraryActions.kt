@@ -127,6 +127,8 @@ class YouTubeLibraryActions(
      * home sync stops carrying likes first (desktop.sync.DesktopSync.likesOff), so none is sent as an unlike.
      */
     private val likesOff: () -> Unit = {},
+    /** A song was added to a playlist (the phone's KeptPlaylists.added): a kept playlist fetches it now. */
+    private val onPlaylistAdded: (playlistId: String, song: Song) -> Unit = { _, _ -> },
 ) : LibraryActions {
 
     override val likedIds: StateFlow<Set<String>> =
@@ -295,6 +297,7 @@ class YouTubeLibraryActions(
         if (!isSignedIn()) return LibraryActionResult.SignInRequired
         return try {
             val added = withContext(Dispatchers.IO) { remote.addToPlaylist(playlistId, song.id) }
+            if (added) runCatching { onPlaylistAdded(playlistId, song) }
             LibraryActionResult.Done(if (added) LibraryStrings.ADDED_TO_PLAYLIST else LibraryStrings.ALREADY_IN_PLAYLIST)
         } catch (e: Exception) {
             LibraryActionResult.Failed(LibraryStrings.COULDNT_ADD_TO_PLAYLIST)

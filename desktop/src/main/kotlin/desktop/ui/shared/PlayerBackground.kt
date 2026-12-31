@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import com.prism.music.data.prefs.PlayerBackground
 import com.prism.music.ui.components.LocalHiddenByPlayer
@@ -27,6 +28,8 @@ import com.prism.music.ui.theme.BackdropLayer
 import com.prism.music.ui.theme.BackdropScreen
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalIsDark
+import com.prism.music.ui.theme.LocalUi
+import com.prism.music.ui.theme.MaterialYou
 import com.prism.music.ui.theme.PLAYER_BACKDROP
 import com.prism.music.ui.theme.schemeFromSeed
 
@@ -64,7 +67,9 @@ fun PlayerBackground(art: String?, modifier: Modifier = Modifier) {
                 AppearanceBackdrop(show.coerceAtLeast(0f))
                 Blackout(show)
             }
-            PlayerBackground.THEME -> ThemeBackdrop()
+            // The desktop's full player draws light ink on a dark field under every design: Material You's dark tonal
+            // surface, Prism's deep accent wash.
+            PlayerBackground.THEME -> ThemeBackdrop(darkGround = LocalUi.current.material)
             // FOLLOW_PHONE never gets here ([resolve] above made it Black or White).
             PlayerBackground.BLACK, PlayerBackground.FOLLOW_PHONE -> Box(Modifier.fillMaxSize().background(Color.Black))
             // #232: the cover's own colors, nothing blurred; I125 (#682, 1.8.9.5): One color, its main color in lighter and
@@ -82,9 +87,27 @@ private fun Blackout(show: Float) {
     if (veil > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = veil)))
 }
 
-/** The "Theme" player background: a deep wash of the accent color, lighter at the top (the phone's NowPlaying.kt, unchanged). */
+/**
+ * The "Theme" player background. Material You: a tonal surface (light or dark from the scheme, or the dark tonal
+ * scheme when [darkGround]). Prism: a deep wash of the accent color, lighter at the top (the phone's NowPlaying.kt).
+ */
 @Composable
-fun ThemeBackdrop() {
+fun ThemeBackdrop(darkGround: Boolean = false) {
+    val material = LocalUi.current.material
+    if (material) {
+        val scheme = if (darkGround) {
+            val s = LocalAppSettings.current
+            val context = LocalContext.current
+            val seed = MaterialYou.seed(s, dark = true, artwork = null)
+            remember(s, seed) { MaterialYou.scheme(s, dark = true, seed, MaterialYou.dynamic(s, context)) }
+        } else MaterialTheme.colorScheme
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(scheme.surfaceContainerHigh, scheme.surfaceContainerLow, scheme.surface)),
+            ),
+        )
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     fun Color.deep(f: Float) = Color(red * f, green * f, blue * f, 1f)
     Box(
@@ -103,7 +126,11 @@ fun AppearanceBackdrop(show: Float) {
     val s = LocalAppSettings.current
     val (style, photo) = Backdrop.parse(s.backdrops[PLAYER_BACKDROP] ?: s.backdrops[BackdropScreen.HOME.name])
     val primary = MaterialTheme.colorScheme.primary
-    val darkScheme = remember(primary) { schemeFromSeed(primary, dark = true, pureBlack = false) }
+    val material = LocalUi.current.material
+    val palette = s.shapes.palette
+    val darkScheme = remember(primary, material, palette) {
+        if (material) MaterialYou.tonalScheme(primary, dark = true, palette) else schemeFromSeed(primary, dark = true, pureBlack = false)
+    }
     val veil = 1f - show
     MaterialTheme(colorScheme = darkScheme) {
         CompositionLocalProvider(LocalIsDark provides true) {

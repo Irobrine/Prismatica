@@ -41,6 +41,7 @@ import com.prism.music.ui.components.tabTint
 import com.prism.music.ui.theme.GlassSurface
 import com.prism.music.ui.theme.LocalArtworkColor
 import com.prism.music.ui.theme.LocalIsDark
+import com.prism.music.ui.theme.LocalUi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -255,11 +256,12 @@ fun DesktopSidebar(
     val s = PrismDesktopTheme.settings
     val colors = PrismDesktopTheme.colors
     val dark = LocalIsDark.current
+    val material = LocalUi.current.material
     val rail = sidebarIsRail(s) || forceRail
     val m = sidebarMetrics(s.navBarSize)
     val joined = chromeJoined(s)
     val width = if (rail) m.railWidth else m.width
-    val fill = chromeFillColor(s.navBarFill, s.view.navBarTint, colors.material.surfaceContainerHigh, colors.material.primary, dark)
+    val fill = chromeFillColor(s.navBarFill, s.view.navBarTint, colors.material.surfaceContainer, colors.material.primary, dark, material)
     val look = ItemLook(
         style = s.navStyle, labels = s.navLabels, tabTint = s.shapes.tabTint, markShown = !s.shapes.tabLineHidden,
         metrics = m, rail = rail,
@@ -364,7 +366,7 @@ private val RectangleCorners = RoundedCornerShape(0.dp)
  */
 @Composable
 private fun chromeIsGlass(fill: Color, joined: Boolean): Boolean =
-    !fill.isSpecified && !joined && com.prism.music.ui.theme.LocalHazeState.current != null
+    !LocalUi.current.material && !fill.isSpecified && !joined && com.prism.music.ui.theme.LocalHazeState.current != null
 
 /** The fill the sidebar and the player bar share when joined: the sidebar's own fill, or the bar's where that is the glass. */
 @Composable
@@ -380,7 +382,8 @@ fun Modifier.joinedPageCorner(): Modifier {
     if (!chromeJoined(s)) return this
     val colors = PrismDesktopTheme.colors
     val dark = LocalIsDark.current
-    val fill = joinedFill(chromeFillColor(s.navBarFill, s.view.navBarTint, colors.material.surfaceContainerHigh, colors.material.primary, dark))
+    val material = LocalUi.current.material
+    val fill = joinedFill(chromeFillColor(s.navBarFill, s.view.navBarTint, colors.material.surfaceContainer, colors.material.primary, dark, material))
     val line = colors.sidebarBorder
     val radius = PrismDesktopTheme.shapes.r(14.dp)
     return this.drawWithContent {
@@ -642,10 +645,12 @@ private fun SidebarNavItem(
 ) {
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
+    val material = LocalUi.current.material
     val m = look.metrics
     val fg = if (selected) colors.navActiveText else colors.navText
-    // The current item's icon in ink, the accent or the light (the phone's "The tab you're on").
-    val iconMod = Modifier.size(m.icon).then(if (selected) Modifier.tabTint(look.tabTint) else Modifier)
+    // The current item's icon in ink, the accent or the light (the phone's "The tab you're on"); Material You uses its
+    // secondary-container roles and no split-light marks.
+    val iconMod = Modifier.size(m.icon).then(if (selected && !material) Modifier.tabTint(look.tabTint) else Modifier)
     val markDown = Brush.verticalGradient(colors.spectrum)
     val markAcross = Brush.horizontalGradient(colors.spectrum)
     val docked = look.style == NavBarStyle.DOCKED
@@ -653,9 +658,19 @@ private fun SidebarNavItem(
         .copy(fontWeight = if (selected) (if (docked) FontWeight.SemiBold else FontWeight.Medium) else FontWeight.Normal)
 
     if (look.style == NavBarStyle.MINIMAL) {
-        val accent = look.tabTint == TabTint.ACCENT
-        val bg = if (!selected) Color.Transparent else if (accent) colors.material.primary else colors.material.onSurface
-        val ink = if (!selected) colors.navText else if (accent) colors.material.onPrimary else colors.material.surface
+        val accent = !material && look.tabTint == TabTint.ACCENT
+        val bg = when {
+            !selected -> Color.Transparent
+            material -> colors.material.secondaryContainer
+            accent -> colors.material.primary
+            else -> colors.material.onSurface
+        }
+        val ink = when {
+            !selected -> colors.navText
+            material -> colors.material.onSecondaryContainer
+            accent -> colors.material.onPrimary
+            else -> colors.material.surface
+        }
         Box(
             Modifier
                 .padding(vertical = 1.dp)
@@ -669,7 +684,7 @@ private fun SidebarNavItem(
         ) {
             Icon(
                 icon, contentDescription = label, tint = ink,
-                modifier = Modifier.size(m.icon + 2.dp).then(if (selected && look.tabTint == TabTint.LIGHT) Modifier.tabTint(look.tabTint) else Modifier),
+                modifier = Modifier.size(m.icon + 2.dp).then(if (selected && !material && look.tabTint == TabTint.LIGHT) Modifier.tabTint(look.tabTint) else Modifier),
             )
         }
         return
@@ -678,16 +693,19 @@ private fun SidebarNavItem(
     val lifted = selected && !docked
     val base = Modifier
         .then(
-            if (lifted) Modifier
-                .shadow(2.dp, shapes.navItem, ambientColor = Color.Black.copy(alpha = 0.08f))
-                .background(colors.navActiveBg, shapes.navItem)
-            else Modifier
+            when {
+                lifted && !material -> Modifier
+                    .shadow(2.dp, shapes.navItem, ambientColor = Color.Black.copy(alpha = 0.08f))
+                    .background(colors.navActiveBg, shapes.navItem)
+                lifted -> Modifier.background(colors.navActiveBg, shapes.navItem)
+                else -> Modifier
+            }
         )
         .clip(shapes.navItem)
         .clickable(onClick = onClick)
         .semantics { this.selected = selected }
     // The split light's mark (the phone's line under the current tab): down the item's start, or under a rail's icon.
-    val mark = if (!selected || !look.markShown) Modifier else Modifier.drawWithContent {
+    val mark = if (material || !selected || !look.markShown) Modifier else Modifier.drawWithContent {
         drawContent()
         if (look.rail && !docked) {
             val w = 16.dp.toPx()
@@ -727,7 +745,7 @@ private fun SidebarNavItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             // Words only: the name takes the current item's color (the phone's I12).
-            modifier = if (selected && look.labels == NavLabels.WORDS) Modifier.tabTint(look.tabTint) else Modifier,
+            modifier = if (selected && !material && look.labels == NavLabels.WORDS) Modifier.tabTint(look.tabTint) else Modifier,
         )
     }
 }
@@ -771,10 +789,12 @@ fun BottomPlayerBar(
     val colors = PrismDesktopTheme.colors
     val spacing = PrismDesktopTheme.spacing
     val dark = LocalIsDark.current
+    val material = LocalUi.current.material
     val style = s.miniPlayerStyle
     val joined = chromeJoined(s)
     // The bar takes the sidebar's Background (the phone's mini player takes the tab bar's); joined, its tint too.
-    val ownFill = chromeFillColor(
+    // Material You's mini player is a surfaceContainerHigh tonal surface whatever Prism's fill/tint rows say.
+    val ownFill = if (material) colors.material.surfaceContainerHigh else chromeFillColor(
         s.navBarFill, if (joined) s.view.navBarTint else NavBarTint.USUAL, colors.material.surfaceContainerHigh, colors.material.primary, dark,
     )
     val frameFill = if (ownFill.isSpecified) ownFill else colors.playerBarBg
@@ -1094,10 +1114,11 @@ private fun BarRow(p: BarParts, modifier: Modifier) {
 private fun PlayButton(playing: Boolean, style: MiniPlayerStyle, onClick: () -> Unit) {
     val colors = PrismDesktopTheme.colors
     val description = if (playing) tr(R.string.widget_pause) else tr(R.string.widget_play)
+    val material = LocalUi.current.material
     val (bg, ink) = when (style) {
         MiniPlayerStyle.CARD -> colors.playButtonBg to colors.playButtonIcon
         MiniPlayerStyle.SLIM -> Color.Transparent to colors.material.onSurface
-        MiniPlayerStyle.PILL -> colors.material.onSurface to colors.material.surface
+        MiniPlayerStyle.PILL -> if (material) colors.material.primary to colors.material.onPrimary else colors.material.onSurface to colors.material.surface
     }
     Box(
         modifier = Modifier
@@ -1150,14 +1171,16 @@ private fun BarPillChip(
 ) {
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
+    val material = LocalUi.current.material
+    val shape = if (material) shapes.rounded(8.dp) else shapes.pill
     Box(
         modifier = Modifier
-            .clip(shapes.pill)
-            .desktopFocusRing(shapes.pill)
+            .clip(shape)
+            .desktopFocusRing(shape)
             .accessibleButtonSemantics(label)
             .then(
                 if (active) Modifier.background(colors.chipActiveBg)
-                else Modifier.border(1.dp, colors.chipBorder, shapes.pill)
+                else Modifier.border(1.dp, colors.chipBorder, shape)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 5.dp)

@@ -418,4 +418,105 @@ class DownloadQueueTest {
             d.close()
         }
     }
+
+    // ------------------------------------------------------------------ Automatic retry, 403 gap, invalidation, clear
+
+    @Test fun a403FailureWaitsSixHoursBeforeTryingAgainByItself() {
+        server.answer = { _, _, _ -> 403 }
+        var clock = 10_000_000_000L
+        val d = DesktopDownloads(data, FileFetcher(OkHttpClient(), source(), retryPausesMs = listOf(10), refreshPauseMs = 0), scope, now = { clock }).also { opened += it }
+        d.download(song)
+        assertTrue(d.awaitIdle())
+        val info = d.downloads.value[song.id]!!
+        assertEquals(DownloadState.FAILED, info.state)
+        assertEquals(DownloadFailureKind.REFUSED_403, info.failureKind)
+        val before = server.requests.size
+        d.onlineAgain()
+        assertTrue(d.awaitIdle())
+        assertTrue("the first automatic retry goes ahead", server.requests.size > before)
+        val afterFirst = server.requests.size
+        d.onlineAgain()
+        assertTrue(d.awaitIdle())
+        assertEquals("within six hours a refused song isn't asked again by itself", afterFirst, server.requests.size)
+        // Try again by hand always works at once, and doesn't reset the automatic retry's wait.
+        d.retryFailed(setOf(song.id))
+        assertTrue(d.awaitIdle())
+        assertTrue("manual retry is immediate", server.requests.size > afterFirst)
+        val afterManual = server.requests.size
+        d.onlineAgain()
+        assertTrue(d.awaitIdle())
+        assertEquals("the automatic wait still holds after a manual try", afterManual, server.requests.size)
+        clock += DesktopDownloads.AUTO_RETRY_GAP_MS
+        d.onlineAgain()
+        assertTrue(d.awaitIdle())
+        assertTrue("after six hours it goes again", server.requests.size > afterManual)
+    }
+
+    @Test fun anOfflineFailureIsRetriedOnReconnectAndARetryInvalidatesTheStream() {
+        var offline = true
+        val invalidated = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val source = SongSource { _, _ ->
+            if (offline) throw java.net.UnknownHostException("music.youtube.com")
+            RemoteAudio(server.url("a", 1), bytes.size.toLong(), "audio/webm", 251, 160)
+        }
+        val d = DesktopDownloads(data, FileFetcher(OkHttpClient(), source, retryPausesMs = listOf(10)), scope, invalidate = { invalidated += it }).also { opened += it }
+        d.download(song)
+        assertTrue(d.awaitIdle())
+        val failed = d.downloads.value[song.id]!!
+        assertEquals(DownloadState.FAILED, failed.state)
+        assertEquals(DownloadFailureKind.OFFLINE, failed.failureKind)
+        offline = false
+        d.onlineAgain()
+        assertTrue(d.awaitIdle())
+        assertEquals(listOf(song.id), invalidated.toList())
+        val done = d.downloads.value[song.id]!!
+        assertEquals(DownloadState.DONE, done.state)
+        assertNull("failure text cleared on success", done.failure)
+        assertNull("failure kind cleared on success", done.failureKind)
+        assertNull("failure text cleared in the list", d.index[song.id]?.failure)
+        assertNull("failure kind cleared in the list", d.index[song.id]?.failureKind)
+    }
+
+    @Test fun clearManualLeavesSmartPicksAndCacheAndBothClearsStopKeeping() {
+        val unmarked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val d = DesktopDownloads(data, FileFetcher(OkHttpClient(), source(), retryPausesMs = listOf(10)), scope, unmarked = { unmarked += it }).also { opened += it }
+        var stops = 0
+        d.onStopAll = { stops++ }
+        val manual = song.copy(id = "clearManual1")
+        val smart = song.copy(id = "clearSmart1")
+        val cached = song.copy(id = "clearCache1")
+        d.download(manual)
+        d.download(smart, smart = true)
+        d.cache(cached)
+        assertTrue(d.awaitIdle())
+        d.clearManual()
+        assertTrue(d.awaitIdle())
+        assertEquals(1, stops)
+        assertNull("a manual download is gone", d.index[manual.id])
+        assertEquals("a Smart Downloads pick stays", DownloadState.DONE, d.stateOf(smart.id))
+        assertTrue("the song cache stays", cached.id in d.cached.value)
+        d.download(manual)
+        assertTrue(d.awaitIdle())
+        d.removeAll()
+        assertTrue(d.awaitIdle())
+        assertEquals("Delete all also stops keeping", 2, stops)
+        assertTrue("every download is gone", d.downloads.value.isEmpty())
+        assertTrue("the song cache stays after Delete all", cached.id in d.cached.value)
+        val end = System.currentTimeMillis() + 5_000
+        while (unmarked.isEmpty() && System.currentTimeMillis() < end) Thread.sleep(20)
+        assertTrue("Smart Downloads' flag is cleared", smart.id in unmarked)
+    }
+
+    @Test fun unblockingASongTriesItAgain() {
+        val invalidated = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val other = song.copy(id = "unblock1")
+        val d = DesktopDownloads(data, FileFetcher(OkHttpClient(), source(), retryPausesMs = listOf(10)), scope, invalidate = { invalidated += it }).also { opened += it }
+        d.setSkipped(other.id, true)
+        assertTrue(other.id in d.skips.value)
+        d.unblockAndRetry(listOf(other.id), mapOf(other.id to other))
+        assertTrue(d.awaitIdle())
+        assertFalse(other.id in d.skips.value)
+        assertEquals(DownloadState.DONE, d.stateOf(other.id))
+        assertEquals(listOf(other.id), invalidated.toList())
+    }
 }

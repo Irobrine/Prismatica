@@ -622,8 +622,16 @@ sourceSets.main { kotlin.srcDir(genStrings) }
 // first. Titles are the phone's strings (`tr(R.string.x)`) or the desktop's own words (`DesktopWords.X`).
 val genSettingsIndex by tasks.registering {
     val pages = file("src/main/kotlin/desktop/ui/settings/pages")
+    // Page components drawn in files outside desktop/ui/settings/pages (ScansPage calls these agents' groups).
+    val extraPages = mapOf(
+        "SCANS" to listOf(
+            file("src/main/kotlin/desktop/scan/analysis/AnalysisScansGroup.kt"),
+            file("src/main/kotlin/desktop/scan/dedup/DedupScansGroup.kt"),
+        ),
+    )
     val out = layout.buildDirectory.dir("gen-settings-index")
     inputs.dir(pages)
+    inputs.files(extraPages.values.flatten())
     outputs.dir(out)
     doLast {
         val title = """(tr\(R\.string\.\w+\)|DesktopWords\.\w+)"""
@@ -645,6 +653,19 @@ val genSettingsIndex by tasks.registering {
                     group = g
                     sb.append("        Triple(SettingsPage.$key.key, $g, $g),\n")
                 } else sb.append("        Triple(SettingsPage.$key.key, $group, ${m.groups[2]!!.value}),\n")
+            }
+        }
+        extraPages.forEach { (pageKey, files) ->
+            files.filter { it.isFile }.sortedBy { it.name }.forEach { f ->
+                val text = f.readText().replace(comments, " ").replace(lineComments, " ")
+                var group = "null"
+                token.findAll(text).forEach { m ->
+                    val g = m.groups[1]?.value
+                    if (g != null) {
+                        group = g
+                        sb.append("        Triple(SettingsPage.$pageKey.key, $g, $g),\n")
+                    } else sb.append("        Triple(SettingsPage.$pageKey.key, $group, ${m.groups[2]!!.value}),\n")
+                }
             }
         }
         sb.append("    )\n}\n")

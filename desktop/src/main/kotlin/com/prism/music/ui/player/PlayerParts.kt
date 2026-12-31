@@ -30,16 +30,30 @@ import com.prism.music.tr
 
 /**
  * The progress bar's played part in [color] (Settings → Player, 1.7.4); null keeps the split light. The phone's
- * PlayerControls.kt `scrubberFill`, unchanged.
+ * PlayerControls.kt `scrubberFill`: Material You's roles and the light the bar sits on are honoured.
  */
 @Composable
-fun scrubberFill(color: com.prism.music.data.prefs.ScrubberColor, cover: String?): Brush? = when (color) {
-    com.prism.music.data.prefs.ScrubberColor.SPECTRUM -> null
-    com.prism.music.data.prefs.ScrubberColor.WHITE -> androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.92f))
-    com.prism.music.data.prefs.ScrubberColor.ACCENT -> androidx.compose.ui.graphics.SolidColor(onDark(MaterialTheme.colorScheme.primary))
-    com.prism.music.data.prefs.ScrubberColor.COVER -> {
-        val palette = com.prism.music.ui.components.rememberArtPalette(cover)
-        androidx.compose.ui.graphics.SolidColor(onDark(palette?.vibrant ?: MaterialTheme.colorScheme.primary))
+fun scrubberFill(
+    color: com.prism.music.data.prefs.ScrubberColor,
+    cover: String?,
+    adapt: Boolean = false,
+    onLight: Boolean = false,
+): Brush? {
+    val material = com.prism.music.ui.theme.LocalUi.current.material
+    fun role(c: Color): Color = if (material) c else onDark(c)
+    fun ready(c: Color): Color = if (adapt) PlayerInk.over(c) else c
+    return when (color) {
+        com.prism.music.data.prefs.ScrubberColor.SPECTRUM -> null
+        com.prism.music.data.prefs.ScrubberColor.WHITE -> androidx.compose.ui.graphics.SolidColor(
+            ready(if (material) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.92f)),
+        )
+        com.prism.music.data.prefs.ScrubberColor.ACCENT -> androidx.compose.ui.graphics.SolidColor(
+            ready(role(MaterialTheme.colorScheme.primary)),
+        )
+        com.prism.music.data.prefs.ScrubberColor.COVER -> {
+            val palette = com.prism.music.ui.components.rememberArtPalette(cover)
+            androidx.compose.ui.graphics.SolidColor(ready(role(palette?.vibrant ?: MaterialTheme.colorScheme.primary)))
+        }
     }
 }
 

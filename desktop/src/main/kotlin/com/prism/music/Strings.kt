@@ -32,6 +32,30 @@ object Strings {
         "to_pin_an_album_playlist_artist" to "d_override_to_pin_section",
         // 1.9.1 N3: Offline mode info names this computer rather than a phone.
         "offline_mode_info" to "d_override_offline_mode_info",
+        // desktop/theming: Windows wording for Material You and custom fonts.
+        "material_you_info" to "d_override_material_you_info",
+        "wallpaper" to "d_override_wallpaper",
+        "use_a_font_from_your_phone" to "d_override_use_a_font_from_your_phone",
+        "tap_to_pick_a_different_ttf" to "d_override_tap_to_pick_a_different_ttf",
+        "that_isn_t_a_font_file" to "d_override_that_isn_t_a_font_file",
+        // desktop/offline: kept playlists' info words (no Wi-Fi-only download row on a computer).
+        "new_songs_in_these_playlists_download" to "d_override_new_songs_in_these_playlists_download",
+        // desktop/analysis: computer wording for the analysis group's info lines.
+        "analysis_group_info" to "d_override_analysis_group_info",
+        "analysis_background_info" to "d_override_analysis_background_info",
+        "analysis_tagger_info" to "d_override_analysis_tagger_info",
+        // desktop/scans: computer wording for the scans, measure and video walk rows.
+        "full_scan_info" to "d_override_full_scan_info",
+        "measure_songs_now_info" to "d_override_measure_songs_now_info",
+        "scans_lyrics_info" to "d_override_scans_lyrics_info",
+        "update_music_videos_info" to "d_override_update_music_videos_info",
+        "analysis_now_info" to "d_override_analysis_now_info",
+        "sleep_scores_info" to "d_override_sleep_scores_info",
+        "measure_songs_stopped_at" to "d_override_measure_songs_stopped_at",
+        "analysis_stopped_at" to "d_override_analysis_stopped_at",
+        "videos_stopped_at" to "d_override_videos_stopped_at",
+        // desktop/scans: duplicate songs' info line (tap -> click).
+        "scans_dedup_hide_info" to "d_override_scans_dedup_hide_info",
     )
 
     /** Supported canonical keys mapped to Android resource folder names. */
@@ -81,6 +105,11 @@ object Strings {
     @Volatile private var testLanguageOverride: String? = null
     @Volatile private var activeBundle: Bundle? = null
     private val englishBundle: Bundle by lazy { loadBundle("en", "values", Locale.US) }
+    private val allBundles: List<Bundle> by lazy {
+        FOLDER_BY_KEY.entries.map { (key, folder) ->
+            if (folder == "values") englishBundle else loadBundle(key, folder, Locale.forLanguageTag(key))
+        }
+    }
 
     /** Overrides the active language for tests (pass null to restore `-Dprism.lang` / system default). */
     fun setLanguageForTest(tag: String?) {
@@ -295,6 +324,19 @@ object Strings {
         val template = resolvedForms[cat] ?: resolvedForms["other"] ?: resolvedForms.values.firstOrNull() ?: return "$n"
         val formatArgs: Array<out Any?> = if (args.isEmpty()) arrayOf(n) else args
         return runCatching { String.format(locale, template, *formatArgs) }.getOrDefault(template)
+    }
+
+    /**
+     * Every rendering of [id] across the supported languages (English included). Used where a value that crossed from
+     * a phone in another UI language must still be recognised, such as a settings deep link's `?find=` group title.
+     */
+    fun translations(id: Int): Set<String> {
+        val rawName = STRING_NAMES.getOrNull(id - STRING_BASE) ?: return emptySet()
+        val name = DESKTOP_OVERRIDES[rawName] ?: rawName
+        val out = LinkedHashSet<String>()
+        for (bundle in allBundles) bundle.strings[name]?.let { out += it }
+        englishBundle.strings[name]?.let { out += it }
+        return out
     }
 
     /** The string [id] in the active language (falling back to English), with optional [args] substituted. */

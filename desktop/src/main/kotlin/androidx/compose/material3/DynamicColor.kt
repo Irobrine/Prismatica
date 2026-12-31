@@ -2,21 +2,23 @@ package androidx.compose.material3
 
 import android.content.Context
 import androidx.compose.ui.graphics.Color
-import com.prism.music.ui.theme.schemeFromSeed
+import com.prism.music.data.prefs.MaterialPalette
+import com.prism.music.ui.theme.MaterialYou
 
 // Desktop stand-ins for Android 12's wallpaper colors ("Color source: wallpaper" in the shared Theme.kt). Windows has
 // no wallpaper palette, but it has an accent color the listener picks (Settings → Personalization → Colors): the
-// scheme grows from that, the way the phone's grows from the wallpaper's. Without one, Prism's own blue.
+// scheme is Material 3's tonal palette grown from that, the way the phone's grows from the wallpaper's. Without one,
+// Material's baseline purple (#6750A4).
 
 fun dynamicDarkColorScheme(@Suppress("UNUSED_PARAMETER") context: Context): ColorScheme =
-    schemeFromSeed(WindowsAccent.color() ?: WindowsAccent.FALLBACK, dark = true, pureBlack = false)
+    MaterialYou.tonalScheme(WindowsAccent.color() ?: WindowsAccent.FALLBACK, dark = true, MaterialPalette.TONAL_SPOT)
 
 fun dynamicLightColorScheme(@Suppress("UNUSED_PARAMETER") context: Context): ColorScheme =
-    schemeFromSeed(WindowsAccent.color() ?: WindowsAccent.FALLBACK, dark = false, pureBlack = false)
+    MaterialYou.tonalScheme(WindowsAccent.color() ?: WindowsAccent.FALLBACK, dark = false, MaterialPalette.TONAL_SPOT)
 
 /** Windows' accent color (HKCU\Software\Microsoft\Windows\DWM\AccentColor, stored as 0xAABBGGRR), read, never written. */
 object WindowsAccent {
-    val FALLBACK = Color(0xFF3A86FF)
+    val FALLBACK = Color(0xFF6750A4)
 
     /** Tests set this to stand in for Windows' answer. */
     @Volatile var override: (() -> Color?)? = null

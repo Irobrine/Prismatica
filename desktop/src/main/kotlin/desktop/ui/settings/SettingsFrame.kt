@@ -118,6 +118,14 @@ class SettingsActions(
     val openWhatsNew: (() -> Unit)? = null,
     /** About's "Check for updates" (desktop.app.DesktopUpdates.checkNow): the newer version, null when current, or it throws. */
     val checkUpdates: (suspend () -> String?)? = null,
+    /** Opens another Settings page from a row (e.g. Scans' Normalize-off link to Sound & quality). */
+    val openPage: (SettingsPage) -> Unit = {},
+    /** Opens Settings → Scans at [group] (the Loudness group for "Measure songs now"); null hides the link (tests). */
+    val openScans: ((String?) -> Unit)? = null,
+    /** Downloads & data → Manage downloads opens this; null hides the row. */
+    val openDownloads: (() -> Unit)? = null,
+    /** The account's playlists for Keep playlists downloaded; empty when signed out / unreadable. */
+    val accountPlaylists: suspend () -> List<com.prism.music.data.model.PlaylistItem> = { emptyList() },
 )
 
 /** The group a search result opened its page at: it scrolls into view and is ringed for a moment. */
@@ -152,9 +160,12 @@ fun Group(title: String?, info: String? = null, content: @Composable () -> Unit)
 /** A line of state inside a group (nothing to list yet, something under way): not a row, it sets nothing. */
 @Composable
 fun StateLine(text: String) {
+    val material = com.prism.music.ui.theme.LocalUi.current.material
     Text(
         text, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (material) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
     )
 }
 

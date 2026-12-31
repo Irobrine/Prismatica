@@ -17,7 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
  * picked (Settings → Text & icons → Pack, [IconStyle.pack]) as the phone's `drawn` draws it: Classic from Prism 1.6's
  * drawings, Cupertino's redrawn icons (the phone's own, generated into [CupertinoIcons]), Facet with every curve cut
  * where it turns 45° and Dots as beads along the lines (the phone build's [IconGeometry], run here when an icon is
- * first asked for). Regular weight and outline fill (the fill style and weight are the phone's for now).
+ * first asked for), in the circle's fill style, line weight and rounded/square ends ([IconStyle], read as Compose
+ * state so a pick redraws at once).
  */
 object PrismIcons {
     private val cache = ConcurrentHashMap<String, ImageVector>()
@@ -26,14 +27,24 @@ object PrismIcons {
     fun named(name: String): ImageVector = named(name, filled = false)
 
     /**
-     * [name] in [pack] ([filled]: its selected twin, where the drawing has one). An icon a pack doesn't redraw (Cupertino's
-     * few, Classic's) is Prism's own.
+     * [name] in [pack] ([filled]: its selected twin, where the drawing has one), drawn in [fill], [weight] and with
+     * [rounded] ends (the phone's IconStyle unless a settings card previews another). An icon a pack doesn't redraw
+     * (Cupertino's few, Classic's) is Prism's own.
      */
-    fun named(name: String, filled: Boolean, pack: IconPack = IconStyle.pack): ImageVector {
+    fun named(
+        name: String,
+        filled: Boolean,
+        pack: IconPack = IconStyle.pack,
+        fill: IconFill = IconStyle.fill,
+        weight: IconWeight = IconStyle.weight,
+        rounded: Boolean = IconStyle.rounded,
+    ): ImageVector {
         if (pack == IconPack.CLASSIC && name != "Lyrics") ClassicIcons.find(if (filled) "${name}Filled" else name)?.let { return it }
         if (pack == IconPack.CUPERTINO) CupertinoIcons.find(name, filled)?.let { return it }
         val drawnAs = if (pack == IconPack.FACET || pack == IconPack.DOTS) pack else IconPack.PRISM
-        return cache.getOrPut("$name|$filled|$drawnAs") { load(name, filled, drawnAs) }
+        return cache.getOrPut("$name|$filled|$drawnAs|${fill.name}|${weight.name}|$rounded") {
+            load(name, filled, drawnAs, fill, weight, rounded)
+        }
     }
 
     val ArrowBack get() = named("ArrowBack")
@@ -53,6 +64,10 @@ object PrismIcons {
     val Bookmark get() = named("Star")
     val Upload get() = named("Share")
     val Undo get() = named("Undo")
+    /** Branch-added phone icons (1.9), drawn from design/icons like the rest. */
+    val AddCircle get() = named("AddCircle")
+    val Comment get() = named("Comment")
+    val Laptop get() = named("Laptop")
 
     // The settings pages' marks (the phone's SettingsMap).
     val Looks get() = named("Looks")
@@ -134,16 +149,21 @@ object PrismIcons {
 
     /** How strongly a selected twin's tinted shapes are filled (the phone's TINT). */
     private const val TINT = 0.18f
+    /** Duotone's second tone (the phone's DUO). */
+    private const val DUO = 0.24f
+    /** Classic's line against today's drawings' (the phone's CLASSIC_LINE). */
+    private const val CLASSIC_LINE = 1.2f
 
-    private fun load(name: String, filled: Boolean, pack: IconPack): ImageVector {
+    private fun load(name: String, filled: Boolean, pack: IconPack, style: IconFill, weight: IconWeight, rounded: Boolean): ImageVector {
         val s = drawing(name)
-        val twin = filled && s.twin != 0
+        // Filled: every icon as its solid twin. Duotone: the shapes a twin fills get a light tone inside.
+        val twin = filled || (style == IconFill.FILLED && s.twin != 0)
         val b = ImageVector.Builder(if (filled) "${name}Filled" else name, 24.dp, 24.dp, 24f, 24f, autoMirror = s.mirror)
         if (pack == IconPack.DOTS) {
             // The Dots pack (the phone's dotted): the drawing's dots, one path of circles.
             val fine = s.parts.map { Triple(IconGeometry.polylines(it.d, false), it.kind, it.width) }
             val dots = IconGeometry.dots(fine, fillTwin = twin)
-            val r = IconGeometry.DOT_SPACING.toFloat() * 0.36f
+            val r = IconGeometry.DOT_SPACING.toFloat() * 0.36f * weight.scale.coerceIn(0.8f, 1.2f)
             val path = androidx.compose.ui.graphics.vector.PathBuilder().apply {
                 for (k in 0 until dots.length / 4) {
                     val x = dots.substring(k * 4, k * 4 + 2).toInt(16) / 4f
@@ -156,15 +176,24 @@ object PrismIcons {
         }
         // Facet: the same drawing with its curves cut straight, sharp corners and square ends.
         val facet = pack == IconPack.FACET
+        val round = rounded && !facet
+        val classicLine = if (pack == IconPack.CLASSIC) CLASSIC_LINE else 1f
         for (p in s.parts) {
             val d = if (facet) IconGeometry.pathData(IconGeometry.polylines(p.d, true), ::num) else p.d
             val nodes = addPathNodes(d)
             if (p.kind == 1) { b.addPath(nodes, fill = SolidColor(Color.Black)); continue }
-            val fill = twin && p.kind == 2
+            val fillable = p.kind == 2 && s.twin != 0
+            val fill = fillable && (twin || style == IconFill.DUOTONE)
+            val alpha = when {
+                !fill -> 1f
+                twin && style == IconFill.FILLED -> 1f
+                twin -> if (s.twin == 1) TINT else 1f
+                else -> DUO
+            }
             b.addPath(
-                nodes, fill = if (fill) SolidColor(Color.Black) else null, fillAlpha = if (fill && s.twin == 1) TINT else 1f,
-                stroke = SolidColor(Color.Black), strokeLineWidth = p.width.toFloat(),
-                strokeLineCap = if (facet) StrokeCap.Butt else StrokeCap.Round, strokeLineJoin = if (facet) StrokeJoin.Miter else StrokeJoin.Round,
+                nodes, fill = if (fill) SolidColor(Color.Black) else null, fillAlpha = alpha,
+                stroke = SolidColor(Color.Black), strokeLineWidth = p.width.toFloat() * weight.scale * classicLine,
+                strokeLineCap = if (round) StrokeCap.Round else StrokeCap.Butt, strokeLineJoin = if (round) StrokeJoin.Round else StrokeJoin.Miter,
             )
         }
         return b.build()

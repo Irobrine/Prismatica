@@ -14,7 +14,9 @@ class Typeface private constructor() {
     companion object {
         @JvmStatic
         fun createFromFile(file: File): Typeface? =
-            runCatching { org.jetbrains.skia.FontMgr.default.makeFromFile(file.absolutePath) }.getOrNull()?.let { Typeface() }
+            runCatching {
+                org.jetbrains.skia.FontMgr.default.makeFromData(org.jetbrains.skia.Data.makeFromBytes(file.readBytes()))
+            }.getOrNull()?.let { Typeface() }
     }
 }
 

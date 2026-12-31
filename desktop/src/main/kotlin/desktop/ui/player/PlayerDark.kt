@@ -4,7 +4,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalIsDark
+import com.prism.music.ui.theme.LocalUi
+import com.prism.music.ui.theme.MaterialYou
 import com.prism.music.ui.theme.schemeFromSeed
 import desktop.ui.theme.LocalPrismIsDark
 
@@ -18,7 +21,11 @@ import desktop.ui.theme.LocalPrismIsDark
 internal fun OnDarkPlayer(content: @Composable () -> Unit) {
     if (LocalIsDark.current && LocalPrismIsDark.current) { content(); return }
     val primary = MaterialTheme.colorScheme.primary
-    val scheme = remember(primary) { schemeFromSeed(primary, dark = true, pureBlack = false) }
+    val material = LocalUi.current.material
+    val palette = LocalAppSettings.current.shapes.palette
+    val scheme = remember(primary, material, palette) {
+        if (material) MaterialYou.tonalScheme(primary, dark = true, palette) else schemeFromSeed(primary, dark = true, pureBlack = false)
+    }
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalIsDark provides true, LocalPrismIsDark provides true, content = content)
     }

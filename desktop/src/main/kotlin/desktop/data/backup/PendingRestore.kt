@@ -38,6 +38,8 @@ object PendingRestore {
     private const val DONE = "DONE"
     private const val LIVE_DB = "prism.db"
     private val DB_FILES = listOf(LIVE_DB, "prism.db-wal", "prism.db-shm", "prism.db-journal")
+    private const val LIVE_DEDUP_DB = "prism_dedup.db"
+    private val DEDUP_FILES = listOf(LIVE_DEDUP_DB, "prism_dedup.db-wal", "prism_dedup.db-shm", "prism_dedup.db-journal")
 
     sealed interface Result {
         /** No restore was waiting. */
@@ -116,6 +118,10 @@ object PendingRestore {
         val blends = File(pending, "library/blends.json").takeIf { it.isFile }?.let { BackupLibrary.blends(it.readText()) }
         val videoSongs = File(pending, "library/video_songs.json").takeIf { it.isFile }?.let { BackupLibrary.videoSongs(it.readText()) }
 
+        // The staged dedup database is checked before anything live is touched (and again after a split merge).
+        val stagedDedup = File(pending, "db/prism_dedup.db").takeIf { it.isFile }
+        stagedDedup?.let { DedupBackup.foldAndValidate(it) }
+
         // The database: the backup's (Listening history and/or Scan results), and the library's parts in whichever one stays.
         var newDb: File? = File(pending, "db/prism.db").takeIf { staged.database && it.isFile }
         onStep("database")
@@ -146,6 +152,29 @@ object PendingRestore {
         if (replaceDb) {
             DB_FILES.forEach { journal.moveOut(dataDir, it) }
             newDb?.let { journal.putIn(it, dataDir, "prism.db") }
+        }
+
+        // The duplicate songs database: split like prism.db (Scan results keeps fingerprints, History keeps the rest).
+        var newDedup: File? = stagedDedup
+        if (newDedup != null && staged.splitScans && (BackupPart.HISTORY in parts) != (BackupPart.SCANS in parts)) {
+            val liveDedup = File(dataDir, LIVE_DEDUP_DB)
+            if (hasDatabase(liveDedup)) {
+                val mine = copyOfNamed(liveDedup, File(pending, "mine-dedup"), LIVE_DEDUP_DB)
+                if (BackupPart.SCANS in parts) {
+                    BackupDb.copyRows(into = mine, from = newDedup!!, tables = BackupDb.DEDUP_TABLES, strict = true)
+                } else {
+                    val tables = BackupDb.tablesOf(newDedup!!) - BackupDb.DEDUP_TABLES.toSet()
+                    if (tables.isNotEmpty()) BackupDb.copyRows(into = mine, from = newDedup!!, tables = tables, strict = true)
+                }
+                newDedup = mine
+            }
+        }
+        // Check the copy (or the split merge) again right before it replaces the live one.
+        newDedup?.let { DedupBackup.foldAndValidate(it) }
+        val replaceDedup = newDedup != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts)
+        if (replaceDedup) {
+            DEDUP_FILES.forEach { journal.moveOut(dataDir, it) }
+            newDedup?.let { journal.putIn(it, dataDir, LIVE_DEDUP_DB) }
         }
 
         // The desktop's preference files of the parts: out with this computer's, in with the backup's.
@@ -266,9 +295,12 @@ object PendingRestore {
     private fun hasDatabase(file: File) = file.isFile && file.length() > 0
 
     /** A self-contained copy of the database [file] (and its log) in [dir]. */
-    private fun copyOf(file: File, dir: File): File {
+    private fun copyOf(file: File, dir: File): File = copyOfNamed(file, dir, "prism.db")
+
+    /** A self-contained copy of the SQLite database [file] (and its log) as [name] in [dir]. */
+    private fun copyOfNamed(file: File, dir: File, name: String): File {
         dir.mkdirs()
-        val copy = File(dir, "prism.db")
+        val copy = File(dir, name)
         file.copyTo(copy, overwrite = true)
         DesktopDatabase.sidecar(file, "-wal").takeIf { it.isFile }?.copyTo(DesktopDatabase.sidecar(copy, "-wal"), overwrite = true)
         DesktopDatabase.foldLog(copy)
@@ -310,7 +342,10 @@ object PendingRestore {
         // A last line cut short was written for a move that wasn't made.
         val lines = journal.readText().substringBeforeLast('\n', "").lines()
         val files = File(previous, "files")
-        val (dbLines, others) = lines.partition { it.substringAfter(' ', "") in DB_FILES }
+        fun relOf(line: String) = line.substringAfter(' ', "")
+        val dbLines = lines.filter { relOf(it) in DB_FILES }
+        val dedupLines = lines.filter { relOf(it) in DEDUP_FILES }
+        val others = lines.filter { relOf(it) !in DB_FILES && relOf(it) !in DEDUP_FILES }
         val left = HashSet<String>()
         for (line in others.asReversed()) {
             val rel = line.substringAfter(' ', "")
@@ -329,8 +364,10 @@ object PendingRestore {
                 }
             }.onFailure { System.err.println("restore: couldn't undo \"$line\" yet: $it"); left += line }
         }
-        runCatching { undoDatabase(dataDir, files, dbLines) }
+        runCatching { undoDatabase(dataDir, files, dbLines, LIVE_DB, DB_FILES) }
             .onFailure { System.err.println("restore: couldn't put the database back yet: $it"); left += dbLines; left += "IN $LIVE_DB" }
+        runCatching { undoDatabase(dataDir, files, dedupLines, LIVE_DEDUP_DB, DEDUP_FILES) }
+            .onFailure { System.err.println("restore: couldn't put the duplicate-songs database back yet: $it"); left += dedupLines; left += "IN $LIVE_DEDUP_DB" }
         if (left.isEmpty()) return true
         // (IN after its OUT: they are undone from the last line up.)
         val still = lines.filter { it in left } + (left - lines.toSet())
@@ -340,14 +377,15 @@ object PendingRestore {
     }
 
     /**
-     * The database's part of [undo], all of it or none: its log belongs to it alone, so a log never comes back beside
-     * another database. The old database comes back last; once it's no longer in [files], this part is done.
+     * One database's part of [undo] ([liveName] with its [allFiles]), all of it or none: its log belongs to it alone, so
+     * a log never comes back beside another database. The old database comes back last; once it's no longer in [files],
+     * this part is done.
      */
-    private fun undoDatabase(dataDir: File, files: File, lines: List<String>) {
-        val out = DB_FILES.filter { "OUT $it" in lines }
-        if (LIVE_DB in out && !File(files, LIVE_DB).exists()) return
+    private fun undoDatabase(dataDir: File, files: File, lines: List<String>, liveName: String, allFiles: List<String>) {
+        val out = allFiles.filter { "OUT $it" in lines }
+        if (liveName in out && !File(files, liveName).exists()) return
         // The restored database and the log it may have made; not one of the old ones that is back already.
-        if ("IN $LIVE_DB" in lines) DB_FILES.filter { it !in out || File(files, it).exists() }.forEach { takeOut(File(dataDir, it), it) }
+        if ("IN $liveName" in lines) allFiles.filter { it !in out || File(files, it).exists() }.forEach { takeOut(File(dataDir, it), it) }
         val back = ArrayList<String>()
         try {
             for (rel in out.asReversed()) {

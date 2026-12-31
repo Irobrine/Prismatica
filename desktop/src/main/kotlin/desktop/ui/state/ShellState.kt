@@ -40,7 +40,7 @@ sealed interface Route {
     /** Sign in (from the phone or a backup file), or the account and Sign out once signed in. */
     data object SignIn : Route
     /** Settings, on one of its pages (the phone's page key, such as "theme_colors"); null opens the first page. */
-    data class Settings(val page: String? = null) : Route
+    data class Settings(val page: String? = null, val find: String? = null) : Route
     // desktop/finish-m9 (B42): Blend hub and saved Blend detail.
     data object Blend : Route
     data class BlendDetail(val who: String) : Route

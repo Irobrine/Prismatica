@@ -220,14 +220,15 @@ class SoundStagesTest {
     // ------------------------------------------------------------ volume leveling
 
     @Test fun theMeterReadsLufs() {
-        // A 997 Hz sine at 0.5 on both sides is -6.02 LUFS (the K-weighting is 0 dB there by design).
+        // A 997 Hz sine at 0.5 on both sides: -6.02 ideal BS.1770; the shared phone meter's RBJ-approximated
+        // K-weighting reads -6.278, which desktop uses for scan/playback parity.
         val m = LoudnessMeter(rate).apply { val p = sine(10.0, freq = 997.0); feed(p, p.size / 2) }.result()!!
         println("997 Hz at 0.5: ${m.lufs} LUFS, peak ${m.peakDb} dBFS")
-        assertEquals(-6.02, m.lufs.toDouble(), 0.1)
+        assertEquals(-6.278, m.lufs.toDouble(), 0.05)
         assertEquals(-6.02, m.peakDb!!.toDouble(), 0.02)
         // 20 dB quieter reads 20 dB lower; silence reads nothing.
         val q = LoudnessMeter(rate).apply { val p = sine(10.0, freq = 997.0, amp = 0.05); feed(p, p.size / 2) }.result()!!
-        assertEquals(-26.02, q.lufs.toDouble(), 0.1)
+        assertEquals(-26.278, q.lufs.toDouble(), 0.05)
         assertNull(LoudnessMeter(rate).apply { val p = silence(5.0); feed(p, p.size / 2) }.result())
     }
 

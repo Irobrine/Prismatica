@@ -100,19 +100,52 @@ object AndroidPrefs {
 
     /**
      * The desktop's text values as the phone's file, each key the kind [kinds] names (every other key the kind named for
-     * [ANY_KEY], else text). A value that doesn't read as its kind is left out rather than written as something the phone
-     * would fail on.
+     * [ANY_KEY], else text). Besides an exact key, a kinds map may give a prefix rule as `"prefix*"` (for files whose
+     * keys mix kinds by their prefix, such as kept_scans' `marked_` booleans and `ids_` sets); the longest matching
+     * prefix wins. A value that doesn't read as its kind is left out rather than written as something the phone would
+     * fail on.
      */
     fun fromDesktop(values: Map<String, String>, kinds: Map<String, Kind>): Map<String, Value> = values.entries
         .sortedBy { it.key }
         .mapNotNull { (k, text) ->
-            val v = when (kinds[k] ?: kinds[ANY_KEY] ?: Kind.STRING) {
+            val v = when (kindOf(k, kinds)) {
                 Kind.STRING -> Value(Kind.STRING, text)
                 Kind.BOOLEAN -> text.toBooleanStrictOrNull()?.let { Value(Kind.BOOLEAN, it.toString()) }
                 Kind.INT -> text.toIntOrNull()?.let { Value(Kind.INT, it.toString()) }
                 Kind.LONG -> text.toLongOrNull()?.let { Value(Kind.LONG, it.toString()) }
                 Kind.FLOAT -> text.toFloatOrNull()?.let { Value(Kind.FLOAT, it.toString()) }
                 Kind.SET -> runCatching { Json.decodeFromString(STRINGS, text) }.getOrNull()?.let { Value(Kind.SET, set = it) }
+            }
+            v?.let { k to it }
+        }.toMap(LinkedHashMap())
+
+    /** The kind of [key]: an exact rule, else the longest `"prefix*"` rule, else [ANY_KEY], else text. */
+    private fun kindOf(key: String, kinds: Map<String, Kind>): Kind {
+        kinds[key]?.let { return it }
+        var best: Kind? = null
+        var bestLength = -1
+        for ((rule, kind) in kinds) {
+            if (rule.length <= 1 || !rule.endsWith("*")) continue
+            val prefix = rule.dropLast(1)
+            if (key.startsWith(prefix) && prefix.length > bestLength) {
+                best = kind
+                bestLength = prefix.length
+            }
+        }
+        return best ?: kinds[ANY_KEY] ?: Kind.STRING
+    }
+
+    /**
+     * The desktop's text values as phone values, choosing each one's kind from the text: a JSON list of strings is a
+     * set, a whole number a long, else text. For files whose values mix kinds under dynamic keys (kept_playlists).
+     */
+    fun fromDesktopAuto(values: Map<String, String>): Map<String, Value> = values.entries
+        .sortedBy { it.key }
+        .mapNotNull { (k, text) ->
+            val v = when {
+                text.startsWith("[") -> runCatching { Json.decodeFromString(STRINGS, text) }.getOrNull()?.let { Value(Kind.SET, set = it) }
+                text.toLongOrNull() != null -> Value(Kind.LONG, text)
+                else -> Value(Kind.STRING, text)
             }
             v?.let { k to it }
         }.toMap(LinkedHashMap())

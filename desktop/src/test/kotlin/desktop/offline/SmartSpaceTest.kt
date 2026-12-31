@@ -1,12 +1,18 @@
 package desktop.offline
 
+import com.prism.music.data.db.toEntity
 import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.Song
+import com.prism.music.data.prefs.AppSettings
+import desktop.data.DesktopDatabase
 import desktop.player.RangeServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -16,6 +22,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import kotlin.random.Random
 
 /**
@@ -177,5 +184,74 @@ class SmartSpaceTest {
         assertEquals(before, server.requests.size)
         assertEquals(DownloadState.DONE, d.downloads.value["x2"]!!.state)
         assertFalse("x2" in d.cached.value)
+    }
+
+    // ------------------------------------------------------------------ Smart Downloads: tidy, cancel, cache trim
+
+    @Test fun withNoSliceDueItOnlyTidiesDislikedPicksAndAsksNoRadio() = runBlocking {
+        val d = store()
+        val db = DesktopDatabase.open(File(tmp.newFolder("db").path, "prism.db"))
+        try {
+            val pick = song("tidy1")
+            d.download(pick, smart = true)
+            assertTrue(d.awaitIdle())
+            val now = System.currentTimeMillis()
+            val prefs = android.content.FilePrefs(File(tmp.root, "smart-tidy.json"))
+            prefs.edit().putLong("last_added", now).apply()
+            var radioCalls = 0
+            val smart = DesktopSmartDownloads(
+                database = db, downloads = d, settings = { AppSettings(smartDownloads = true) },
+                radio = { radioCalls++; emptyList() }, blocked = { false }, prefs = prefs, mayFetch = { true },
+                now = { now }, disliked = { it == pick.id },
+            )
+            val plan = smart.run(force = false)!!
+            assertTrue("a disliked pick is removed", pick.id in plan.toRemove)
+            assertTrue("nothing is added with no slice due", plan.toAdd.isEmpty())
+            assertEquals("no radio is asked for a tidy run", 0, radioCalls)
+            assertTrue(d.awaitIdle())
+            assertEquals("the disliked pick is gone", null, d.stateOf(pick.id))
+            assertEquals("a tidy run doesn't move the last ranked run", 0L, prefs.getLong("last_run", 0L))
+        } finally {
+            d.close()
+            downloads = null
+            db.close()
+        }
+    }
+
+    @Test fun aCancelledRunStopsBeforeAskingForMoreRadio() = runBlocking {
+        val d = store()
+        val db = DesktopDatabase.open(File(tmp.newFolder("db").path, "prism.db"))
+        try {
+            val liked = song("cancelSeed")
+            db.write { r -> r.songs().upsert(liked.toEntity().copy(liked = true, likedAt = 1L)) }
+            var radioCalls = 0
+            val smart = DesktopSmartDownloads(
+                database = db, downloads = d, settings = { AppSettings(smartDownloads = true) },
+                radio = { radioCalls++; kotlinx.coroutines.awaitCancellation() },
+                blocked = { false }, prefs = android.content.FilePrefs(File(tmp.root, "smart-cancel.json")),
+                mayFetch = { true }, now = { System.currentTimeMillis() },
+            )
+            val job = scope.launch { smart.run(force = true) }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (radioCalls == 0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            job.cancelAndJoin()
+            assertEquals("cancellation stops further radio seeds", 1, radioCalls)
+        } finally {
+            d.close()
+            downloads = null
+            db.close()
+        }
+    }
+
+    @Test fun aSmartPickThatCompletesTrimsTheSongCache() {
+        val d = store()
+        val cache = SongCache(d, { 0 }, { 700_000L }, { emptySet() }, { true })
+        val cached = song("cacheTrim")
+        d.cache(cached)
+        assertTrue(d.awaitIdle())
+        assertTrue("the cached song stays before picks fill the space", cached.id in d.cached.value)
+        d.download(song("smartTrim"), smart = true)
+        assertTrue(d.awaitIdle())
+        assertTrue("a smart pick's completion trims the cache", d.cached.value.isEmpty())
     }
 }

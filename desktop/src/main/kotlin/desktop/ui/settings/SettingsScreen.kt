@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,24 +45,28 @@ import com.prism.music.ui.screens.settings.SwitchRow
 import com.prism.music.ui.theme.LocalUi
 import com.prism.music.ui.theme.PrismTokens
 import desktop.ui.settings.pages.pageSpec
+import desktop.ui.settings.pages.themeColorsValue
 
 /**
  * Settings in the window (milestone 3): the phone's root on the left (search, Performance mode, then the pages in
  * their five groups) and the chosen page on the right, both always in view. A page's rows are the phone's kit, shared
- * (SettingsRows.kt, PickSheet.kt); picks open as a dialog. [page] is the page shown; [onPage] opens another.
+ * (SettingsRows.kt, PickSheet.kt); picks open as a dialog. [page] is the page shown (null shows the root with no page
+ * selected, e.g. after an unknown deep link); [onPage] opens another.
  */
 @Composable
 fun SettingsScreen(
     prefs: SettingsRepository,
-    page: SettingsPage,
+    page: SettingsPage?,
     onPage: (SettingsPage) -> Unit,
     looks: LookStore? = null,
     actions: SettingsActions = SettingsActions(),
     modifier: Modifier = Modifier,
+    initialFind: String? = null,
 ) {
     val s by prefs.flow.collectAsState()
     var query by remember { mutableStateOf("") }
-    var find by remember { mutableStateOf<String?>(null) }
+    var find by remember(initialFind) { mutableStateOf<String?>(initialFind) }
+    LaunchedEffect(initialFind) { if (initialFind != null) find = initialFind }
     val ctx = PageContext(s, prefs, looks, actions)
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
     // A narrow page (a 640 dp window's) gives the root less, so the page beside it keeps room to be read.
@@ -90,25 +95,33 @@ fun SettingsScreen(
                     changed = s.behavior.performanceKeeps.isNotEmpty(),
                 )
             }
+            val dark = com.prism.music.ui.theme.LocalIsDark.current
             SettingsRootGroup.entries.forEachIndexed { i, group ->
                 val pages = SettingsPage.onDesktop.filter { it.group == group }
                 if (pages.isEmpty()) return@forEachIndexed
-                val tile = PrismTokens.spectrumAt(i / (SettingsRootGroup.entries.size - 1).toFloat())
+                val tile = PrismTokens.hue(i)
+                val onTile = PrismTokens.onHue(i)
                 Group(group.title) {
                     pages.forEach { p ->
-                        RootEntry(p, pageSpec(p).value(s), tile, selected = p == page && query.isBlank()) {
+                        val summary = if (p == SettingsPage.THEME_COLORS) themeColorsValue(s, dark) else pageSpec(p).value(s)
+                        RootEntry(p, summary, tile, onTile, selected = p == page && query.isBlank()) {
                             query = ""; find = null; onPage(p)
                         }
                     }
                 }
             }
         }
-        // The page, or the search's results.
+        // The page, the settings root when no page is selected, or the search's results.
         Box(Modifier.weight(1f).fillMaxHeight()) {
             if (query.isNotBlank()) SearchResults(query) { result ->
                 query = ""; find = result.group; onPage(result.page)
-            } else key(page) {
+            } else if (page != null) key(page) {
                 FindingGroup(find) { pageSpec(page).Content(ctx) }
+            } else Box(Modifier.fillMaxSize().testTag("settings_root_empty"), contentAlignment = Alignment.Center) {
+                Text(
+                    tr(R.string.d_settings_choose_page), style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -120,22 +133,45 @@ internal fun desktopPauses(): List<PerformancePart> = listOf(PerformancePart.CAN
 
 /** A page on the root: its mark in the group's stop of the light, its name and its state in a few words. */
 @Composable
-private fun RootEntry(page: SettingsPage, value: String, tile: androidx.compose.ui.graphics.Color, selected: Boolean, onClick: () -> Unit) {
+private fun RootEntry(
+    page: SettingsPage,
+    value: String,
+    tile: androidx.compose.ui.graphics.Color,
+    onTile: androidx.compose.ui.graphics.Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val ui = LocalUi.current
+    val material = ui.material
+    val shape = if (material) androidx.compose.foundation.shape.RoundedCornerShape(ui.m(16.dp)) else ui.shape(9.dp)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .then(if (selected) Modifier.background(scheme.onSurface.copy(alpha = 0.08f)) else Modifier)
+            .then(
+                if (selected) Modifier.background(
+                    if (material) scheme.secondaryContainer else scheme.onSurface.copy(alpha = 0.08f),
+                ) else Modifier,
+            )
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag(SettingsScreenTags.entry(page)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).clip(ui.shape(9.dp)).background(tile.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-            Icon(page.icon, null, Modifier.size(18.dp), tint = scheme.onSurface)
+        Box(
+            Modifier.size(32.dp).clip(shape).background(if (material) tile else tile.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(page.icon, null, Modifier.size(18.dp), tint = if (material) onTile else scheme.onSurface)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(page.title, style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
-            if (value.isNotBlank()) Text(value, style = MaterialTheme.typography.bodySmall, color = scheme.onSurface.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                page.title, style = MaterialTheme.typography.titleSmall,
+                color = if (selected && material) scheme.onSecondaryContainer else scheme.onSurface,
+            )
+            if (value.isNotBlank()) Text(
+                value, style = MaterialTheme.typography.bodySmall,
+                color = if (material) scheme.onSurfaceVariant else scheme.onSurface.copy(alpha = 0.65f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

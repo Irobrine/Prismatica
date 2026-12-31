@@ -131,11 +131,18 @@ object DesktopParts {
         "local_no_art" to "prefs", "youtube_live" to "prefs", "snoozed_tracks" to "prefs", "snooze_play_counts" to "prefs",
         "home_cards" to "prefs", "blend" to "prefs", "song_metadata" to "prefs", "playlist_added" to "prefs",
         "library_order" to "prefs", "liked_playlist" to "prefs", "recent_collections" to "prefs",
-        // Scan results (SCANS): the desktop's own song scan reads the same prefs names.
+        // Scan results (SCANS): the desktop's own song scan reads the same prefs names; YouTube figures and the kept
+        // playlists' read records are kept here too.
         "mix_tempo" to "prefs", "song_loudness" to "prefs", "song_loudness_version" to "prefs", "song_peak" to "prefs",
         "song_key" to "prefs", "mix_skipped" to "prefs", "video_list_songs" to "prefs", "download_lyrics" to "prefs",
-        "kept_scans" to "prefs", "offline_mode" to "prefs", "eq_presets" to "prefs",
+        "kept_scans" to "prefs", "loudness" to "prefs", "offline_mode" to "prefs", "eq_presets" to "prefs",
+        // Downloads' listener memory (phone XML ↔ desktop JSON) and the sleep timer's saved choices.
+        "kept_playlists" to "prefs", "download_skips" to "prefs", "download_auto_retry" to "prefs",
+        "sleep_timer" to "prefs",
     )
+
+    /** Desktop preference files whose values have mixed phone kinds (a long per read key, a set per deleted key). */
+    val MIXED_PHONE_PREFS: Set<String> = setOf("kept_playlists")
 
     /** The phone's HistoryImports and ImportReminders keys, each with its kind there (declared before [PHONE_KINDS] uses it). */
     private val IMPORT_KINDS: Map<String, AndroidPrefs.Kind> = buildMap {
@@ -172,7 +179,27 @@ object DesktopParts {
         "mix_tempo" to emptyMap(),
         "song_key" to emptyMap(),
         "video_list_songs" to emptyMap(),
-        "download_lyrics" to emptyMap(),
+        // The phone keeps epoch milliseconds here (`Downloads.kt`: `getLong`/`putLong`).
+        "download_lyrics" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        // Kept scans: `marked_<SET>` booleans and `ids_<SET>` string sets (the suffix rule keeps "true"/"false" booleans).
+        "kept_scans" to mapOf(
+            "marked_*" to AndroidPrefs.Kind.BOOLEAN,
+            "ids_*" to AndroidPrefs.Kind.SET,
+        ),
+        // Sleep timer choices (data/prefs/SleepTimerPrefs.kt): the phone's keys and kinds.
+        "sleep_timer" to mapOf(
+            "minutes" to AndroidPrefs.Kind.INT,
+            "max_bpm" to AndroidPrefs.Kind.INT,
+            "finish_song" to AndroidPrefs.Kind.BOOLEAN,
+            "volume" to AndroidPrefs.Kind.FLOAT,
+            "after_song" to AndroidPrefs.Kind.STRING,
+            "fade_in" to AndroidPrefs.Kind.INT,
+            "loop_after" to AndroidPrefs.Kind.BOOLEAN,
+            "min_sleep_score" to AndroidPrefs.Kind.INT,
+        ),
+        "loudness" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.FLOAT),
+        "download_skips" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.BOOLEAN),
+        "download_auto_retry" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
         "offline_mode" to mapOf("on" to AndroidPrefs.Kind.BOOLEAN),
         "eq_presets" to emptyMap(),
     )

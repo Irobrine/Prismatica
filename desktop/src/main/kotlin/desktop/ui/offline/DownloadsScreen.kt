@@ -37,6 +37,7 @@ import com.prism.music.ui.theme.PrismIcons
 import desktop.offline.DesktopDownloads
 import desktop.offline.DownloadInfo
 import desktop.offline.DownloadState
+import desktop.offline.LocalOffline
 import desktop.ui.components.PrimaryActionButton
 import desktop.ui.components.ScreenEmptyState
 import desktop.ui.components.SecondaryActionButton
@@ -55,6 +56,11 @@ object DownloadsTags {
     const val RETRY = "downloads_retry"
     const val DELETE_ALL = "downloads_delete_all"
     const val DELETE_ALL_YES = "downloads_delete_all_yes"
+    const val CLEAR_MANUAL = "downloads_clear_manual"
+    const val CLEAR_MANUAL_YES = "downloads_clear_manual_yes"
+    const val DELETE_SMART = "downloads_delete_smart"
+    const val BLOCKED = "downloads_blocked"
+    const val LYRICS = "downloads_get_missing_lyrics"
     const val FOLDER = "downloads_folder"
     const val CHANGE_FOLDER = "downloads_change_folder"
     const val EMPTY = "downloads_empty"
@@ -85,11 +91,17 @@ fun DownloadsScreen(
     val spacing = PrismDesktopTheme.spacing
     val all by downloads.downloads.collectAsState()
     val folder by downloads.folderPath.collectAsState()
+    val skipped by downloads.skips.collectAsState()
+    val offline = LocalOffline.current
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    var confirmClearManual by remember { mutableStateOf(false) }
+    var showBlocked by remember { mutableStateOf(false) }
     val done = remember(all) { all.values.filter { it.state == DownloadState.DONE }.sortedByDescending { it.addedAt } }
     val waiting = remember(all) { all.values.filter { it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING }.sortedBy { it.addedAt } }
     val failed = remember(all) { all.values.filter { it.state == DownloadState.FAILED }.sortedBy { it.addedAt } }
     val songs = remember(done) { done.map { it.song } }
+    val smartCount = remember(all) { all.values.count { it.smart } }
+    val manualCount = remember(all) { all.values.count { !it.smart } }
     val tap = onPlayTapped ?: onPlaySongs
 
     if (confirmDeleteAll) AlertDialog(
@@ -103,6 +115,20 @@ fun DownloadsScreen(
         },
         dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text(tr(R.string.cancel)) } },
     )
+
+    if (confirmClearManual) AlertDialog(
+        onDismissRequest = { confirmClearManual = false },
+        title = { Text(tr(R.string.remove_downloads)) },
+        text = { Text(tr(R.string.d_offline_clear_manual_what)) },
+        confirmButton = {
+            TextButton(onClick = { confirmClearManual = false; downloads.clearManual() }, modifier = Modifier.testTag(DownloadsTags.CLEAR_MANUAL_YES)) {
+                Text(tr(R.string.remove_downloads))
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirmClearManual = false }) { Text(tr(R.string.cancel)) } },
+    )
+
+    if (showBlocked) BlockedDownloadsDialog(downloads) { showBlocked = false }
 
     Column(modifier.fillMaxSize().padding(horizontal = spacing.xl, vertical = spacing.md).testTag(DownloadsTags.SCREEN)) {
         Text(tr(R.string.downloads), style = MaterialTheme.typography.displaySmall, color = colors.material.onSurface)
@@ -120,10 +146,6 @@ fun DownloadsScreen(
                 Text(tr(R.string.change))
             }
         }
-        if (all.isEmpty()) {
-            ScreenEmptyState(title = tr(R.string.no_downloads_yet), subtitle = tr(R.string.d_offline_downloads_empty), tag = DownloadsTags.EMPTY, modifier = Modifier.weight(1f))
-            return@Column
-        }
         Spacer(Modifier.height(spacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (songs.isNotEmpty()) {
@@ -136,10 +158,28 @@ fun DownloadsScreen(
                     onClick = { onShuffleSongs?.invoke(songs) ?: onPlaySongs(songs.shuffled(), 0) }, tag = DownloadsTags.SHUFFLE,
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = { confirmDeleteAll = true }, modifier = Modifier.testTag(DownloadsTags.DELETE_ALL)) { Text(tr(R.string.delete_all_downloads)) }
+            if (all.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { confirmDeleteAll = true }, modifier = Modifier.testTag(DownloadsTags.DELETE_ALL)) { Text(tr(R.string.delete_all_downloads)) }
+                if (manualCount > 0) TextButton(onClick = { confirmClearManual = true }, modifier = Modifier.testTag(DownloadsTags.CLEAR_MANUAL)) {
+                    Text(tr(R.string.remove_downloads))
+                }
+                if (smartCount > 0) TextButton(onClick = { downloads.clearSmart() }, modifier = Modifier.testTag(DownloadsTags.DELETE_SMART)) {
+                    Text(tr(R.string.delete_smart_downloads, smartCount))
+                }
+            }
+            if (skipped.isNotEmpty()) TextButton(onClick = { showBlocked = true }, modifier = Modifier.testTag(DownloadsTags.BLOCKED)) {
+                Text(tr(R.string.blocked_from_downloads_menu, skipped.size))
+            }
+            if (offline != null) TextButton(onClick = { offline.retryMissingLyrics(force = true) }, modifier = Modifier.testTag(DownloadsTags.LYRICS)) {
+                Text(tr(R.string.get_missing_lyrics))
+            }
         }
         Spacer(Modifier.height(spacing.md))
+        if (all.isEmpty()) {
+            ScreenEmptyState(title = tr(R.string.no_downloads_yet), subtitle = tr(R.string.d_offline_downloads_empty), tag = DownloadsTags.EMPTY, modifier = Modifier.weight(1f))
+            return@Column
+        }
         // Lazy: only the rows on screen are made, so thousands of downloads scroll as easily as ten.
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag(DownloadsTags.LIST), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (waiting.isNotEmpty()) {

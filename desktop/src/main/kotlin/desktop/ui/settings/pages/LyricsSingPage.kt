@@ -13,9 +13,11 @@ import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
 import com.prism.music.data.prefs.AppSettings
@@ -55,7 +57,9 @@ import desktop.ui.settings.PageSpec
 import desktop.ui.settings.SettingsPage
 import desktop.ui.settings.SettingsPageFrame
 import desktop.ui.settings.SheetOfRows
+import desktop.ui.settings.StateLine
 import desktop.ui.settings.percent
+import desktop.ui.theme.LocalDesktopFontContext
 import kotlin.math.roundToInt
 
 private fun lsSpacingText(v: Float) = worded(if (v < 0.85f) tr(R.string.tight) else if (v <= 1.15f) tr(R.string.as_usual) else tr(R.string.airy), v)
@@ -122,8 +126,9 @@ private val behinds: List<Behind> = listOf(Behind(LyricsBackground.PLAYER, false
 
 private fun behindLabel(b: Behind): String = if (b.card) tr(R.string.bold_card) else b.ground.label
 
-private fun fontLabel(font: String): String = when (font) {
+private fun fontLabel(font: String, customName: String = ""): String = when (font) {
     "" -> tr(R.string.app_font)
+    FontChoice.CUSTOM.name -> if (customName.isNotBlank()) tr(R.string.lyrics_font_file_2, customName) else FontChoice.CUSTOM.label
     else -> FontChoice.entries.firstOrNull { it.name == font }?.label ?: tr(R.string.app_font)
 }
 
@@ -202,11 +207,51 @@ object LyricsSingPage : PageSpec {
                 ) { prefs.setLyricsGapMark(it) }
             }
             Group(tr(R.string.text)) {
-                val fonts = listOf("") + FontChoice.entries.filter { it != FontChoice.CUSTOM && AppFonts.available(it) }.map { it.name }
+                val fontContext = LocalDesktopFontContext.current ?: LocalContext.current
+                val scope = rememberCoroutineScope()
+                var fontProblem by remember { mutableStateOf<String?>(null) }
+                val hasLyricsFile = remember(s.fontStamp) { AppFonts.customFile(AppFonts.FontSlot.LYRICS) != null }
+                fun pickLyricsFont() {
+                    scope.launch {
+                        // The AWT file dialog belongs on the UI/EDT thread; only the font import runs off it.
+                        val file = try {
+                            pickFontFile()
+                        } catch (e: Exception) {
+                            val message = e.message ?: tr(R.string.that_font_couldn_t_be_used)
+                            fontProblem = message
+                            android.widget.Toast.makeText(fontContext, message, android.widget.Toast.LENGTH_LONG).show()
+                            null
+                        } ?: return@launch
+                        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { AppFonts.import(fontContext, android.net.Uri.fromFile(file), AppFonts.FontSlot.LYRICS) }
+                        }
+                        r.onSuccess { name -> prefs.setLyricsFontFile(name); prefs.setLyricsFont(FontChoice.CUSTOM.name); fontProblem = null }
+                            .onFailure { e ->
+                                val message = e.message ?: tr(R.string.that_font_couldn_t_be_used)
+                                fontProblem = message
+                                android.widget.Toast.makeText(fontContext, message, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                    }
+                }
+                val fonts = listOf("") + FontChoice.entries.filter { it != FontChoice.CUSTOM && AppFonts.available(it) }.map { it.name } +
+                    if (hasLyricsFile) listOf(FontChoice.CUSTOM.name) else emptyList()
                 PickListRow(
-                    tr(R.string.lyrics_font), fonts, s.lyrics.font.takeIf { it in fonts } ?: "", ::fontLabel,
+                    tr(R.string.lyrics_font), fonts, s.lyrics.font.takeIf { it in fonts } ?: "", { fontLabel(it, s.lyrics.fontName) },
                     changed = s.lyrics.font != d.lyrics.font, searchable = false,
                 ) { prefs.setLyricsFont(it) }
+                LinkRow(
+                    if (hasLyricsFile) tr(R.string.lyrics_font_file_2, s.lyrics.fontName.ifBlank { tr(R.string.your_font_2) })
+                    else tr(R.string.ls_pick_a_lyrics_font_file),
+                    value = if (hasLyricsFile) tr(R.string.tap_to_pick_a_different_ttf) else tr(R.string.pick_a_ttf_or_otf_file),
+                    action = true,
+                ) { pickLyricsFont() }
+                if (hasLyricsFile) LinkRow(tr(R.string.remove_the_lyrics_font_file), value = tr(R.string.back_to_a_built_in_font), action = true) {
+                    AppFonts.remove(AppFonts.FontSlot.LYRICS)
+                    if (s.lyrics.font == FontChoice.CUSTOM.name) prefs.setLyricsFont("")
+                    prefs.setLyricsFontFile("")
+                    fontProblem = null
+                }
+                fontProblem?.let { StateLine(it) }
                 SliderRow(tr(R.string.lyrics_size), s.lyrics.scale, 0.75f..1.4f, ::percent, changed = s.lyrics.scale != d.lyrics.scale) { prefs.setLyricsScale(it) }
                 ChoiceRow(tr(R.string.alignment), LyricsAlign.entries, s.lyrics.align, { it.label }, changed = s.lyrics.align != d.lyrics.align) { prefs.setLyricsAlign(it) }
                 ChoiceRow(tr(R.string.weight), LyricsWeight.entries, p.weightNow, { it.label }, changed = p.weightNow != q.weightNow) { prefs.setLyricsWeight(it) }

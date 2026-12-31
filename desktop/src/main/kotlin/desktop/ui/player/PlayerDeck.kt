@@ -48,7 +48,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,13 +65,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.prism.music.R
 import com.prism.music.data.prefs.PlayerButton
+import com.prism.music.data.prefs.ScrubberColor
 import com.prism.music.data.prefs.ScrubberStyle
 import com.prism.music.data.prefs.ScrubberThumb
 import com.prism.music.data.prefs.TransportStyle
 import com.prism.music.data.prefs.shows
 import com.prism.music.tr
-import com.prism.music.ui.player.scrubberFill
+import com.prism.music.ui.player.PlayerInk
+import com.prism.music.ui.theme.IconStyle
 import com.prism.music.ui.theme.LocalAppSettings
+import com.prism.music.ui.theme.LocalUi
 import com.prism.music.ui.theme.PrismTokens
 import desktop.player.RepeatMode
 import desktop.ui.theme.PrismDesktopTheme
@@ -78,6 +83,34 @@ import com.prism.music.ui.theme.PrismIcons as Glyphs
 /** The player's ink: white on its dark backgrounds, as the theme gives it. */
 @Composable
 internal fun ink(): Color = PrismDesktopTheme.colors.fullPlayerOnBg
+
+/**
+ * The progress bar's played part in [color] (Settings → Player), the phone's PlayerControls.scrubberFill: Material You's
+ * roles where that design is on (white is onSurface, accent primary), Prism's lifted accent on its dark player otherwise,
+ * and [PlayerInk] when the player's ink is light.
+ */
+@Composable
+private fun desktopScrubberFill(color: ScrubberColor, cover: String?, adapt: Boolean = PlayerInk.accentAdapted): Brush? {
+    val material = LocalUi.current.material
+    val colors = PrismDesktopTheme.colors
+    fun onDark(c: Color): Color {
+        var out = c.copy(alpha = 1f)
+        var n = 0
+        while (out.luminance() < 0.28f && n++ < 6) out = androidx.compose.ui.graphics.lerp(out, Color.White, 0.18f)
+        return out
+    }
+    fun role(c: Color): Color = if (material) c else onDark(c)
+    fun ready(c: Color): Color = if (adapt) PlayerInk.over(c) else c
+    return when (color) {
+        ScrubberColor.SPECTRUM -> null
+        ScrubberColor.WHITE -> SolidColor(ready(if (material) colors.fullPlayerOnBg else Color.White.copy(alpha = 0.92f)))
+        ScrubberColor.ACCENT -> SolidColor(ready(if (material) colors.fullPlayerButtonBg else onDark(MaterialTheme.colorScheme.primary)))
+        ScrubberColor.COVER -> {
+            val palette = com.prism.music.ui.components.rememberArtPalette(cover)
+            SolidColor(ready(if (material) palette?.vibrant ?: colors.fullPlayerButtonBg else onDark(palette?.vibrant ?: MaterialTheme.colorScheme.primary)))
+        }
+    }
+}
 
 /**
  * The progress bar (the phone's ThinSlider, for a mouse): a capsule that thickens while held or under the mouse, its played
@@ -262,7 +295,7 @@ fun PlayerProgress(
             shown, { scrub = it }, { scrub?.let { onSeek((it * duration).toLong()) }; scrub = null },
             idleHeight = if (small) idle * 0.8f else idle, activeHeight = if (small) held * 0.8f else held,
             modifier = Modifier.testTag("full_player_progress_bar_${style.name.lowercase()}"),
-            fill = scrubberFill(s.scrubberColor, cover), knob = PlayerLook.knob(s), wave = wave,
+            fill = desktopScrubberFill(s.scrubberColor, cover), knob = PlayerLook.knob(s), wave = wave,
             marks = listOfNotNull(bestMark),
             ribbons = if (style == ScrubberStyle.RIBBONS) ({ phase.floatValue }) else null, enabled = lengthKnown,
         )
@@ -380,14 +413,15 @@ fun TransportControls(
 private fun PlayDisc(playing: Boolean, filled: Boolean, ring: Boolean, size: Dp, onClick: () -> Unit) {
     val c = ink()
     val bg = PrismDesktopTheme.colors
+    val material = LocalUi.current.material
     Box(
         Modifier.size(size).clip(CircleShape)
             .background(if (filled) bg.fullPlayerButtonBg else c.copy(alpha = 0.10f))
-            .then(if (ring) Modifier.border(2.dp, PrismTokens.spectrumRing(), CircleShape) else Modifier)
+            .then(if (ring && !material) Modifier.border(2.dp, PrismTokens.spectrumRing(), CircleShape) else Modifier)
             .clickable(onClick = onClick).testTag("full_player_play_pause"),
         contentAlignment = Alignment.Center,
     ) {
-        if (ring) Box(Modifier.matchParentSize().testTag("full_player_play_ring"))
+        if (ring && !material) Box(Modifier.matchParentSize().testTag("full_player_play_ring"))
         Icon(
             Glyphs.named(if (playing) "Pause" else "Play"), if (playing) tr(R.string.widget_pause) else tr(R.string.widget_play),
             tint = if (filled) bg.fullPlayerButtonIcon else c, modifier = Modifier.size(size * if (filled) 0.46f else 0.4f),
@@ -457,7 +491,7 @@ fun VolumeRow(level: Float, onChange: (Float) -> Unit, cover: String?, modifier:
         ProgressLine(
             dragged ?: level, { dragged = it; onChange(it) }, { dragged = null }, idle, held,
             modifier = Modifier.weight(1f).testTag(if (like) "full_player_volume_like_progress" else "full_player_volume_plain"),
-            fill = if (like) scrubberFill(s.scrubberColor, cover) else null, spectrum = like,
+            fill = if (like) desktopScrubberFill(s.scrubberColor, cover) else null, spectrum = like,
         )
         Spacer(Modifier.width(10.dp))
         Icon(Glyphs.named("VolumeUp"), null, tint = c.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
@@ -498,7 +532,10 @@ fun ButtonRow(buttons: List<PlayerButton>, pill: Boolean, st: ButtonRowState, mo
             for (b in buttons) when (b) {
                 PlayerButton.LYRICS -> RowGlyph("Lyrics", if (st.lyricsOpen) tr(R.string.close_lyrics) else tr(R.string.lyrics), st.lyricsOpen, width, "lyrics", st.onLyrics)
                 PlayerButton.QUEUE -> RowGlyph("Queue", tr(R.string.up_next), st.queueShown, width, "queue", st.onQueue)
-                PlayerButton.LIKE -> RowGlyph("Heart", if (st.liked) tr(R.string.remove_from_liked) else tr(R.string.widget_like), st.liked, width, "like", st.onLike)
+                PlayerButton.LIKE -> RowGlyph(
+                    if (IconStyle.likeStar) "Star" else "Heart", if (st.liked) tr(R.string.remove_from_liked) else tr(R.string.widget_like),
+                    st.liked, width, "like", st.onLike, filled = st.liked,
+                )
                 PlayerButton.ADD_TO_PLAYLIST -> st.onAddToPlaylist?.let { RowGlyph("PlaylistAdd", tr(R.string.add_to_playlist), false, width, "add_to_playlist", it) }
                 PlayerButton.SHARE -> st.onShare?.let { RowGlyph("Share", tr(R.string.share), false, width, "share", it) }
                 PlayerButton.RADIO -> st.onRadio?.let { RowGlyph("Radio", tr(R.string.start_radio), false, width, "radio", it) }
@@ -510,7 +547,7 @@ fun ButtonRow(buttons: List<PlayerButton>, pill: Boolean, st: ButtonRowState, mo
 }
 
 @Composable
-private fun RowGlyph(icon: String, description: String, on: Boolean, width: Dp, tag: String, onClick: () -> Unit) {
+private fun RowGlyph(icon: String, description: String, on: Boolean, width: Dp, tag: String, onClick: () -> Unit, filled: Boolean = false) {
     val c = ink()
     Box(
         Modifier.size(width = width, height = 40.dp).clip(CircleShape)
@@ -518,7 +555,7 @@ private fun RowGlyph(icon: String, description: String, on: Boolean, width: Dp, 
             .semantics { selected = on }.clickable(onClick = onClick).testTag("full_player_button_$tag"),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Glyphs.named(icon), description, tint = c.copy(alpha = if (on) 1f else 0.7f), modifier = Modifier.size(22.dp))
+        Icon(Glyphs.named(icon, filled), description, tint = c.copy(alpha = if (on) 1f else 0.7f), modifier = Modifier.size(22.dp))
         if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(width = 14.dp, height = 2.dp).clip(CircleShape).background(PrismTokens.spectrum))
     }
 }

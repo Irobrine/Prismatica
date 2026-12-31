@@ -110,6 +110,9 @@ class SmartAndTagsUiTest {
         rule.waitUntil(5_000) {
             runCatching { rule.onNodeWithText("Made-Up Sprint").assertIsDisplayed(); true }.getOrDefault(false)
         }
+        rule.waitUntil(5_000) {
+            runCatching { rule.onNodeWithTag("smart_playlist_unmeasured").assertIsDisplayed(); true }.getOrDefault(false)
+        }
         rule.onNodeWithTag("smart_playlist_unmeasured").assertIsDisplayed()
     }
 

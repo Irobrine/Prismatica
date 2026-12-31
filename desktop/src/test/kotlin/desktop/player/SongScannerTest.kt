@@ -223,4 +223,50 @@ class SongScannerTest {
         await("scanned") { scanner.scanned("a") }
         assertEquals(2, opened.size)
     }
+
+    /** A non-network failure is also bounded (not stuck for the rest of the process), and an explicit retry works at once. */
+    @Test fun aFileFailureIsBoundedAndExplicitRetryBypassesTheWait() {
+        val prefs = HashMap<String, MemoryPrefs>()
+        val opened = CopyOnWriteArrayList<String>()
+        val logs = CopyOnWriteArrayList<String>()
+        val clock = java.util.concurrent.atomic.AtomicLong(1_000_000L)
+        val scanner = SongScanner(
+            open = { s ->
+                opened += s.id
+                if (opened.size == 1) throw IllegalStateException("file is locked")
+                Track(1, ArrayDecoder(drums(120.0, 25, 0.5, 0.5)))
+            },
+            prefs = { name -> prefs.getOrPut(name) { MemoryPrefs() } },
+            log = { logs += it },
+            now = { clock.get() },
+        ).also { scanners += it }
+        fun await(what: String, cond: () -> Boolean) {
+            val until = System.currentTimeMillis() + 10_000
+            while (!cond()) { assertTrue("timed out waiting for: $what", System.currentTimeMillis() < until); Thread.sleep(10) }
+        }
+        val song = Song("locked", "Made-up locked")
+        val a = listOf(song)
+        scanner.want(a)
+        await("the failure") { logs.any { "failed" in it } }
+        scanner.want(a)
+        Thread.sleep(300)
+        assertEquals("within the failure wait it isn't retried", 1, opened.size)
+        scanner.forgetFailed("locked")
+        scanner.want(a)
+        await("the explicit retry") { scanner.scanned("locked") }
+        assertEquals("the retry opened it once more", 2, opened.size)
+        // Measure's failure wait is bounded too, and the form measures again after it expires.
+        opened.clear()
+        val m = SongScanner(
+            open = { s -> opened += s.id; if (opened.size == 1) throw IllegalStateException("locked") else Track(1, ArrayDecoder(drums(120.0, 25, 0.5, 0.5))) },
+            prefs = { name -> prefs.getOrPut("m_$name") { MemoryPrefs() } },
+            now = { clock.get() },
+        ).also { scanners += it }
+        assertNull(m.measure("m", song))
+        assertNull("failed window blocks at once", m.measure("m", song))
+        assertEquals(1, opened.size)
+        m.forgetFailed("m")
+        assertNotNull("explicit retry measures at once", m.measure("m", song))
+        assertEquals(2, opened.size)
+    }
 }

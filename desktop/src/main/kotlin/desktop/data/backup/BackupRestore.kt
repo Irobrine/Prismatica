@@ -169,8 +169,8 @@ object BackupRestore {
                 if (!src.isFile) throw refused()
                 val max = when (e.name) {
                     PhoneBackup.SETTINGS_ENTRY -> limits.settings
-                    PhoneBackup.DB_ENTRY -> limits.database
-                    PhoneBackup.WAL_ENTRY -> limits.wal
+                    PhoneBackup.DB_ENTRY, PhoneBackup.DEDUP_DB_ENTRY -> limits.database
+                    PhoneBackup.WAL_ENTRY, PhoneBackup.DEDUP_WAL_ENTRY -> limits.wal
                     PhoneDownloads.EXO_DB -> limits.database
                     PhoneDownloads.EXO_DB_WAL, PhoneDownloads.EXO_DB_JOURNAL -> limits.wal
                     else -> limits.file
@@ -229,8 +229,8 @@ object BackupRestore {
             for (e in taken) {
                 val max = when (e.name) {
                     PhoneBackup.SETTINGS_ENTRY -> limits.settings
-                    PhoneBackup.DB_ENTRY -> limits.database
-                    PhoneBackup.WAL_ENTRY -> limits.wal
+                    PhoneBackup.DB_ENTRY, PhoneBackup.DEDUP_DB_ENTRY -> limits.database
+                    PhoneBackup.WAL_ENTRY, PhoneBackup.DEDUP_WAL_ENTRY -> limits.wal
                     PhoneDownloads.EXO_DB -> limits.database
                     PhoneDownloads.EXO_DB_WAL, PhoneDownloads.EXO_DB_JOURNAL -> limits.wal
                     else -> limits.file
@@ -294,6 +294,22 @@ object BackupRestore {
             File(zipDir, PhoneBackup.WAL_ENTRY).takeIf { it.isFile }?.copyTo(DesktopDatabase.sidecar(db, "-wal"))
             prepareDatabase(db, dir)
         }
+        // The duplicate songs database (the phone's phone part split its tables like ours); kept beside prism.db,
+        // folded and checked here so a torn, damaged or newer one refuses the restore before anything live changes.
+        File(zipDir, PhoneBackup.DEDUP_DB_ENTRY).takeIf { it.isFile }?.let { src ->
+            val dir = File(into, "db").apply { mkdirs() }
+            val dst = File(dir, "prism_dedup.db")
+            val wal = File(zipDir, PhoneBackup.DEDUP_WAL_ENTRY).takeIf { it.isFile }
+            try {
+                DedupBackup.prepareFrom(src, wal, dst)
+            } catch (e: DedupDatabaseTooNewException) {
+                throw PhoneBackupException(tr(R.string.that_backup_is_from_a_newer), e)
+            } catch (e: InvalidDedupDatabaseException) {
+                throw refused(e)
+            } catch (e: IOException) {
+                throw refused(e)
+            }
+        }
         if (BackupPart.LIBRARY in parts) {
             val lib = File(into, "library").apply { mkdirs() }
             File(zipDir, BackupLibrary.TAGS_ENTRY).takeIf { it.isFile }?.let { f ->
@@ -336,7 +352,7 @@ object BackupRestore {
             val part = PhoneParts.partOf("shared_prefs/${f.name}", split)
             if (part !in parts) return@forEach
             // Downloads' preferences are read by the download importer; none is kept for the phone.
-            if (part == BackupPart.DOWNLOADS) return@forEach
+            if (part == BackupPart.DOWNLOADS && name !in DesktopParts.PREFS_HOME) return@forEach
             if (name == "playlist_covers") {
                 // A desktop-made backup's covers come from its own desktop/covers folder (restored above as own/).
                 if (!staged.desktopMade) stageCovers(zipDir, into, f)
@@ -453,15 +469,21 @@ object BackupRestore {
             return runCatching { f.inputStream().use { AndroidPrefs.read(it) } }.getOrElse { emptyMap() }
         }
         val out = LinkedHashMap<String, String>()
+        val versions = read("song_loudness_version")
+        fun current(id: String): Boolean =
+            (versions[id]?.takeIf { it.kind == AndroidPrefs.Kind.INT }?.text?.toIntOrNull() ?: 0) >=
+                com.prism.music.playback.MixTempo.LUFS_VERSION
         read("loudness").forEach { (k, v) ->
-            if (v.kind == AndroidPrefs.Kind.FLOAT && v.text.toFloatOrNull() != null) out["y.$k"] = v.text
+            if (v.kind != AndroidPrefs.Kind.FLOAT) return@forEach
+            val db = v.text.toFloatOrNull()?.takeIf { it.isFinite() } ?: return@forEach
+            out["y.$k"] = db.toString()
         }
         val lufs = read("song_loudness")
         val peaks = read("song_peak")
         for ((id, v) in lufs) {
-            if (v.kind != AndroidPrefs.Kind.FLOAT) continue
-            val l = v.text.toFloatOrNull() ?: continue
-            val p = peaks[id]?.takeIf { it.kind == AndroidPrefs.Kind.FLOAT }?.text?.toFloatOrNull()
+            if (v.kind != AndroidPrefs.Kind.FLOAT || !current(id)) continue
+            val l = v.text.toFloatOrNull()?.takeIf { it.isFinite() } ?: continue
+            val p = peaks[id]?.takeIf { it.kind == AndroidPrefs.Kind.FLOAT }?.text?.toFloatOrNull()?.takeIf { it.isFinite() }
             out["m.$id"] = if (p != null) "$l,$p" else "$l,"
         }
         if (out.isEmpty()) return
@@ -526,6 +548,7 @@ object BackupRestore {
             name == PhoneBackup.MANIFEST || name == INTEGRITY -> false
             name == PhoneBackup.SETTINGS_ENTRY -> BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts
             name == PhoneBackup.DB_ENTRY || name == PhoneBackup.WAL_ENTRY -> BackupPart.HISTORY in parts || BackupPart.SCANS in parts
+            name == PhoneBackup.DEDUP_DB_ENTRY || name == PhoneBackup.DEDUP_WAL_ENTRY -> BackupPart.HISTORY in parts || BackupPart.SCANS in parts
             name == PhoneDownloads.EXO_DB || name == PhoneDownloads.EXO_DB_WAL || name == PhoneDownloads.EXO_DB_JOURNAL ->
                 BackupPart.DOWNLOADS in parts
             // The phone's own media index names its local files: never the computer's.
@@ -547,7 +570,13 @@ object BackupRestore {
                     else -> DesktopParts.OWN[top]?.let { it in parts } == true
                 }
             }
-            name.startsWith(PhoneParts.SHARED_PREFS) -> name.count { it == '/' } == 1 && name.endsWith(".xml") && keeps(PhoneParts.partOf(name, split), parts)
+            name.startsWith(PhoneParts.SHARED_PREFS) -> {
+                if (name.count { it == '/' } != 1 || !name.endsWith(".xml")) return false
+                val part = PhoneParts.partOf(name, split)
+                val prefName = name.removePrefix(PhoneParts.SHARED_PREFS).removeSuffix(".xml")
+                keeps(part, parts) ||
+                    (part == BackupPart.DOWNLOADS && BackupPart.DOWNLOADS in parts && prefName in DesktopParts.PREFS_HOME)
+            }
             name.startsWith(PhoneParts.FILES_DIR) -> keeps(PhoneParts.partOf(name, split), parts)
             else -> false
         }

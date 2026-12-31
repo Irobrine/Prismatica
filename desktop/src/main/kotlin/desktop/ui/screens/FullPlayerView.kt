@@ -308,8 +308,23 @@ fun FullPlayerView(
     if (singOpen && singParts != null && song != null) desktop.sing.SingDialog(singParts, song) { singOpen = false }
     val onSing: (() -> Unit)? = if (singParts != null && song != null && singParts.sing.canSing(song)) ({ singOpen = true }) else null
 
-    // Keep the screen awake while the player shows (Windows' own request, let go when it closes or is minimized).
-    val awake = settings.behavior.playerScreenOn && !hidden
+    // desktop/offline (B22): Download / Remove download for the song playing, the same rule and state as a song menu's
+    // Download (local files are already offline; feed episodes and live streams don't download).
+    val offline = desktop.offline.LocalOffline.current
+    val noDownloads = remember { kotlinx.coroutines.flow.MutableStateFlow<Map<String, desktop.offline.DownloadInfo>>(emptyMap()) }
+    val allDownloads = (offline?.downloads?.downloads ?: noDownloads).collectAsState().value
+    val downloadEntry = song?.let { allDownloads[it.id] }
+    val removeDownload = downloadEntry != null && downloadEntry.state != desktop.offline.DownloadState.FAILED
+    val canDownload = offline != null && song != null && desktop.offline.DesktopDownloads.canDownload(song)
+    val onDownload: (() -> Unit)? = if (canDownload) {
+        { if (removeDownload) offline!!.downloads.remove(song!!.id) else offline!!.downloads.download(song!!) }
+    } else null
+    val menuLabels: Map<MenuAction, String> = if (onDownload != null) {
+        mapOf(MenuAction.DOWNLOAD to tr(if (removeDownload) R.string.remove_download else R.string.download))
+    } else emptyMap()
+
+    // Keep the screen awake only while the player is open AND playing (the phone's playerKeepsScreenOn).
+    val awake = settings.behavior.playerScreenOn && !hidden && state.playing
     DisposableEffect(awake) {
         if (awake) ScreenAwake.hold()
         onDispose { if (awake) ScreenAwake.release() }
@@ -360,7 +375,8 @@ fun FullPlayerView(
     val vizStyle = if (away == null) settings.visualizer else VisualizerStyle.OFF
     val viz = rememberVisualizer(vizStyle != VisualizerStyle.OFF && !settings.reduceMotion && state.playing)
     val vizBrush: Brush = if (viz == null) SolidColor(Color.White) else
-        scrubberFill(settings.visualizerColor, song?.thumbnail) ?: Brush.horizontalGradient(*PrismTokens.spectrumColors(true).toTypedArray())
+        scrubberFill(settings.visualizerColor, song?.thumbnail, adapt = com.prism.music.ui.player.PlayerInk.accentAdapted)
+            ?: Brush.horizontalGradient(*PrismTokens.spectrumColors(true).toTypedArray())
     val vizColor: Color = (vizBrush as? SolidColor)?.value ?: PrismTokens.spectrumColors(true).let { it[it.size / 2].second }
 
     CompositionLocalProvider(LocalVisualizer provides viz) {
@@ -497,8 +513,9 @@ fun FullPlayerView(
                             settings, song, onAddToPlaylist, onStartRadio, onOpenAlbum, onOpenArtist, { panelOpen = false; lyricsOpen = true }, openQueue,
                             onPrevious, onNext, prefs, onSleep = if (sleep != null) ({ sleepOpen = true }) else null,
                             onExtra = if (extras != null) ({ extraOpen = it }) else null, onBestPart = if (extras != null) ({ bestPartOpen = true }) else null,
-                            onSing = onSing,
-                        ) + lyricToolActions(lyricTools, tools, song, lyrics, state.durationMs) + desktop.canvas.canvasMenuActions(canvasHub, song, canvasArt, settings)), onAmbient = onOpenAmbient)
+                            onSing = onSing, onDownload = onDownload,
+                        ) + lyricToolActions(lyricTools, tools, song, lyrics, state.durationMs) + desktop.canvas.canvasMenuActions(canvasHub, song, canvasArt, settings)),
+                            onAmbient = onOpenAmbient, labels = menuLabels)
                     }
                     Spacer(Modifier.height(if (roomy) 8.dp else 16.dp))
                     if (!PlayerLook.controlsHidden(settings, lyricsShown)) Column(
@@ -731,10 +748,12 @@ private fun menuActions(
     onExtra: ((desktop.ui.extras.SongExtra) -> Unit)? = null,
     onBestPart: (() -> Unit)? = null,
     onSing: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
 ): Map<MenuAction, () -> Unit> = buildMap {
     if (song == null) return@buildMap
     onAddToPlaylist?.let { put(MenuAction.ADD_TO_PLAYLIST, it) }
     onStartRadio?.let { put(MenuAction.RADIO, it) }
+    onDownload?.let { put(MenuAction.DOWNLOAD, it) }
     song.album?.id?.let { id -> put(MenuAction.ALBUM) { onOpenAlbum(id, song.album!!.title) } }
     song.artists.firstOrNull { it.id != null }?.let { a -> put(MenuAction.ARTIST) { onOpenArtist(ArtistItem(a.id!!, a.name, "", null)) } }
     put(MenuAction.OPEN_LYRICS, openLyrics)
@@ -944,7 +963,10 @@ private fun TitleBlock(
                 }
             }
             if (s.shows(PlayerPart.LIKE) && away?.player?.canLike != false) TitleGlyph(
-                if (liked) PrismIcons.HeartFilled else PrismIcons.HeartOutline,
+                com.prism.music.ui.theme.PrismIcons.named(
+                    if (com.prism.music.ui.theme.IconStyle.likeStar) "Star" else "Heart",
+                    filled = liked,
+                ),
                 if (liked) tr(R.string.unlike) else tr(R.string.widget_like), if (liked) colors.likeActive else colors.fullPlayerOnBg, "full_player_like", onToggleLike,
             )
             if (s.showsMenuButton() && away == null) TitleGlyph(PrismIcons.MoreVert, tr(R.string.song_menu), colors.fullPlayerOnBg, "full_player_menu", onMenu)

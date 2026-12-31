@@ -19,6 +19,7 @@ fun pageSpec(page: SettingsPage): PageSpec = when (page) {
     SettingsPage.SOUND_QUALITY -> SoundQualityPage
     SettingsPage.KEYS_MOUSE -> KeysMousePage
     SettingsPage.DOWNLOADS_DATA -> DownloadsDataPage
+    SettingsPage.SCANS -> ScansPage
     SettingsPage.RECOMMENDATIONS_HISTORY -> RecommendationsHistoryPage
     SettingsPage.SPEAKERS_TVS_BROWSER -> SpeakersTvsBrowserPage
     SettingsPage.CAR -> Todo(page)

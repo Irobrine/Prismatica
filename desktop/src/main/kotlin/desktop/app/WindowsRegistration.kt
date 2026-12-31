@@ -1,6 +1,7 @@
 package desktop.app
 
 import java.util.concurrent.TimeUnit
+import com.prism.music.data.looks.LookStore
 
 /**
  * B49: `prism://` links, and Prism in Windows' "Open with" list for music files, registered by the installed app itself
@@ -68,7 +69,7 @@ object WindowsRegistration {
             RegValue("$CLASSES\\$PROG_ID\\shell\\open\\command", null, open),
         )
         // Only "Open with": an empty value named after the ProgID under each type's OpenWithProgids.
-        val openWith = SUPPORTED_AUDIO_EXTENSIONS.sorted().map { RegValue("$CLASSES\\.$it\\OpenWithProgids", PROG_ID, "") }
+        val openWith = (SUPPORTED_AUDIO_EXTENSIONS + LOOK_FILE_EXTENSIONS).sorted().map { RegValue("$CLASSES\\.$it\\OpenWithProgids", PROG_ID, "") }
         return protocol + progId + openWith
     }
 
@@ -87,14 +88,19 @@ object WindowsRegistration {
             runCatching {
                 val now = run(listOf("reg", "query", "$CLASSES\\prism\\shell\\open\\command", "/ve")).orEmpty()
                 val openWithNow = run(listOf("reg", "query", "$CLASSES\\.mp3\\OpenWithProgids", "/v", PROG_ID))
-                if (needsWrite(now, openWithNow, exe)) values(exe).forEach { run(addArgs(it)) }
+                val lookOpenWithNow = run(listOf("reg", "query", "$CLASSES\\.${LookStore.FILE_EXTENSION}\\OpenWithProgids", "/v", PROG_ID))
+                if (needsWrite(now, openWithNow, exe, listOf(lookOpenWithNow))) values(exe).forEach { run(addArgs(it)) }
             }
         }, "prism-registration").apply { isDaemon = true }.start()
     }
 
     /** Whether the registry (as `reg query` printed it) needs writing for [exe]. */
-    internal fun needsWrite(protocolQuery: String, openWithQuery: String?, exe: String): Boolean =
-        !names(protocolQuery, exe) || openWithQuery == null
+    internal fun needsWrite(
+        protocolQuery: String,
+        openWithQuery: String?,
+        exe: String,
+        extraOpenWith: List<String?> = emptyList(),
+    ): Boolean = !names(protocolQuery, exe) || openWithQuery == null || extraOpenWith.any { it == null }
 
     /**
      * Whether [query] names [exe]. reg.exe writes in the console's code page, so a letter like é comes back as other

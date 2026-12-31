@@ -229,7 +229,9 @@ fun MiniPlayerContent(
                         modifier = Modifier.size(18.dp).clickable(onClick = onNext).testTag("mini_next"),
                     )
                     if (away == null || away.canLike) Icon(
-                        imageVector = if (liked) PrismIcons.HeartFilled else PrismIcons.HeartOutline,
+                        imageVector = com.prism.music.ui.theme.PrismIcons.named(
+                            if (com.prism.music.ui.theme.IconStyle.likeStar) "Star" else "Heart", filled = liked,
+                        ),
                         contentDescription = if (liked) tr(R.string.unlike) else tr(R.string.widget_like),
                         tint = if (liked) colors.likeActive else colors.miniPlayerOnBg,
                         modifier = Modifier.size(16.dp).clickable(onClick = onToggleLike).testTag("mini_like"),

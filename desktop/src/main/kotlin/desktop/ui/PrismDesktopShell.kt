@@ -184,6 +184,8 @@ fun PrismDesktopShell(
     whatsNewRequests: Int = 0,
     /** What the paired phone plays (desktop.ui.live); null with the switch off. */
     live: LiveScreens? = null,
+    /** Opens a `.prismlook`/zip file dropped on the window or passed via Open with; null just notes it. */
+    openLookFile: ((java.nio.file.Path) -> Unit)? = null,
 ) {
     // Everything here but the playhead; the player bar, the full player and the Ambient screen, which draw it, take [ticking] by themselves.
     val playerState by player.steadyState()
@@ -289,11 +291,16 @@ fun PrismDesktopShell(
     // desktop/finish-m9 (B49): route openFiles() notices to the window's status toast and dispatch links/files.
     androidx.compose.runtime.DisposableEffect(Unit) {
         desktop.app.openFilesNoticeSink = { msg -> statusMessage = msg }
-        onDispose { desktop.app.openFilesNoticeSink = null }
+        android.widget.ToastSink.show = { msg -> javax.swing.SwingUtilities.invokeLater { statusMessage = msg } }
+        onDispose {
+            desktop.app.openFilesNoticeSink = null
+            android.widget.ToastSink.show = null
+        }
     }
 
     val connect = desktop.connect.LocalConnect.current
     val handedFiles = remember(scope) { desktop.app.FileGather(scope, open = { desktop.app.openFiles(it) }) }
+    var externalRecognize by remember { mutableStateOf<Boolean?>(null) }
     fun openLaunchTarget(target: desktop.app.LaunchTarget) {
         when (target) {
             is desktop.app.LaunchTarget.Song -> {
@@ -345,6 +352,10 @@ fun PrismDesktopShell(
             }
             is desktop.app.LaunchTarget.PrismRoute -> {
                 target.replayLink?.let { replay.open(it) }
+                target.notice?.let { statusMessage = it }
+                if (target.recognize || target.recognizeHistory) {
+                    externalRecognize = target.recognize
+                }
                 if (target.openPlayer) {
                     openFullPlayer(fullPlayerTab)
                 } else if (target.route != null) {
@@ -354,6 +365,10 @@ fun PrismDesktopShell(
             }
             // (Explorer starts one Prism per selected file, each handing over its own: gathered into one queue.)
             is desktop.app.LaunchTarget.Files -> handedFiles.add(target.paths)
+            is desktop.app.LaunchTarget.LookFile -> {
+                val opener = openLookFile
+                if (opener != null) opener(target.path) else statusMessage = com.prism.music.tr(com.prism.music.R.string.d_look_file_failed)
+            }
             // (Asked about first, over any screen: desktop.ui.connect.ConnectOverlays.)
             is desktop.app.LaunchTarget.Party -> connect?.together?.open(target.text)
         }
@@ -927,7 +942,16 @@ fun PrismDesktopShell(
                             )
                         } else PlaceholderSectionScreen(title = route.tag, subtitle = "", tag = "screen_tag")
                         is Route.Settings -> if (settingsContent != null) {
-                            settingsContent(route.page) { navigator.navigate(Route.Settings(it)) }
+                            val target = desktop.ui.settings.SettingsRoutes.resolve(route.page, route.find)
+                            if (!target.known && route.page != null) {
+                                // An unknown page shows its notice and settles on the settings root, never on Looks.
+                                LaunchedEffect(route.page, route.find) {
+                                    statusMessage = com.prism.music.tr(com.prism.music.R.string.d_settings_page_not_found)
+                                    navigator.replace(Route.Settings(page = null, find = route.find))
+                                }
+                            }
+                            val resolvedPage = if (target.known) target.page?.key else null
+                            settingsContent(resolvedPage) { navigator.navigate(Route.Settings(it)) }
                         } else PlaceholderSectionScreen(title = com.prism.music.tr(com.prism.music.R.string.settings), subtitle = "", tag = "screen_settings")
                         Route.SignIn -> if (signIn != null) SignInScreen(signIn, extra = {
                             if (libraryImporter != null || startupNotice != null) BringLibraryCard(libraryImporter, signIn.pickBackup)
@@ -1045,6 +1069,25 @@ fun PrismDesktopShell(
                 tourStore?.markWhatsNewSeen()
             },
         )
+    }
+
+    // prism://recognize and prism://recognized: the Recognize dialog, listening or on its history.
+    val recognizeParts = desktop.recognize.LocalRecognize.current
+    externalRecognize?.let { listen ->
+        if (recognizeParts != null) {
+            desktop.recognize.RecognizeDialog(
+                parts = recognizeParts,
+                onSearch = { q ->
+                    externalRecognize = null
+                    navigator.navigate(Route.Search(q))
+                },
+                onDismiss = {
+                    recognizeParts.recognizer.cancel()
+                    externalRecognize = null
+                },
+                startListening = listen,
+            )
+        }
     }
 
     addToPlaylistSong?.let { song ->

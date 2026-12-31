@@ -8,10 +8,16 @@ import com.prism.music.tr
 import desktop.data.DesktopDatabase
 import desktop.player.PlayerController
 import desktop.player.TrackOpener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -25,6 +31,11 @@ val LocalOffline = staticCompositionLocalOf<Offline?> { null }
 
 /** How far into the queue the player is followed for Load ahead (its largest choice is 3). */
 private const val UP_NEXT = 3
+
+/** How long after a song starts downloading it should be, so the stream is under way first (the phone's waits). */
+private const val DOWNLOAD_ON_STREAM_DELAY_MS = 1_500L
+private const val DOWNLOAD_AHEAD_DELAY_MS = 2_000L
+private const val DOWNLOAD_AHEAD_GAP_MS = 750L
 
 /**
  * Offline and your files (milestone 6, B22-B27), put together once in Main: the downloads, the network check, and what
@@ -51,8 +62,21 @@ class Offline(
     /** The lyrics (B27: saved into files from there). */
     private val lyrics: () -> com.prism.music.data.lyrics.LyricsRepository? = { null },
     private val settings: () -> com.prism.music.data.prefs.AppSettings? = { null },
+    /** Prism's own playlists and saved lists (Library playlists); null in tests without them. */
+    val ownLibrary: desktop.library.OwnLibrary? = null,
 ) : AutoCloseable {
     @Volatile private var player: PlayerController? = null
+    @Volatile private var lyricsJob: kotlinx.coroutines.Job? = null
+    private val lyricsLock = Any()
+    /**
+     * When each downloaded song's lyrics were last looked for (the phone's "download_lyrics" prefs). The one shared
+     * instance for this data folder: ScanServices/LyricsPass read and write the same file, and a second FilePrefs
+     * would overwrite their timestamps with an old map copy.
+     */
+    private val lyricTries by lazy {
+        android.content.FilePrefsContext.shared(File(dataDir, "prefs"))
+            .getSharedPreferences("download_lyrics", android.content.Context.MODE_PRIVATE)
+    }
 
     /** The liked songs, newest first (set in Main from the database). */
     @Volatile var likedSongs: () -> List<Song> = { emptyList() }
@@ -79,6 +103,73 @@ class Offline(
         k.set(id, keep)
         if (keep) scope?.launch(Dispatchers.IO) { runCatching { k.sync(com.prism.music.download.PlaylistDownloads.keepKey(id), force = true) } }
     }
+
+    /** L3 (the phone's KeptPlaylists.added): a song just added to [playlistId] comes down now when it's kept. */
+    fun addedToPlaylist(playlistId: String, songs: List<Song>) {
+        kept?.added(playlistId, songs)
+    }
+
+    /**
+     * Looks for the lyrics of the finished downloads and local files that have none yet (or only plain ones), at most
+     * once every three days per song unless [force] ("Get missing lyrics"). The download completion and network return
+     * call it without [force]; a background pass over the library belongs to Scans (desktop/scan).
+     */
+    fun retryMissingLyrics(force: Boolean = false) {
+        val repo = lyrics() ?: return
+        if (!network.isOnline() || com.prism.music.data.OfflineMode.active) return
+        val s = scope ?: return
+        synchronized(lyricsLock) {
+            if (lyricsJob?.isActive == true && !force) return
+            val previous = lyricsJob
+            previous?.cancel()
+            val job = s.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                val self = currentCoroutineContext()[kotlinx.coroutines.Job]
+                try {
+                    // A replaced pass finishes first: it must not stamp a song after it was cancelled.
+                    previous?.join()
+                    currentCoroutineContext().ensureActive()
+                    val list = (downloads.completedSongs() + local?.tracks?.value.orEmpty().map { it.song }).distinctBy { it.id }
+                    val t = System.currentTimeMillis()
+                    for (song in list) {
+                        currentCoroutineContext().ensureActive()
+                        if (!network.isOnline()) break
+                        val have = try {
+                            repo.savedLevel(song)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            0
+                        }
+                        if (have >= 3) continue
+                        val last = lyricTries.getLong(song.id, 0L)
+                        if (!force && t - last < 3 * 86_400_000L) continue
+                        var completed = false
+                        try {
+                            repo.download(song)
+                            completed = true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // A failed look-up is not stamped: it can try again at the next check.
+                        }
+                        // Stamp only a completed, non-cancelled attempt that is still the current pass.
+                        currentCoroutineContext().ensureActive()
+                        val stillCurrent = self?.isActive == true && synchronized(lyricsLock) { lyricsJob === self }
+                        if (completed && stillCurrent) {
+                            runCatching { lyricTries.edit().putLong(song.id, System.currentTimeMillis()).apply() }
+                        }
+                    }
+                } finally {
+                    synchronized(lyricsLock) { if (lyricsJob === self) lyricsJob = null }
+                }
+            }
+            lyricsJob = job
+            job.start()
+        }
+    }
+
+    /** The file [song] plays from on this computer, or null for the stream. */
+    fun matchedFileId(song: Song): String? = ownFiles?.fileFor(song)?.id
 
     /** The file [song] plays from on this computer, or null for the stream. */
     fun playFile(song: Song): PlayFile? {
@@ -176,6 +267,41 @@ class Offline(
                 if (id != null) downloads.played(id)
             }
         }
+        // Download songs when you play them (download_on_stream): once the song has been playing a moment.
+        scope.launch(Dispatchers.Default) {
+            player.state.map { st -> st.current?.id to st.playKey }.distinctUntilChanged().collectLatest { (id, _) ->
+                if (id == null) return@collectLatest
+                delay(DOWNLOAD_ON_STREAM_DELAY_MS)
+                val now = player.state.value
+                val song = now.current?.takeIf { it.id == id } ?: return@collectLatest
+                if (!now.playing) return@collectLatest
+                if (settings()?.behavior?.downloadOnStream != true) return@collectLatest
+                if (song.isLive || song.isEpisode || !DesktopDownloads.canDownload(song)) return@collectLatest
+                runCatching { downloads.download(song) }
+            }
+        }
+        // Download songs ahead (download_queue_ahead, 0..5): the next songs in play order, once the current one is under way.
+        scope.launch(Dispatchers.Default) {
+            player.state.map { st ->
+                val ahead = (settings()?.behavior?.downloadQueueAhead ?: 0).coerceIn(0, 5)
+                val next = if (ahead <= 0 || st.current == null) emptyList()
+                else st.coming.take(ahead).mapNotNull { st.queue.getOrNull(it) }
+                Triple(st.current?.id, st.playKey, next)
+            }.distinctUntilChanged().collectLatest { (currentId, _, next) ->
+                if (currentId == null || next.isEmpty()) return@collectLatest
+                delay(DOWNLOAD_AHEAD_DELAY_MS)
+                if (player.state.value.current?.id != currentId) return@collectLatest
+                val n = (settings()?.behavior?.downloadQueueAhead ?: 0).coerceIn(0, 5)
+                if (n <= 0) return@collectLatest
+                for (song in next.take(n)) {
+                    if (player.state.value.current?.id != currentId) return@collectLatest
+                    if (song.isLive || song.isEpisode || song.isLocal || song.isRss) continue
+                    if (!DesktopDownloads.canDownload(song)) continue
+                    runCatching { downloads.download(song) }
+                    delay(DOWNLOAD_AHEAD_GAP_MS)
+                }
+            }
+        }
         val cache = songCache ?: return
         scope.launch(Dispatchers.IO) {
             player.state.map { st ->
@@ -200,6 +326,7 @@ class Offline(
     }
 
     override fun close() {
+        synchronized(lyricsLock) { lyricsJob?.cancel() }
         smart?.close()
         local?.close()
         downloads.close()
@@ -229,6 +356,10 @@ class Offline(
             likedIds: () -> Set<String> = { emptySet() },
             /** Called whenever Offline mode turns on, to cancel extra clients (podcasts, etc.). */
             onOfflineOn: () -> Unit = {},
+            /** Prism's own playlists and saved lists (Library), kept downloaded and read here when it's absent. */
+            ownLibrary: desktop.library.OwnLibrary? = null,
+            /** Called in the background after a download finishes (desktop/analysis, YouTube loudness prefetch). */
+            onDownloaded: suspend (Song) -> Unit = {},
         ): Offline {
             val prefsCtx = desktop.data.DesktopSettings.prefsContext(dataDir)
             val initialOffline = com.prism.music.data.OfflineMode.active ||
@@ -262,10 +393,11 @@ class Offline(
                         db.songs().upsert(song.toEntity(old).copy(smartDownload = smart || old?.smartDownload == true))
                     }
                 },
-                // Its cover and its lyrics come with it, so both are there offline (the phone's saveCover, ensureLyrics).
+                // Its cover (the effective one: a picked/own cover beats the thumbnail) comes with it, as do its lyrics.
                 whenDone = { song ->
-                    covers.save(song.thumbnail)
+                    covers.save(desktop.data.extras.OwnCovers.artOf(song) ?: song.thumbnail)
                     if (network.isOnline()) lyricGate.withPermit { runCatching { lyrics()?.download(song) } }
+                    runCatching { onDownloaded(song) }
                 },
                 unmarked = { ids -> database?.write { db -> ids.forEach { db.songs().setSmart(it, false) } } },
                 // An unreadable list: finished files come back for the songs the songs table knows.
@@ -274,6 +406,8 @@ class Offline(
                 background = true,
                 // A download that failed for want of a network has the network check look again.
                 failed = network::failed,
+                // A failed download tried again asks for a fresh stream link (the phone's streams.invalidate).
+                invalidate = { id -> resolver()?.invalidate(id) },
             )
             // Follow the Offline mode switch live without requiring a restart: block/cancel internet calls when on,
             // resume queued downloads and network probing when off.
@@ -288,30 +422,42 @@ class Offline(
                     }
                 }
             }
-            // Downloads that failed for want of a network try again when it's back; covers missed then come now.
-            // Covers are fetched and written: IO's threads, not the ones for work on the CPU.
-            scope.launch(Dispatchers.IO) {
-                network.online.collect { on ->
-                    if (on) {
-                        downloads.onlineAgain()
-                        downloads.completedSongs().forEach { covers.save(it.thumbnail) }
-                    }
-                }
+            val ownReader: (suspend (String) -> Pair<List<Song>, Boolean>?)? = ownLibrary?.let { lib ->
+                { id -> lib.songsOf(id)?.let { it to true } }
             }
-            val kept = if (settings != null && readPlaylist != null) KeptPlaylists(
+            val ownListSongs: ((String) -> List<Song>?)? = ownLibrary?.let { lib ->
+                { id -> lib.playlists.list(id)?.songs }
+            }
+            val kept = if (settings != null && (readPlaylist != null || ownLibrary != null)) KeptPlaylists(
                 reads = android.content.FilePrefs(File(File(dataDir, "prefs"), "${KeptPlaylists.PREFS}.json")),
                 kept = { settings.current.behavior.keptPlaylists },
                 setKept = settings::setKeptPlaylist,
                 downloads = downloads,
-                readList = readPlaylist,
+                readList = readPlaylist ?: { null },
                 mayFetch = network::isOnline,
+                readOwn = ownReader,
+                ownSongs = ownListSongs,
             ) else null
-            // Kept playlists are looked at a little after start, then every quarter hour (each read at most hourly).
-            if (kept != null) scope.launch(Dispatchers.IO) {
-                kotlinx.coroutines.delay(20_000)
-                while (true) {
-                    runCatching { kept.syncAll() }
-                    kotlinx.coroutines.delay(15 * 60_000L)
+            // Kept playlists: a little after start, every half hour (each YouTube one read at most hourly), when the
+            // network comes back, and when one of Prism's own playlists changes (the phone's watch).
+            if (kept != null) {
+                scope.launch(Dispatchers.IO) {
+                    network.online.map { on -> on && !network.isOfflineMode() }.distinctUntilChanged().drop(1).collect { on ->
+                        if (on) runCatching { kept.syncAll() }
+                    }
+                }
+                if (ownLibrary != null) scope.launch(Dispatchers.IO) {
+                    ownLibrary.lists.drop(1).collect {
+                        delay(2_000)
+                        if (network.isOnline()) runCatching { kept.syncPrismLists() }
+                    }
+                }
+                scope.launch(Dispatchers.IO) {
+                    delay(20_000)
+                    while (true) {
+                        runCatching { kept.syncAll() }
+                        delay(30 * 60_000L)
+                    }
                 }
             }
             val songCache = settings?.let { st ->
@@ -333,8 +479,22 @@ class Offline(
             } else null
             val local = LocalLibrary(dataDir, scope).also { it.start() }
             val own = OwnFileMatcher({ local.tracks.value }, { settings?.current })
-            return Offline(downloads, network, covers, kept, scope, songCache, smart, dataDir, local, own, lyrics, { settings?.current })
+            val made = Offline(downloads, network, covers, kept, scope, songCache, smart, dataDir, local, own, lyrics, { settings?.current }, ownLibrary)
                 .also { off -> lyrics()?.fileLyrics = off::lyricsInFile }
+            // Downloads that failed try again when the network is back (or at start online); covers missed then come
+            // now, unused ones go, and downloaded songs without lyrics get another look.
+            scope.launch(Dispatchers.IO) {
+                network.online.collect { on ->
+                    if (on) {
+                        downloads.onlineAgain()
+                        val done = downloads.completedSongs()
+                        done.forEach { covers.save(desktop.data.extras.OwnCovers.artOf(it) ?: it.thumbnail) }
+                        if (done.isNotEmpty()) covers.prune(done.flatMap { listOf(desktop.data.extras.OwnCovers.artOf(it), it.thumbnail) } + made.pages.covers())
+                        made.retryMissingLyrics()
+                    }
+                }
+            }
+            return made
         }
     }
 }
@@ -377,6 +537,15 @@ class OfflineCovers(private val dir: File, private val http: OkHttpClient) {
     private fun bytesOf(link: String): ByteArray? = http.newCall(Request.Builder().url(link).build()).execute().use { r ->
         if (!r.isSuccessful) return null
         r.body.source().let { src -> src.request(MAX + 1); if (src.buffer.size > MAX) null else src.readByteArray() }
+    }
+
+    /**
+     * Deletes covers kept no longer used by anything in [keep] (finished downloads' effective covers, kept pages' and
+     * the account library's pictures): the phone's ArtworkStore.prune.
+     */
+    fun prune(keep: Collection<String?>) {
+        val names = keep.mapNotNull { url -> url?.takeIf { it.startsWith("http") }?.let(::nameOf) }.toSet()
+        dir.listFiles { f -> f.isFile && f.name.endsWith(".img") }?.forEach { f -> if (f.name !in names) runCatching { f.delete() } }
     }
 
     companion object {

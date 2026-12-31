@@ -61,12 +61,22 @@ internal object Loudness {
     fun of(s: AppSettings): Int = if (s.normalize) s.sound.normalizeTarget else OFF
     fun label(merged: Int): String =
         if (merged == OFF) tr(R.string.off) else NORMALIZE_TARGETS.firstOrNull { it.first == merged }?.second ?: "$merged LUFS"
-    fun detail(merged: Int): String = if (merged == OFF) tr(R.string.as_each_song_was_mastered) else "$merged LUFS" + when (merged) {
-        -14 -> tr(R.string.like_spotify_and_youtube)
-        -16 -> tr(R.string.like_apple_music)
-        -23 -> tr(R.string.like_tv_and_radio)
+    /**
+     * Under a card: plain words only ("As each song was mastered", "Like Spotify and YouTube"); the LUFS figures are in
+     * [levels] and [label] (the phone's Loudness.detail).
+     */
+    fun detail(merged: Int): String = if (merged == OFF) tr(R.string.as_each_song_was_mastered) else when (merged) {
+        -14 -> plain(tr(R.string.like_spotify_and_youtube))
+        -16 -> plain(tr(R.string.like_apple_music))
+        -23 -> plain(tr(R.string.like_tv_and_radio))
         else -> ""
     }
+
+    /** The "like …" strings begin with the comma that followed the figure: drop it, and start with a capital. */
+    private fun plain(s: String) = s.trimStart { !it.isLetterOrDigit() }.replaceFirstChar { it.uppercase() }
+
+    /** "Standard: -14 LUFS, Loud: -8 LUFS, …": the figures behind the names, for the ⓘ. */
+    fun levels(): String = NORMALIZE_TARGETS.joinToString(", ") { "${it.second}: ${it.first} LUFS" }
 
     /** Off leaves the stored level alone, for when it's turned back on. */
     fun set(prefs: SettingsRepository, merged: Int) {
@@ -134,7 +144,7 @@ object SoundQualityPage : PageSpec {
             Group(tr(R.string.sound)) {
                 PickCardsRow(
                     tr(R.string.same_loudness_for_every_song), Loudness.options, loudness, { Loudness.label(it) },
-                    info = tr(R.string.d_override_volume_leveling_info) + " " + tr(R.string.how_loud_normalize_volume_makes_every),
+                    info = tr(R.string.d_override_volume_leveling_info) + " " + tr(R.string.how_loud_normalize_volume_makes_every) + " " + Loudness.levels(),
                     changed = loudness != Loudness.of(d), exampleScale = 1f,
                     onPick = { Loudness.set(prefs, it) },
                 ) { LoudnessSample(it) }
@@ -142,6 +152,13 @@ object SoundQualityPage : PageSpec {
                     tr(R.string.albums_as_they_are), s.sound.normalizeAlbums, info = tr(R.string.while_an_album_plays_through_every),
                     changed = s.sound.normalizeAlbums != d.sound.normalizeAlbums,
                 ) { prefs.setNormalizeAlbums(it) }
+                // The scan at the listener's word: the walk itself lives on Scans → Loudness; hidden without a Scans page.
+                val openScans = ctx.actions.openScans
+                if (s.normalize && openScans != null) LinkRow(
+                    tr(R.string.measure_songs_now), Modifier.testTag(SoundQualityTags.MEASURE_NOW),
+                    value = desktop.scan.measureStatus(),
+                    info = tr(R.string.measure_songs_now_info),
+                ) { openScans(tr(R.string.loudness)) }
                 // A software spatializer, so it works without Dolby Atmos or spatial-audio hardware.
                 SwitchRow(
                     tr(R.string.prism_spatial), s.spatial, info = tr(R.string.software_spatial_audio_a_wider_stage), changed = s.spatial != d.spatial,
@@ -163,6 +180,11 @@ object SoundQualityPage : PageSpec {
     }
 }
 
+/** Tests' tags for Sound & quality's rows. */
+object SoundQualityTags {
+    const val MEASURE_NOW = "sound_quality_measure_now"
+}
+
 /** A loudness choice's card: its level as a bar, and what it is like (the phone's LoudnessSample). */
 @Composable
 private fun LoudnessSample(level: Int) {
@@ -175,6 +197,7 @@ private fun LoudnessSample(level: Int) {
             if (f > 0f) drawRoundRect(ink, size = size.copy(width = size.width * f), cornerRadius = CornerRadius(size.height / 2))
         }
         Spacer(Modifier.height(6.dp))
-        Text(Loudness.detail(level), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val detail = Loudness.detail(level)
+        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

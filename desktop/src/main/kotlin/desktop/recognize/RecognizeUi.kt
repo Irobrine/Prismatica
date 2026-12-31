@@ -91,7 +91,7 @@ fun RecognizeButton(tint: Color, onSearch: (String) -> Unit) {
         Modifier.size(22.dp).clip(CircleShape).clickable { open = true }.semantics { contentDescription = hint }.testTag(RecognizeTags.BUTTON),
         contentAlignment = Alignment.Center,
     ) { Icon(PrismIcons.named("Mic"), null, tint = tint, modifier = Modifier.size(16.dp)) }
-    if (open) RecognizeDialog(parts, onSearch = { open = false; onSearch(it) }) { parts.recognizer.cancel(); open = false }
+    if (open) RecognizeDialog(parts, onSearch = { open = false; onSearch(it) }, onDismiss = { parts.recognizer.cancel(); open = false })
 }
 
 /**
@@ -99,13 +99,13 @@ fun RecognizeButton(tint: Color, onSearch: (String) -> Unit) {
  * (play it from where it was heard, or search for it), or why not; and the songs found before.
  */
 @Composable
-fun RecognizeDialog(parts: RecognizeParts, onSearch: (String) -> Unit, onDismiss: () -> Unit) {
+fun RecognizeDialog(parts: RecognizeParts, onSearch: (String) -> Unit, onDismiss: () -> Unit, startListening: Boolean = true) {
     val r = parts.recognizer
     val state by r.state.collectAsState()
     val history by remember(parts) { parts.history() }.collectAsState(emptyList())
     LaunchedEffect(Unit) {
         r.reset()
-        r.start(pausePrism = true)
+        if (startListening) r.start(pausePrism = true)
         runCatching { r.lookUpPending() }
     }
     AlertDialog(

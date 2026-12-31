@@ -366,10 +366,21 @@ object PlayerPage : PageSpec {
                     changed = v.queueHeadings != d.view.queueHeadings || v.queueLengths != d.view.queueLengths ||
                         v.queuePlayedMoves != d.view.queuePlayedMoves || v.queueTidy != d.view.queueTidy,
                 )
-                if (s.shows(PlayerPart.VOLUME)) ChoiceRow(
-                    tr(R.string.the_volume_slider_changes), VolumeControl.entries, s.volumeControl, { it.label },
-                    changed = s.volumeControl != d.volumeControl,
-                ) { prefs.setVolumeControl(it) }
+                // On a computer Prism always uses its own volume (the slider is Prism's gain, squared); Windows volume
+                // is never touched. The stored key is kept for sync/backup. A restored phone default (PHONE) is shown
+                // as the desktop's effective Prism choice with changed false and explained, so the row never lies.
+                if (s.shows(PlayerPart.VOLUME)) {
+                    val volumeInfo = listOfNotNull(
+                        tr(R.string.d_override_volume_slider_info),
+                        tr(R.string.d_volume_control_phone_stored).takeIf { s.volumeControl != VolumeControl.PRISM },
+                    ).joinToString("\n")
+                    ChoiceRow(
+                        tr(R.string.the_volume_slider_changes), listOf(VolumeControl.PRISM), VolumeControl.PRISM,
+                        { tr(R.string.prism_s_own_volume) },
+                        info = volumeInfo,
+                        changed = false,
+                    ) { prefs.setVolumeControl(it) }
+                }
             }
             Group(tr(R.string.settings_player_modes)) {
                 ChoiceRow(

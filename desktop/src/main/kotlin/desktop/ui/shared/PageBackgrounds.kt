@@ -2,6 +2,7 @@ package desktop.ui.shared
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -29,6 +30,8 @@ import com.prism.music.ui.theme.BackdropScreen
 import com.prism.music.ui.theme.LocalAppSettings
 import com.prism.music.ui.theme.LocalHazeState
 import com.prism.music.ui.theme.LocalIsDark
+import com.prism.music.ui.theme.LocalUi
+import com.prism.music.ui.theme.PrismTokens
 import com.prism.music.ui.theme.ambientFrostShown
 import com.prism.music.ui.theme.glassSamplesThePage
 import dev.chrisbanes.haze.HazeState
@@ -91,6 +94,7 @@ fun DesktopScreenBackdrop(screen: BackdropScreen?, modifier: Modifier = Modifier
     val (style, photo) = Backdrop.parse(screen?.let { s.backdrops[it.name] })
     val solid = if (style == Backdrop.COLOR) Backdrop.solidColor(photo) else null
     val motion = s.backdropMotion && !s.reduceMotion
+    val material = LocalUi.current.material
     val frost = screen != null && style == Backdrop.DEFAULT && ambientFrostShown(s, LocalIsDark.current)
     val drawn = screen != null && (style != Backdrop.DEFAULT || frost)
     val density = LocalDensity.current
@@ -104,9 +108,10 @@ fun DesktopScreenBackdrop(screen: BackdropScreen?, modifier: Modifier = Modifier
     }
     val page = remember(style, photo, drawn, height, s.backdropDim, motion) { if (drawn) PageBackdrop(height, draw) else null }
     // Glass copies the background layer only (never the page over it, so a bar can't read the rows through it), and only
-    // where glass is on: with it off (Performance mode) nothing is copied.
+    // where glass is on: with it off (Performance mode) nothing is copied. Material You's surfaces are flat tonal fills:
+    // no glass and no frosted pages (the phone's Backdrops.kt ScreenBackdrop).
     val haze = remember { HazeState() }
-    val glass = drawn && glassSamplesThePage(android.os.Build.VERSION.SDK_INT, s.liquidGlass, s.frostedGlass)
+    val glass = drawn && !material && glassSamplesThePage(android.os.Build.VERSION.SDK_INT, s.liquidGlass, s.frostedGlass)
     Box(modifier.fillMaxSize().onSizeChanged { height = with(density) { it.height.toDp() } }) {
         if (drawn && screen != null) {
             val tag = Modifier.fillMaxSize().testTag(if (frost) PageBackgroundTags.ambient(screen) else PageBackgroundTags.of(screen, style))
@@ -114,10 +119,18 @@ fun DesktopScreenBackdrop(screen: BackdropScreen?, modifier: Modifier = Modifier
             val layer = if (frost) tag.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else tag
             draw(if (glass) layer.hazeSource(haze) else layer)
         }
-        CompositionLocalProvider(LocalFrosted provides drawn, LocalPageBackdrop provides page, LocalHazeState provides haze.takeIf { glass }) {
+        CompositionLocalProvider(
+            LocalFrosted provides (drawn && !material), LocalPageBackdrop provides page, LocalHazeState provides haze.takeIf { glass },
+        ) {
             SolidPageInk(solid, content)
         }
     }
+}
+
+/** [t]'s colors on a solid page of [scheme]: Material You roles, white accent and named-scheme light are kept. */
+fun solidPageTheme(t: ThemeColors, scheme: ColorScheme, dark: Boolean): ThemeColors {
+    val whiteAccent = if (t.material) PrismTokens.Accent(scheme.primary, scheme.primary, scheme.primary) else t.whiteAccent
+    return ThemeColors(scheme, t.light, t.white, dark, t.contrast, t.settings, t.material, whiteAccent)
 }
 
 /**
@@ -135,10 +148,7 @@ private fun SolidPageInk(solid: Color?, content: @Composable () -> Unit) {
         if (solid == null) null else {
             val scheme = solidScheme(base, solid, minRatio)
             val dark = solidIsDark(solid)
-            val colors = parts?.let { p ->
-                val t = p.theme
-                desktopColorsOf(ThemeColors(scheme, t.light, t.white, dark, t.contrast, null), p.seed)
-            } ?: baseColors.copy(material = scheme)
+            val colors = parts?.let { p -> desktopColorsOf(solidPageTheme(p.theme, scheme, dark), p.seed) } ?: baseColors.copy(material = scheme)
             colors to dark
         }
     }

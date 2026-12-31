@@ -78,7 +78,7 @@ class PhoneBackup private constructor(
      * The phone's `prism.db` and, when it was in the backup, its write-ahead log (its shared-memory index isn't needed:
      * SQLite builds it again).
      */
-    class DatabaseFiles(val db: File, val wal: File?)
+    class DatabaseFiles(val db: File, val wal: File?, val dedupDb: File? = null, val dedupWal: File? = null)
 
     /** How big each entry may be once unpacked. */
     data class Limits(
@@ -99,9 +99,11 @@ class PhoneBackup private constructor(
         const val SETTINGS_ENTRY = "settings.json"
         const val DB_ENTRY = "databases/prism.db"
         const val WAL_ENTRY = "$DB_ENTRY-wal"
+        const val DEDUP_DB_ENTRY = "databases/prism_dedup.db"
+        const val DEDUP_WAL_ENTRY = "$DEDUP_DB_ENTRY-wal"
 
         /** The entries read: each must be there at most once. */
-        private val READ = setOf(MANIFEST, SETTINGS_ENTRY, DB_ENTRY, WAL_ENTRY)
+        private val READ = setOf(MANIFEST, SETTINGS_ENTRY, DB_ENTRY, WAL_ENTRY, DEDUP_DB_ENTRY, DEDUP_WAL_ENTRY)
 
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -154,7 +156,11 @@ class PhoneBackup private constructor(
                         val dbDir = File(work, "databases").apply { mkdirs() }
                         val db = File(dbDir, "prism.db").also { z.unpack(e, it, limits.database) }
                         val wal = z.entry(WAL_ENTRY)?.let { z.unpack(it, File(dbDir, "prism.db-wal"), limits.wal) }
-                        DatabaseFiles(db, wal)
+                        val dedup = z.entry(DEDUP_DB_ENTRY)?.let { d ->
+                            File(dbDir, "prism_dedup.db").also { z.unpack(d, it, limits.database) }
+                        }
+                        val dedupWal = z.entry(DEDUP_WAL_ENTRY)?.let { z.unpack(it, File(dbDir, "prism_dedup.db-wal"), limits.wal) }
+                        DatabaseFiles(db, wal, dedup, dedupWal)
                     }
                     return PhoneBackup(m, parts, settings, database, work)
                 }
@@ -299,7 +305,32 @@ fun importLibrary(backup: PhoneBackup, into: DesktopDatabase, replace: Boolean =
             // SQLite or Room on the backup's file (broken pages, a log that won't fold): the phone's file, not the desktop.
             throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), e)
         }
+        // The duplicate songs database travels with the phone's library too: fold and check its copy before the main
+        // database is swapped, so a torn or newer one refuses the whole import with nothing changed.
+        val dedupPrepared: File? = files.dedupDb?.takeIf { it.isFile && it.length() > 0L }?.let { src ->
+            val dst = File(dir, "prism_dedup.db")
+            try {
+                DedupBackup.prepareFrom(src, files.dedupWal, dst)
+            } catch (e: DedupDatabaseTooNewException) {
+                throw PhoneBackupException(tr(R.string.that_backup_is_from_a_newer), e)
+            } catch (e: InvalidDedupDatabaseException) {
+                throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), e)
+            } catch (e: java.io.IOException) {
+                throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), e)
+            }
+            dst
+        }
         val kept = into.replaceWith(copy, keepIn, keepIfLibrary = !replace) ?: return LibraryImport.DesktopHasLibrary
+        if (dedupPrepared != null) {
+            val dataDir = into.file.absoluteFile.parentFile
+            try {
+                DedupBackup.install(File(dataDir, "prism_dedup.db"), dedupPrepared)
+            } catch (e: Throwable) {
+                // Put the old library back so bringing the phone's in changed nothing.
+                runCatching { into.replaceWith(kept, keepIn, keepIfLibrary = false) }.onFailure { e.addSuppressed(it) }
+                throw e
+            }
+        }
         return LibraryImport.Imported(version, counts.first, counts.second, kept)
     } finally {
         dir.deleteRecursively()

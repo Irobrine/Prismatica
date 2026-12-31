@@ -52,6 +52,23 @@ class DesktopBackup(
             ) {
                 BackupDb.strip(snapshot, keepScans = BackupPart.SCANS in parts)
             }
+            // The duplicate songs database (prism_dedup.db), split like prism.db when only one of History/Scan results
+            // is backed up (Scans keeps fingerprints; History keeps the listener's relations, pins and exclusions).
+            // Its snapshot is SQLite's own `VACUUM INTO` (consistent while Prism may be writing), then folded and
+            // checked; a failure fails the backup rather than leaving a torn or unstripped database in it.
+            val dedupLive = File(dataDir, "prism_dedup.db")
+            val dedupSnapshot: File? = if ((BackupPart.HISTORY in parts || BackupPart.SCANS in parts) &&
+                dedupLive.isFile && dedupLive.length() > 0L
+            ) {
+                File(work, "prism_dedup.db").also { dest ->
+                    DedupBackup.snapshot(dedupLive, dest)
+                    DedupBackup.foldAndValidate(dest)
+                    if ((BackupPart.HISTORY in parts) != (BackupPart.SCANS in parts)) {
+                        BackupDb.stripDedup(dest, keepScans = BackupPart.SCANS in parts)
+                        DedupBackup.validate(dest)
+                    }
+                }
+            } else null
             val values = if (BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts) {
                 runBlocking { settings.forBackup(settings = BackupPart.SETTINGS in parts, accounts = BackupPart.ACCOUNTS in parts) }
             } else emptyMap()
@@ -73,6 +90,7 @@ class DesktopBackup(
                 put(PhoneBackup.MANIFEST, MANIFEST_JSON.encodeToString(PhoneBackup.Manifest.serializer(), manifest(parts)).toByteArray())
                 if (values.isNotEmpty()) put(PhoneBackup.SETTINGS_ENTRY, MANIFEST_JSON.encodeToString(VALUES, values).toByteArray())
                 if (snapshot != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts)) putFile(PhoneBackup.DB_ENTRY, snapshot)
+                if (dedupSnapshot != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts)) putFile(PhoneBackup.DEDUP_DB_ENTRY, dedupSnapshot)
                 if (BackupPart.LIBRARY in parts) {
                     val data = snapshot?.let { BackupLibrary.readAll(it) } ?: LibraryData(TagsFile(), TransitionsFile())
                     put(BackupLibrary.TAGS_ENTRY, BackupLibrary.tagsJson(data.tags).toByteArray())
@@ -83,9 +101,13 @@ class DesktopBackup(
                 for ((dir, name, file) in prefsFiles(dataDir)) {
                     if (PhoneParts.prefsPart(name) !in parts) continue
                     putFile("$DESKTOP/$dir/$name.json", file)
-                    val kinds = DesktopParts.PHONE_KINDS[name] ?: continue
-                    val text = readPrefs(file) ?: continue
-                    put("${PhoneParts.SHARED_PREFS}$name.xml", AndroidPrefs.write(AndroidPrefs.fromDesktop(text, kinds)).toByteArray())
+                    val kinds = DesktopParts.PHONE_KINDS[name]
+                    val phoneValues = when {
+                        name in DesktopParts.MIXED_PHONE_PREFS -> AndroidPrefs.fromDesktopAuto(readPrefs(file).orEmpty())
+                        kinds != null -> readPrefs(file)?.let { AndroidPrefs.fromDesktop(it, kinds) }
+                        else -> null
+                    } ?: continue
+                    put("${PhoneParts.SHARED_PREFS}$name.xml", AndroidPrefs.write(phoneValues).toByteArray())
                 }
                 for ((name, p) in DesktopParts.OWN) {
                     if (p !in parts) continue
@@ -158,7 +180,10 @@ class DesktopBackup(
     /** About how big a backup of [parts] would be, in bytes (the files it takes; the settings are small). */
     fun estimate(parts: Set<BackupPart>): Long {
         var n = 0L
-        if (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) n += listOf("", "-wal").sumOf { File(dataDir, "prism.db$it").length() }
+        if (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) {
+            n += listOf("", "-wal").sumOf { File(dataDir, "prism.db$it").length() }
+            n += listOf("", "-wal").sumOf { File(dataDir, "prism_dedup.db$it").length() }
+        }
         prefsFiles(dataDir).forEach { (_, name, f) -> if (PhoneParts.prefsPart(name) in parts) n += f.length() }
         DesktopParts.OWN.forEach { (name, p) -> if (p in parts) n += filesUnder(File(dataDir, name)).sumOf { it.second.length() } }
         filesUnder(File(dataDir, DesktopParts.PHONE_DIR)).forEach { (rel, f) -> if (PhoneParts.partOf(rel.removePrefix("/")) in parts) n += f.length() }

@@ -1,7 +1,10 @@
 package desktop.app
 
+import com.prism.music.R
 import com.prism.music.data.model.NextResult
 import com.prism.music.data.model.Song
+import com.prism.music.tr
+import desktop.ui.settings.SettingsRoutes
 import desktop.ui.state.Route
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.channels.Channel
@@ -27,8 +30,16 @@ sealed interface LaunchTarget {
         val route: Route?,
         val openPlayer: Boolean = false,
         val replayLink: String? = null,
+        /** Open the Recognize dialog, starting to listen. */
+        val recognize: Boolean = false,
+        /** Open the Recognize dialog on its history (prism://recognized), without listening. */
+        val recognizeHistory: Boolean = false,
+        /** A short message for the window's status line (e.g. an unknown settings page). */
+        val notice: String? = null,
     ) : LaunchTarget
     data class Files(val paths: List<Path>) : LaunchTarget
+    /** A `.prismlook` file dropped or passed via Open with. */
+    data class LookFile(val path: Path) : LaunchTarget
     /** A party by link (1.9.1), in [text]; read by the party's clock (desktop.connect.DesktopTogether.open). */
     data class Party(val text: String) : LaunchTarget
 }
@@ -37,6 +48,9 @@ sealed interface LaunchTarget {
 val SUPPORTED_AUDIO_EXTENSIONS: Set<String> = setOf(
     "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "webm",
 )
+
+/** Look files accepted from drag-and-drop and Open with. */
+val LOOK_FILE_EXTENSIONS: Set<String> = setOf("prismlook", "zip")
 
 /**
  * Links and files on their way to the window: each is handled once (a window opened again from the tray doesn't get
@@ -86,6 +100,8 @@ object LaunchLinks {
             val path = parseAudioPath(arg)
             if (path != null) {
                 files.add(path)
+            } else {
+                parseLookPath(arg)?.let { targets += LaunchTarget.LookFile(it) }
             }
         }
         if (files.isNotEmpty()) {
@@ -95,7 +111,12 @@ object LaunchLinks {
     }
 
     /** Returns a [Path] if [arg] is a `file://` URI or local path with a supported audio extension. */
-    fun parseAudioPath(arg: String): Path? {
+    fun parseAudioPath(arg: String): Path? = parsePathWith(arg, SUPPORTED_AUDIO_EXTENSIONS)
+
+    /** Returns a [Path] if [arg] is a `.prismlook` (or zip) Look file. */
+    fun parseLookPath(arg: String): Path? = parsePathWith(arg, LOOK_FILE_EXTENSIONS)
+
+    private fun parsePathWith(arg: String, extensions: Set<String>): Path? {
         val candidate = if (arg.startsWith("file:", ignoreCase = true)) {
             runCatching { Path.of(URI(arg)) }.getOrNull() ?: return null
         } else {
@@ -103,7 +124,7 @@ object LaunchLinks {
         }
         val name = candidate.fileName?.toString() ?: return null
         val ext = name.substringAfterLast('.', "").lowercase()
-        return if (ext in SUPPORTED_AUDIO_EXTENSIONS) candidate else null
+        return if (ext in extensions) candidate else null
     }
 
     /** Filters a list of arbitrary paths (e.g. from drag-and-drop) to supported audio files. */
@@ -111,6 +132,13 @@ object LaunchLinks {
         paths.filter { p ->
             val ext = p.fileName?.toString()?.substringAfterLast('.', "")?.lowercase().orEmpty()
             ext in SUPPORTED_AUDIO_EXTENSIONS
+        }
+
+    /** Filters a list of arbitrary paths to `.prismlook`/zip Look files. */
+    fun filterLookPaths(paths: List<Path>): List<Path> =
+        paths.filter { p ->
+            val ext = p.fileName?.toString()?.substringAfterLast('.', "")?.lowercase().orEmpty()
+            ext in LOOK_FILE_EXTENSIONS
         }
 
     private fun extractUrl(text: String): String? {
@@ -164,6 +192,18 @@ object LaunchLinks {
         }
     }
 
+    private fun settingsTarget(key: String?, find: String?): LaunchTarget.PrismRoute {
+        val target = SettingsRoutes.resolve(key, find)
+        if (!target.known) {
+            // Unknown pages land on the settings root (never Looks) with a notice.
+            return LaunchTarget.PrismRoute(
+                route = Route.Settings(page = null, find = target.find),
+                notice = tr(R.string.d_settings_page_not_found),
+            )
+        }
+        return LaunchTarget.PrismRoute(Route.Settings(target.page?.key, target.find))
+    }
+
     private fun parsePrismUri(uri: URI, raw: String): LaunchTarget? {
         val host = uri.host?.lowercase().orEmpty()
         val path = pathSegments(uri)
@@ -180,9 +220,17 @@ object LaunchLinks {
             "explore" -> LaunchTarget.PrismRoute(Route.Explore)
             "library" -> LaunchTarget.PrismRoute(Route.Library)
             "podcasts" -> LaunchTarget.PrismRoute(Route.Podcasts)
-            "looks" -> LaunchTarget.PrismRoute(Route.Settings("looks"))
-            "bring", "connect", "spotify", "lastfm" -> LaunchTarget.PrismRoute(Route.Settings("accounts_sharing"))
-            "settings" -> LaunchTarget.PrismRoute(Route.Settings(path.firstOrNull()))
+            "downloads" -> LaunchTarget.PrismRoute(Route.Downloads)
+            "import" -> LaunchTarget.PrismRoute(Route.Settings("accounts_sharing"))
+            "recognize" -> LaunchTarget.PrismRoute(route = null, recognize = true)
+            "recognized" -> LaunchTarget.PrismRoute(route = null, recognizeHistory = true)
+            "pair" -> LaunchTarget.PrismRoute(Route.Settings("speakers_tvs_browser"))
+            "looks" -> settingsTarget("looks", q["find"])
+            "bring" -> settingsTarget("accounts_sharing", q["find"])
+            "connect" -> settingsTarget("connect", q["find"])
+            "spotify" -> settingsTarget("spotify", q["find"])
+            "lastfm" -> settingsTarget("lastfm", q["find"])
+            "settings" -> settingsTarget(path.firstOrNull(), q["find"])
             "mix" -> path.firstOrNull()?.let { LaunchTarget.PrismRoute(Route.Mix(it)) }
             "blends" -> LaunchTarget.PrismRoute(Route.Blend)
             "blend" -> path.firstOrNull()?.let { LaunchTarget.PrismRoute(Route.BlendDetail(it)) } ?: LaunchTarget.PrismRoute(Route.Blend)

@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +42,9 @@ import com.prism.music.data.model.CollectionKind
 import com.prism.music.data.model.CollectionPage
 import com.prism.music.data.model.Shelf
 import com.prism.music.data.model.Song
+import com.prism.music.download.PlaylistDownloads
+import desktop.offline.LocalOffline
+import desktop.ui.offline.PlaylistKeepMenuItem
 import desktop.ui.components.loadResult
 import desktop.data.ListeningData
 import desktop.data.MusicSource
@@ -161,6 +165,7 @@ fun PlaylistScreen(
         modifier = modifier,
         initialGenre = initialGenre,
         onSetHomeLayout = onSetHomeLayout,
+        allowKeep = true,
     )
 }
 
@@ -214,11 +219,15 @@ private fun CollectionDetailScreen(
     onShuffleSongs: ((List<Song>) -> Unit)? = null,
     initialGenre: String? = null,
     onSetHomeLayout: ((List<com.prism.music.data.prefs.HomeSectionConfig>) -> Unit)? = null,
+    /** A YouTube playlist page can be kept downloaded (Keep downloaded); Spotify's shelf and albums can't. */
+    allowKeep: Boolean = false,
 ) {
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
     val spacing = PrismDesktopTheme.spacing
     val settings = PrismDesktopTheme.settings
+    val offline = LocalOffline.current
+    val skips: Set<String> by (offline?.downloads?.skips?.collectAsState() ?: remember { mutableStateOf(emptySet<String>()) })
     var genreFilter by remember(id, initialGenre) { mutableStateOf(initialGenre) }
     var genres by remember(id) { mutableStateOf<Map<String, String>>(emptyMap()) }
 
@@ -274,6 +283,14 @@ private fun CollectionDetailScreen(
 
                 // What the list below needs is kept here: its rows come and go as it's scrolled.
                 val genresOn = kind == CollectionKind.PLAYLIST && (initialGenre != null || page.songs.size > 1 && settings.behavior.playlistGenres)
+                val pageId = page.id.ifBlank { id }
+                val canKeepPlaylist = kind == CollectionKind.PLAYLIST && allowKeep && PlaylistDownloads.canKeep(pageId) && offline?.kept != null
+                val keptNow = canKeepPlaylist && PlaylistDownloads.keepKey(pageId) in settings.behavior.keptPlaylists
+                // Kept downloaded (#298): whatever the open playlist page has loaded comes down as it loads (phone CollectionScreen).
+                LaunchedEffect(pageId, page.songs, keptNow) {
+                    if (kind == CollectionKind.PLAYLIST) offline?.kept?.fromPage(pageId, page.songs)
+                }
+                val skippedCount = remember(page.songs, skips) { page.songs.count { PlaylistDownloads.isSkipped(it.id, skips, emptyMap()) } }
                 LaunchedEffect(page.songs, genresOn) {
                     if (!genresOn) { genreFilter = null; return@LaunchedEffect }
                     var found = emptyMap<String, String>()
@@ -408,15 +425,15 @@ private fun CollectionDetailScreen(
                                     tag = "${tagPrefix}_shuffle",
                                 )
                                 // Change cover (#305 for an album, a playlist's own picture): beside Play and Shuffle.
-                                val pageId = page.id.ifBlank { id }
                                 desktop.ui.extras.ChangePictureButton(
                                     if (kind == CollectionKind.ALBUM) desktop.ui.extras.CoverTarget.album(pageId, page.title.ifBlank { initialTitle }, page.thumbnail)
                                     else desktop.ui.extras.CoverTarget.playlist(pageId, page.title.ifBlank { initialTitle }, page.thumbnail),
                                     songActions.onMessage,
                                 )
-                                // Download every song here (desktop/offline, B22); a playlist then stays downloaded (B23).
+                                // Download every song here (desktop/offline, B22). Download only downloads; keeping a
+                                // playlist downloaded is the explicit Keep downloaded item in the playlist's menu (B23).
                                 val downloadable = remember(page.songs) { page.songs.filter { !it.unavailable } }
-                                desktop.ui.offline.DownloadListButton(downloadable, if (kind == CollectionKind.PLAYLIST) pageId else null, "${tagPrefix}_download")
+                                desktop.ui.offline.DownloadListButton(downloadable, if (canKeepPlaylist) pageId else null, "${tagPrefix}_download")
                                 // Its own section on Home (the phone's Pin to Home, 1.7.6): its songs under its name.
                                 if (onSetHomeLayout != null && (page.title.isNotBlank() || initialTitle.isNotBlank())) {
                                     val pin = OwnSections.pinFor(kind == CollectionKind.ALBUM, id, page.title.ifBlank { initialTitle }, page.thumbnail)
@@ -428,7 +445,10 @@ private fun CollectionDetailScreen(
                                         tag = "${tagPrefix}_pin",
                                     )
                                 }
-                                if (kind == CollectionKind.PLAYLIST && page.owned && (onRenamePlaylist != null || onDeletePlaylist != null)) {
+                                val hasPlaylistMenu = kind == CollectionKind.PLAYLIST && (
+                                    (page.owned && (onRenamePlaylist != null || onDeletePlaylist != null)) || canKeepPlaylist
+                                    )
+                                if (hasPlaylistMenu) {
                                     var playlistMenuOpen by remember { mutableStateOf(false) }
                                     Box {
                                         Box(
@@ -453,7 +473,8 @@ private fun CollectionDetailScreen(
                                             onDismissRequest = { playlistMenuOpen = false },
                                             modifier = Modifier.testTag("playlist_menu_popup"),
                                         ) {
-                                            if (onRenamePlaylist != null) {
+                                            if (canKeepPlaylist) PlaylistKeepMenuItem(pageId, onClose = { playlistMenuOpen = false })
+                                            if (page.owned && onRenamePlaylist != null) {
                                                 DropdownMenuItem(
                                                     text = {
                                                         Text(if (songActions.signedIn) com.prism.music.tr(com.prism.music.R.string.rename) else com.prism.music.tr(com.prism.music.R.string.d_playlist_sign_in_to_rename))
@@ -461,7 +482,7 @@ private fun CollectionDetailScreen(
                                                     onClick = {
                                                         playlistMenuOpen = false
                                                         if (songActions.signedIn) {
-                                                            onRenamePlaylist(page.id.ifBlank { id }, page.title.ifBlank { initialTitle })
+                                                            onRenamePlaylist(pageId, page.title.ifBlank { initialTitle })
                                                         } else {
                                                             songActions.onSignIn()
                                                         }
@@ -469,7 +490,7 @@ private fun CollectionDetailScreen(
                                                     modifier = Modifier.testTag("playlist_menu_rename"),
                                                 )
                                             }
-                                            if (onDeletePlaylist != null) {
+                                            if (page.owned && onDeletePlaylist != null) {
                                                 DropdownMenuItem(
                                                     text = {
                                                         Text(if (songActions.signedIn) com.prism.music.tr(com.prism.music.R.string.delete) else com.prism.music.tr(com.prism.music.R.string.d_playlist_sign_in_to_delete))
@@ -477,7 +498,7 @@ private fun CollectionDetailScreen(
                                                     onClick = {
                                                         playlistMenuOpen = false
                                                         if (songActions.signedIn) {
-                                                            onDeletePlaylist(page.id.ifBlank { id }, page.title.ifBlank { initialTitle })
+                                                            onDeletePlaylist(pageId, page.title.ifBlank { initialTitle })
                                                         } else {
                                                             songActions.onSignIn()
                                                         }
@@ -488,6 +509,22 @@ private fun CollectionDetailScreen(
                                         }
                                     }
                                 }
+                            }
+                            // Kept state and how many songs are skipped here (#221, #298): under the buttons, quiet.
+                            if (keptNow || skippedCount > 0) Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (keptNow) Text(
+                                    text = com.prism.music.tr(com.prism.music.R.string.new_songs_here_will_download),
+                                    style = MaterialTheme.typography.bodySmall, color = colors.material.onSurfaceVariant,
+                                    modifier = Modifier.testTag("${tagPrefix}_kept_state"),
+                                )
+                                if (skippedCount > 0) Text(
+                                    text = com.prism.music.tr(com.prism.music.R.string.n_skipped, skippedCount),
+                                    style = MaterialTheme.typography.bodySmall, color = colors.material.onSurfaceVariant,
+                                    modifier = Modifier.testTag("${tagPrefix}_skipped_count"),
+                                )
                             }
                         }
                     }

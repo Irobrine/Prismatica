@@ -1,12 +1,17 @@
 package desktop.ui.settings.pages
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import com.prism.music.R
 import com.prism.music.data.HistoryPause
 import com.prism.music.data.PlayCount
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.tr
 import com.prism.music.ui.screens.settings.ChoiceRow
+import com.prism.music.ui.screens.settings.LinkRow
 import com.prism.music.ui.screens.settings.PickListRow
 import com.prism.music.ui.screens.settings.SliderRow
 import com.prism.music.ui.screens.settings.SwitchRow
@@ -17,6 +22,7 @@ import desktop.ui.settings.PageContext
 import desktop.ui.settings.PageSpec
 import desktop.ui.settings.SettingsPage
 import desktop.ui.settings.SettingsPageFrame
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.abs
 
 /** A radio slider's place in words: "As it comes" in the middle, else the end it leans to and how far (the phone's). */
@@ -84,6 +90,14 @@ object RecommendationsHistoryPage : PageSpec {
                     tr(R.string.tune_calm_energetic), tune.energy, -1f..1f, { tuneText(it, tr(R.string.tune_calm), tr(R.string.tune_energetic)) }, steps = 7,
                     info = tr(R.string.tune_calm_energetic_info), changed = tune.energy != asItComes.energy,
                 ) { prefs.setRadioTune(tune.copy(energy = tuneSnap(it))) }
+                val analysis = desktop.scan.analysis.LocalAnalysis.current
+                val analysed by (analysis?.service?.analysedCount
+                    ?: remember { MutableStateFlow(0) }).collectAsState()
+                LaunchedEffect(analysis) { analysis?.store?.load() }
+                LinkRow(
+                    tr(R.string.analysis_group),
+                    value = tr(R.string.analysis_count, analysed),
+                ) { ctx.actions.openScans?.invoke(tr(R.string.analysis_group)) }
             }
             Group(tr(R.string.hist_title), info = tr(R.string.d_override_hist_info)) {
                 val pauseChoice = HistoryPause.choiceOf(b.historyPausedUntil)

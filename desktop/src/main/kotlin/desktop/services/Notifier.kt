@@ -96,11 +96,19 @@ class DesktopNotifier(
  * Where the phone's deep link [link] opens in the desktop's window: Replay for the recap, milestones and Rewind, Home for
  * new releases, Accounts & sharing for imports; null for a link the desktop has no page for (Prism just comes forward).
  */
-fun routeOf(link: String): desktop.ui.state.Route? = when (link.substringAfter("prism://").substringBefore('?').substringBefore('/')) {
-    "replay", "rewind", "recap" -> desktop.ui.state.Route.Replay
-    "releases" -> desktop.ui.state.Route.Home
-    "bring" -> desktop.ui.state.Route.Settings(desktop.ui.settings.SettingsPage.ACCOUNTS_SHARING.key)
-    else -> null
+fun routeOf(link: String): desktop.ui.state.Route? {
+    val target = desktop.app.LaunchLinks.parseLink(link)
+    if (target is desktop.app.LaunchTarget.PrismRoute) {
+        if (target.recognize || target.recognizeHistory) return null
+        target.route?.let { return it }
+    }
+    return when (link.substringAfter("prism://").substringBefore('?').substringBefore('/')) {
+        "replay", "rewind", "recap" -> desktop.ui.state.Route.Replay
+        "releases" -> desktop.ui.state.Route.Home
+        "bring", "import" -> desktop.ui.state.Route.Settings(desktop.ui.settings.SettingsPage.ACCOUNTS_SHARING.key)
+        "downloads" -> desktop.ui.state.Route.Downloads
+        else -> null
+    }
 }
 
 /** Which notification a Replay notice is, by where it opens: a year's Rewind, a month's recap, else a milestone. */

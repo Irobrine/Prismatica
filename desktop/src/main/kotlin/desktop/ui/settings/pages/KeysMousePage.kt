@@ -48,7 +48,7 @@ object KeysMousePage : PageSpec {
     override val keys = listOf(
         "cover_tap", "cover_swipe_left", "cover_swipe_right", "cover_swipe_up", "cover_double_tap", "double_tap_seek_seconds", "cover_long_press",
         "mini_swipe_left", "mini_swipe_right", "mini_swipe_up", "mini_swipe_down",
-        "player_gestures_everywhere", "hold_seek_seconds", "row_swipes", "lyrics_cover_plays", "session_buttons",
+        "player_gestures_everywhere", "hold_seek_seconds", "row_swipes", "lyrics_cover_plays",
     )
 
     override fun value(s: AppSettings): String = DesktopWords.COVER_CLICK + ": " + s.gestures.coverTap.label
@@ -112,12 +112,8 @@ object KeysMousePage : PageSpec {
                     changed = s.behavior.lyricsCoverPlays != d.behavior.lyricsCoverPlays,
                 ) { prefs.setLyricsCoverPlays(it) }
             }
-            Group(tr(R.string.buttons)) {
-                OrderRow(
-                    DesktopWords.MEDIA_BUTTONS, SessionButton.entries, s.sessionButtons, { it.label },
-                    changed = s.sessionButtons != d.sessionButtons,
-                ) { prefs.setSessionButtons(it) }
-            }
+            // Windows media controls use the standard previous/play/next set; session_buttons doesn't control them,
+            // so the row is left out on desktop (the stored key still round-trips through sync/backup).
             Group("System tray & startup") {
                 val raw by prefs.prefsNow.collectAsState()
                 val singleClick = TrayClickPrefs.singleClick(raw)

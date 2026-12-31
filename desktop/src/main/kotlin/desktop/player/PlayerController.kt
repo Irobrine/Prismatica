@@ -196,6 +196,8 @@ data class PlayerState(
     /** DJ mode is on ([PlayerController.setDjMode]), and how far it has got reading the songs ahead (null while off). */
     val djOn: Boolean = false,
     val djProgress: com.prism.music.playback.DjProgress? = null,
+    /** Where the queue came from (album, playlist, radio…), kept with it for Albums as they are after a restore. */
+    val queueSource: QueueSource = QueueSource.NONE,
 ) {
     val current: Song? get() = queue.getOrNull(index)
 

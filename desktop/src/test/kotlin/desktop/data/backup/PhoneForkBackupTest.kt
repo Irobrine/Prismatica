@@ -89,6 +89,7 @@ class PhoneForkBackupTest {
             "prism-backup.json" to manifest("\"SCANS\""),
             "databases/prism.db" to db.readBytes(),
             "shared_prefs/song_loudness.xml" to "<map><float name=\"scan-song\" value=\"-9.5\" /></map>".toByteArray(),
+            "shared_prefs/song_loudness_version.xml" to "<map><int name=\"scan-song\" value=\"2\" /></map>".toByteArray(),
             "files/scan_files.json" to """{"files":[]}""".toByteArray(),
         )
         val b = tmp.newFolder("data")

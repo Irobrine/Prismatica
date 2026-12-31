@@ -36,7 +36,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.ColorSource
+import com.prism.music.data.prefs.DesignLanguage
 import com.prism.music.data.prefs.FontChoice
+import com.prism.music.data.prefs.MaterialPalette
+import com.prism.music.data.prefs.SchemeFamily
 import com.prism.music.data.prefs.ThemeMode
 import com.prism.music.data.prefs.TitleSize
 import com.prism.music.ui.theme.AppFonts
@@ -46,8 +49,10 @@ import com.prism.music.ui.theme.LocalArtworkColor
 import com.prism.music.ui.theme.LocalIsDark
 import com.prism.music.ui.theme.LocalLyricsFont
 import com.prism.music.ui.theme.LocalUi
+import com.prism.music.ui.theme.MaterialYou
 import com.prism.music.ui.theme.PrismTokens
 import com.prism.music.ui.theme.PrismUi
+import com.prism.music.ui.theme.Schemes
 import com.prism.music.ui.theme.SpectrumPresets
 import com.prism.music.ui.theme.ThemeColors
 import com.prism.music.ui.theme.appTypography
@@ -130,25 +135,27 @@ data class PrismDesktopShapes(
     fun r(base: Dp): Dp = ui.r(base)
     fun rounded(base: Dp): RoundedCornerShape = ui.shape(base)
 
-    val window: Shape get() = rounded(12.dp)
-    val tile: RoundedCornerShape get() = rounded(16.dp)
-    val card: RoundedCornerShape get() = rounded(22.dp)
+    // Material You takes Material 3's shape scale (see PrismUi.m); Prism keeps its designed radii.
+    private fun r(base: Dp, material: Dp): RoundedCornerShape = if (ui.material) RoundedCornerShape(ui.m(material)) else rounded(base)
+    val window: Shape get() = r(12.dp, 16.dp)
+    val tile: RoundedCornerShape get() = if (ui.material) ui.tile else rounded(16.dp)
+    val card: RoundedCornerShape get() = if (ui.material) ui.card else rounded(22.dp)
     /** An album's or playlist's cover (the phone's albumArt). */
     val art: Shape get() = ui.albumArt
     /** A song's cover in a list or the player bar (the phone's songArt). */
     val smallArt: Shape get() = ui.songArt
     /** A small playlist cover (sidebar, menus): an album cover's shape. */
-    val playlistArt: Shape get() = com.prism.music.ui.theme.CoverShapes.of(ui.albumShape, r(7.dp))
+    val playlistArt: Shape get() = if (ui.material) ui.albumArt else com.prism.music.ui.theme.CoverShapes.of(ui.albumShape, r(7.dp))
     /** An artist's picture (the phone's artistArt; a circle unless picked otherwise). */
     val artistArt: Shape get() = ui.artistArt
     /** Prism's buttons: a pill, rounded, or square-cornered (the phone's button shape). */
     val button: Shape get() = ui.button
-    val navItem: RoundedCornerShape get() = rounded(11.dp)
-    val searchBox: RoundedCornerShape get() = rounded(12.dp)
-    val keycap: RoundedCornerShape get() = rounded(5.dp)
+    val navItem: RoundedCornerShape get() = r(11.dp, 12.dp)
+    val searchBox: RoundedCornerShape get() = r(12.dp, 12.dp)
+    val keycap: RoundedCornerShape get() = r(5.dp, 4.dp)
     val pill: Shape get() = CircleShape
-    val hintPill: RoundedCornerShape get() = rounded(9.dp)
-    val miniPlayer: RoundedCornerShape get() = rounded(16.dp)
+    val hintPill: RoundedCornerShape get() = r(9.dp, 8.dp)
+    val miniPlayer: RoundedCornerShape get() = r(16.dp, 12.dp)
 
     val materialShapes: Shapes get() = ui.materialShapes
 }
@@ -192,11 +199,18 @@ fun desktopColorsOf(theme: ThemeColors, seed: Color): PrismDesktopColors {
     val dark = theme.dark
     val contrast = theme.contrast
     val ink = s.onBackground
-    val line = ink.copy(alpha = InkLevels.line[contrast] * if (dark) 0.9f else 0.6f)
+    val material = theme.material
+    // Named schemes carry their own opaque ink and panels; like Material You, their secondary text and lines are
+    // roles rather than translucent ink that can fall under a readable contrast on a dark or light palette.
+    val roles = material || theme.settings?.shapes?.scheme?.let { it != SchemeFamily.PRISM } == true
+    val ink2 = if (roles) s.onSurfaceVariant else ink.copy(alpha = InkLevels.secondary[contrast])
+    val ink3 = if (roles) s.onSurfaceVariant else ink.copy(alpha = InkLevels.quiet[contrast])
+    val line = if (roles) s.outlineVariant else ink.copy(alpha = InkLevels.line[contrast] * if (dark) 0.9f else 0.6f)
     val pureBlack = dark && theme.settings?.pureBlack == true
 
     // The full player and the mini window sit on a dark field grown from the accent's hue (the cover's, with the
-    // accent from the artwork), whatever the page's theme: as the phone's player sits on its cover.
+    // accent from the artwork), whatever the page's theme: as the phone's player sits on its cover. Material You
+    // draws its dark tonal roles instead.
     val hsl = FloatArray(3).also { androidx.core.graphics.ColorUtils.colorToHSL(seed.toArgb(), it) }
     val neutral = isNeutralSeed(seed.toArgb())
     val h = hsl[0]
@@ -205,6 +219,9 @@ fun desktopColorsOf(theme: ThemeColors, seed: Color): PrismDesktopColors {
     val fieldBg = if (pureBlack) Color.Black else field(h, sat * 0.35f, 0.075f)
     val glowWarm = field(h, sat * 0.85f, 0.30f)
     val glowCool = field(h + 40f, sat * 0.6f, 0.20f)
+    val tonal = if (material) MaterialYou.tonalScheme(
+        s.primary, dark = true, palette = theme.settings?.shapes?.palette ?: MaterialPalette.TONAL_SPOT,
+    ) else null
 
     return PrismDesktopColors(
         material = s,
@@ -213,46 +230,60 @@ fun desktopColorsOf(theme: ThemeColors, seed: Color): PrismDesktopColors {
         windowGradientEnd = s.surfaceContainerLow.takeUnless { pureBlack } ?: Color.Black,
         titleBarText = s.onSurfaceVariant,
         sidebarBorder = line,
-        searchFieldBg = if (dark) s.surfaceContainerHigh else s.surfaceContainerLowest.copy(alpha = 0.75f),
+        searchFieldBg = if (material) s.surfaceContainerHigh else if (dark) s.surfaceContainerHigh else s.surfaceContainerLowest.copy(alpha = 0.75f),
         searchPlaceholder = s.onSurfaceVariant,
         keycapBorder = s.outlineVariant,
-        keycapText = ink.copy(alpha = InkLevels.quiet[contrast]),
-        navActiveBg = if (dark) s.surfaceContainerHighest else s.surfaceContainerLowest,
-        navText = ink.copy(alpha = 0.82f),
-        navActiveText = ink,
-        sectionEyebrow = ink.copy(alpha = InkLevels.quiet[contrast] + 0.08f),
-        tileSurface = if (dark) s.surfaceContainerHigh else s.surfaceContainerLowest.copy(alpha = 0.8f),
-        playerBarBg = if (dark) s.surfaceContainerLow.copy(alpha = 0.92f) else s.surfaceContainerLowest.copy(alpha = 0.85f),
+        keycapText = if (roles) ink3 else ink.copy(alpha = InkLevels.quiet[contrast]),
+        navActiveBg = if (material) s.secondaryContainer else if (roles) s.surfaceContainerHighest else if (dark) s.surfaceContainerHighest else s.surfaceContainerLowest,
+        navText = if (roles) ink2 else ink.copy(alpha = 0.82f),
+        navActiveText = if (material) s.onSecondaryContainer else ink,
+        sectionEyebrow = if (roles) ink2 else ink.copy(alpha = InkLevels.quiet[contrast] + 0.08f),
+        tileSurface = if (material) s.surfaceContainerLow else if (dark) s.surfaceContainerHigh else s.surfaceContainerLowest.copy(alpha = 0.8f),
+        playerBarBg = if (material) s.surfaceContainerHigh else if (dark) s.surfaceContainerLow.copy(alpha = 0.92f) else s.surfaceContainerLowest.copy(alpha = 0.85f),
         playerBarBorder = line,
         playButtonBg = s.primary,
         playButtonIcon = s.onPrimary,
-        trackUnfilled = ink.copy(alpha = 0.12f),
-        volumeFilled = s.onSurfaceVariant,
+        trackUnfilled = if (material) s.surfaceVariant else ink.copy(alpha = 0.12f),
+        volumeFilled = if (material) s.primary else s.onSurfaceVariant,
         chipBorder = s.outlineVariant,
-        chipActiveBg = ink,
-        chipActiveText = s.background,
-        likeActive = if (dark) Color(0xFFFF5C72) else Color(0xFFE0475B),
+        chipActiveBg = if (material) s.secondaryContainer else ink,
+        chipActiveText = if (material) s.onSecondaryContainer else s.background,
+        likeActive = if (roles) s.primary else if (dark) Color(0xFFFF5C72) else Color(0xFFE0475B),
         hintPillBg = s.inverseSurface.copy(alpha = 0.92f),
         hintPillText = s.inverseOnSurface,
         spectrum = theme.run.map { it.second }.let { if (it.size >= 2) it else List(2) { _ -> it.firstOrNull() ?: s.primary } },
-        replayCardGradient = ReplayGradient,
-        fullPlayerBg = fieldBg,
-        fullPlayerGlowWarm = glowWarm,
-        fullPlayerGlowCool = glowCool,
-        fullPlayerOnBg = Color.White,
-        fullPlayerMuted = Color.White.copy(alpha = 0.65f),
-        fullPlayerSubtle = Color.White.copy(alpha = 0.28f),
-        fullPlayerPanelBg = Color.White.copy(alpha = 0.07f),
-        fullPlayerPanelBorder = Color.White.copy(alpha = 0.08f),
-        fullPlayerActiveRow = Color.White.copy(alpha = 0.10f),
-        fullPlayerButtonBg = Color.White,
-        fullPlayerButtonIcon = fieldBg,
-        miniPlayerBgStart = glowWarm.copy(alpha = 0.92f),
-        miniPlayerBgEnd = lerp(fieldBg, glowCool, 0.5f).copy(alpha = 0.92f),
-        miniPlayerOnBg = Color.White,
-        placeholderSwatches = PlaceholderGradients,
+        replayCardGradient = if (roles) listOf(s.primary, s.tertiary, s.secondary) else ReplayGradient,
+        fullPlayerBg = tonal?.let { if (pureBlack) Color.Black else it.background } ?: fieldBg,
+        fullPlayerGlowWarm = tonal?.primaryContainer ?: glowWarm,
+        fullPlayerGlowCool = tonal?.tertiaryContainer ?: glowCool,
+        fullPlayerOnBg = tonal?.onSurface ?: Color.White,
+        fullPlayerMuted = tonal?.onSurfaceVariant ?: Color.White.copy(alpha = 0.65f),
+        fullPlayerSubtle = tonal?.outline ?: Color.White.copy(alpha = 0.28f),
+        fullPlayerPanelBg = tonal?.surfaceContainerHigh ?: Color.White.copy(alpha = 0.07f),
+        fullPlayerPanelBorder = tonal?.outlineVariant ?: Color.White.copy(alpha = 0.08f),
+        fullPlayerActiveRow = tonal?.secondaryContainer ?: Color.White.copy(alpha = 0.10f),
+        fullPlayerButtonBg = tonal?.primary ?: Color.White,
+        fullPlayerButtonIcon = tonal?.onPrimary ?: fieldBg,
+        miniPlayerBgStart = if (material) s.surfaceContainerHigh else glowWarm.copy(alpha = 0.92f),
+        miniPlayerBgEnd = if (material) s.surfaceContainerHigh else lerp(fieldBg, glowCool, 0.5f).copy(alpha = 0.92f),
+        miniPlayerOnBg = if (material) s.onSurface else Color.White,
+        placeholderSwatches = if (roles) materialSwatches(s) else PlaceholderGradients,
     )
 }
+
+/** Ten tonal pairs from [s]'s roles for Prism's placeholder covers under Material You and named schemes. */
+private fun materialSwatches(s: ColorScheme): List<List<Color>> = listOf(
+    listOf(s.primary, s.primaryContainer),
+    listOf(s.secondary, s.secondaryContainer),
+    listOf(s.tertiary, s.tertiaryContainer),
+    listOf(s.primaryContainer, s.tertiaryContainer),
+    listOf(s.secondaryContainer, s.primaryContainer),
+    listOf(s.tertiary, s.primary),
+    listOf(s.primary, s.secondary),
+    listOf(s.tertiaryContainer, s.surfaceContainerHighest),
+    listOf(s.primaryContainer, s.secondary),
+    listOf(s.secondary, s.tertiary),
+)
 
 /** Whether [settings] draw dark, Windows' own mode standing for the phone's under "System". */
 fun isDesktopDark(settings: AppSettings, systemDark: Boolean): Boolean = when (settings.themeMode) {
@@ -265,8 +296,8 @@ fun isDesktopDark(settings: AppSettings, systemDark: Boolean): Boolean = when (s
  * The phone's type ([appTypography]: the font, titles' font, weight, spacing, Classic type) with Title size applied to
  * the desktop's page titles (displaySmall, headlineLarge), as the phone's pageTitleStyle picks them.
  */
-fun desktopTypography(settings: AppSettings): Typography {
-    val t = appTypography(settings)
+fun desktopTypography(settings: AppSettings, language: String = com.prism.music.Strings.activeLocale().language): Typography {
+    val t = appTypography(settings, language)
     val pageTitle = when (settings.titleSize) {
         TitleSize.LARGE -> return t
         TitleSize.MEDIUM -> t.headlineMedium
@@ -284,6 +315,8 @@ val LocalPrismDesktopColors = staticCompositionLocalOf { desktopColorsOf(themeCo
 val LocalPrismDesktopShapes = staticCompositionLocalOf { PrismDesktopShapes() }
 val LocalPrismDesktopSpacing = staticCompositionLocalOf { PrismDesktopSpacing() }
 val LocalPrismIsDark = staticCompositionLocalOf { false }
+/** The data-folder context for importing/previewing the listener's own font files (shared AppFonts). */
+val LocalDesktopFontContext = staticCompositionLocalOf<android.content.Context?> { null }
 
 object PrismDesktopTheme {
     val colors: PrismDesktopColors
@@ -330,16 +363,24 @@ fun PrismDesktopTheme(
     systemDark: Boolean = isSystemInDarkTheme(),
     inWindow: Boolean = true,
     seen: Boolean = true,
+    /** The data-folder context whose `fonts/` holds imported fonts and initialises AppFonts (Main.kt). */
+    fontContext: android.content.Context? = null,
     content: @Composable () -> Unit,
 ) {
     val dark = isDesktopDark(settings, systemDark)
     // The phone's Spectrum tokens are app-wide state its drawing reads (PrismTheme sets them the same way).
-    val white = settings.lightStyle == com.prism.music.data.prefs.LightStyle.WHITE
-    if (PrismTokens.white != white) PrismTokens.white = white
+    val material = settings.shapes.design == DesignLanguage.MATERIAL_YOU
+    if (PrismTokens.material != material) PrismTokens.material = material
+    // From the cover or a named color scheme: the split light's own colors, worked out once per change (the phone's
+    // PrismTheme). A named scheme lights progress and rings in its palette; Material You uses the primary accent.
     val coverStops = if (settings.spectrumPreset == SpectrumPresets.COVER) SpectrumPresets.coverStops else null
-    val light = remember(settings.spectrumPreset, settings.spectrumStops, settings.spectrumBands, coverStops) {
+    val schemeLight = remember(settings.shapes.scheme, settings.shapes.schemeVariant, settings.themeMode, dark) {
+        Schemes.current(settings, dark)?.let { Schemes.light(it) }
+    }
+    val presetLight = remember(settings.spectrumPreset, settings.spectrumStops, settings.spectrumBands, coverStops) {
         SpectrumPresets.light(settings.spectrumPreset, settings.spectrumStops, settings.spectrumBands)
     }
+    val light = schemeLight ?: presetLight
     if (PrismTokens.light !== light) PrismTokens.light = light
     val contrastStep = settings.contrast.ordinal
     if (PrismTokens.contrast != contrastStep) PrismTokens.contrast = contrastStep
@@ -348,16 +389,22 @@ fun PrismDesktopTheme(
     val fadeMs = if (settings.reduceMotion || !seen) 0 else if (settings.colorSource == ColorSource.ARTWORK) settings.artworkChange.ms else 900
     val seed by if (inWindow) animateColorAsState(seedTarget, tween(fadeMs), label = "seed") else rememberPacedColor(seedTarget, fadeMs)
     val context = LocalContext.current
+    val fontHost = fontContext ?: LocalDesktopFontContext.current
+    remember(fontHost) { if (fontHost != null) AppFonts.init(fontHost) }
     val dynamic = dynamicSchemes(settings, context)
-    val theme = remember(settings, seed, dark) { themeColors(settings, dark, seed, dynamic) }
+    val theme = remember(settings, seed, dark, light) { themeColors(settings, dark, seed, dynamic, light) }
+    syncPrismTokens(theme)
     val colors = remember(theme, seed) { desktopColorsOf(theme, seed) }
     val parts = remember(theme, seed) { desktop.ui.shared.DesktopThemeParts(theme, seed) }
 
     val ui = remember(settings.corners, settings.shapes, settings.uiDensity, settings.cardSize, settings.titleSize, settings.reduceMotion) { PrismUi.from(settings) }
     val shapes = remember(ui) { PrismDesktopShapes(ui) }
     val spacing = remember(ui.density) { PrismDesktopSpacing(density = ui.density) }
-    val typography = remember(settings.fontChoice, settings.fontStamp, settings.type, settings.titleSize) { desktopTypography(settings) }
-    val lyricsFont = remember(settings.lyrics.font, settings.fontStamp) {
+    val language = com.prism.music.Strings.activeLocale().language
+    val typography = remember(settings.fontChoice, settings.fontStamp, settings.type, settings.titleSize, settings.shapes.design, language) {
+        desktopTypography(settings, language)
+    }
+    val lyricsFont = remember(settings.lyrics.font, settings.fontStamp, settings.shapes.design) {
         when (settings.lyrics.font) {
             "" -> null
             FontChoice.CUSTOM.name -> AppFonts.custom(AppFonts.FontSlot.LYRICS)
@@ -378,12 +425,42 @@ fun PrismDesktopTheme(
         LocalLyricsFont provides lyricsFont,
         LocalArtworkColor provides artworkColor,
         LocalConfiguration provides configuration,
+        LocalDesktopFontContext provides fontHost,
     ) {
         MaterialTheme(colorScheme = colors.material, typography = typography, shapes = shapes.materialShapes) {
             CompositionLocalProvider(LocalContentColor provides colors.material.onBackground) {
                 if (inWindow) PrismWindowLocals(content) else content()
             }
         }
+    }
+}
+
+/**
+ * Mirrors the phone's PrismTheme (Theme.kt): the shared PrismTokens (split light, white light, Material You tones)
+ * follow the [theme] worked out from the settings, so shared drawing, the player and the chrome all draw the same
+ * scheme as the phone. Kept in step with PrismTheme; the phone and desktop both call the same contract.
+ */
+private fun syncPrismTokens(theme: ThemeColors) {
+    val scheme = theme.scheme
+    if (PrismTokens.material != theme.material) PrismTokens.material = theme.material
+    if (PrismTokens.white != theme.white) PrismTokens.white = theme.white
+    val whiteAccent = theme.whiteAccent
+    if (PrismTokens.whiteAccent?.now != whiteAccent?.now || (PrismTokens.whiteAccent == null) != (whiteAccent == null)) {
+        PrismTokens.whiteAccent = whiteAccent
+    }
+    if (theme.material) {
+        // Material You's seven Settings hues are its tonal roles (the same palette, not a rainbow beside it).
+        val hues = listOf(
+            scheme.primary, scheme.secondary, scheme.tertiary,
+            scheme.primaryContainer, scheme.secondaryContainer, scheme.tertiaryContainer, scheme.outlineVariant,
+        )
+        val onHues = listOf(
+            scheme.onPrimary, scheme.onSecondary, scheme.onTertiary,
+            scheme.onPrimaryContainer, scheme.onSecondaryContainer, scheme.onTertiaryContainer, scheme.onSurfaceVariant,
+        )
+        if (PrismTokens.materialHues != hues) PrismTokens.materialHues = hues
+        if (PrismTokens.materialOnHues != onHues) PrismTokens.materialOnHues = onHues
+        if (PrismTokens.materialTertiary != scheme.tertiary) PrismTokens.materialTertiary = scheme.tertiary
     }
 }
 

@@ -24,6 +24,8 @@ data class DownloadInfo(
     val addedAt: Long,
     val failure: String? = null,
     val smart: Boolean = false,
+    /** What kind of failure it was, for automatic retry (null when it didn't fail). */
+    val failureKind: DownloadFailureKind? = null,
 )
 
 /**
@@ -63,10 +65,14 @@ class DesktopDownloads(
     background: Boolean = false,
     /** A download that failed (the network check looks again when it was for want of a network). */
     private val failed: (Throwable) -> Unit = {},
+    /** Forgets a song's cached stream link before a failed download is tried again ([StreamResolver.invalidate]). */
+    private val invalidate: (String) -> Unit = {},
 ) : AutoCloseable {
     val index = DownloadIndex(File(dataDir, "downloads.json"))
     private val prefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "$PREFS.json"))
     private val skipPrefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "download_skips.json"))
+    /** When each refused download was last tried again by itself (the phone's "download_auto_retry"). */
+    private val autoRetryPrefs = android.content.FilePrefs(File(File(dataDir, "prefs"), "download_auto_retry.json"))
 
     private val pool: ExecutorService = Executors.newFixedThreadPool(workers) { r -> Thread(r, "prism-download").apply { isDaemon = true } }
     /** Each queued or running download's stop switch. */
@@ -223,7 +229,7 @@ class DesktopDownloads(
                 continue
             }
             fresh += (had ?: DownloadEntry(song.id, song, DownloadState.QUEUED, addedAt = now()))
-                .copy(song = song, state = DownloadState.QUEUED, kind = KeptKind.DOWNLOAD, failure = null, smart = smart)
+                .copy(song = song, state = DownloadState.QUEUED, kind = KeptKind.DOWNLOAD, failure = null, failureKind = null, smart = smart)
             begun += song to false
         }
         if (begun.isEmpty() && theirs.isEmpty()) return
@@ -254,6 +260,28 @@ class DesktopDownloads(
         if (skip && index[id]?.let { it.kind == KeptKind.DOWNLOAD && it.state != DownloadState.DONE } == true) removeMany(listOf(id))
     }
 
+    /**
+     * Unblocks [ids] and tries them again: clears their skips, forgets their cached stream links and downloads the songs
+     * (the phone's unblockAndRetry). Songs can come from [songs], the download list, or [known]; those that can't be
+     * found are forgiven on kept playlists.
+     */
+    fun unblockAndRetry(ids: Collection<String>, songs: Map<String, Song> = emptyMap()) {
+        if (ids.isEmpty()) return
+        val editor = skipPrefs.edit()
+        ids.forEach(editor::remove)
+        editor.apply()
+        _skips.value = _skips.value - ids.toSet()
+        for (id in ids) runCatching { invalidate(id) }
+        val found = ArrayList<Song>()
+        val missing = ArrayList<String>()
+        for (id in ids) {
+            val song = songs[id] ?: index[id]?.song ?: runCatching { known(id) }.getOrNull()
+            if (song != null) found += song else missing += id
+        }
+        if (missing.isNotEmpty()) runCatching { onAsked?.invoke(missing.toSet()) }
+        if (found.isNotEmpty()) downloadMany(found)
+    }
+
     /** Offline mode turned on or off: holds queued/running downloads without failing them, then resumes when off. */
     fun holdOffline(on: Boolean) {
         // (Told at every start too: nothing was held then, and failed downloads wait for the network as always.)
@@ -267,21 +295,38 @@ class DesktopDownloads(
         }
     }
 
-    /** Starts failed downloads again: all of them, or those in [only]. */
+    /**
+     * Starts failed downloads again: all of them, or those in [only]. The listener's own Try again always works at
+     * once; automatic retries ([autoRetryFailed]) leave a 403 alone for six hours ([AUTO_RETRY_GAP_MS]). A fresh stream
+     * link is asked for on every retry (the phone's stream invalidation).
+     */
     fun retryFailed(only: Set<String>? = null) {
         val failed = index.all().filter { it.state == DownloadState.FAILED && (only == null || it.id in only) }
-        index.putAll(failed.map { it.copy(state = DownloadState.QUEUED, failure = null) })
+        if (failed.isEmpty()) return
+        failed.forEach { runCatching { invalidate(it.id) } }
+        index.putAll(failed.map { it.copy(state = DownloadState.QUEUED, failure = null, failureKind = null) })
         publish()
         failed.forEach { start(it.id) }
     }
 
-    /** The network is back: downloads that failed for want of it try again (the phone's retry on reconnect). */
-    fun onlineAgain() {
-        val offline = index.all().filter { it.state == DownloadState.FAILED && it.failure == offlineWords() }.map { it.id }.toSet()
-        if (offline.isNotEmpty()) retryFailed(offline)
+    /**
+     * Failed downloads tried again by themselves (at start, quiet or when the network comes back): every failed one,
+     * except a YouTube refusal (403), which is tried at most every six hours so a refusing song isn't asked for again
+     * and again each start (the phone's retryFailed(auto = true)).
+     */
+    fun autoRetryFailed(only: Set<String>? = null) {
+        val t = now()
+        val due = index.all().filter { it.state == DownloadState.FAILED && (only == null || it.id in only) }
+            .filter { e ->
+                if (e.failureKind != DownloadFailureKind.REFUSED_403) return@filter true
+                val last = autoRetryPrefs.getLong(e.id, 0L)
+                (t - last >= AUTO_RETRY_GAP_MS || last > t).also { go -> if (go) autoRetryPrefs.edit().putLong(e.id, t).apply() }
+            }.map { it.id }.toSet()
+        if (due.isNotEmpty()) retryFailed(due)
     }
 
-    private fun offlineWords() = com.prism.music.tr(com.prism.music.R.string.d_offline_was_offline)
+    /** The network is back (or the app started online): failed downloads try again (the phone's retry on reconnect). */
+    fun onlineAgain() = autoRetryFailed()
 
     // ------------------------------------------------------------------ Taking away
 
@@ -304,8 +349,22 @@ class DesktopDownloads(
         if (smart.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { unmarked(smart) } }
     }
 
-    /** Every download deleted (the song cache stays: Smart Downloads' space keeps it). */
-    fun removeAll() = removeMany(index.all().filter { it.kind == KeptKind.DOWNLOAD }.map { it.id })
+    /** Every download deleted (the song cache stays: Smart Downloads' space keeps it), and kept playlists stop keeping. */
+    fun removeAll() {
+        onStopAll?.invoke()
+        // byListener false: kept playlists stopped above, so nothing is recorded as deleted (the phone's removeAllDownloads).
+        removeMany(index.all().filter { it.kind == KeptKind.DOWNLOAD }.map { it.id }, byListener = false)
+    }
+
+    /**
+     * Removes the songs the listener downloaded themselves, leaving Smart Downloads' picks and the song cache intact,
+     * and stops kept playlists first (the phone's clearManualDownloads).
+     */
+    fun clearManual() {
+        onStopAll?.invoke()
+        val manual = index.all().filter { it.kind == KeptKind.DOWNLOAD && !it.smart }.map { it.id }
+        if (manual.isNotEmpty()) removeMany(manual, byListener = false)
+    }
 
     /** Song cache entries taken out ([SongCache]'s eviction). */
     internal fun evict(ids: Collection<String>) = removeMany(ids.filter { index[it]?.kind == KeptKind.CACHE }, byListener = false)
@@ -320,6 +379,9 @@ class DesktopDownloads(
     // ------------------------------------------------------------------ Reading
 
     fun isDownloaded(id: String) = _downloads.value[id]?.state == DownloadState.DONE
+
+    /** [id]'s song, from the download list or the songs table, for the blocked songs dialog. */
+    fun lookupSong(id: String): Song? = index[id]?.song ?: runCatching { known(id) }.getOrNull()
 
     /** The finished file [id] plays from (a download or the song cache), or null. */
     fun fileOf(id: String): File? = index[id]?.takeIf { it.state == DownloadState.DONE }?.file?.let(::File)?.takeIf { it.isFile }
@@ -390,13 +452,15 @@ class DesktopDownloads(
             if (stop.get() && index[id] == null) { deleteOwn(done.file); return }
             val after = index.update(id) {
                 it.copy(state = DownloadState.DONE, file = done.file.path, bytes = done.bytes, length = done.bytes, failure = null,
-                    mime = done.audio.mime, itag = done.audio.itag, bitrate = done.audio.bitrate)
+                    failureKind = null, mime = done.audio.mime, itag = done.audio.itag, bitrate = done.audio.bitrate)
             }
             if (after == null) { deleteOwn(done.file); return }
+            runCatching { autoRetryPrefs.edit().remove(id).apply() }
             live.remove(id)
             publish()
             if (after.kind == KeptKind.DOWNLOAD) scope.launch(Dispatchers.IO) { runCatching { whenDone(after.song) } }
-            if (after.kind == KeptKind.CACHE) onCached?.invoke()
+            // A song cached ahead, or a Smart Downloads pick, that just completed may need the cache trimmed (`Downloads.kt` 547).
+            if (after.kind == KeptKind.CACHE || after.smart) onCached?.invoke()
         } catch (_: FetchStoppedException) {
             // Deleted, or Prism quitting: a deleted one is gone from the list (its part goes now that it's closed); a
             // quit leaves it queued with its part.
@@ -417,7 +481,8 @@ class DesktopDownloads(
                 entry.kind == KeptKind.CACHE -> evict(listOf(id))
                 else -> {
                     val why = runCatching { DownloadFailureText.describe(t) }.getOrNull()
-                    index.update(id) { it.copy(state = DownloadState.FAILED, failure = why) }
+                    val kind = runCatching { DownloadFailureText.kindOf(t) }.getOrNull() ?: DownloadFailureKind.OTHER
+                    index.update(id) { it.copy(state = DownloadState.FAILED, failure = why, failureKind = kind) }
                 }
             }
         } finally {
@@ -427,9 +492,11 @@ class DesktopDownloads(
         }
     }
 
-    /** Told of downloads the listener deleted, and songs asked for again ([KeptPlaylists]). */
+    /** Told of downloads the listener deleted, songs asked for again, and Delete all ([KeptPlaylists]). */
     @Volatile var onDeletedByListener: ((Set<String>) -> Unit)? = null
     @Volatile var onAsked: ((Set<String>) -> Unit)? = null
+    /** Called before Delete all and clear-manual downloads: kept playlists stop keeping (KeptPlaylists.stopAll). */
+    @Volatile var onStopAll: (() -> Unit)? = null
 
     /** Every id with a download of any kind (finished, on its way or failed), the cache's left out. */
     fun knownIds(): Set<String> = index.all().filter { it.kind == KeptKind.DOWNLOAD }.map { it.id }.toSet()
@@ -580,7 +647,7 @@ class DesktopDownloads(
         _downloads.value = list.filter { it.kind == KeptKind.DOWNLOAD }.associate { e ->
             val (bytes, length) = live[e.id] ?: (e.bytes to e.length)
             val pct = if (e.state == DownloadState.DONE) 100f else percentOf(bytes, length)
-            e.id to DownloadInfo(e.song, e.state, pct, if (e.state == DownloadState.DONE) e.bytes else bytes, e.addedAt, e.failure, e.smart)
+            e.id to DownloadInfo(e.song, e.state, pct, if (e.state == DownloadState.DONE) e.bytes else bytes, e.addedAt, e.failure, e.smart, e.failureKind)
         }
         _cached.value = list.filter { it.kind == KeptKind.CACHE && it.state == DownloadState.DONE }.map { it.id }.toSet()
     }
@@ -615,6 +682,8 @@ class DesktopDownloads(
         private const val KEY_USED = "folders_used"
         /** Files removed while something had them open, to delete at the next start. */
         private const val KEY_LEFT = "files_left"
+        /** How often a download YouTube refused (403) tries again by itself (the phone's AUTO_RETRY_GAP_MS). */
+        const val AUTO_RETRY_GAP_MS = 6 * 60 * 60_000L
 
         /** The phone's rule: a file on this computer is offline already; episodes from a feed and live streams don't download. */
         fun canDownload(song: Song) = !song.isLocal && !song.isRss && !song.isLive

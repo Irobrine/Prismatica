@@ -10,10 +10,13 @@ import java.io.File
 import java.util.Calendar
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -151,17 +154,26 @@ class DesktopSmartDownloads(
     private val prefs: FilePrefs,
     private val mayFetch: () -> Boolean,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Songs left out of the listener's taste (dislikes): not ranked, and picks leave the list. */
+    private val disliked: (String) -> Boolean = { false },
+    /** SoundProof blocks a song from Smart Downloads (waits for a desktop SoundProof engine). */
+    private val soundProofBlocked: (Song) -> Boolean = { false },
 ) {
     private val lock = Mutex()
     private var loop: Job? = null
 
-    /** Checks every half hour; a run happens every 12 hours (the phone's periodic work). */
+    /**
+     * At launch, a run if one is due (the phone's runNow(onlyIfDue = true)); then checks every half hour, running every
+     * 12 hours (the phone's periodic work). A run with no slice due only tidies up (see [run]).
+     */
     fun start(scope: CoroutineScope) {
         loop = scope.launch(Dispatchers.IO) {
-            delay(60_000)
+            // At launch: a run if one is due, without waiting for the first periodic check.
+            val last = prefs.getLong(LAST_RUN, 0)
+            if (now() - last !in 0 until LAUNCH_GAP_MS || last > now()) runCatching { run(force = false) }
             while (true) {
-                runCatching { if (now() - prefs.getLong(LAST_RUN, 0) > 12 * 3_600_000L) run(force = false) }
                 delay(30 * 60_000L)
+                runCatching { if (now() - prefs.getLong(LAST_RUN, 0) > 12 * 3_600_000L) run(force = false) }
             }
         }
     }
@@ -170,7 +182,17 @@ class DesktopSmartDownloads(
     suspend fun run(force: Boolean): SmartPlan.Plan? = lock.withLock {
         val s = settings()
         if (!s.smartDownloads || !mayFetch()) return null
+        downloads.awaitReady()
         val t = now()
+        val canAdd = force || t - prefs.getLong(LAST_ADDED, 0) > 10 * 3_600_000L
+        if (!canAdd) {
+            // A run with no slice due only tidies: picks disliked or blocked by SoundProof go; no plays read, no radio.
+            val picks = downloads.downloads.value.values.filter { it.smart }
+            val removed = picks.filter { disliked(it.song.id) || soundProofBlocked(it.song) }.map { it.song.id }
+            if (removed.isNotEmpty()) downloads.removeQuietly(removed)
+            return SmartPlan.Plan(downloads.smartIds() - removed.toSet(), emptyList(), removed, 0L, 0L)
+        }
+        currentCoroutineContext().ensureActive()
         val events = database.read { it.plays().tasteEventsSince(t - 120L * 86_400_000) }
         val ids = events.map { it.songId }.distinct()
         val known = database.read { db -> ids.chunked(500).flatMap { db.songs().getAll(it) } }.associate { it.id to it.toSong() }.toMutableMap()
@@ -180,23 +202,27 @@ class DesktopSmartDownloads(
 
         val scored = HashMap<String, Pair<Song, Double>>()
         fun consider(song: Song, score: Double) {
-            if (song.durationSec > 1200 || song.isVideo || song.isLocal || song.isRss || blocked(song)) return
+            if (song.durationSec > 1200 || song.isVideo || song.isLocal || song.isRss || disliked(song.id) || soundProofBlocked(song) || blocked(song)) return
             val prev = scored[song.id]
             if (prev == null || prev.second < score) scored[song.id] = song to score
         }
         known.values.forEach { consider(it, model.score(it)) }
         val seeds = scored.values.sortedByDescending { it.second }.take(12)
         for ((seed, seedScore) in seeds) {
-            runCatching { radio(seed) }.getOrNull()?.forEachIndexed { i, r -> consider(r, model.score(r, recommendedFrom = seedScore, rank = i)) }
+            currentCoroutineContext().ensureActive()
+            val picks = try { radio(seed) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            picks?.forEachIndexed { i, r -> consider(r, model.score(r, recommendedFrom = seedScore, rank = i)) }
         }
+        currentCoroutineContext().ensureActive()
         val ranked = scored.values.sortedByDescending { it.second }.map { it.first }
 
         val quality = s.behavior.downloadQuality.effective(s.audioQuality)
         val sizeOf = { song: Song -> downloads.bytesOf(song.id) ?: SmartPlan.estimatedSongBytes(song.durationSec, quality) }
         val free = downloads.folder.let { (it.takeIf(File::exists) ?: it.parentFile ?: it).usableSpace } - 1_073_741_824L
         val budget = SmartPlan.budget(s.offlineGb, free, downloads.smartBytes())
-        val canAdd = force || t - prefs.getLong(LAST_ADDED, 0) > 10 * 3_600_000L
-        val plan = SmartPlan.plan(ranked, sizeOf, budget, downloads::stateOf, downloads.smartIds(), emptySet(), canAdd)
+        val dislikedIds = downloads.downloads.value.values.filter { it.smart && (disliked(it.song.id) || soundProofBlocked(it.song)) }.map { it.song.id }.toSet()
+        val plan = SmartPlan.plan(ranked, sizeOf, budget, downloads::stateOf, downloads.smartIds(), dislikedIds, canAdd)
+        currentCoroutineContext().ensureActive()
         downloads.removeQuietly(plan.toRemove)
         downloads.downloadMany(plan.toAdd, smart = true)
         val edit = prefs.edit().putLong(LAST_RUN, t)
@@ -211,5 +237,7 @@ class DesktopSmartDownloads(
         const val PREFS = "smart_downloads"
         private const val LAST_RUN = "last_run"
         private const val LAST_ADDED = "last_added"
+        /** How soon after the last ranked run the launch run is skipped (the phone's RUN_EVERY_MS). */
+        private const val LAUNCH_GAP_MS = 10 * 3_600_000L
     }
 }

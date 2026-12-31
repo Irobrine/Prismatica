@@ -9,7 +9,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import com.prism.music.R
 import com.prism.music.Strings
+import com.prism.music.tr
 import desktop.ui.state.Route
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -19,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.net.URLEncoder
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -119,6 +122,85 @@ class LaunchLinksTest {
             LaunchTarget.Playlist("PLpinned1", autoPlay = true),
             LaunchLinks.parseLink("prism://play?list=PLpinned1"),
         )
+    }
+
+    @Test
+    fun parsesNewPrismHostsSettingsAliasesFindAndLookFiles() {
+        Strings.withLanguage("en") {
+            assertEquals(LaunchTarget.PrismRoute(Route.Downloads), LaunchLinks.parseLink("prism://downloads"))
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("accounts_sharing")), LaunchLinks.parseLink("prism://import"))
+            assertEquals(LaunchTarget.PrismRoute(route = null, recognize = true), LaunchLinks.parseLink("prism://recognize"))
+            assertEquals(LaunchTarget.PrismRoute(route = null, recognizeHistory = true), LaunchLinks.parseLink("prism://recognized"))
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("speakers_tvs_browser")), LaunchLinks.parseLink("prism://pair"))
+            // Old keys resolve to the desktop's page instead of falling back to Looks.
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("downloads_data")), LaunchLinks.parseLink("prism://settings/downloads"))
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("gestures_buttons")), LaunchLinks.parseLink("prism://settings/controls"))
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("theme_colors")), LaunchLinks.parseLink("prism://settings/appearance"))
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("theme_colors", tr(R.string.spectrum))), LaunchLinks.parseLink("prism://settings/color"))
+            // ?find= group routing and old groups that moved pages (Downloads' Scans group now lives on Scans).
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings("scans", tr(R.string.full_scan_group))),
+                LaunchLinks.parseLink("prism://settings/downloads?find=${tr(R.string.full_scan_group)}"),
+            )
+            // Hidden Car/devices links land on the speakers/TVs page (not a blank page).
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("speakers_tvs_browser")), LaunchLinks.parseLink("prism://settings/car"))
+            assertEquals(LaunchTarget.PrismRoute(Route.Settings("speakers_tvs_browser")), LaunchLinks.parseLink("prism://settings/devices"))
+            // Unknown pages land on the Settings root with a notice, never silently on Looks.
+            val unknown = LaunchLinks.parseLink("prism://settings/not_a_page") as LaunchTarget.PrismRoute
+            assertEquals(Route.Settings(), unknown.route)
+            assertNotNull(unknown.notice)
+            // A .prismlook file is a Look target on CLI/drop; audio behavior is unchanged.
+            val look = LaunchLinks.parseArgs(listOf("C:\\Music\\My Look.prismlook")).single()
+            assertTrue(look is LaunchTarget.LookFile)
+            assertEquals(listOf(Path.of("C:\\Music\\My Look.prismlook")), LaunchLinks.filterLookPaths(listOf(Path.of("C:\\Music\\My Look.prismlook"), Path.of("C:\\Music\\a.mp3"))))
+        }
+    }
+
+    @Test
+    fun settingsDeepLinksResolveMovedGroupsInAnyLanguageAndFindOnlyLinksToTheOwner() {
+        fun enc(text: String) = URLEncoder.encode(text, "UTF-8")
+        val frQuality = Strings.withLanguage("fr") { tr(R.string.quality) }
+        val frAnalysis = Strings.withLanguage("fr") { tr(R.string.analysis_group) }
+        val frSharing = Strings.withLanguage("fr") { tr(R.string.sharing_and_links) }
+        // A link written by a French phone is understood on a German desktop; English group names work too.
+        Strings.withLanguage("de") {
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings("sound_quality", frQuality)),
+                LaunchLinks.parseLink("prism://settings/sound?find=${enc(frQuality)}"),
+            )
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings("scans", frAnalysis)),
+                LaunchLinks.parseLink("prism://settings/library?find=${enc(frAnalysis)}"),
+            )
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings("accounts_sharing", frSharing)),
+                LaunchLinks.parseLink("prism://settings/devices?find=${enc(frSharing)}"),
+            )
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings("scans", "Sound analysis")),
+                LaunchLinks.parseLink("prism://settings/library?find=${enc("Sound analysis")}"),
+            )
+            // A find-only link opens the owning page instead of landing on Looks.
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings("scans", "Sound analysis")),
+                LaunchLinks.parseLink("prism://settings?find=${enc("Sound analysis")}"),
+            )
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings("sound_quality", frQuality)),
+                LaunchLinks.parseLink("prism://settings?find=${enc(frQuality)}"),
+            )
+            // A group the desktop doesn't know keeps the find on the root (not Looks).
+            assertEquals(
+                LaunchTarget.PrismRoute(Route.Settings(null, "Some other group")),
+                LaunchLinks.parseLink("prism://settings?find=${enc("Some other group")}"),
+            )
+        }
+        // Unknown pages: root + notice, never Looks.
+        Strings.withLanguage("en") {
+            val unknown = LaunchLinks.parseLink("prism://settings/no_such_page") as LaunchTarget.PrismRoute
+            assertEquals(Route.Settings(), unknown.route)
+            assertNotNull(unknown.notice)
+        }
     }
 
     @Test

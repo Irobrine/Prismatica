@@ -16,6 +16,10 @@ enum class DownloadState { QUEUED, DOWNLOADING, DONE, FAILED }
  */
 enum class KeptKind { DOWNLOAD, CACHE }
 
+/** How a download failed, kept structured so automatic retries don't depend on the language of the failure words. */
+@kotlinx.serialization.Serializable
+enum class DownloadFailureKind { OFFLINE, REFUSED_403, OTHER }
+
 /**
  * One kept song: what the phone's Media3 download index holds for it (its request's song, the state, the bytes), plus
  * where its file is on this computer. [file] is the finished file's path (a part file beside it while it comes down).
@@ -42,6 +46,8 @@ data class DownloadEntry(
     val smart: Boolean = false,
     /** When it last played (the song cache keeps the most recently played). */
     val lastPlayed: Long = 0,
+    /** What kind of failure it was, for automatic retry and the 403 gap. */
+    val failureKind: DownloadFailureKind? = null,
 )
 
 /**

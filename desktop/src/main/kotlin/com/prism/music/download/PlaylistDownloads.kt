@@ -49,8 +49,9 @@ object PlaylistDownloads {
         return deleted.filterTo(HashSet()) { it in on }
     }
 
-    /** May a kept list be read and fetched now: online, and on Wi-Fi if downloads wait for that. */
-    fun mayFetch(online: Boolean, metered: Boolean, wifiOnly: Boolean) = online && (!metered || !wifiOnly)
+    /** May a kept list be read and fetched now: online, on Wi-Fi if downloads wait for that, and not with Data saver. */
+    fun mayFetch(online: Boolean, metered: Boolean, wifiOnly: Boolean, dataSaving: Boolean = false) =
+        online && (!metered || !wifiOnly) && !dataSaving
 
     /** How a playlist is remembered, whichever way it was opened ("VLPL…" or "PL…"). */
     fun keepKey(id: String) = id.removePrefix("VL")

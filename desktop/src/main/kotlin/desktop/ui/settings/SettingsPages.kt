@@ -3,6 +3,7 @@ package desktop.ui.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.prism.music.R
+import com.prism.music.Strings
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.tr
 import com.prism.music.ui.theme.PrismIcons
@@ -91,6 +92,7 @@ enum class SettingsPage(val key: String, val group: SettingsRootGroup, val shown
     SOUND_QUALITY("sound_quality", SettingsRootGroup.LISTENING),
     KEYS_MOUSE("gestures_buttons", SettingsRootGroup.LISTENING),
     DOWNLOADS_DATA("downloads_data", SettingsRootGroup.YOUR_MUSIC),
+    SCANS("scans", SettingsRootGroup.YOUR_MUSIC),
     RECOMMENDATIONS_HISTORY("recommendations_history", SettingsRootGroup.YOUR_MUSIC),
     CAR("car", SettingsRootGroup.CONNECTIONS, shown = false),
     SPEAKERS_TVS_BROWSER("speakers_tvs_browser", SettingsRootGroup.CONNECTIONS),
@@ -111,6 +113,7 @@ enum class SettingsPage(val key: String, val group: SettingsRootGroup, val shown
         SOUND_QUALITY -> tr(R.string.root_sound_quality)
         KEYS_MOUSE -> DesktopWords.KEYS_MOUSE
         DOWNLOADS_DATA -> tr(R.string.root_downloads_data)
+        SCANS -> tr(R.string.full_scan_group)
         RECOMMENDATIONS_HISTORY -> tr(R.string.root_recommendations_history)
         CAR -> tr(R.string.root_car)
         SPEAKERS_TVS_BROWSER -> tr(R.string.speakers_tvs_browser)
@@ -132,6 +135,7 @@ enum class SettingsPage(val key: String, val group: SettingsRootGroup, val shown
         SOUND_QUALITY -> PrismIcons.Equalizer
         KEYS_MOUSE -> PrismIcons.Touch
         DOWNLOADS_DATA -> PrismIcons.DownloadCircle
+        SCANS -> PrismIcons.named("Sync")
         RECOMMENDATIONS_HISTORY -> PrismIcons.History
         CAR -> PrismIcons.Car
         SPEAKERS_TVS_BROWSER -> PrismIcons.Cast
@@ -145,6 +149,111 @@ enum class SettingsPage(val key: String, val group: SettingsRootGroup, val shown
         val onDesktop: List<SettingsPage> get() = entries.filter { it.shown }
 
         fun of(key: String?): SettingsPage? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Where a phone settings route (`prism://settings/<key>?find=<group>`) lands on this computer: the page's own key,
+ * a key of before 1.8.4 (the phone's alias table), a hidden page (Android Auto's Car) sent to the nearest meaningful
+ * page, or [Target.known] false for a page the desktop doesn't have. Never silently falls back to Looks.
+ */
+object SettingsRoutes {
+    data class Target(val page: SettingsPage?, val find: String? = null, val known: Boolean = true)
+
+    /** A page key of before 1.8.4: its page and, unless the link names its own group, the group it opens at. */
+    private class Alias(val page: SettingsPage, val findRes: Int? = null, val findText: String? = null) {
+        fun find(): String? = findRes?.let { tr(it) } ?: findText
+    }
+
+    // Resource ids and literals only: the words are resolved per call, so switching language never leaves stale strings.
+    private val aliases: Map<String, Alias> = mapOf(
+        "appearance" to Alias(SettingsPage.THEME_COLORS),
+        "looks" to Alias(SettingsPage.LOOKS),
+        "color" to Alias(SettingsPage.THEME_COLORS, findRes = R.string.spectrum),
+        "glass" to Alias(SettingsPage.THEME_COLORS, findRes = R.string.backgrounds),
+        "text" to Alias(SettingsPage.TEXT_ICONS),
+        "icons" to Alias(SettingsPage.TEXT_ICONS, findRes = R.string.icons),
+        "interface" to Alias(SettingsPage.SIDEBAR_PLAYER_BAR),
+        "home" to Alias(SettingsPage.HOME_LIBRARY),
+        "player" to Alias(SettingsPage.PLAYER),
+        "lyrics_look" to Alias(SettingsPage.LYRICS_SING),
+        "lyrics" to Alias(SettingsPage.LYRICS_SING, findRes = R.string.sources),
+        "sound" to Alias(SettingsPage.PLAYBACK),
+        "controls" to Alias(SettingsPage.KEYS_MOUSE),
+        "library" to Alias(SettingsPage.RECOMMENDATIONS_HISTORY),
+        "downloads" to Alias(SettingsPage.DOWNLOADS_DATA),
+        "devices" to Alias(SettingsPage.SPEAKERS_TVS_BROWSER),
+        "connect" to Alias(SettingsPage.SPEAKERS_TVS_BROWSER),
+        "discord" to Alias(SettingsPage.ACCOUNTS_SHARING, findRes = R.string.discord),
+        "lastfm" to Alias(SettingsPage.ACCOUNTS_SHARING, findText = "Last.fm"),
+        "spotify" to Alias(SettingsPage.ACCOUNTS_SHARING, findRes = R.string.spotify),
+        "language" to Alias(SettingsPage.LANGUAGE_REGION),
+        "about" to Alias(SettingsPage.BACKUP_ABOUT),
+        "licenses" to Alias(SettingsPage.BACKUP_ABOUT),
+    )
+
+    /**
+     * An old group that moved to another page: from the old page keys, matching the group's title in any language (a
+     * link written on a phone in French or German still opens the right page here) or its stable key.
+     */
+    private class Moved(
+        val fromKeys: Set<String>,
+        val ids: List<Int>,
+        val keys: List<String>,
+        val page: SettingsPage,
+    ) {
+        fun matches(group: String): Boolean {
+            val g = normalize(group)
+            if (keys.any { normalize(it) == g || normalize(it.replace('_', ' ')) == g }) return true
+            return ids.any { id -> Strings.translations(id).any { normalize(it) == g } }
+        }
+    }
+
+    private val movedGroups: List<Moved> = listOf(
+        Moved(setOf("downloads"), listOf(R.string.full_scan_group), listOf("scans", "full_scan_group"), SettingsPage.SCANS),
+        Moved(setOf("downloads"), listOf(R.string.music_videos), listOf("music_videos", "music_videos_label"), SettingsPage.SCANS),
+        Moved(setOf("library"), listOf(R.string.analysis_group), listOf("analysis_group", "sound_analysis"), SettingsPage.SCANS),
+        Moved(setOf("sound"), listOf(R.string.quality, R.string.sound), listOf("quality", "sound"), SettingsPage.SOUND_QUALITY),
+        Moved(setOf("devices"), listOf(R.string.sharing_and_links), listOf("sharing_and_links"), SettingsPage.ACCOUNTS_SHARING),
+        Moved(setOf("icons"), listOf(R.string.home_screen_widgets), listOf("home_screen_widgets"), SettingsPage.THEME_COLORS),
+        Moved(setOf("library"), listOf(R.string.liked_songs), listOf("liked_songs"), SettingsPage.HOME_LIBRARY),
+        Moved(setOf("library"), listOf(R.string.imp_title), listOf("imp_title", "bring_your_history"), SettingsPage.ACCOUNTS_SHARING),
+        Moved(setOf("appearance"), listOf(R.string.customize_this), listOf("customize_this"), SettingsPage.LOOKS),
+    )
+
+    private fun normalize(text: String): String =
+        text.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    /** The page a group title belongs to now: the moved groups, then the page rows the search index knows. */
+    private fun ownerOfGroup(group: String): SettingsPage? {
+        movedGroups.firstOrNull { it.matches(group) }?.let { return it.page }
+        val g = normalize(group)
+        return SettingsIndexData.entries()
+            .firstOrNull { it.second?.let(::normalize) == g }
+            ?.let { SettingsPage.of(it.first) }
+            ?.takeIf { it.shown }
+    }
+
+    fun resolve(key: String?, find: String? = null): Target {
+        val group = find?.trim()?.takeIf { it.isNotBlank() }
+        if (key.isNullOrBlank()) {
+            if (group == null) return Target(null, null)
+            // A link with only a group name opens the page that group lives on rather than falling back to Looks.
+            return Target(ownerOfGroup(group), group)
+        }
+        val own = SettingsPage.of(key)
+        if (own != null) {
+            if (own.shown) return Target(own, group)
+            // Hidden pages (Car is Android Auto only) land on a meaningful page rather than a blank one.
+            val fallback = if (own == SettingsPage.CAR) SettingsPage.SPEAKERS_TVS_BROWSER else SettingsPage.onDesktop.firstOrNull()
+            return Target(fallback, group)
+        }
+        if (group != null) {
+            val moved = movedGroups.firstOrNull { key in it.fromKeys && it.matches(group) }
+            if (moved != null) return Target(moved.page, group)
+        }
+        val alias = aliases[key] ?: return Target(null, group, known = false)
+        return Target(alias.page, group ?: alias.find())
     }
 }
 

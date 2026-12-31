@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
+import com.prism.music.data.LibraryDownloaded
 import com.prism.music.data.model.AlbumItem
 import com.prism.music.data.model.ArtistItem
 import com.prism.music.data.model.BrowseItem
@@ -52,8 +53,12 @@ import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.AppSettings
 import com.prism.music.data.prefs.LibraryTile
 import com.prism.music.data.prefs.LibraryView
+import com.prism.music.download.PlaylistDownloads
 import com.prism.music.tr
 import com.prism.music.trp
+import desktop.offline.DownloadInfo
+import desktop.offline.DownloadState
+import desktop.offline.LocalOffline
 import desktop.ui.components.loadResult
 import desktop.data.LibraryData
 import desktop.data.ListeningData
@@ -184,7 +189,29 @@ fun LibraryScreen(
     val spotifyItems = remember(spotifyShown) { spotifyShown.map { it.item } }
     val hasUploads by (extras.uploads?.has ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     LaunchedEffect(isLoggedIn, extras.uploads) { if (isLoggedIn) extras.uploads?.check() }
-    val offline = desktop.offline.LocalOffline.current != null
+    val offlineObj = LocalOffline.current
+    val offline = offlineObj != null
+    // #537: what's downloaded, for the Library tabs' "Downloaded" chips (using the shared LibraryDownloaded rules).
+    val dls: Map<String, DownloadInfo> by (offlineObj?.downloads?.downloads?.collectAsState()
+        ?: remember { mutableStateOf(emptyMap<String, DownloadInfo>()) })
+    val downloadedSongs = remember(dls) { dls.values.filter { it.state == DownloadState.DONE }.map { it.song } }
+    val doneIds = remember(downloadedSongs) { downloadedSongs.mapTo(HashSet()) { it.id } }
+    val songDone: (String) -> Boolean = remember(doneIds) { { it in doneIds } }
+    val anyDownloads = doneIds.isNotEmpty()
+    val downloadedPerAlbum = remember(downloadedSongs) {
+        downloadedSongs.mapNotNull { it.album?.id }.groupingBy { it }.eachCount() to
+            downloadedSongs.mapNotNull { it.album?.title?.lowercase() }.groupingBy { it }.eachCount()
+    }
+    var songsDownloadedOnly by remember { mutableStateOf(false) }
+    var albumsDownloadedOnly by remember { mutableStateOf(false) }
+    var playlistsDownloadedOnly by remember { mutableStateOf(false) }
+    val keptPages by produceState(emptyMap<String, List<Song>>(), playlistsDownloadedOnly, offlineObj) {
+        value = if (playlistsDownloadedOnly && offlineObj != null) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { offlineObj.pages.pages().associate { (pid, page) -> PlaylistDownloads.keepKey(pid) to page.songs } }.getOrDefault(emptyMap())
+            }
+        } else emptyMap()
+    }
     val history by produceState(emptyList<desktop.data.Played>(), listening, selectedTab) {
         if (selectedTab == LibraryTab.HISTORY) value = runCatching { listening.plays() }.getOrDefault(emptyList()).sortedByDescending { it.at }
     }
@@ -285,6 +312,24 @@ fun LibraryScreen(
                     val shown = if (!songActions.enabled) data.likedSongs else data.likedSongs.filter { it.id in likedIds || it.id !in seenLiked }
                     mergeLikedVideos(shown, settings.mergeLikedVideos)
                 }
+                val onlyDownloadedSongs = songsDownloadedOnly && anyDownloads
+                val shownLikedSongs = remember(likedSongs, onlyDownloadedSongs, doneIds) {
+                    if (onlyDownloadedSongs) LibraryDownloaded.songs(likedSongs, songDone) else likedSongs
+                }
+                val onlyDownloadedAlbums = albumsDownloadedOnly && anyDownloads
+                val shownAlbums = remember(data.albums, onlyDownloadedAlbums, downloadedPerAlbum) {
+                    if (onlyDownloadedAlbums) LibraryDownloaded.albums(data.albums, downloadedPerAlbum.first, downloadedPerAlbum.second) else data.albums
+                }
+                val onlyDownloadedPlaylists = playlistsDownloadedOnly && anyDownloads
+                val allPlaylists = remember(data.playlists, spotifyItems) { data.playlists + spotifyItems }
+                val shownPlaylists = remember(allPlaylists, onlyDownloadedPlaylists, settings.behavior.keptPlaylists, keptPages, ownLibrary, doneIds) {
+                    if (!onlyDownloadedPlaylists) allPlaylists else LibraryDownloaded.playlists(
+                        allPlaylists,
+                        settings.behavior.keptPlaylists,
+                        { pid -> ownLibrary?.playlists?.list(pid)?.songs ?: keptPages[PlaylistDownloads.keepKey(pid)] },
+                        songDone,
+                    )
+                }
                 val places = LibraryTab.entries.associateWith { key(it) { rememberLazyListState() } }
                 val empty = when (selectedTab) {
                     LibraryTab.PLAYLISTS -> data.isEmpty && spotifyItems.isEmpty() && !(isLoggedIn && hasUploads) && smartLists.isEmpty()
@@ -304,7 +349,12 @@ fun LibraryScreen(
                         title = tr(R.string.d_library_tab_empty, selectedTab.label.lowercase()), tag = "library_empty", modifier = Modifier.weight(1f),
                     )
                 } else if (selectedTab == LibraryTab.SONGS) {
-                    LikedSongsList(likedSongs, onPlaySongs, tap, onShuffleSongs, onNavigate, songActions, Modifier.weight(1f).fillMaxWidth().testTag("library_songs"))
+                    LikedSongsList(
+                        shownLikedSongs, onPlaySongs, tap, onShuffleSongs, onNavigate, songActions,
+                        Modifier.weight(1f).fillMaxWidth().testTag("library_songs"),
+                        showDownloaded = anyDownloads, downloadedOnly = onlyDownloadedSongs,
+                        onToggleDownloaded = { songsDownloadedOnly = !songsDownloadedOnly },
+                    )
                 } else {
                     val historySongs = remember(history) { history.map { it.song }.filter { !it.unavailable } }
                     val gap = spacing.md
@@ -334,13 +384,35 @@ fun LibraryScreen(
                                                 }
                                             }
                                         }
-                                        browseItems(data.playlists + spotifyItems, asList, across, gap, "library_playlists", tap, onNavigate)
+                                        browseItems(shownPlaylists, asList, across, gap, "library_playlists", tap, onNavigate)
                                     }
                                     fun tilesView() { if (tiles.isNotEmpty()) item { Box(Modifier.padding(bottom = gap)) { TilesView(tiles, asList, across) } } }
+                                    if (anyDownloads) item {
+                                        Box(Modifier.padding(bottom = gap)) {
+                                            FilterPill(
+                                                label = tr(R.string.downloaded),
+                                                active = onlyDownloadedPlaylists,
+                                                onClick = { playlistsDownloadedOnly = !playlistsDownloadedOnly },
+                                                tag = "library_downloaded_playlists",
+                                            )
+                                        }
+                                    }
                                     if (settings.library.playlistsFirst) { playlists(); tilesView() } else { tilesView(); playlists() }
                                 }
                                 LibraryTab.SONGS -> Unit // above: LikedSongsList
-                                LibraryTab.ALBUMS -> browseItems(data.albums, libraryAsList(settings, LibraryTab.ALBUMS), across, gap, "library_albums", tap, onNavigate)
+                                LibraryTab.ALBUMS -> {
+                                    if (anyDownloads) item {
+                                        Box(Modifier.padding(bottom = gap)) {
+                                            FilterPill(
+                                                label = tr(R.string.downloaded),
+                                                active = onlyDownloadedAlbums,
+                                                onClick = { albumsDownloadedOnly = !albumsDownloadedOnly },
+                                                tag = "library_downloaded_albums",
+                                            )
+                                        }
+                                    }
+                                    browseItems(shownAlbums, libraryAsList(settings, LibraryTab.ALBUMS), across, gap, "library_albums", tap, onNavigate)
+                                }
                                 LibraryTab.ARTISTS -> browseItems(data.artists, libraryAsList(settings, LibraryTab.ARTISTS), across, gap, "library_artists", tap, onNavigate)
                                 LibraryTab.TAGS -> rows(tagSummaries.size, 6.dp, gap, "library_tags_list") { i ->
                                     val summary = tagSummaries[i]
@@ -382,15 +454,22 @@ private fun LazyListScope.rows(count: Int, gap: Dp, after: Dp, tag: String, row:
 @Composable
 private fun LikedSongsList(
     likedSongs: List<Song>, onPlaySongs: (List<Song>, Int) -> Unit, onPlayTapped: (List<Song>, Int) -> Unit,
-    onShuffleSongs: ((List<Song>) -> Unit)?, onNavigate: (Route) -> Unit, songActions: SongActions, modifier: Modifier) {
+    onShuffleSongs: ((List<Song>) -> Unit)?, onNavigate: (Route) -> Unit, songActions: SongActions, modifier: Modifier,
+    showDownloaded: Boolean = false, downloadedOnly: Boolean = false, onToggleDownloaded: () -> Unit = {},
+) {
     val colors = PrismDesktopTheme.colors
     val playableLiked = remember(likedSongs) { likedSongs.filter { !it.unavailable } }
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(tr(R.string.liked_songs), style = MaterialTheme.typography.headlineSmall, color = colors.material.onSurface)
-            if (playableLiked.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryActionButton(label = tr(R.string.widget_play), icon = PrismIcons.Play, onClick = { onPlaySongs(playableLiked, 0) }, tag = "library_liked_play", outlined = PrismDesktopTheme.settings.shapes.playOutlined)
-                SecondaryActionButton(label = tr(R.string.shuffle), icon = PrismIcons.Shuffle, onClick = { onShuffleSongs?.invoke(playableLiked) ?: onPlaySongs(playableLiked.shuffled(), 0) }, tag = "library_liked_shuffle")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showDownloaded) FilterPill(
+                    label = tr(R.string.downloaded), active = downloadedOnly, onClick = onToggleDownloaded, tag = "library_downloaded_songs",
+                )
+                if (playableLiked.isNotEmpty()) {
+                    PrimaryActionButton(label = tr(R.string.widget_play), icon = PrismIcons.Play, onClick = { onPlaySongs(playableLiked, 0) }, tag = "library_liked_play", outlined = PrismDesktopTheme.settings.shapes.playOutlined)
+                    SecondaryActionButton(label = tr(R.string.shuffle), icon = PrismIcons.Shuffle, onClick = { onShuffleSongs?.invoke(playableLiked) ?: onPlaySongs(playableLiked.shuffled(), 0) }, tag = "library_liked_shuffle")
+                }
             }
         } }
         itemsIndexed(likedSongs) { idx, song ->

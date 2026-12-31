@@ -114,7 +114,9 @@ fun sidebarWidth(s: AppSettings): Dp = sidebarMetrics(s.navBarSize).let { if (si
  * The phone's tab bar fill (MainActivity.navBarFillColor, I184): [fill] Glass is unspecified (the glass as it is),
  * See-through a light wash, Solid the surface; [tint] Accent mixes the accent in.
  */
-fun chromeFillColor(fill: NavBarFill, tint: NavBarTint, surface: Color, accent: Color, dark: Boolean): Color {
+fun chromeFillColor(fill: NavBarFill, tint: NavBarTint, surface: Color, accent: Color, dark: Boolean, material: Boolean = false): Color {
+    // Material You's navigation bar is a tonal surface, whatever Prism's Background row says (phone MainActivity.navFill).
+    if (material) return surface
     if (tint == NavBarTint.USUAL) {
         return when (fill) {
             NavBarFill.GLASS -> Color.Unspecified
@@ -197,7 +199,7 @@ object ChromeIcons {
             NavTab.LIBRARY -> "Library"
             NavTab.REPLAY -> "Replay"
             NavTab.SETTINGS -> "Settings"
-            NavTab.LIKED -> "Heart"
+            NavTab.LIKED -> if (IconStyle.likeStar) "Star" else "Heart"
             NavTab.LOCAL -> "Phone"
             NavTab.DOWNLOADS -> "Download"
             NavTab.PODCASTS -> "Podcasts"
@@ -210,7 +212,8 @@ object ChromeIcons {
         NavTab.LIBRARY -> PrismIcons.Library
         NavTab.REPLAY -> PrismIcons.Replay
         NavTab.SETTINGS -> com.prism.music.ui.theme.PrismIcons.Settings
-        NavTab.LIKED -> if (selected) PrismIcons.HeartFilled else PrismIcons.HeartOutline
+        NavTab.LIKED -> if (IconStyle.likeStar) com.prism.music.ui.theme.PrismIcons.named("Star", selected, pack)
+            else if (selected) PrismIcons.HeartFilled else PrismIcons.HeartOutline
         else -> PrismIcons.Library
     }
 
@@ -224,8 +227,16 @@ object ChromeIcons {
     val Next: ImageVector get() = if (classic) ClassicIcons.Next else drawn("Next") ?: PrismIcons.SkipNext
     val Shuffle: ImageVector get() = if (classic) ClassicIcons.Shuffle else drawn("Shuffle") ?: PrismIcons.Shuffle
     val Repeat: ImageVector get() = if (classic) ClassicIcons.Repeat else drawn("Repeat") ?: PrismIcons.Repeat
-    val Heart: ImageVector get() = if (classic) ClassicIcons.Heart else drawn("Heart") ?: PrismIcons.HeartOutline
-    val HeartFilled: ImageVector get() = if (classic) ClassicIcons.HeartFilled else drawn("Heart", filled = true) ?: PrismIcons.HeartFilled
+    val Heart: ImageVector get() = when {
+        IconStyle.likeStar -> com.prism.music.ui.theme.PrismIcons.named("Star", false, pack)
+        classic -> ClassicIcons.Heart
+        else -> drawn("Heart") ?: PrismIcons.HeartOutline
+    }
+    val HeartFilled: ImageVector get() = when {
+        IconStyle.likeStar -> com.prism.music.ui.theme.PrismIcons.named("Star", true, pack)
+        classic -> ClassicIcons.HeartFilled
+        else -> drawn("Heart", filled = true) ?: PrismIcons.HeartFilled
+    }
     val VolumeUp: ImageVector get() = if (classic) ClassicIcons.VolumeUp else drawn("VolumeUp") ?: PrismIcons.VolumeUp
     val VolumeOff: ImageVector get() = if (classic) ClassicIcons.VolumeOff else drawn("VolumeOff") ?: PrismIcons.VolumeOff
 }

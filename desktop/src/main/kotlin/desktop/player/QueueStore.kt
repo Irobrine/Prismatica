@@ -35,6 +35,9 @@ class QueueStore(
         val order: List<Int> = emptyList(),
         val repeat: String = RepeatMode.OFF.name,
         val volume: Float = 1f,
+        /** The queue's source ([QueueSource]), so Albums as they are still knows an album after a restart. */
+        val sourceKind: String? = null,
+        val sourceId: String? = null,
     )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -58,6 +61,8 @@ class QueueStore(
         val order = saved.order.takeIf { it.size == saved.songs.size && it.toSet() == saved.songs.indices.toSet() }
             ?: saved.songs.indices.toList()
         val repeat = RepeatMode.entries.firstOrNull { it.name == saved.repeat } ?: RepeatMode.OFF
+        val sourceKind = saved.sourceKind?.let { k -> QueueSource.Kind.entries.firstOrNull { it.name == k } }
+        val source = if (sourceKind == null) QueueSource.NONE else QueueSource(sourceKind, saved.sourceId)
         val info = ResumeInfo(
             songs = saved.songs,
             index = index,
@@ -66,6 +71,7 @@ class QueueStore(
             order = order,
             repeat = repeat,
             volume = saved.volume.coerceIn(0f, 1f),
+            source = source,
         )
         synchronized(lock) {
             lastWritten = saved
@@ -93,7 +99,7 @@ class QueueStore(
                 if (isGuest()) return@collect
                 if (!canPersist(s.queue, s.index)) return@collect
                 if (s.queue.isEmpty() && !hadQueue) return@collect
-                val key = StructuralKey(s.queue, s.index, s.shuffle, s.order, s.repeat, s.volume)
+                val key = StructuralKey(s.queue, s.index, s.shuffle, s.order, s.repeat, s.volume, s.queueSource)
                 val posBucket = s.positionMs / POSITION_STEP_MS
                 val structuralChanged = key != lastKey
                 val pausedNow = lastPlaying && !s.playing
@@ -141,6 +147,8 @@ class QueueStore(
             order = if (info.shuffle) info.order else emptyList(),
             repeat = info.repeat.name,
             volume = info.volume.coerceIn(0f, 1f),
+            sourceKind = info.source.kind.name,
+            sourceId = info.source.id,
         )
         synchronized(lock) {
             hadQueue = true
@@ -173,6 +181,7 @@ class QueueStore(
             order = if (s.shuffle) s.places else emptyList(),
             repeat = s.repeat,
             volume = s.volume,
+            source = s.queueSource,
         )
     }
 
@@ -195,11 +204,12 @@ class QueueStore(
         val order: List<Int>,
         val repeat: RepeatMode,
         val volume: Float,
+        val source: QueueSource,
     )
 
     companion object {
         const val FILE_NAME = "queue.json"
-        const val VERSION = 1
+        const val VERSION = 2
         const val DEFAULT_DEBOUNCE_MS = 2_000L
         private const val POSITION_STEP_MS = 5_000L
 

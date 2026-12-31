@@ -187,16 +187,23 @@ class AudioEngine(
     /** Steps on the mix, in order (the equalizer later). */
     val stages = CopyOnWriteArrayList<SoundStage>()
 
-    /** The player's own volume, 0..1 (the system's is never touched). Changes ramp over one block. */
+    /**
+     * The player's own volume slider, 0..1 (the system's is never touched). It reaches the sound through the normalizer
+     * stage's squared curve ([NormalizerStage.volumeFor]), gliding over ~30 ms; after a start, Play or a flush the first
+     * block is at the volume itself (volume 0 is silent from the first sample).
+     */
     @Volatile var volume: Float = 1f
+    /** Prism's own volume setting when it is the one driving playback (linear; 1 is full). */
+    @Volatile var appVolume: Float = 1f
+    /** The sleep timer's session volume (linear; 1 is the listener's usual volume). */
+    @Volatile var sleepVolume: Float = 1f
     /** No sound out at all, whatever [volume] says (casting: the speaker plays instead). */
     @Volatile var silent: Boolean = false
-    /**
-     * The gain the last block ended at. After a start, Play or a flush it's unset, so the first block is at the volume
-     * itself (volume 0 is silent from the first sample; nothing ramps down from an old volume).
-     */
-    private var gainNow = Float.NaN
+    /** The normalization/limiter stage at the output (volume composition, limiter ceiling). */
+    val normalizer = NormalizerStage()
     @Volatile private var resetGain = true
+    /** A flush/seek resets the limiter envelope; a gapless join keeps it. */
+    @Volatile private var resetLimiter = true
 
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -224,7 +231,13 @@ class AudioEngine(
      * Song [key]'s volume leveling, in dB. Its sound starts at this gain; a change later, once it plays, eases in over
      * [rampSec] (the phone's two seconds mid-song; a tenth before its sound starts).
      */
-    fun setSongGain(key: Long, db: Float, rampSec: Float = 0.1f) { levels[key] = Level(Leveling.linear(db), rampSec); levelsVersion++ }
+    fun setSongGain(key: Long, db: Float, rampSec: Float = 0.1f) {
+        val safeDb = if (db.isFinite()) db else 0f
+        val gain = Leveling.linear(safeDb).takeIf { it.isFinite() && it >= 0f } ?: 1f
+        val ramp = if (rampSec.isFinite()) rampSec.coerceAtLeast(0f) else 0.1f
+        levels[key] = Level(gain, ramp)
+        levelsVersion++
+    }
     /** Forgets every song's leveling but [keys]'. */
     fun keepSongGains(keys: Set<Long>) { levels.keys.retainAll(keys); levelsVersion++ }
     /** The leveling gain being applied now to the song heard (diagnostics, tests). */
@@ -248,7 +261,7 @@ class AudioEngine(
      * goes as the square of the way through; else straight). [ms] 0 sets it at once.
      */
     fun fadeTo(target: Float, ms: Long, squared: Boolean = true) {
-        val to = target.coerceIn(0f, 1f)
+        val to = if (target.isFinite()) target.coerceIn(0f, 1f) else 0f
         if (ms <= 0) fadeGain = to
         fadeAsk.set(FadeAsk(to, (ms * rate / 1000).coerceAtLeast(0), squared))
     }
@@ -322,6 +335,7 @@ class AudioEngine(
         pending = key to us
         pendingFlush = true
         resetGain = true
+        resetLimiter = true
         // The deck heard starts afresh: a blend being heard ends here, its outgoing song no longer mixed (what it had
         // queued is dropped with the rest; let go over the flush, it would come back over the new sound as a burst). One
         // that hasn't begun stays armed: after a seek in its song it still comes at its moment (or late, or not at all, as
@@ -437,24 +451,35 @@ class AudioEngine(
         runCatching { output.close() }
     }
 
-    /** Deck [d]'s frames [at] until [at] + [count] (in [buf]) are song [key]'s: its leveling gain, eased. */
+    /**
+     * Deck [d]'s frames [at] until [at] + [count] (in [buf]) are song [key]'s: its leveling gain, gliding to a change
+     * over [Level.rampSec] with the phone's exponential glide (`gain += (target - gain) * glide` per stereo frame; a
+     * change while the song plays is 2 s, before its sound starts 0.1 s). Another song gets its own gain from its first
+     * frame (D62; gapless, the join is where the songs meet).
+     */
     private fun level(d: Int, buf: FloatArray, at: Int, count: Int, key: Long) {
         val v = levelsVersion
         if (key != levelKey[d] || levelSeen[d] != v) { levelOf[d] = levels[key]; levelSeen[d] = v }
         val lv = levelOf[d]
-        val target = lv?.gain ?: 1f
+        val target = lv?.gain?.takeIf { it.isFinite() && it >= 0f } ?: 1f
         // Another song: its own gain from its first frame (gapless, the join is where the songs meet).
         if (key != levelKey[d]) { levelKey[d] = key; levelNow[d] = target }
-        if (levelNow[d] == target && target == 1f) return
-        val from = levelNow[d]
-        val k = if (from == target) 0f else minOf(1f, count / ((lv?.rampSec ?: 0.1f) * rate))
-        val to = from + (target - from) * k
-        val step = (to - from) / count
+        var g = levelNow[d].takeIf { it.isFinite() } ?: target
+        if (g == target) {
+            if (target == 1f) return
+            for (i in 0 until count) {
+                buf[2 * (at + i)] *= g; buf[2 * (at + i) + 1] *= g
+            }
+            return
+        }
+        val glideSec = (lv?.rampSec ?: 0.1f).coerceAtLeast(0.01f)
+        val glide = 1f - kotlin.math.exp(-1f / (glideSec * rate))
         for (i in 0 until count) {
-            val g = from + step * (i + 1)
+            g += (target - g) * glide
             buf[2 * (at + i)] *= g; buf[2 * (at + i) + 1] *= g
         }
-        levelNow[d] = if (kotlin.math.abs(to - target) < 1e-4f) target else to
+        if (kotlin.math.abs(g - target) < 1e-4f) g = target
+        levelNow[d] = g
     }
 
     /**
@@ -563,10 +588,12 @@ class AudioEngine(
 
     /** The fade on the mixed block. */
     private fun fade(frames: Int) {
+        if (!fadeGain.isFinite()) fadeGain = 1f
         fadeAsk.getAndSet(null)?.let { ask ->
-            fadeTarget = ask.target; fadeSquared = ask.squared
+            fadeTarget = if (ask.target.isFinite()) ask.target.coerceIn(0f, 1f) else 0f
+            fadeSquared = ask.squared
             fadeFramesLeft = ask.frames; fadeTotal = ask.frames; fadeFrom = fadeGain
-            if (ask.frames == 0L) fadeGain = ask.target
+            if (ask.frames == 0L) fadeGain = fadeTarget
         }
         val left = fadeFramesLeft
         if (left <= 0) {
@@ -575,7 +602,7 @@ class AudioEngine(
             return
         }
         val total = fadeTotal.coerceAtLeast(1)
-        val target = fadeTarget
+        val target = if (fadeTarget.isFinite()) fadeTarget.coerceIn(0f, 1f) else 0f
         for (i in 0 until frames) {
             val done = (total - left + i + 1).coerceAtMost(total).toFloat() / total
             val w = if (fadeSquared) (if (target < fadeFrom) 1 - (1 - done) * (1 - done) else done * done) else done
@@ -749,17 +776,18 @@ class AudioEngine(
                 val tp = taps
                 for (i in 0 until tp.size) { val t = try { tp[i] } catch (_: IndexOutOfBoundsException) { break }; runCatching { t.onSound(mix, frames, rate) } }
             }
-            // The player's volume, ramped across the block, then the limiter.
-            val target = if (silent) 0f else volume.coerceIn(0f, 1f)
-            if (resetGain) { resetGain = false; gainNow = Float.NaN }
-            if (gainNow.isNaN()) gainNow = target
-            val step = (target - gainNow) / frames
-            for (i in 0 until frames) {
-                val g = gainNow + step * (i + 1)
-                mix[2 * i] = SoftLimiter.apply(mix[2 * i] * g)
-                mix[2 * i + 1] = SoftLimiter.apply(mix[2 * i + 1] * g)
-            }
-            gainNow = target
+            // The player's volume (squared slider curve) composed with app/sleep volume, then the normalizer's peak
+            // limiter (ceiling 0.89, hard clamp 0.99), then the output's safety limiter. The composed volumes go in
+            // before resetVolume so the first block starts at the exact target (no stale first-block glide).
+            val rawTarget = if (silent) 0f else volume
+            val target = if (rawTarget.isFinite()) rawTarget.coerceIn(0f, 1f) else 0f
+            normalizer.appVolume = if (appVolume.isFinite()) appVolume.coerceIn(0f, 1f) else 0f
+            normalizer.fadeVolume = 1f // engine's fade() already multiplied the mix above
+            normalizer.sleepVolume = if (sleepVolume.isFinite()) sleepVolume.coerceIn(0f, 1f) else 0f
+            if (resetGain) { resetGain = false; normalizer.resetVolume(target) }
+            if (resetLimiter) { resetLimiter = false; normalizer.resetEnvelope() }
+            normalizer.process(mix, frames, rate, target)
+            for (i in 0 until frames * 2) mix[i] = SoftLimiter.apply(mix[i])
 
             try {
                 // The start time first: the watch reads inWrite, then the time.

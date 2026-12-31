@@ -81,6 +81,30 @@ class BackupPartsTest {
         DesktopParts.PREFS_HOME.keys.forEach { assertTrue(it, PhoneParts.prefsPart(it) != null) }
     }
 
+    @Test fun desktopPreferencesAreMappedToTheirPhonePartsAndKinds() {
+        DesktopParts.PREFS_HOME.forEach { (name, dir) ->
+            assertTrue("$name in $dir", dir == "prefs" || dir == "looks")
+            assertTrue("$name has no phone part", PhoneParts.prefsPart(name) != null)
+        }
+        DesktopParts.PHONE_KINDS.keys.forEach { assertTrue("$it has no prefs home", it in DesktopParts.PREFS_HOME) }
+        DesktopParts.MIXED_PHONE_PREFS.forEach { assertTrue("$it has no prefs home", it in DesktopParts.PREFS_HOME) }
+        assertEquals(BackupPart.SETTINGS, PhoneParts.prefsPart("sleep_timer"))
+        assertEquals("prefs", DesktopParts.PREFS_HOME["sleep_timer"])
+        assertTrue("sleep_timer" in DesktopParts.PHONE_KINDS)
+        assertTrue("kept_scans" in DesktopParts.PHONE_KINDS)
+        assertEquals(
+            AndroidPrefs.Kind.LONG,
+            AndroidPrefs.fromDesktop(mapOf("s1" to "1700000000000"), DesktopParts.PHONE_KINDS.getValue("download_lyrics"))
+                .getValue("s1").kind,
+        )
+        val kept = AndroidPrefs.fromDesktop(
+            mapOf("marked_LIKED" to "true", "ids_LIKED" to """["a"]"""),
+            DesktopParts.PHONE_KINDS.getValue("kept_scans"),
+        )
+        assertEquals(AndroidPrefs.Value(AndroidPrefs.Kind.BOOLEAN, "true"), kept["marked_LIKED"])
+        assertEquals(AndroidPrefs.Value(AndroidPrefs.Kind.SET, set = listOf("a")), kept["ids_LIKED"])
+    }
+
     @Test fun onlyPlainPathsAreTaken() {
         val all = BackupKit.ALL
         assertTrue(BackupRestore.takes("files/library/prism.json", all))
@@ -102,6 +126,11 @@ class BackupPartsTest {
         assertFalse(BackupRestore.takes("desktop/prefs/exclusions.json", all - BackupPart.HISTORY))
         assertTrue(BackupRestore.takes("desktop/backdrops/photo.jpg", all))
         assertFalse(BackupRestore.takes("desktop/somewhere/else.txt", all))
+        // The duplicate songs database travels with History and Scan results.
+        assertTrue(BackupRestore.takes("databases/prism_dedup.db", all))
+        assertTrue(BackupRestore.takes("databases/prism_dedup.db", setOf(BackupPart.SCANS)))
+        assertTrue(BackupRestore.takes("databases/prism_dedup.db-wal", setOf(BackupPart.HISTORY)))
+        assertFalse(BackupRestore.takes("databases/prism_dedup.db", all - BackupPart.HISTORY - BackupPart.SCANS))
     }
 
     @Test fun phonePreferenceFilesReadAndWrite() {

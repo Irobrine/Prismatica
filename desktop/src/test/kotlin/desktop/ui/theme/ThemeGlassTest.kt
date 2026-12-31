@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.prism.music.data.prefs.AppSettings
+import com.prism.music.data.prefs.DesignLanguage
 import com.prism.music.data.prefs.ThemeMode
 import com.prism.music.ui.theme.GlassSurface
 import com.prism.music.ui.theme.LocalHazeState
@@ -96,5 +97,22 @@ class ThemeGlassTest {
         assertTrue("liquid softens them: $report", liquidShot.sharpest(150, 250, 110) < noneShot.sharpest(150, 250, 110) / 2)
         // No glass: the phone's fill over media, stripes unblurred behind it.
         assertTrue("no glass, no blur: $report", none > outside * 0.5 && noneShot.sharpest(150, 250, 110) > 100)
+    }
+
+    @Test
+    fun materialYouGlassIsFlatTonalNotBlurred() {
+        val material = base.copy(
+            frostedGlass = true, liquidGlass = false,
+            shapes = AppSettings().shapes.copy(design = DesignLanguage.MATERIAL_YOU),
+        )
+        val shot = render("material-you", material)
+        val outside = shot.spread(10, 90, 110)
+        val inside = shot.spread(150, 250, 110)
+        val step = shot.sharpest(150, 250, 110)
+        val report = "spread outside $outside, material $inside; sharpest step $step"
+        assertTrue("sharp stripes outside: $report", outside > 100)
+        // A flat tonal fill (94% opaque over media): the stripes barely show and are not blurred into a lens.
+        assertTrue("material draws a flat tonal surface: $report", inside < outside * 0.15)
+        assertTrue("no glass blur/lens under Material You: $report", step < 25)
     }
 }

@@ -183,8 +183,9 @@ fun SongMenuButton(
                 },
                 modifier = Modifier.testTag("song_menu_add_playlist"),
             )
-            // Download, or Remove download (desktop/offline, B22).
+            // Download, or Remove download (desktop/offline, B22), and Skip in downloads / Include in downloads (#221).
             desktop.ui.offline.DownloadMenuItem(song) { onExpandedChange(false) }
+            desktop.ui.offline.DownloadSkipMenuItem(song) { onExpandedChange(false) }
             if (actions.onEditTags != null && com.prism.music.data.TagStore.taggable(song)) {
                 DropdownMenuItem(
                     text = { Text(com.prism.music.tr(com.prism.music.R.string.tags)) },

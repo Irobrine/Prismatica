@@ -46,4 +46,11 @@ class SettingsStandInsTest {
         val v = Regex("""const val BACKDROP_SHOW_MIN = (-?[0-9.]+)f""").find(text)?.groupValues?.get(1)?.toFloat()
         assertEquals(v, BACKDROP_SHOW_MIN)
     }
+
+    @Test fun dedupScopeIsThePhones() {
+        assertEquals(
+            entriesOf("data/dedup/DedupViews.kt", "DedupScope"),
+            com.prism.music.data.dedup.DedupScope.entries.map { it.name },
+        )
+    }
 }
