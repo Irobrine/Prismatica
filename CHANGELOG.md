@@ -149,7 +149,7 @@ The new things below are in the Android app; a line says so when it is on Window
 - **The swipe feed moves on sooner:** the next song's link is asked for ahead of time (#899).
 - **Settings search** opens the Canvas sheet for a setting that is inside it.
 - **Scan and welcome pages** have readable status bar icons and buttons in a light theme, and Allow the camera opens Android's settings once Android stops asking.
-- **Sync in clearer words:** your computer shows your phone by the name you gave it in Android, and deleting a playlist says when it goes from your computer too. When your other device has forgotten this one, it says to pair them again instead of blaming the Wi-Fi.
+- **Sync in clearer words:** your computer shows your phone by the name you gave it in Android, and deleting a playlist says when it goes from your computer too. When your other device answers but has forgotten this one, it says to pair them again instead of blaming the Wi-Fi.
 - **Rewind's story** plays your own music files, not only streamed songs.
 - **Rewind and Replay stories hold your phone's screen upright** while they're open, instead of squeezing in sideways, and in Arabic and other right-to-left languages the arrows point from last year to this one.
 - **Playing a song you found in a playlist's search box** puts the keyboard away.
