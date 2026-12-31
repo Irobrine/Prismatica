@@ -2,13 +2,17 @@ package com.prism.music.data
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import com.prism.music.AppContainer
 import com.prism.music.PrismApp
 import com.prism.music.data.innertube.InnerTube
 import kotlinx.coroutines.runBlocking
@@ -38,7 +42,7 @@ class TransferProvider : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
         checkCaller()
         val app = context?.applicationContext as? PrismApp ?: error("Prism isn't running")
-        val c = app.containerOrNull ?: error("Prism is still starting")
+        val c = awaitContainer(app)
         val what = uri.pathSegments.firstOrNull() ?: error("no transfer resource")
         val names: Set<String>? = when {
             what == "manifest" -> null
@@ -54,6 +58,11 @@ class TransferProvider : ContentProvider() {
         val read = pipe[0]
         val write = pipe[1]
         val out = ParcelFileDescriptor.AutoCloseOutputStream(write)
+        val wake = runCatching {
+            (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Prism:transfer")
+                ?.apply { setReferenceCounted(false); acquire(TRANSFER_WAKE_MS) }
+        }.getOrNull()
         Thread({
             try {
                 if (what == "manifest") {
@@ -66,10 +75,29 @@ class TransferProvider : ContentProvider() {
             } catch (t: Throwable) {
                 Log.w(TAG, "transfer failed: $t")
             } finally {
+                runCatching { wake?.release() }
                 runCatching { out.close() }
             }
         }, "prism-transfer").apply { isDaemon = true }.start()
         return read
+    }
+
+    /**
+     * A content provider can be asked before [PrismApp.onCreate] has built the container, and a long transfer can
+     * outlive the process: wait for the new process to be ready instead of failing the desktop's resumed request.
+     */
+    private fun awaitContainer(app: PrismApp): AppContainer {
+        val deadline = SystemClock.elapsedRealtime() + CONTAINER_WAIT_MS
+        while (true) {
+            app.containerOrNull?.let { return it }
+            if (SystemClock.elapsedRealtime() >= deadline) error("Prism is still starting")
+            try {
+                Thread.sleep(50)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                error("Prism is still starting")
+            }
+        }
     }
 
     private fun checkCaller() {
@@ -87,6 +115,8 @@ class TransferProvider : ContentProvider() {
 
     companion object {
         private const val TAG = "PrismTransfer"
+        private const val CONTAINER_WAIT_MS = 30_000L
+        private const val TRANSFER_WAKE_MS = 2 * 60 * 60_000L
         const val AUTHORITY_SUFFIX = ".transfer"
         const val MANIFEST_PATH = "manifest"
         const val BUNDLE_PATH = "bundle"

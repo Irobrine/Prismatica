@@ -46,7 +46,13 @@ sealed interface PhoneTransferOutcome {
 }
 
 /** A phone transfer that couldn't run, in words for the listener. */
-class PhoneTransferException(message: String, cause: Throwable? = null) : IOException(message, cause)
+class PhoneTransferException(
+    message: String,
+    cause: Throwable? = null,
+    val retryable: Boolean = false,
+    /** A setup failure (phone unplugged) is only waited out when there is already saved progress. */
+    val needsProgress: Boolean = false,
+) : IOException(message, cause)
 
 /** Runs the `adb` commands a USB transfer needs (tests pass a fake). */
 interface PhoneTransferAdb {
@@ -135,6 +141,9 @@ class PhoneUsbTransfer(
     private val findAdb: () -> String? = Adb::findOnThisPc,
     private val adb: PhoneTransferAdb = ProcessPhoneTransferAdb,
     private val authorities: List<String> = DEFAULT_AUTHORITIES,
+    /** A dropped cable or a restarted phone process is retried this many times, continuing where it stopped. */
+    private val retryAttempts: Int = 4,
+    private val retryDelayMs: Long = 1500L,
 ) {
     private val cacheDir = File(dataDir, "phone-transfer")
     private val entriesDir = File(cacheDir, "entries")
@@ -147,6 +156,25 @@ class PhoneUsbTransfer(
 
     /** Runs a transfer (blocking; call off the UI thread). Throws [PhoneTransferException] in the listener's words. */
     fun sync(progress: (PhoneTransferProgress) -> Unit = {}): PhoneTransferOutcome {
+        var last: PhoneTransferException? = null
+        for (attempt in 0 until retryAttempts.coerceAtLeast(1)) {
+            try {
+                return syncOnce(progress)
+            } catch (e: PhoneTransferException) {
+                last = e
+                val wait = e.retryable && (!e.needsProgress || attempt > 0 || hasSavedProgress())
+                if (!wait || attempt == retryAttempts - 1) throw e
+                runCatching { Thread.sleep(retryDelayMs * (attempt + 1)) }
+            }
+        }
+        throw last ?: PhoneTransferException(tr(R.string.d_transfer_failed_generic))
+    }
+
+    private fun hasSavedProgress(): Boolean =
+        (completedLogFile.isFile && completedLogFile.length() > 0L) ||
+            (partialDir.isDirectory && partialDir.walkTopDown().any { it.isFile })
+
+    private fun syncOnce(progress: (PhoneTransferProgress) -> Unit): PhoneTransferOutcome {
         cacheDir.mkdirs()
         val adbPath = findAdb() ?: throw PhoneTransferException(tr(R.string.d_transfer_no_adb))
         val device = pickDevice(adbPath)
@@ -185,6 +213,9 @@ class PhoneUsbTransfer(
             }
         }
         val resumed = plans.any { it.resumeOffset > 0 }
+        val needed = changed.filter { it.size > 0 }.sumOf { it.size }
+        val free = runCatching { dataDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        if (needed > 0 && free < needed + SPACE_RESERVE_BYTES) throw PhoneTransferException(tr(R.string.d_transfer_no_space))
         var totalBytes = plans.filter { it.entry.size >= 0 }.sumOf { it.entry.size }
         val unknownTotals = HashMap<String, Long>()
         var doneBytes = plans.sumOf { it.resumeOffset }
@@ -264,7 +295,7 @@ class PhoneUsbTransfer(
         }
         for (e in remote.entries) {
             val f = cacheFile(e.name)
-            if (!f.isFile || (e.size >= 0 && f.length() != e.size)) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+            if (!f.isFile || (e.size >= 0 && f.length() != e.size)) throw PhoneTransferException(tr(R.string.d_transfer_incomplete), retryable = true)
         }
         try {
             BackupRestore.stageTransfer(entriesDir, backupManifestFile, remote.entries, dataDir)
@@ -285,11 +316,11 @@ class PhoneUsbTransfer(
 
     private fun pickDevice(adbPath: String): AdbDevice {
         val listed = adb.listDevices(adbPath)
-        if (!listed.ok) throw PhoneTransferException(tr(R.string.d_transfer_adb_failed))
+        if (!listed.ok) throw PhoneTransferException(tr(R.string.d_transfer_adb_failed), retryable = true, needsProgress = true)
         val devices = Adb.parseDevices(listed.output)
         devices.firstOrNull { it.ready }?.let { return it }
-        if (devices.any { it.unauthorized }) throw PhoneTransferException(tr(R.string.d_transfer_unauthorized))
-        throw PhoneTransferException(tr(R.string.d_transfer_no_phone))
+        if (devices.any { it.unauthorized }) throw PhoneTransferException(tr(R.string.d_transfer_unauthorized), retryable = true, needsProgress = true)
+        throw PhoneTransferException(tr(R.string.d_transfer_no_phone), retryable = true, needsProgress = true)
     }
 
     private fun candidateAuthorities(adbPath: String, serial: String): List<String> {
@@ -316,7 +347,7 @@ class PhoneUsbTransfer(
                     out.write(buf, 0, n)
                 }
             }
-            if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic))
+            if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic), retryable = true)
             val text = out.toString(Charsets.UTF_8.name())
             val parsed = if (r.ok && text.isNotBlank()) {
                 runCatching { JSON.decodeFromString(TransferManifest.serializer(), text) }.getOrNull()
@@ -336,7 +367,7 @@ class PhoneUsbTransfer(
         if (m.version < TransferManifest.VERSION) throw PhoneTransferException(tr(R.string.d_transfer_update_phone))
         val names = m.entries.map { it.name }
         if (names.size != names.toSet().size || names.any { !BackupRestore.safeName(it) }) {
-            throw PhoneTransferException(tr(R.string.d_transfer_bad_data))
+            throw PhoneTransferException(tr(R.string.d_transfer_bad_data), retryable = true)
         }
     }
 
@@ -398,11 +429,11 @@ class PhoneUsbTransfer(
                 deletePartialMeta(header.name)
                 onEntryDone(e)
             }
-            if (!sawManifest) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+            if (!sawManifest) throw PhoneTransferException(tr(R.string.d_transfer_incomplete), retryable = true)
         }
-        if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic))
-        if (!r.ok) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
-        if (names != null) for (name in names) if (name !in seen) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+        if (r.timedOut) throw PhoneTransferException(tr(R.string.d_transfer_failed_generic), retryable = true)
+        if (!r.ok) throw PhoneTransferException(tr(R.string.d_transfer_incomplete), retryable = true)
+        if (names != null) for (name in names) if (name !in seen) throw PhoneTransferException(tr(R.string.d_transfer_incomplete), retryable = true)
     }
 
     private fun readFrameHeader(input: DataInputStream): FrameHeader? {
@@ -435,7 +466,7 @@ class PhoneUsbTransfer(
         val end = off + len
         while (pos < end) {
             val n = input.read(buf, pos, end - pos)
-            if (n < 0) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
+            if (n < 0) throw PhoneTransferException(tr(R.string.d_transfer_incomplete), retryable = true)
             pos += n
         }
     }
@@ -445,8 +476,12 @@ class PhoneUsbTransfer(
         var remaining = length
         while (remaining > 0) {
             val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-            if (n < 0) throw PhoneTransferException(tr(R.string.d_transfer_incomplete))
-            out.write(buf, 0, n)
+            if (n < 0) throw PhoneTransferException(tr(R.string.d_transfer_incomplete), retryable = true)
+            try {
+                out.write(buf, 0, n)
+            } catch (e: IOException) {
+                throw PhoneTransferException(tr(R.string.d_transfer_disk_failed), e)
+            }
             remaining -= n
             onBytes(n.toLong())
         }
@@ -454,14 +489,14 @@ class PhoneUsbTransfer(
 
     private fun validateBackupManifest(text: String) {
         val manifest = runCatching { JSON.decodeFromString(PhoneBackup.Manifest.serializer(), text) }.getOrElse {
-            throw PhoneTransferException(tr(R.string.d_transfer_bad_data), it)
+            throw PhoneTransferException(tr(R.string.d_transfer_bad_data), it, retryable = true)
         }
         if (manifest.app.isBlank() || manifest.bring || manifest.format > PhoneBackup.FORMAT || manifest.integrity != 0) {
             throw badData()
         }
     }
 
-    private fun badData() = PhoneTransferException(tr(R.string.d_transfer_bad_data))
+    private fun badData() = PhoneTransferException(tr(R.string.d_transfer_bad_data), retryable = true)
 
     private fun batch(names: List<String>): List<List<String>> {
         val out = ArrayList<List<String>>()
@@ -545,6 +580,7 @@ class PhoneUsbTransfer(
         private const val MANIFEST_MAX = 32L * 1024 * 1024
         private const val MAX_ENTRY = 4L * 1024 * 1024 * 1024
         private const val MAX_NAME_BYTES = 4096
+        private const val SPACE_RESERVE_BYTES = 128L * 1024 * 1024
         private const val TRANSFER_TIMEOUT_MS = 60 * 60_000L
         private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
     }

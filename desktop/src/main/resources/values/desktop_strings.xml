@@ -335,12 +335,14 @@
     <string name="d_transfer_failed_generic">The transfer didn\'t finish. Keep the cable connected and try again; it will pick up where it left off.</string>
     <string name="d_transfer_no_adb">Prism couldn\'t find adb. Install Android platform-tools or turn on USB debugging on your phone.</string>
     <string name="d_transfer_adb_failed">adb didn\'t answer. Check that USB debugging is on and the phone is plugged in.</string>
-    <string name="d_transfer_no_phone">No phone is connected. Plug it in with a cable and turn on USB debugging.</string>
+    <string name="d_transfer_no_phone">No phone is connected. Plug it in with a cable and turn on USB debugging; the transfer will resume where it stopped.</string>
     <string name="d_transfer_unauthorized">Allow USB debugging on your phone, then try again.</string>
     <string name="d_transfer_no_app">This computer couldn\'t reach Prism on your phone. Update Prism on the phone and keep it installed.</string>
     <string name="d_transfer_phone_newer">Your phone\'s Prism is from a newer version; update Prism on this computer first.</string>
     <string name="d_transfer_update_phone">Your phone\'s Prism is an older version; update Prism on your phone first.</string>
     <string name="d_transfer_bad_data">Your phone sent something Prism couldn\'t read. Try again with the latest Prism on both devices.</string>
+    <string name="d_transfer_no_space">This computer doesn\'t have enough free space for the transfer. Free some space on the drive Prism keeps its data on, then try again.</string>
+    <string name="d_transfer_disk_failed">Couldn\'t save the transfer on this computer. Check that its drive has free space, then try again.</string>
     <string name="d_transfer_incomplete">The transfer from your phone didn\'t finish. Keep the cable connected and try again; it will pick up where it left off.</string>
     <!-- Bring your history (B8): its page's subtitle, and its row in Accounts & sharing. -->
     <string name="d_imp_subtitle">From Spotify and YouTube Music, read on this computer</string>

@@ -5,22 +5,35 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 class DesktopPathsTest {
     @Test
     fun theDataFolderIsLocalAppDataPrism() {
         assertEquals(File("C:\\Users\\someone\\AppData\\Local", "Prism"),
-            DesktopPaths.resolve(property = null, localAppData = "C:\\Users\\someone\\AppData\\Local", home = "C:\\Users\\someone"))
+            DesktopPaths.resolve(property = null, localAppData = "C:\\Users\\someone\\AppData\\Local", home = "C:\\Users\\someone", appPath = null))
     }
 
     @Test
     fun theSystemPropertyWins() {
-        assertEquals(File("D:\\elsewhere"), DesktopPaths.resolve(property = "D:\\elsewhere", localAppData = "C:\\x", home = "C:\\y"))
+        assertEquals(File("D:\\elsewhere"), DesktopPaths.resolve(property = "D:\\elsewhere", localAppData = "C:\\x", home = "C:\\y", appPath = null))
     }
 
     @Test
     fun withoutLocalAppDataItStaysInTheHomeFolder() {
-        assertEquals(File("/home/someone", ".prism"), DesktopPaths.resolve(property = null, localAppData = null, home = "/home/someone"))
+        assertEquals(File("/home/someone", ".prism"), DesktopPaths.resolve(property = null, localAppData = null, home = "/home/someone", appPath = null))
+    }
+
+    @Test
+    fun anInstalledAppKeepsItsDataBesideItsInstallFolderOnThatDrive() {
+        val dir = Files.createTempDirectory("prism-install-").toFile()
+        try {
+            val install = File(dir, "PrismaticaApp").apply { mkdirs() }
+            val exe = File(install, "Prismatica.exe").apply { writeText("") }
+            assertEquals(File(dir, "Prism"), DesktopPaths.resolve(property = null, localAppData = "C:\\Users\\someone\\AppData\\Local", home = "C:\\Users\\someone", appPath = exe.path))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     /** The test task points prism.data into the build folder: no test writes to the real one. */

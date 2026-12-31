@@ -150,25 +150,17 @@ class PhoneUsbTransferTest {
         assertTrue(File(data, "library/prism.json").readText().contains("Changed list"))
     }
 
-    @Test fun anInterruptedTransferResumesThePartialEntryAndSkipsCompletedOnes() {
+    @Test fun anInterruptedTransferAutomaticallyResumesThePartialEntryAndSkipsCompletedOnes() {
         val work = File(BackupKit.newDataDir("phone-usb-resume-work"), "work").apply { mkdirs() }
         val data = BackupKit.newDataDir("phone-usb-resume")
         val entries = phoneEntries(work)
         val big = ByteArray(300_000) { (it % 251).toByte() }
         entries["files/looks/big.bin"] = big
         val phone = FakePhone(entries)
-        val transfer = PhoneUsbTransfer(data, findAdb = { "adb" }, adb = phone)
+        val transfer = PhoneUsbTransfer(data, findAdb = { "adb" }, adb = phone, retryDelayMs = 0L)
 
         phone.cutEntry = "files/looks/big.bin"
         phone.cutAfter = 123_456
-        val interrupted = runCatching { transfer.sync() }
-        assertTrue(interrupted.exceptionOrNull() is PhoneTransferException)
-        assertFalse("nothing was staged from a cut-short transfer", BackupRestore.isPending(data))
-        assertFalse("the cut entry isn't complete yet", File(data, "phone-transfer/entries/files/looks/big.bin").exists())
-        val partial = File(data, "phone-transfer/partials/files/looks/big.bin")
-        assertTrue("the partial entry was kept", partial.isFile)
-        assertEquals(123_456L, partial.length())
-
         val progress = ArrayList<PhoneTransferProgress>()
         val resumed = transfer.sync { progress += it }
         assertTrue(resumed is PhoneTransferOutcome.Staged)
