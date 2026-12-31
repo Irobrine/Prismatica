@@ -9,10 +9,10 @@ import java.io.File
 /** The desktop's numbers follow the phone's, the installer's stay in Windows Installer's form, and both keep rising. */
 class VersionsTest {
     /** The same rule as desktop/build.gradle.kts's msiVersionOf: three numbers, the last up to 65535. */
-    private fun msiVersionOf(version: String): String {
+    private fun msiVersionOf(version: String, revision: Int = 0): String {
         val p = version.substringBefore('-').split('.').map { it.toInt() }
-        require(p.size in 2..4 && p.getOrElse(3) { 0 } < 100) { "version $version" }
-        return "${p[0]}.${p[1]}.${p.getOrElse(2) { 0 } * 100 + p.getOrElse(3) { 0 }}"
+        require(p.size in 2..4 && revision in 0 until 100 && p.getOrElse(3) { 0 } + revision < 100) { "version $version" }
+        return "${p[0]}.${p[1]}.${p.getOrElse(2) { 0 } * 100 + p.getOrElse(3) { 0 } + revision}"
     }
 
     @Test
@@ -23,7 +23,7 @@ class VersionsTest {
 
     @Test
     fun theInstallersNumberIsTheBuildScriptsRule() {
-        assertEquals(msiVersionOf(BuildInfo.VERSION), BuildInfo.MSI_VERSION)
+        assertEquals(msiVersionOf(BuildInfo.VERSION, BuildInfo.MSI_REVISION), BuildInfo.MSI_VERSION)
         assertEquals("1.8.906", msiVersionOf("1.8.9.6"))
         assertEquals("1.8.905", msiVersionOf("1.8.9.5"))
         assertEquals("1.9.0", msiVersionOf("1.9.0"))
