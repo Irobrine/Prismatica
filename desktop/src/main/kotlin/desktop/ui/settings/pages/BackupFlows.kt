@@ -15,6 +15,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.prism.music.R
 import com.prism.music.data.looks.LookLabels
@@ -54,27 +56,41 @@ class BackupActions(
     val pickSave: (String) -> File? = ::saveBackupFile,
     val pickOpen: () -> File? = ::openBackupFile,
     val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Whether the picked backup is password-sealed (a phone backup with Accounts always is). */
+    val isEncrypted: (File) -> Boolean = { false },
+    /** The phone's backup reader with a password (null: none needed). */
+    val partsOfPassword: (File, CharArray?) -> Set<BackupPart> = { f, _ -> partsOf(f) },
+    /** The phone's restore with a password (null: none needed). */
+    val stagePassword: (File, CharArray?) -> Unit = { f, _ -> stage(f) },
 )
 
 /** The desktop's words for backing up (phone strings where they fit, else `d_` ones). */
 object BackupWords {
     /** The parts a computer backs up and restores (downloads stay on the phone), in the phone's order. */
-    val PARTS = listOf(BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.ACCOUNTS)
+    val PARTS = listOf(
+        BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.SCANS, BackupPart.ACCOUNTS, BackupPart.VOCAL_STEMS,
+    )
+    /** Ticked by default: the phone's own defaults (accounts and the large vocal stems are opt-in). */
+    val DEFAULT_PARTS = setOf(BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.ACCOUNTS)
 
     fun label(p: BackupPart): String = when (p) {
         BackupPart.SETTINGS -> tr(R.string.settings_looks)
         BackupPart.LIBRARY -> tr(R.string.library)
         BackupPart.HISTORY -> tr(R.string.listening_history_replay)
+        BackupPart.SCANS -> tr(R.string.backup_scan_results)
         BackupPart.ACCOUNTS -> tr(R.string.accounts)
         BackupPart.DOWNLOADS -> tr(R.string.downloaded_songs)
+        BackupPart.VOCAL_STEMS -> tr(R.string.backup_vocal_stems)
     }
 
     fun detail(p: BackupPart): String = when (p) {
         BackupPart.SETTINGS -> tr(R.string.everything_you_ve_set_your_looks)
         BackupPart.LIBRARY -> tr(R.string.d_backup_library_detail)
         BackupPart.HISTORY -> tr(R.string.what_you_ve_played_likes_replay)
+        BackupPart.SCANS -> tr(R.string.backup_scan_results_detail)
         BackupPart.ACCOUNTS -> tr(R.string.your_youtube_music_sign_in_and)
         BackupPart.DOWNLOADS -> tr(R.string.the_audio_itself_otherwise_they_re)
+        BackupPart.VOCAL_STEMS -> tr(R.string.backup_vocal_stems_detail)
     }
 
     /** Shown at the top after a start where a picked restore couldn't be put in place. */
@@ -100,6 +116,8 @@ object BackupTags {
     const val MESSAGE = "backup_message"
     const val OK = "backup_ok"
     const val WORKING = "backup_working"
+    const val PASSWORD = "backup_password"
+    const val PASSWORD_FIELD = "backup_password_field"
     fun part(p: BackupPart) = "backup_part_${p.name.lowercase()}"
 }
 
@@ -107,7 +125,8 @@ private sealed interface BackupStep {
     data object Idle : BackupStep
     data class Picking(val parts: Set<BackupPart>) : BackupStep
     data class Working(val text: String) : BackupStep
-    data class ConfirmRestore(val file: File, val parts: Set<BackupPart>) : BackupStep
+    data class AskPassword(val file: File) : BackupStep
+    data class ConfirmRestore(val file: File, val parts: Set<BackupPart>, val password: CharArray?) : BackupStep
     data class Message(val text: String, val then: (() -> Unit)? = null) : BackupStep
 }
 
@@ -116,15 +135,20 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
     private var step by mutableStateOf<BackupStep>(BackupStep.Idle)
 
     /** Back up: pick the parts, then where to save the file. */
-    fun backUp() { step = BackupStep.Picking(BackupWords.PARTS.toSet()) }
+    fun backUp() { step = BackupStep.Picking(BackupWords.DEFAULT_PARTS) }
 
     /** Restore: pick a backup, see what it holds, confirm; Prism then restarts with it. */
     fun restore() {
         val file = actions.pickOpen() ?: return
+        if (actions.isEncrypted(file)) { step = BackupStep.AskPassword(file); return }
+        readParts(file, null)
+    }
+
+    private fun readParts(file: File, password: CharArray?) {
         step = BackupStep.Working(tr(R.string.restoring))
         launch {
-            step = runCatching { withContext(actions.io) { actions.partsOf(file) } }.fold(
-                { parts -> BackupStep.ConfirmRestore(file, parts) },
+            step = runCatching { withContext(actions.io) { actions.partsOfPassword(file, password) } }.fold(
+                { parts -> BackupStep.ConfirmRestore(file, parts, password) },
                 { e -> BackupStep.Message(tr(R.string.couldn_t_restore, e.message ?: tr(R.string.that_file_isn_t_a_prism_2))) },
             )
         }
@@ -141,10 +165,10 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
         }
     }
 
-    private fun confirmRestore(file: File) {
+    private fun confirmRestore(file: File, password: CharArray?) {
         step = BackupStep.Working(tr(R.string.restoring))
         launch {
-            val r = runCatching { withContext(actions.io) { actions.stage(file) } }
+            val r = runCatching { withContext(actions.io) { actions.stagePassword(file, password) } }
             step = r.exceptionOrNull()?.let { BackupStep.Message(tr(R.string.couldn_t_restore, it.message ?: it.toString())) }
                 ?: if (actions.canRelaunch) { actions.restart(); BackupStep.Working(tr(R.string.restoring)) }
                 else BackupStep.Message(tr(R.string.d_restore_open_again), then = actions.restart)
@@ -166,13 +190,40 @@ class BackupFlows internal constructor(private val actions: BackupActions, priva
                     }
                 },
             )
+            is BackupStep.AskPassword -> {
+                var password by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { step = BackupStep.Idle },
+                    modifier = Modifier.testTag(BackupTags.PASSWORD),
+                    title = { Text(tr(R.string.backup_password)) },
+                    text = {
+                        Column {
+                            Text(tr(R.string.backup_password_open), style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.testTag(BackupTags.PASSWORD_FIELD),
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { readParts(s.file, password.toCharArray()) }, modifier = Modifier.testTag(BackupTags.OK)) {
+                            Text(tr(R.string.d_ok))
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { step = BackupStep.Idle }) { Text(tr(R.string.cancel)) } },
+                )
+            }
             is BackupStep.ConfirmRestore -> AlertDialog(
                 onDismissRequest = { step = BackupStep.Idle },
                 modifier = Modifier.testTag(BackupTags.CONFIRM),
                 title = { Text(tr(R.string.restore_this_backup)) },
                 text = { Text(tr(R.string.d_restore_it_holds, LookLabels.listed(BackupWords.PARTS.filter { it in s.parts }.map(BackupWords::label)))) },
                 confirmButton = {
-                    TextButton(onClick = { confirmRestore(s.file) }, enabled = s.parts.isNotEmpty(), modifier = Modifier.testTag(BackupTags.OK)) {
+                    TextButton(onClick = { confirmRestore(s.file, s.password) }, enabled = s.parts.isNotEmpty(), modifier = Modifier.testTag(BackupTags.OK)) {
                         Text(tr(R.string.restore))
                     }
                 },

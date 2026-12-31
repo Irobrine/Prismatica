@@ -257,9 +257,9 @@ class SignInController(
         return if (p == com.prism.music.connect.Handoff.PORT) host else "$host:$p"
     }
 
-    /** Signs in from a phone backup file: only its Accounts part is read. */
-    fun signInFromBackup(file: File): SignInResult {
-        val values = BackupSignIn.signInValues(file).getOrElse { return SignInResult.Refused(it.message ?: SignInStrings.NO_SIGN_IN) }
+    /** Signs in from a phone backup file: only its Accounts part is read. [password] opens a sealed (protected) backup. */
+    fun signInFromBackup(file: File, password: CharArray? = null): SignInResult {
+        val values = BackupSignIn.signInValues(file, password).getOrElse { return SignInResult.Refused(it.message ?: SignInStrings.NO_SIGN_IN) }
         return store.signInFrom(values).also { if (it is SignInResult.Done) { _signOutProblem.value = null; afterSignIn() } }
     }
 

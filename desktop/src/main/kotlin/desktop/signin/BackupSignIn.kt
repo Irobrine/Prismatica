@@ -11,9 +11,9 @@ internal object BackupSignIn {
      * The sign-in in [file] for [SignInStore.signInFrom], as plain text values; or why not: not a backup, or a backup
      * without the Accounts part (or without a cookie in it).
      */
-    fun signInValues(file: File): Result<Map<String, String>> {
+    fun signInValues(file: File, password: CharArray? = null): Result<Map<String, String>> {
         val backup = try {
-            PhoneBackup.read(file, withDatabase = false)
+            PhoneBackup.read(file, withDatabase = false, password = password)
         } catch (e: IOException) {
             return Result.failure(IllegalArgumentException(SignInStrings.NOT_A_BACKUP, e))
         }

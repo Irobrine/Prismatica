@@ -540,6 +540,9 @@ fun main(args: Array<String>) {
                     stage = { f -> desktop.data.backup.BackupRestore.stage(f, dataDir) },
                     restart = { Relaunch.ask(); exitApplication() },
                     canRelaunch = Relaunch.canRelaunch,
+                    isEncrypted = desktop.data.backup.BackupRestore::isEncrypted,
+                    partsOfPassword = { f, p -> desktop.data.backup.BackupRestore.partsOf(f, p) },
+                    stagePassword = { f, p -> desktop.data.backup.BackupRestore.stage(f, dataDir, p) },
                 )
             }
             // Spotify with the listener's own developer app (B6): sealed tokens in accounts\spotify_auth.bin (DPAPI),

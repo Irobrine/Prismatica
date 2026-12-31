@@ -111,23 +111,36 @@ object PendingRestore {
         val live = File(dataDir, "prism.db")
         val tags = File(pending, "library/tags.json").takeIf { it.isFile }?.let { BackupLibrary.tags(it.readText()) }
         val transitions = File(pending, "library/transitions.json").takeIf { it.isFile }?.let { BackupLibrary.transitions(it.readText()) }
+        val blends = File(pending, "library/blends.json").takeIf { it.isFile }?.let { BackupLibrary.blends(it.readText()) }
+        val videoSongs = File(pending, "library/video_songs.json").takeIf { it.isFile }?.let { BackupLibrary.videoSongs(it.readText()) }
 
-        // The database: the backup's (Listening history), and the library's tags and transitions in whichever one stays.
+        // The database: the backup's (Listening history and/or Scan results), and the library's parts in whichever one stays.
         var newDb: File? = File(pending, "db/prism.db").takeIf { staged.database && it.isFile }
         onStep("database")
-        if (newDb != null && BackupPart.LIBRARY !in parts && hasDatabase(live)) {
-            // Only the history is replaced: this computer's tags and transitions stay with it.
-            val (mine, myTransitions) = BackupLibrary.read(copyOf(live, File(pending, "mine")))
-            BackupLibrary.replace(newDb, mine, myTransitions)
+        if (newDb != null && staged.splitScans && (BackupPart.HISTORY in parts) != (BackupPart.SCANS in parts)) {
+            // Only one of History and Scan results came: the other part's rows stay this computer's.
+            val mine = if (hasDatabase(live)) copyOf(live, File(pending, "mine")) else null
+            if (mine != null) {
+                if (BackupPart.HISTORY in parts) BackupDb.copyRows(into = newDb, from = mine, tables = BackupDb.SCAN_TABLES)
+                else {
+                    BackupDb.copyRows(into = mine, from = newDb, tables = BackupDb.SCAN_TABLES)
+                    newDb = mine
+                }
+            }
         }
-        if (BackupPart.LIBRARY in parts && (tags != null || transitions != null)) {
+        if (newDb != null && BackupPart.LIBRARY !in parts && hasDatabase(live)) {
+            // Only the history (or scans) is replaced: this computer's library rows stay with it.
+            val mineData = BackupLibrary.readAll(copyOf(live, File(pending, "mine-library")))
+            BackupLibrary.replace(newDb, mineData.tags, mineData.transitions, mineData.blends, mineData.videoSongs)
+        }
+        if (BackupPart.LIBRARY in parts && (tags != null || transitions != null || blends != null || videoSongs != null)) {
             // Only the library is replaced: into a copy of this computer's database (or a new one, when the history
             // is replaced by none or there was none).
-            val target = newDb ?: if (BackupPart.HISTORY !in parts && hasDatabase(live)) copyOf(live, File(pending, "db")) else emptyDatabase(File(pending, "db"))
-            BackupLibrary.replace(target, tags, transitions)
+            val target = newDb ?: if (BackupPart.HISTORY !in parts && BackupPart.SCANS !in parts && hasDatabase(live)) copyOf(live, File(pending, "db")) else emptyDatabase(File(pending, "db"))
+            BackupLibrary.replace(target, tags, transitions, blends, videoSongs)
             newDb = target
         }
-        val replaceDb = BackupPart.HISTORY in parts || newDb != null
+        val replaceDb = newDb != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts || BackupPart.LIBRARY in parts || staged.database)
         if (replaceDb) {
             DB_FILES.forEach { journal.moveOut(dataDir, it) }
             newDb?.let { journal.putIn(it, dataDir, "prism.db") }
@@ -137,7 +150,7 @@ object PendingRestore {
         onStep("prefs")
         // (A phone's backup never holds the desktop's own ones, such as the music folders: those stay.)
         for ((dir, name, _) in DesktopBackup.prefsFiles(dataDir)) {
-            if (PhoneParts.prefsPart(name) in parts && (staged.desktopMade || name in DesktopParts.PREFS_HOME)) journal.moveOut(dataDir, "$dir/$name.json")
+            if (PhoneParts.prefsPart(name, staged.splitScans) in parts && (staged.desktopMade || name in DesktopParts.PREFS_HOME)) journal.moveOut(dataDir, "$dir/$name.json")
         }
         DesktopBackup.filesUnder(File(pending, "prefs")).forEach { (rel, f) -> journal.putIn(f, dataDir, rel.removePrefix("/")) }
 
@@ -149,10 +162,27 @@ object PendingRestore {
             File(pending, "own/$name").takeIf { it.exists() }?.let { journal.putIn(it, dataDir, name) }
         }
 
+        // Phone files the desktop keeps itself (its playlists, waves, lyrics, Rewinds, Sing's stems, looks, fonts,
+        // backdrops, offline pages, covers, loudness): a whole folder for the folders that replace theirs, file by file
+        // for looks/covers/library so this computer's own prefs and caches there stay.
+        onStep("live")
+        val liveRoot = File(pending, "live")
+        if (liveRoot.isDirectory) {
+            val entries = liveRoot.walkTopDown().filter { it.isFile }.map { it.relativeTo(liveRoot).invariantSeparatorsPath to it }.toList()
+            val replaceDirs = DesktopParts.LIVE_REPLACE_DIRS.filter { dir -> entries.any { (rel, _) -> rel == dir || rel.startsWith("$dir/") } }
+            for (dir in replaceDirs) journal.moveOut(dataDir, dir)
+            val replaced = replaceDirs.toSet()
+            for ((rel, f) in entries) {
+                if (replaced.any { rel == it || rel.startsWith("$it/") }) continue
+                journal.moveOut(dataDir, rel)
+            }
+            for ((rel, f) in entries) journal.putIn(f, dataDir, rel)
+        }
+
         // What's kept for the phone, by part.
         onStep("phone")
         DesktopBackup.filesUnder(File(dataDir, DesktopParts.PHONE_DIR)).forEach { (rel, _) ->
-            if (PhoneParts.partOf(rel.removePrefix("/")) in parts) journal.moveOut(dataDir, DesktopParts.PHONE_DIR + rel)
+            if (PhoneParts.partOf(rel.removePrefix("/"), staged.splitScans) in parts) journal.moveOut(dataDir, DesktopParts.PHONE_DIR + rel)
         }
         DesktopBackup.filesUnder(File(pending, DesktopParts.PHONE_DIR)).forEach { (rel, f) -> journal.putIn(f, dataDir, DesktopParts.PHONE_DIR + rel) }
 

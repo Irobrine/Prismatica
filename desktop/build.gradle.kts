@@ -50,6 +50,8 @@ val copyShared by tasks.registering(Sync::class) {
         include(
             // data/innertube, data/model, data/lyrics, data/stream and MoodsCache are :core's now (project(":core") below).
             "com/prism/music/data/BestPart.kt",
+            // Password-sealed backups (the phone's format): opened here so a protected phone backup restores too.
+            "com/prism/music/data/BackupCrypto.kt",
             "com/prism/music/data/soundproof/SoundProofModels.kt",
             "com/prism/music/data/PlaylistAdded.kt",
             "com/prism/music/data/VideoListSongs.kt",

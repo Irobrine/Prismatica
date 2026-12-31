@@ -854,7 +854,10 @@ class Backup(private val c: AppContainer) {
             put(com.prism.music.data.stream.WayMemory.PREFS, null)
             // 1.4.2: what the scans found, a part of its own (before, these went with History, Settings and Downloads:
             // [BackupScans.PREFS_LEGACY] reads older backups that way).
-            BackupScans.PREFS_LEGACY.keys.forEach { put(it, BackupPart.SCANS) }
+            listOf(
+                "mix_tempo", "song_loudness", "song_loudness_version", "song_peak", "song_key", "mix_skipped",
+                "video_list_songs", "download_lyrics",
+            ).forEach { put(it, BackupPart.SCANS) }
             // Which sets Scan a set of songs left with nothing to scan, and their songs then ([KeptScans]): newer than
             // the part, so no older backup files it elsewhere.
             put(KeptScans.PREFS, BackupPart.SCANS)

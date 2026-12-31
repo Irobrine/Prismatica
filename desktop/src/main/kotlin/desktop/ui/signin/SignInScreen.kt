@@ -20,10 +20,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import desktop.signin.Account
@@ -58,6 +62,7 @@ import desktop.ui.theme.PrismDesktopTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Sign in (plan D5): bring the YouTube Music sign-in from the phone over Prism Connect (a QR code and its link, a
@@ -180,6 +185,16 @@ private fun FromBackup(controller: SignInController, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<File?>(null) }
+    var password by remember { mutableStateOf("") }
+    fun open(file: File, pw: CharArray?) {
+        busy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { controller.signInFromBackup(file, pw) }
+            message = (r as? SignInResult.Refused)?.reason
+            busy = false
+        }
+    }
     Card("signin_backup", modifier) {
         Text(SignInStrings.FROM_BACKUP, style = MaterialTheme.typography.titleMedium, color = colors.material.onSurface)
         Body(SignInStrings.FROM_BACKUP_HOW)
@@ -187,16 +202,39 @@ private fun FromBackup(controller: SignInController, modifier: Modifier) {
             enabled = !busy,
             onClick = {
                 val file = controller.pickBackup() ?: return@Button
-                busy = true
-                scope.launch {
-                    val r = withContext(Dispatchers.IO) { controller.signInFromBackup(file) }
-                    message = (r as? SignInResult.Refused)?.reason
-                    busy = false
-                }
+                if (desktop.data.backup.PhoneBackup.isEncrypted(file)) {
+                    password = ""
+                    pending = file
+                } else open(file, null)
             },
             modifier = Modifier.testTag("signin_choose_file"),
         ) { Text(SignInStrings.CHOOSE_FILE) }
         message?.let { Body(it, Modifier.testTag("signin_backup_message")) }
+    }
+    pending?.let { file ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(com.prism.music.tr(com.prism.music.R.string.backup_password)) },
+            text = {
+                Column {
+                    Text(com.prism.music.tr(com.prism.music.R.string.backup_password_open), style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.testTag("signin_backup_password"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pending = null; open(file, password.toCharArray()) }) {
+                    Text(com.prism.music.tr(com.prism.music.R.string.d_ok))
+                }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text(com.prism.music.tr(com.prism.music.R.string.cancel)) } },
+        )
     }
 }
 

@@ -2,14 +2,17 @@ package desktop.data.backup
 
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
+import com.prism.music.data.db.BlendEntity
 import com.prism.music.data.db.SongTagEntity
 import com.prism.music.data.db.TransitionEntity
+import com.prism.music.data.db.VideoSongEntity
 import com.prism.music.data.db.toEntity
 import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.model.Song
 import desktop.data.DesktopDatabase
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 
 /** Tags as a backup carries them (`files/library/tags.json`, the phone's TagsFile): each tag with its songs. */
@@ -26,36 +29,64 @@ data class TaggedSong(val song: Song, val at: Long)
 @Serializable
 data class TransitionsFile(val rows: List<TransitionEntity> = emptyList())
 
+/** The listener's saved Blends (`files/library/blends.json`, the phone's BlendsFile). */
+@Serializable
+data class BlendsFile(val rows: List<BlendEntity> = emptyList())
+
+/** Everything the library part carries out of the database, as files of its own. */
+data class LibraryData(
+    val tags: TagsFile,
+    val transitions: TransitionsFile,
+    val blends: BlendsFile = BlendsFile(),
+    val videoSongs: List<VideoSongEntity> = emptyList(),
+)
+
 /**
- * The library's part of the database (tags and transitions), which the phone's backups carry as files of their own so
- * Library and Listening history can be restored apart. Read from and written into a database file that nothing else
- * has open (a snapshot, a staged restore), with Room, in one transaction.
+ * The library's part of the database (tags, transitions, Blends and the music videos' matches), which the phone's
+ * backups carry as files of their own so Library and Listening history can be restored apart. Read from and written
+ * into a database file that nothing else has open (a snapshot, a staged restore), with Room, in one transaction.
  */
 object BackupLibrary {
     const val TAGS_ENTRY = "files/library/tags.json"
     const val TRANSITIONS_ENTRY = "files/library/transitions.json"
+    const val BLENDS_ENTRY = "files/library/blends.json"
+    const val VIDEO_SONGS_ENTRY = "files/library/video_songs.json"
     private const val MAX_TAG = 40
 
     fun tagsJson(t: TagsFile): String = InnerTube.json.encodeToString(TagsFile.serializer(), t)
     fun transitionsJson(t: TransitionsFile): String = InnerTube.json.encodeToString(TransitionsFile.serializer(), t)
+    fun blendsJson(b: BlendsFile): String = InnerTube.json.encodeToString(BlendsFile.serializer(), b)
+    fun videoSongsJson(v: List<VideoSongEntity>): String = InnerTube.json.encodeToString(ListSerializer(VideoSongEntity.serializer()), v)
     fun tags(text: String): TagsFile = InnerTube.json.decodeFromString(TagsFile.serializer(), text)
     fun transitions(text: String): TransitionsFile = InnerTube.json.decodeFromString(TransitionsFile.serializer(), text)
+    fun blends(text: String): BlendsFile = InnerTube.json.decodeFromString(BlendsFile.serializer(), text)
+    fun videoSongs(text: String): List<VideoSongEntity> = InnerTube.json.decodeFromString(ListSerializer(VideoSongEntity.serializer()), text)
 
     /** The tags and transitions in [db] (a file nothing else has open). */
-    fun read(db: File): Pair<TagsFile, TransitionsFile> = onFile(db) { r ->
+    fun read(db: File): Pair<TagsFile, TransitionsFile> = readAll(db).let { it.tags to it.transitions }
+
+    /** Everything the library carries out of [db] (a file nothing else has open). */
+    fun readAll(db: File): LibraryData = onFile(db) { r ->
         runBlocking {
             val dao = r.backup()
             val tags = dao.taggedSongs().groupBy { it.tag }.map { (tag, rows) -> TagEntry(tag, rows.map { TaggedSong(it.song.toSong(), it.addedAt) }) }
-            TagsFile(tags) to TransitionsFile(dao.transitions())
+            LibraryData(TagsFile(tags), TransitionsFile(dao.transitions()), BlendsFile(dao.blends()), dao.videoSongs())
         }
     }
 
     /**
      * Every tag in [db] replaced by [tags] and every transition by [transitions] (null leaves that one as it is), in one
      * transaction: songs a tag names that the database doesn't have yet go in (one it has keeps what it knows), as the
-     * phone's TagStore.replaceWith does. Tags are tidied the phone's way; podcast episodes aren't tagged.
+     * phone's TagStore.replaceWith does. Tags are tidied the phone's way; podcast episodes aren't tagged. Blends and the
+     * music videos' matches replace the database's when given.
      */
-    fun replace(db: File, tags: TagsFile?, transitions: TransitionsFile?) = onFile(db) { r ->
+    fun replace(
+        db: File,
+        tags: TagsFile?,
+        transitions: TransitionsFile?,
+        blends: BlendsFile? = null,
+        videoSongs: List<VideoSongEntity>? = null,
+    ) = onFile(db) { r ->
         runBlocking {
             r.useWriterConnection { t ->
                 t.immediateTransaction {
@@ -74,6 +105,14 @@ object BackupLibrary {
                     if (transitions != null) {
                         dao.clearTransitions()
                         transitions.rows.chunked(500).forEach { dao.putTransitions(it) }
+                    }
+                    if (blends != null) {
+                        dao.clearBlends()
+                        blends.rows.chunked(500).forEach { dao.putBlends(it) }
+                    }
+                    if (videoSongs != null) {
+                        dao.clearVideoSongs()
+                        videoSongs.chunked(500).forEach { dao.putVideoSongs(it) }
                     }
                 }
             }

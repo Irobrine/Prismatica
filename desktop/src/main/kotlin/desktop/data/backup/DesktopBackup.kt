@@ -4,6 +4,7 @@ import com.prism.music.data.prefs.SettingsRepository
 import desktop.data.DesktopDatabase
 import desktop.data.DesktopPaths
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -16,16 +17,18 @@ import java.util.zip.ZipOutputStream
 /**
  * Backs Prism on this computer up to one file, in the phone's backup format (data/Backup.kt): a zip with
  * `prism-backup.json` first, `settings.json` (settings and the sign-in as tagged values, each with its part),
- * `databases/prism.db` (Listening history), the library's tags and transitions (`files/library/`), and the phone's
- * preference files (`shared_prefs/<name>.xml`) and `files/` for what the phone keeps. So a backup made here restores on
- * the phone, and one made on the phone restores here ([BackupRestore]).
+ * `databases/prism.db` (Listening history / Scan results), the library's tags, transitions, Blends and video matches
+ * (`files/library/`), the desktop's own compatible files as the phone's (`files/...`) and its preference files
+ * (`shared_prefs/<name>.xml`). So a backup made here restores on the phone, and one made on the phone restores here
+ * ([BackupRestore]).
  *
  * The phone skips what it doesn't know; the desktop's own copies go under `desktop/` (its preference files exactly as
  * they are, its own files such as screen-background photos), so a backup made here restores here exactly. What a phone
  * backup brought that the desktop doesn't use yet ([DesktopParts.PHONE_DIR]) goes out again with its part.
  *
  * Never in it: the sealed sign-in file itself (its values go in Accounts, as on the phone), paired phones, caches,
- * window places, copies kept from earlier swaps.
+ * window places, copies kept from earlier swaps, and the phone-only model download prompts (the manifest's dataDownloads
+ * aren't offered here).
  */
 class DesktopBackup(
     private val dataDir: File,
@@ -41,23 +44,41 @@ class DesktopBackup(
         val work = Files.createTempDirectory(workRoot.toPath(), "backup-out").toFile()
         val part = File(out.absoluteFile.parentFile, out.name + ".part")
         try {
-            val snapshot = if (database != null && (BackupPart.HISTORY in parts || BackupPart.LIBRARY in parts)) {
+            val snapshot = if (database != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts || BackupPart.LIBRARY in parts)) {
                 File(work, "prism.db").also { database.snapshotTo(it) }
             } else null
+            if (snapshot != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) &&
+                (BackupPart.HISTORY in parts) != (BackupPart.SCANS in parts)
+            ) {
+                BackupDb.strip(snapshot, keepScans = BackupPart.SCANS in parts)
+            }
             val values = if (BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts) {
                 runBlocking { settings.forBackup(settings = BackupPart.SETTINGS in parts, accounts = BackupPart.ACCOUNTS in parts) }
             } else emptyMap()
+            val liveEntries = LinkedHashSet<String>()
             ZipOutputStream(part.outputStream().buffered()).use { zip ->
                 fun put(name: String, bytes: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry() }
                 fun putFile(name: String, f: File) { zip.putNextEntry(ZipEntry(name)); f.inputStream().use { it.copyTo(zip) }; zip.closeEntry() }
+                fun putIfFile(name: String, f: File) { if (f.isFile) { putFile(name, f); liveEntries += name } }
+                fun putTree(prefix: String, root: File, skip: (String) -> Boolean = { false }) {
+                    for ((rel, f) in filesUnder(root)) {
+                        val path = rel.removePrefix("/")
+                        if (skip(path)) continue
+                        val name = prefix + if (path.isEmpty()) "" else "/$path"
+                        putFile(name, f)
+                        liveEntries += name
+                    }
+                }
 
                 put(PhoneBackup.MANIFEST, MANIFEST_JSON.encodeToString(PhoneBackup.Manifest.serializer(), manifest(parts)).toByteArray())
                 if (values.isNotEmpty()) put(PhoneBackup.SETTINGS_ENTRY, MANIFEST_JSON.encodeToString(VALUES, values).toByteArray())
-                if (snapshot != null && BackupPart.HISTORY in parts) putFile(PhoneBackup.DB_ENTRY, snapshot)
+                if (snapshot != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts)) putFile(PhoneBackup.DB_ENTRY, snapshot)
                 if (BackupPart.LIBRARY in parts) {
-                    val (tags, transitions) = snapshot?.let { BackupLibrary.read(it) } ?: (TagsFile() to TransitionsFile())
-                    put(BackupLibrary.TAGS_ENTRY, BackupLibrary.tagsJson(tags).toByteArray())
-                    put(BackupLibrary.TRANSITIONS_ENTRY, BackupLibrary.transitionsJson(transitions).toByteArray())
+                    val data = snapshot?.let { BackupLibrary.readAll(it) } ?: LibraryData(TagsFile(), TransitionsFile())
+                    put(BackupLibrary.TAGS_ENTRY, BackupLibrary.tagsJson(data.tags).toByteArray())
+                    put(BackupLibrary.TRANSITIONS_ENTRY, BackupLibrary.transitionsJson(data.transitions).toByteArray())
+                    put(BackupLibrary.BLENDS_ENTRY, BackupLibrary.blendsJson(data.blends).toByteArray())
+                    put(BackupLibrary.VIDEO_SONGS_ENTRY, BackupLibrary.videoSongsJson(data.videoSongs).toByteArray())
                 }
                 for ((dir, name, file) in prefsFiles(dataDir)) {
                     if (PhoneParts.prefsPart(name) !in parts) continue
@@ -70,11 +91,32 @@ class DesktopBackup(
                     if (p !in parts) continue
                     filesUnder(File(dataDir, name)).forEach { (rel, f) -> putFile("$DESKTOP/$name$rel", f) }
                 }
+                // The desktop's own files the phone keeps under files/, written as the phone has them.
+                if (BackupPart.LIBRARY in parts) {
+                    putIfFile("files/library/prism.json", File(dataDir, "library/prism.json"))
+                    putTree("files/offline", File(dataDir, "offline"))
+                    exportCovers(parts, zip, liveEntries)
+                }
+                if (BackupPart.HISTORY in parts) {
+                    putTree("files/waves", File(dataDir, "waves"))
+                    putTree("files/user_lyrics", File(dataDir, "user_lyrics"))
+                    putTree("files/rewind", File(dataDir, "rewind"))
+                }
+                if (BackupPart.VOCAL_STEMS in parts) putTree("files/stems", File(dataDir, "sing/stems"))
+                if (BackupPart.SETTINGS in parts) {
+                    putTree("files/looks", File(dataDir, "looks")) { it == "looks.json" || it == "icon_style.json" }
+                    putTree("files/fonts", File(dataDir, "fonts"))
+                    putTree("files/backdrops", File(dataDir, "backdrops"))
+                }
                 for ((rel, f) in filesUnder(File(dataDir, DesktopParts.PHONE_DIR))) {
                     val name = rel.removePrefix("/")
                     val p = PhoneParts.partOf(name) ?: continue
-                    if (p in parts && p != BackupPart.DOWNLOADS) putFile(name, f)
+                    if (p !in parts || p == BackupPart.DOWNLOADS) continue
+                    if (mappedToLive(name) && name in liveEntries) continue
+                    putFile(name, f)
                 }
+                // Which entries were written from the desktop's own live files (so a restore here puts them back there).
+                put("$DESKTOP/live.json", MANIFEST_JSON.encodeToString(ListSerializer(String.serializer()), liveEntries.toList()).toByteArray())
             }
             Files.move(part.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } finally {
@@ -83,19 +125,53 @@ class DesktopBackup(
         }
     }
 
+    /** The phone's playlist_covers.xml and files/covers from the desktop's OwnCovers folder. */
+    private fun exportCovers(parts: Set<BackupPart>, zip: ZipOutputStream, liveEntries: MutableSet<String>) {
+        val dir = File(dataDir, "covers")
+        val index = File(dir, "covers.json").takeIf { it.isFile }?.let { readPrefs(it) }.orEmpty()
+        val values = LinkedHashMap<String, AndroidPrefs.Value>()
+        fun put(name: String, bytes: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry() }
+        for ((key, value) in index) {
+            if (value.startsWith("own:")) {
+                val file = value.removePrefix("own:")
+                if (file.isBlank() || file.contains('/') || file.contains('\\')) continue
+                val src = File(dir, file)
+                if (!src.isFile) continue
+                put("files/covers/$file", src.readBytes())
+                liveEntries += "files/covers/$file"
+                values[key] = AndroidPrefs.Value(AndroidPrefs.Kind.STRING, "file:///data/user/0/com.prism.music/files/covers/$file")
+            } else if (value.startsWith("http://") || value.startsWith("https://")) {
+                values[key] = AndroidPrefs.Value(AndroidPrefs.Kind.STRING, value)
+            }
+        }
+        if (values.isNotEmpty()) put("${PhoneParts.SHARED_PREFS}playlist_covers.xml", AndroidPrefs.write(values).toByteArray())
+    }
+
+    /** Phone entries that are exported from the desktop's live copies instead of the kept `phone/` ones. */
+    private fun mappedToLive(rel: String): Boolean {
+        if (rel == "files/library/prism.json" || rel == "files/library/blends.json" || rel == "files/library/video_songs.json") return true
+        if (rel == "shared_prefs/playlist_covers.xml") return true
+        return listOf("files/waves/", "files/user_lyrics/", "files/rewind/", "files/stems/", "files/looks/", "files/fonts/",
+            "files/backdrops/", "files/offline/", "files/covers/").any { rel.startsWith(it) }
+    }
+
     /** About how big a backup of [parts] would be, in bytes (the files it takes; the settings are small). */
     fun estimate(parts: Set<BackupPart>): Long {
         var n = 0L
-        if (BackupPart.HISTORY in parts) n += listOf("", "-wal").sumOf { File(dataDir, "prism.db$it").length() }
+        if (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) n += listOf("", "-wal").sumOf { File(dataDir, "prism.db$it").length() }
         prefsFiles(dataDir).forEach { (_, name, f) -> if (PhoneParts.prefsPart(name) in parts) n += f.length() }
         DesktopParts.OWN.forEach { (name, p) -> if (p in parts) n += filesUnder(File(dataDir, name)).sumOf { it.second.length() } }
         filesUnder(File(dataDir, DesktopParts.PHONE_DIR)).forEach { (rel, f) -> if (PhoneParts.partOf(rel.removePrefix("/")) in parts) n += f.length() }
+        if (BackupPart.LIBRARY in parts) n += listOf("library/prism.json").sumOf { File(dataDir, it).length() } + filesUnder(File(dataDir, "offline")).sumOf { it.second.length() }
+        if (BackupPart.HISTORY in parts) n += listOf("waves", "user_lyrics", "rewind").sumOf { filesUnder(File(dataDir, it)).sumOf { p -> p.second.length() } }
+        if (BackupPart.VOCAL_STEMS in parts) n += filesUnder(File(dataDir, "sing/stems")).sumOf { it.second.length() }
+        if (BackupPart.SETTINGS in parts) n += listOf("looks", "fonts", "backdrops").sumOf { filesUnder(File(dataDir, it)).sumOf { p -> p.second.length() } }
         return n
     }
 
     private fun manifest(parts: Set<BackupPart>) = PhoneBackup.Manifest(
         format = PhoneBackup.FORMAT, app = APP, versionCode = 0, versionName = versionName, createdAt = System.currentTimeMillis(),
-        withDownloads = false, parts = BackupPart.entries.filter { it in parts }.map { it.name }, bring = false,
+        withDownloads = false, parts = BackupPart.entries.filter { it in parts }.map { it.name }, bring = false, scans = 1,
     )
 
     companion object {

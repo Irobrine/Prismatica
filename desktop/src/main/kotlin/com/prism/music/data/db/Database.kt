@@ -240,6 +240,7 @@ data class MixEntity(
  * A Blend with a friend: their taste code as they sent it, and ours as it was then (what "Send yours back" sends, so
  * both phones work the Blend out from the same two codes). Keyed by the friend's random Blend id.
  */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "blends")
 data class BlendEntity(
     @PrimaryKey val friendWho: String,
@@ -807,6 +808,7 @@ interface CanvasClipDao {
     suspend fun count(): Int
 }
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "video_songs")
 data class VideoSongEntity(
     @PrimaryKey val videoId: String,

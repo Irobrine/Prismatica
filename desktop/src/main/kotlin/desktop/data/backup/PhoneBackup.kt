@@ -21,7 +21,7 @@ import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 /** The parts a phone backup can hold (the phone's data/Backup.kt BackupPart, by name). */
-enum class BackupPart { SETTINGS, LIBRARY, HISTORY, ACCOUNTS, DOWNLOADS }
+enum class BackupPart { SETTINGS, LIBRARY, HISTORY, SCANS, ACCOUNTS, DOWNLOADS, VOCAL_STEMS }
 
 /** A backup that can't be read, in words for the listener (the phone's own messages where it has them). */
 class PhoneBackupException(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -60,6 +60,15 @@ class PhoneBackup private constructor(
         val withDownloads: Boolean = false,
         val parts: List<String>? = null,
         val bring: Boolean = false,
+        /** 1 when the backup carries the trailing integrity list. */
+        val integrity: Int = 0,
+        /**
+         * Data downloads the backed-up phone had (its dictionaries, Sing's and the enhancement's models), by id. The
+         * desktop doesn't offer them: the phone-only ones are excluded, and its own downloads are made on demand.
+         */
+        val dataDownloads: List<String> = emptyList(),
+        /** [BackupScans.VERSION] when Scan results is a part of its own. */
+        val scans: Int = 0,
     )
 
     /**
@@ -98,22 +107,28 @@ class PhoneBackup private constructor(
          * it isn't one of Prism's, is from a newer Prism, or holds an entry too big to be real. [withDatabase] false leaves
          * the database packed (a sign-in reads only the settings).
          */
-        fun read(zip: File, workRoot: File = DesktopPaths.workDir, limits: Limits = Limits(), withDatabase: Boolean = true): PhoneBackup {
-            val zf = try {
-                ZipFile(zip)
-            } catch (e: ZipException) {
-                throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), e)
-            } catch (e: IOException) {
-                throw PhoneBackupException(tr(R.string.couldn_t_open_that_file), e)
-            }
+        fun read(
+            zip: File,
+            workRoot: File = DesktopPaths.workDir,
+            limits: Limits = Limits(),
+            withDatabase: Boolean = true,
+            password: CharArray? = null,
+        ): PhoneBackup {
             val work = try {
                 workRoot.mkdirs()
                 Files.createTempDirectory(workRoot.toPath(), "backup").toFile()
             } catch (e: Throwable) {
-                zf.close()
                 throw e
             }
             try {
+                val plain = if (isEncrypted(zip)) decrypt(zip, File(work, "plain.zip"), password) else zip
+                val zf = try {
+                    ZipFile(plain)
+                } catch (e: ZipException) {
+                    throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), e)
+                } catch (e: IOException) {
+                    throw PhoneBackupException(tr(R.string.couldn_t_open_that_file), e)
+                }
                 zf.use { z ->
                     val names = z.entries().asSequence().map { it.name }.filter { it in READ }.toList()
                     if (names.size != names.toSet().size) throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
@@ -125,7 +140,7 @@ class PhoneBackup private constructor(
                     if (m.app.isBlank() || m.bring) throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
                     if (m.format > FORMAT) throw PhoneBackupException(tr(R.string.that_backup_is_from_a_newer))
                     val parts = m.parts?.mapNotNull { n -> BackupPart.entries.firstOrNull { it.name == n } }?.toSet()
-                        ?: (BackupPart.entries.toSet() - if (m.withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
+                        ?: (BackupPart.entries.toSet() - setOf(BackupPart.VOCAL_STEMS, BackupPart.SCANS) - if (m.withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
                     val settings = z.entry(SETTINGS_ENTRY)?.let { e ->
                         val text = z.readText(e, limits.settings)
                         val raw = runCatching { json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), text) }
@@ -143,6 +158,40 @@ class PhoneBackup private constructor(
             } catch (e: Throwable) {
                 work.deleteRecursively()
                 throw e
+            }
+        }
+
+        /** Whether [zip] is a password-sealed backup (the phone's BackupCrypto header). */
+        fun isEncrypted(zip: File): Boolean = runCatching {
+            zip.inputStream().use { input ->
+                val head = ByteArray(com.prism.music.data.BackupCrypto.MAGIC.length)
+                var got = 0
+                while (got < head.size) {
+                    val n = input.read(head, got, head.size - got)
+                    if (n < 0) break
+                    got += n
+                }
+                com.prism.music.data.BackupCrypto.isEncrypted(head.copyOf(got))
+            }
+        }.getOrDefault(false)
+
+        /** Opens [zip] with [password] and writes its clear zip to [out]; wrong password or changed bytes are refused. */
+        internal fun decrypt(zip: File, out: File, password: CharArray?): File {
+            try {
+                val opened = com.prism.music.data.BackupCrypto.open(zip.inputStream().buffered(), password)
+                if (!opened.encrypted) { opened.stream.close(); return zip }
+                opened.stream.use { input ->
+                    out.outputStream().use { output -> input.copyTo(output) }
+                    // A whole-file seal checks its tag only at the end: read on before closing.
+                    opened.drain()
+                }
+                return out
+            } catch (e: com.prism.music.data.BackupCrypto.NeedsPassword) {
+                throw PhoneBackupException(tr(R.string.backup_password_wrong), e)
+            } catch (e: java.security.GeneralSecurityException) {
+                throw PhoneBackupException(tr(R.string.backup_password_wrong), e)
+            } catch (e: IOException) {
+                throw PhoneBackupException(tr(R.string.backup_password_wrong), e)
             }
         }
 

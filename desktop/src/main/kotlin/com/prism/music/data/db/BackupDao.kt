@@ -36,4 +36,22 @@ interface BackupDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTransitions(rows: List<TransitionEntity>)
+
+    @Query("SELECT * FROM blends ORDER BY updatedAt DESC")
+    suspend fun blends(): List<BlendEntity>
+
+    @Query("DELETE FROM blends")
+    suspend fun clearBlends()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putBlends(rows: List<BlendEntity>)
+
+    @Query("SELECT * FROM video_songs ORDER BY videoId")
+    suspend fun videoSongs(): List<VideoSongEntity>
+
+    @Query("DELETE FROM video_songs")
+    suspend fun clearVideoSongs()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putVideoSongs(rows: List<VideoSongEntity>)
 }

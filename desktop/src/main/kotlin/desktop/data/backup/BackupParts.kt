@@ -25,9 +25,13 @@ object PhoneParts {
             "lossless_links", "lossless_misses", "lossless_hidden", "lossless_alac", "download_skips", "kept_playlists",
             "download_removed_by_you", "download_added_times", "sing_instrumental", "download_sound_from",
         ).forEach { put(it, BackupPart.DOWNLOADS) }
+        // The scans' saved results (song scans, video matches and the kept scans): a part of their own.
+        listOf(
+            "mix_tempo", "song_loudness", "song_loudness_version", "song_peak", "song_key", "mix_skipped",
+            "video_list_songs", "download_lyrics", "kept_scans",
+        ).forEach { put(it, BackupPart.SCANS) }
         put("lyrics_level", null)
         put("stream_ways", null)
-        put("kept_scans", null)
         put("lastfm", null)
         put("spotify", BackupPart.ACCOUNTS)
         put("spotify_auth", null)
@@ -54,9 +58,9 @@ object PhoneParts {
         put("account", BackupPart.ACCOUNTS)
         put("spotify", BackupPart.ACCOUNTS)
         listOf("downloads", "canvas_saved").forEach { put(it, BackupPart.DOWNLOADS) }
-        put("scan_files.json", null)
+        put("scan_files.json", BackupPart.SCANS)
         listOf("enhance-vocals", "enhance-instrumentals", "enhance-external").forEach { put(it, BackupPart.DOWNLOADS) }
-        put("stems", null)
+        put("stems", BackupPart.VOCAL_STEMS)
         listOf("restore_pending", "models", "stems-quick", "enhance-models", "restore_downloads.json", "restore_settings.json", "restore_data_downloads.json").forEach { put(it, null) }
         put("datastore", null)
         listOf("crashes", "diagnostics", "lyrics-tags", "canvas_clips", "canvas_index.json").forEach { put(it, null) }
@@ -69,13 +73,29 @@ object PhoneParts {
         listOf("looks", "fonts", "backdrops").forEach { put(it, BackupPart.SETTINGS) }
     }
 
-    fun prefsPart(name: String): BackupPart? = if (name in PREFS) PREFS[name] else BackupPart.SETTINGS
-    fun filePart(top: String): BackupPart? = if (top in FILES) FILES[top] else BackupPart.SETTINGS
+    /**
+     * The parts the phone's scan results preferences had before Scan results was a part of its own ([BackupScans.PREFS_LEGACY]):
+     * an older backup is read with the parts it was written with.
+     */
+    private val LEGACY: Map<String, BackupPart?> = mapOf(
+        "mix_tempo" to BackupPart.HISTORY, "song_loudness" to BackupPart.HISTORY, "song_loudness_version" to BackupPart.HISTORY,
+        "song_peak" to BackupPart.HISTORY, "song_key" to BackupPart.HISTORY, "mix_skipped" to BackupPart.SETTINGS,
+        "video_list_songs" to BackupPart.SETTINGS, "download_lyrics" to BackupPart.DOWNLOADS,
+    )
+
+    fun prefsPart(name: String, split: Boolean = true): BackupPart? {
+        if (!split) LEGACY[name]?.let { return it }
+        return if (name in PREFS) PREFS[name] else BackupPart.SETTINGS
+    }
+    fun filePart(top: String, split: Boolean = true): BackupPart? {
+        if (!split && top == "scan_files.json") return BackupPart.SETTINGS
+        return if (top in FILES) FILES[top] else BackupPart.SETTINGS
+    }
 
     /** The part of a phone-backup entry (`shared_prefs/x.xml`, `files/a/b`), or null when it never travels. */
-    fun partOf(entry: String): BackupPart? = when {
-        entry.startsWith(SHARED_PREFS) -> prefsPart(entry.removePrefix(SHARED_PREFS).removeSuffix(".xml"))
-        entry.startsWith(FILES_DIR) -> filePart(entry.removePrefix(FILES_DIR).substringBefore('/'))
+    fun partOf(entry: String, split: Boolean = true): BackupPart? = when {
+        entry.startsWith(SHARED_PREFS) -> prefsPart(entry.removePrefix(SHARED_PREFS).removeSuffix(".xml"), split)
+        entry.startsWith(FILES_DIR) -> filePart(entry.removePrefix(FILES_DIR).substringBefore('/'), split)
         else -> null
     }
 
@@ -103,6 +123,18 @@ object DesktopParts {
         "imports" to "prefs",
         // Song extras (milestone 4, B12): versions picked to play in a song's place, and the listener's own best parts.
         "song_versions" to "prefs", "best_part_mine" to "prefs",
+        // The rest the desktop's shared modules keep in its prefs folder: recent searches, dislikes, podcasts,
+        // lyrics, playlists, scans and the player's extra figures.
+        "search" to "prefs", "dislikes" to "prefs", "episode_progress" to "prefs", "episode_played" to "prefs",
+        "lyric_offsets" to "prefs", "lyrics_choice" to "prefs", "lyrics_search_as" to "prefs", "lyrics_word_shift" to "prefs",
+        "romanize_songs" to "prefs", "video_sync" to "prefs", "local_album_tags" to "prefs", "local_lengths" to "prefs",
+        "local_no_art" to "prefs", "youtube_live" to "prefs", "snoozed_tracks" to "prefs", "snooze_play_counts" to "prefs",
+        "home_cards" to "prefs", "blend" to "prefs", "song_metadata" to "prefs", "playlist_added" to "prefs",
+        "library_order" to "prefs", "liked_playlist" to "prefs", "recent_collections" to "prefs",
+        // Scan results (SCANS): the desktop's own song scan reads the same prefs names.
+        "mix_tempo" to "prefs", "song_loudness" to "prefs", "song_loudness_version" to "prefs", "song_peak" to "prefs",
+        "song_key" to "prefs", "mix_skipped" to "prefs", "video_list_songs" to "prefs", "download_lyrics" to "prefs",
+        "kept_scans" to "prefs", "offline_mode" to "prefs", "eq_presets" to "prefs",
     )
 
     /** The phone's HistoryImports and ImportReminders keys, each with its kind there (declared before [PHONE_KINDS] uses it). */
@@ -131,7 +163,35 @@ object DesktopParts {
         "imports" to IMPORT_KINDS,
         "song_versions" to emptyMap(),
         "best_part_mine" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        "dislikes" to mapOf("ids" to AndroidPrefs.Kind.SET),
+        "episode_played" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        "song_loudness" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.FLOAT),
+        "song_peak" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.FLOAT),
+        "song_loudness_version" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.INT),
+        "mix_skipped" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.BOOLEAN),
+        "mix_tempo" to emptyMap(),
+        "song_key" to emptyMap(),
+        "video_list_songs" to emptyMap(),
+        "download_lyrics" to emptyMap(),
+        "offline_mode" to mapOf("on" to AndroidPrefs.Kind.BOOLEAN),
+        "eq_presets" to emptyMap(),
     )
+
+    /** Desktop folders/files a phone backup's `files/...` entries restore into, by their phone prefix (dataDir relative). */
+    val PHONE_LIVE: Map<String, String> = mapOf(
+        "files/library/prism.json" to "library/prism.json",
+        "files/waves" to "waves",
+        "files/user_lyrics" to "user_lyrics",
+        "files/rewind" to "rewind",
+        "files/stems" to "sing/stems",
+        "files/looks" to "looks",
+        "files/fonts" to "fonts",
+        "files/backdrops" to "backdrops",
+        "files/offline" to "offline",
+    )
+
+    /** Live folders whose whole contents a restore replaces (the rest are moved in file by file). */
+    val LIVE_REPLACE_DIRS = setOf("waves", "user_lyrics", "rewind", "fonts", "backdrops", "offline", "sing/stems")
 
     /** The desktop's own files and folders (no phone counterpart) by part. */
     val OWN: Map<String, BackupPart> = mapOf(
