@@ -17,7 +17,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class PlayIconCenterTest {
     @Test fun thePlayTriangleLooksCentered() {
         val paths = PrismIcons.Play.root.filterIsInstance<VectorPath>() +

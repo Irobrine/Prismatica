@@ -122,6 +122,10 @@ class TogetherPartyTest {
         val states = old.count<Msg.State>()
         soon("another by itself, as ever") { old.count<Msg.State>() > states }
         assertTrue("nothing it doesn't know: ${old.got}", old.got.all { it is Msg.Welcome || it is Msg.State || it is Msg.Pong })
+        // The host publishes its people list once a turn, after the State a guest can already have received.
+        soon("the guest in the host's people list") {
+            (together.state.value as? TogetherState.Hosting)?.people?.size?.let { it >= 2 } == true
+        }
         val person = (together.state.value as TogetherState.Hosting).people.last()
         assertEquals("Pixel", person.name)
         assertEquals(PartyNote.ROUGH.wire, person.note)

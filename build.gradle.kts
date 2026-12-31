@@ -18,7 +18,10 @@ plugins {
 // Reports stay on: the HTML page and the JUnit XML under app/build/test-results are what Android Studio reads a run's
 // per-test results from.
 subprojects {
+    // `-PtestWorkers=N` overrides the default (useful on memory-constrained machines / CI runners).
+    val testWorkers = providers.gradleProperty("testWorkers").map(String::toInt)
+        .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1))
     tasks.withType<Test>().configureEach {
-        maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+        maxParallelForks = testWorkers.get()
     }
 }

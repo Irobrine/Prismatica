@@ -15,6 +15,7 @@ import kotlin.math.sin
 
 /** The visualizer (1.7.4): its tap only works while one is shown, and its bands follow the music's pitch. */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class VisualizerTest {
     private fun tone(hz: Double, seconds: Double, rate: Int = 44_100): ByteBuffer {
         val frames = (rate * seconds).toInt()

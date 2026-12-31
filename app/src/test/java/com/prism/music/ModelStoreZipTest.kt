@@ -15,6 +15,7 @@ import java.util.zip.ZipOutputStream
 
 /** PR #811 (CodeQL java/zipslip): a downloaded model's zip only ever writes inside the model's own folder. */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class ModelStoreZipTest {
     @Test
     fun entriesStayInsideTheModelsFolder() {

@@ -24,6 +24,7 @@ import org.robolectric.RuntimeEnvironment
  */
 @RunWith(RobolectricTestRunner::class)
 @androidx.annotation.OptIn(UnstableApi::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class FloatRequestRendererTest {
     private val context: Context = RuntimeEnvironment.getApplication()
 

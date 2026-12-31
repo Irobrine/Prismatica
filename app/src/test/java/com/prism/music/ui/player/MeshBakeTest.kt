@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
 class MeshBakeTest {
     @get:Rule val compose = createComposeRule()
 

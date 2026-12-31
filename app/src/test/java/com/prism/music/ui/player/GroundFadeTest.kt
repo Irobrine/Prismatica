@@ -39,7 +39,7 @@ import kotlin.math.abs
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
 class GroundFadeTest {
     @get:Rule val compose = createComposeRule()
 

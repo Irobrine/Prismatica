@@ -16,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
  * played. Started from a list, such a song is found again by its title and artist and plays from where it is now.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class LocalRelinkTest {
     private fun file(id: Long, title: String, artist: String, sec: Int) = LocalMusic.Track(
         Song("local:$id", title, listOf(ArtistRef(artist)), durationSec = sec), Uri.parse("content://media/external/audio/media/$id"),

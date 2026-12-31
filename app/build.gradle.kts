@@ -164,11 +164,7 @@ android {
         unitTests.isReturnDefaultValues = true
         // Robolectric tests can read the app's own resources (strings, the widgets' layouts).
         unitTests.isIncludeAndroidResources = true
-        // A heap big enough that the collection the tests make doesn't pile up on the finalizer: Robolectric's native
-        // SQLite runtime finalizes statements as a native runtime is torn down between classes, and on a small heap that
-        // access violation killed the whole test JVM (EXCEPTION_ACCESS_VIOLATION in robolectric-nativeruntime.dll, on
-        // the Finalizer thread, several runs in five). 4 GB made every run green; the ceiling is only reached if needed.
-        unitTests.all { it.maxHeapSize = "4g" }
+        // Heap is configured once, for all Test tasks, below (the old 4g here was silently overridden by that block).
         execution = "ANDROIDX_TEST_ORCHESTRATOR"
         animationsDisabled = true
     }
@@ -803,7 +799,8 @@ tasks.withType<Test>().configureEach {
     jvmArgs("--add-opens=java.base/java.net=ALL-UNNAMED")
     // 1.8.9 check run 1: with ~680 classes in one JVM, Robolectric's per-SDK class loaders and the render tests'
     // bitmaps filled Gradle's default 512 MB test heap and three late tests failed with OutOfMemoryError (each passes
-    // alone). A larger heap plus a fresh JVM every 150 classes keeps a full run inside it.
+    // alone). A 2 GB heap plus a fresh JVM every 150 classes keeps a full run inside it; eight forks at 2 GB fit this
+    // 16 GB host alongside the Gradle and Kotlin daemons (the previous 4 GB was an override-order accident).
     maxHeapSize = "2g"
     setForkEvery(150)
     // Unit tests that reach real services are @Category(LiveNetwork::class) (app/src/test/.../LiveNetwork.kt): left out
@@ -821,9 +818,12 @@ tasks.withType<Test>().configureEach {
             systemProperty("$it.proxyPort", "9")
         }
     }
+    // Quiet by default (failures only): a full run has ~6.8k tests and their stdout can be megabytes. `-PtestLog`
+    // restores the old per-test PASSED lines and standard streams for debugging a single class.
+    val verboseTests = project.hasProperty("testLog")
     testLogging {
-        showStandardStreams = true
-        events("passed", "failed")
+        showStandardStreams = verboseTests
+        if (verboseTests) events("passed", "failed") else events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }

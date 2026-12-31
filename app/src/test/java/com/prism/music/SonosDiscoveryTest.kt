@@ -12,8 +12,6 @@ import org.junit.Test
  * GitHub #239 and Reddit (1.7.9.3): Sonos speakers never showed up. They answer a search as a ZonePlayer, with the
  * MediaRenderer (and its AVTransport) inside; Prism only searched for, and only accepted, MediaRenderer / AVTransport.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-@org.robolectric.annotation.Config(sdk = [34], application = android.app.Application::class)
 class SonosDiscoveryTest {
     private val answer = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age = 1800\r\nLOCATION: http://192.168.1.31:1400/xml/device_description.xml\r\n" +
         "ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\nUSN: uuid:RINCON_000E58A0B1C201400::urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n"

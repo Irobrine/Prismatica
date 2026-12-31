@@ -27,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 
 /** 1.9.1 audit: the kept offline copy, a half-failed removal, and "Bring over" cut off part-way. */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class CollectionKeptCopyTest {
     private val songs = (1..5).map { Song("song000000$it", "Song $it") }
     private fun page(list: List<Song>, token: String? = null) =

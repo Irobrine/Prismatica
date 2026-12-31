@@ -49,7 +49,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w360dp-h640dp-xhdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w360dp-h640dp-xhdpi")
 class SolidColorInkTest {
     @get:Rule val compose = createComposeRule()
 

@@ -79,6 +79,17 @@ Stack: Kotlin, Jetpack Compose (Material 3) & Compose Multiplatform Desktop, Med
 ./gradlew -p desktop test
 ```
 
+For a fast inner loop, run one class or method (add `--offline` when dependencies and Robolectric's SDK jars are
+already cached, and `--rerun` only to force a test task Gradle considers up to date):
+
+```bash
+./gradlew :app:testDebugUnitTest --tests 'com.prism.music.FeedRulesTest' --offline
+./gradlew :app:testDebugUnitTest --tests 'com.prism.music.FeedRulesTest.theListenersOwnBestPartWins' --rerun --offline
+```
+
+The test task prints failures only by default; `-PtestLog` restores per-test PASSED lines and standard streams.
+`-PtestWorkers=N` overrides the default fork count (half the available processors).
+
 Some tests call live YouTube Music and lyric endpoints, so they need a network connection and can occasionally fail when those services are slow or change their results. If one of those fails, run it again on its own before assuming your change broke it.
 
 If you change a screen background, run `BackdropRenderTest` and look at the contact sheets it writes to `app/build/backdrop-previews/`.

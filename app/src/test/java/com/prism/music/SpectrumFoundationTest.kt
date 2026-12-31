@@ -41,7 +41,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class SpectrumFoundationTest {
     private val roles = prismTypography().let {
         listOf(

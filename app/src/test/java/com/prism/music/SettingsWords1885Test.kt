@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
  * not only a string's text.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class SettingsWords1885Test {
     @Test fun carButtonsFitOnOneLine() {
         assertEquals("Like · Start radio", carButtonsValue(listOf("Like", "Start radio")))

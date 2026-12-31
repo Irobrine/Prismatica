@@ -20,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 
 /** 1.9.1 audit: an artist page's sections that failed or were left part-way, and scanning without a back camera. */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class ScreenReadsTest {
     @Test fun onlyARealAnswerCounts() = runBlocking {
         assertEquals("a" to true, readSection("") { "a" })

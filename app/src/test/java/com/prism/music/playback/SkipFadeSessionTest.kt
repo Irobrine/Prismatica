@@ -34,6 +34,7 @@ import java.time.Duration
  * song from the press, with its own place and length, and whatever really plays once the run is over.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class SkipFadeSessionTest {
     private fun item(id: String) = MediaItem.Builder().setMediaId(id).setUri("https://example.invalid/$id")
         .setMediaMetadata(MediaMetadata.Builder().setTitle("Title $id").setDurationMs(if (id == "b") 123_000L else 200_000L).build()).build()

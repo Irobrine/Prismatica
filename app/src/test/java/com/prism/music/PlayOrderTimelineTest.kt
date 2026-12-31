@@ -13,6 +13,7 @@ import org.robolectric.RobolectricTestRunner
 
 /** The session's queue while shuffled (Android Auto's queue matched the phone's only unshuffled). */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class PlayOrderTimelineTest {
     /** Five songs, one period each, shuffled to play 2, 0, 4, 1, 3. */
     private class Shuffled(private val shuffle: IntArray) : Timeline() {

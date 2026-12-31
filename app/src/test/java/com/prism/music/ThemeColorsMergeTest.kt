@@ -14,15 +14,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 1.8.4, Theme & colors' merges (plan §2.5): one control over the values Prism already stores. Every combination that
+ * 1.8.4, Theme & colors' merges (plan Â§2.5): one control over the values Prism already stores. Every combination that
  * could be stored before maps to the control and back unchanged, and can still be reached from the control.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-@org.robolectric.annotation.Config(sdk = [34], application = android.app.Application::class)
 class ThemeColorsMergeTest {
     private val themes = ThemeMode.entries.flatMap { m -> listOf(false, true).map { m to it } }
 
-    /** Theme chips + Pure black → Theme: System / Light / Dark / Black. 3 × 2 = 6 stored combinations. */
+    /** Theme chips + Pure black â†’ Theme: System / Light / Dark / Black. 3 Ã— 2 = 6 stored combinations. */
     @Test fun everyStoredThemeComesBackUnchanged() {
         assertEquals(6, themes.size)
         for (was in themes) assertEquals("$was", was, themeToStored(themeToMerged(was.first, was.second), was))
@@ -59,7 +57,7 @@ class ThemeColorsMergeTest {
         assertEquals(themes.toSet(), reached)
     }
 
-    /** Glass on more of the screen + Frosted pages → Glass also on. 2 × 2 = 4 stored combinations. */
+    /** Glass on more of the screen + Frosted pages â†’ Glass also on. 2 Ã— 2 = 4 stored combinations. */
     @Test fun everyStoredGlassAlsoComesBackUnchanged() {
         var n = 0
         for (more in listOf(false, true)) for (pages in listOf(false, true)) {
@@ -77,7 +75,7 @@ class ThemeColorsMergeTest {
     }
 
     /**
-     * Glass (one choice since 1.8.0, now in a pick sheet): liquid × kind × frosted = 8 stored combinations; writing the
+     * Glass (one choice since 1.8.0, now in a pick sheet): liquid Ã— kind Ã— frosted = 8 stored combinations; writing the
      * choice a combination shows as leaves it as it was.
      */
     @Test fun everyStoredGlassComesBackUnchanged() {

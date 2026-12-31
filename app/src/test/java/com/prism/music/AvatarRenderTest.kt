@@ -25,7 +25,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class AvatarRenderTest {
     private fun render(a: PrismAvatar, px: Int): Bitmap {
         val square = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)

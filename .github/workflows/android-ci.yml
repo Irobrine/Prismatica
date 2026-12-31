@@ -31,6 +31,27 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/Prismatica-Refracted' }}
 
+      # Gradle's configuration cache lives in the checkout's .gradle directory (setup-gradle does not save it
+      # unencrypted). The key hashes the build files, so unrelated commits reuse the entry via restore-keys and
+      # Gradle itself validates/invalidates it when scripts change.
+      - name: Cache Gradle configuration cache
+        uses: actions/cache@v4
+        with:
+          path: .gradle/configuration-cache
+          key: gradle-config-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'gradle.properties', 'app/build.gradle.kts', 'core/build.gradle.kts', 'baselineprofile/build.gradle.kts') }}
+          restore-keys: |
+            gradle-config-${{ runner.os }}-
+
+      # Robolectric downloads its pre-instrumented Android SDK jar at test runtime into ~/.m2 (outside Gradle's
+      # cache). Cache it separately so restricted/offline CI runners and forks don't refetch ~145 MB per API level.
+      - name: Cache Robolectric Android SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-sdks-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'app/src/test/resources/robolectric.properties') }}
+          restore-keys: |
+            robolectric-sdks-${{ runner.os }}-
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 

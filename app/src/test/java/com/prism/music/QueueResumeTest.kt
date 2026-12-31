@@ -13,8 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.io.IOException
 
@@ -22,7 +20,6 @@ import java.io.IOException
  * 1.8.7 (plan 4.5, #388): a headset button or the system's resume card starts Prism after it was killed with the saved
  * queue at the kept place; the place file is written whole or not at all.
  */
-@RunWith(RobolectricTestRunner::class)
 class QueueResumeTest {
     @get:Rule val tmp = TemporaryFolder()
 

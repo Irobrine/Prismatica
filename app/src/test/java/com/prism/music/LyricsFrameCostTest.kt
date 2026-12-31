@@ -52,7 +52,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w412dp-h240dp-xxhdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w412dp-h240dp-xxhdpi")
 class LyricsFrameCostTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 

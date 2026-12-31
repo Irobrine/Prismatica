@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
  * link to the screen plays exactly that playlist.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class PlaylistShortcutTest {
     private val context get() = ApplicationProvider.getApplicationContext<android.app.Application>()
 

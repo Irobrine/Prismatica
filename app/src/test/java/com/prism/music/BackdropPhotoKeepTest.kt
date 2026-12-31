@@ -22,6 +22,7 @@ import java.io.File
 /** 1.9.1 audit: your own photo as a background: earlier pictures, rotation, size and the "every screen" switch. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class BackdropPhotoKeepTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val dir get() = File(context.filesDir, "backdrops").apply { mkdirs() }

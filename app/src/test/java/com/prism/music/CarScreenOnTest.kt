@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
  * device the listener marked. The decision in every case, what marking takes, and the window's flag held and let go.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class CarScreenOnTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 

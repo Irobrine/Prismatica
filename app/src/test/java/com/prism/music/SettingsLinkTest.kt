@@ -16,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
  * Settings page opens at the group with the title as the listener reads it.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class SettingsLinkTest {
     @Test
     fun aGroupTitleSurvivesTheNotificationLinkAndTheRoute() {

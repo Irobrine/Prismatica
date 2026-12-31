@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
  * flag (lyrics, videos) alone.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class PlayerScreenOnTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 

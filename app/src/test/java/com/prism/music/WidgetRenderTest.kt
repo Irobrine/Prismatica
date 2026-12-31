@@ -26,7 +26,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "xxhdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "xxhdpi")
 class WidgetRenderTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val density get() = context.resources.displayMetrics.density

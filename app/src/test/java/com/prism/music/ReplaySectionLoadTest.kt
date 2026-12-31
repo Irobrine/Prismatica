@@ -11,15 +11,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /**
  * How Replay's 1.8.5 sections (clock, calendar, milestones) keep what they read. Found on the A16 in 1.8.5's check: a
  * fling past the listening clock while it was reading left it gone until the period changed, because the cancelled
  * read was kept as "nothing to show".
  */
-@RunWith(RobolectricTestRunner::class)
 class ReplaySectionLoadTest {
     @Test fun aReadThatWasCancelledKeepsNothingSoTheSectionReadsAgain() = runBlocking {
         var held: List<Int>? = null

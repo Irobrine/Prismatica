@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
  * (light icons over its photo) used to end with Home's leaving putting the theme's dark icons over the photo.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class StatusBarAsksTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 

@@ -30,7 +30,7 @@ import org.robolectric.annotation.GraphicsMode
 /** 1.9.1: a line of the lyrics out of focus is blurred again only when its blur changes by a step that can be seen. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w400dp-h800dp-mdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w400dp-h800dp-mdpi")
 class FocusBlurTest {
     @get:Rule val compose = createComposeRule()
 

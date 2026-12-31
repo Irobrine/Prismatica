@@ -31,6 +31,7 @@ import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
 @androidx.annotation.OptIn(UnstableApi::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class HiResNormalizerTest {
     private val context: Context = RuntimeEnvironment.getApplication()
 

@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
  * Now what the session shows and what a press does are the same step.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class RemoteVolume534Test {
     private class Speaker(override var volume: Int?) : LyricsOverlayPlayer.Remote {
         override fun setVolume(v: Int) { volume = v }

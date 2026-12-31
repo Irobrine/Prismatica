@@ -62,7 +62,7 @@ import java.io.File
 /** The four lock screen layouts drawn for real, in dark (build/lockscreen/), and what each lets you touch. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
 class LockScreenRenderTest {
     @get:Rule val compose = createComposeRule()
 

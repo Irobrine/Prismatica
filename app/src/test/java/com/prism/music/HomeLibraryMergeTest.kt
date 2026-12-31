@@ -17,15 +17,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 1.8.4, plan §2.5: Home & Library's rows that are one control over several stored settings keep every combination
+ * 1.8.4, plan Â§2.5: Home & Library's rows that are one control over several stored settings keep every combination
  * that could be stored before. Each stored combination is read into the control and written back unchanged.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-@org.robolectric.annotation.Config(sdk = [34], application = android.app.Application::class)
 class HomeLibraryMergeTest {
     private val both = listOf(false, true)
 
-    /** Lists → Show: genres on playlists × album names in Downloads, 4 combinations. */
+    /** Lists â†’ Show: genres on playlists Ã— album names in Downloads, 4 combinations. */
     @Test fun listsShowKeepsBothSwitches() {
         var n = 0
         for (genres in both) for (albumNames in both) {
@@ -40,7 +38,7 @@ class HomeLibraryMergeTest {
         assertEquals(4, both.flatMap { g -> both.map { a -> listsShowToMerged(g, a) } }.toSet().size)
     }
 
-    /** Artist pages → Show: three switches, 8 combinations. */
+    /** Artist pages â†’ Show: three switches, 8 combinations. */
     @Test fun artistShowKeepsAllThreeSwitches() {
         val seen = HashSet<Set<ArtistShow>>()
         for (you in both) for (essentials in both) for (bio in both) {

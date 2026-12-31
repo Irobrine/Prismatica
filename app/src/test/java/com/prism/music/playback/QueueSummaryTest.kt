@@ -12,6 +12,7 @@ import org.robolectric.RobolectricTestRunner
  * how long they last. Autoplay's suggestions aren't passed in, so they don't count.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class QueueSummaryTest {
     private fun songs(vararg sec: Int) = sec.mapIndexed { i, s -> Song("s$i", "Song $i", durationSec = s) }
 

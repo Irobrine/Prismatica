@@ -25,6 +25,7 @@ import kotlin.random.Random
  * outro starts, and whether the intro has bass. Synthetic songs with known parts, and saved shapes of real songs.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class SongShapeTest {
     private val sr = 12_000
 

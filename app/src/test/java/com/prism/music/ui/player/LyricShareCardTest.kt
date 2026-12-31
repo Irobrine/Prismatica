@@ -20,7 +20,7 @@ import java.io.File
 /** L4: the lyric share card. Every line here is made-up placeholder text. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class LyricShareCardTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val three = listOf("First test line", "Second test line", "Third test line")

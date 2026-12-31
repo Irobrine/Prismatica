@@ -13,16 +13,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 /**
  * 1.9.0 swipe feed (preview): where a card starts, which songs make cards, and which cards have a player ready
  * (the rules from the A16 trial, `.claude/trials-1.9.0/feed.md`).
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
 class FeedRulesTest {
     private fun song(id: String, artist: String = "A$id", title: String = "Song $id", sec: Int = 200, explicit: Boolean = false) =
         Song(id, title, listOf(ArtistRef(artist, "UC$artist")), durationSec = sec, explicit = explicit)

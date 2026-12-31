@@ -12,6 +12,7 @@ import org.robolectric.RobolectricTestRunner
  * space Android trims (1.8.8.5 settings walk). The sung line is the sample sentence, word by word, with its spaces.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class LookLyricsSampleTest {
     @Test fun theSungLineKeepsItsSpaces() {
         val line = miniLyricsLine()

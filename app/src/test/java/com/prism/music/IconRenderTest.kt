@@ -29,7 +29,7 @@ import java.io.File
 /** Draws Prism's own icons (PrismIcons) large, light on dark and dark on light, onto app/build/icon-previews/icons.png. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class IconRenderTest {
     /** Every icon in PrismIcons, in the order they're declared. */
     private val icons: List<ImageVector> = PrismIcons::class.java.declaredFields

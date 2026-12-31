@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
  * queue every song instead of playing only the first song.
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class WatchQueueLinkTest {
     private fun song(id: String) = Song(id, "Song $id")
 

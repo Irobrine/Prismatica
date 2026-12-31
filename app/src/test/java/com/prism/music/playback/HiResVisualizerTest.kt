@@ -39,6 +39,7 @@ import kotlin.math.sin
  */
 @RunWith(RobolectricTestRunner::class)
 @androidx.annotation.OptIn(UnstableApi::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class)
 class HiResVisualizerTest {
     private val context: Context = RuntimeEnvironment.getApplication()
 

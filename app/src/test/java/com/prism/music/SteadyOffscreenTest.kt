@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 
 /** 1.9.1: the lyrics' off-screen picture stays one size while the height they are shown at changes (every size cost its own, for some 10 s). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w400dp-h800dp-mdpi")
+@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w400dp-h800dp-mdpi")
 class SteadyOffscreenTest {
     @get:Rule val compose = createComposeRule()
 

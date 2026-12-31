@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 
 /** The player's white type stays readable on the backdrop made from a pale cover (A Night at the Opera, 2026-10-20). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 class PlayerBackdropTest {
     private fun hsl(c: Int) = FloatArray(3).also { ColorUtils.colorToHSL(c, it) }
 
