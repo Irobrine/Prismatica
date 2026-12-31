@@ -171,8 +171,9 @@ class DesktopNotifier(
 }
 
 /**
- * Where the phone's deep link [link] opens in the desktop's window: Replay for the recap, milestones and Rewind, Home for
- * new releases, Accounts & sharing for imports; null for a link the desktop has no page for (Prism just comes forward).
+ * Where the phone's deep link [link] opens in the desktop's window: Replay for the recap, milestones and Rewind, New
+ * Releases for release notices, Accounts & sharing for imports; null for a link the desktop has no page for (Prism just
+ * comes forward).
  */
 fun routeOf(link: String): desktop.ui.state.Route? {
     val target = desktop.app.LaunchLinks.parseLink(link)
@@ -182,7 +183,7 @@ fun routeOf(link: String): desktop.ui.state.Route? {
     }
     return when (link.substringAfter("prism://").substringBefore('?').substringBefore('/')) {
         "replay", "rewind", "recap" -> desktop.ui.state.Route.Replay
-        "releases" -> desktop.ui.state.Route.Home
+        "releases" -> desktop.ui.state.Route.NewReleases
         "bring", "import" -> desktop.ui.state.Route.Settings(desktop.ui.settings.SettingsPage.ACCOUNTS_SHARING.key)
         "downloads" -> desktop.ui.state.Route.Downloads
         else -> null

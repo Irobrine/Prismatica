@@ -73,7 +73,8 @@ class DesktopOfflineCoreTest {
         val audio = song("aud1", "Made-up song")
         val d = downloads(tmp.newFolder("standin"), { settings }, songForVideo = { if (it.id == video.id) audio else null })
         d.download(video)
-        waitUntil { d.index[audio.id]?.state == DownloadState.DONE }
+        // Wait for the published list too: index updates a moment before publish().
+        waitUntil { d.index[audio.id]?.state == DownloadState.DONE && d.rowOf(video.id)?.state == DownloadState.DONE }
         assertEquals(audio.id, d.keptAs(video.id))
         assertEquals(mapOf(video.id to audio.id), d.standIns.value)
         assertEquals(audio.id, d.rowOf(video.id)?.song?.id)

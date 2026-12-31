@@ -171,7 +171,8 @@ class ReplayUiTest {
         rule.setContent { PrismDesktopTheme { ReplayPage(onPlaySongs = { _, _ -> }, onNavigate = {}, replay = replay, storyAutoAdvance = false) } }
         rule.waitUntil(10_000) { count(ReplayTags.SHOW_ALL_SONGS) > 0 }
         node(ReplayTags.SHOW_ALL_SONGS).performScrollTo().performClick()
-        rule.waitUntil(10_000) { count(ReplayPageTags.SONG) >= SONGS_PAGE }
+        // Wait for the full list to load and its next page to be made (the count is already SONGS_PAGE before the click).
+        rule.waitUntil(10_000) { count(ReplayPageTags.SONG) >= 2 * SONGS_PAGE }
         rule.waitForIdle()
         // The button was at the end of the first hundred, so that end is in view and one more page is made; not all of them.
         assertEquals(2 * SONGS_PAGE, count(ReplayPageTags.SONG))

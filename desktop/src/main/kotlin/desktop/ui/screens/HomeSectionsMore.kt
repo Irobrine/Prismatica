@@ -118,10 +118,20 @@ internal fun NewReleasesSection(
     onOpenNewReleases: (() -> Unit)? = null,
 ) {
     val releases by extras.releases.collectAsState()
-    if (releases.isEmpty()) return
+    val radarReleases by extras.radarReleases.collectAsState()
+    val items = if (extras.radar != null && radarReleases.isNotEmpty()) {
+        radarReleases.take(15).map {
+            com.prism.music.data.model.AlbumItem(
+                it.id, it.title, "${it.kind} · ${it.artistName}", it.thumbnail, it.playlistId,
+            )
+        }
+    } else {
+        releases.take(15).map { it.asItem() }
+    }
+    if (items.isEmpty()) return
     Column(Modifier.fillMaxWidth().testTag("home_new_releases")) {
         SectionTitle(title, tr(R.string.from_artists_you_listen_to), onOpen = onOpenNewReleases)
-        ShelfSection(Shelf("", items = releases.take(15).map { it.asItem() }), tagPrefix = "home_new_releases_row", onPlaySongs = onPlaySongs, onNavigate = onNavigate)
+        ShelfSection(Shelf("", items = items), tagPrefix = "home_new_releases_row", onPlaySongs = onPlaySongs, onNavigate = onNavigate)
     }
 }
 

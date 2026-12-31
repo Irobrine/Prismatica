@@ -181,12 +181,13 @@ class LocalLibrary(
     private fun setFolders(list: List<String>) {
         _folders.value = list.distinct().sorted()
         prefs.edit().putStringSet(KEY_FOLDERS, _folders.value.toSet()).apply()
-        scope.launch(Dispatchers.IO) { scan(); rewatch() }
+        // Register the watch before the first read so changes made while the scan runs aren't missed.
+        scope.launch(Dispatchers.IO) { rewatch(); scan() }
     }
 
     /** Reads the kept list, then starts the watch and a first look at the folders (all off the calling thread). */
     fun start() {
-        scope.launch(Dispatchers.IO) { ensureLoaded(); scan(); rewatch() }
+        scope.launch(Dispatchers.IO) { ensureLoaded(); rewatch(); scan() }
     }
 
     fun trackOf(id: String): LocalTrack? { ensureLoaded(); return byId[id] ?: opened[id] }

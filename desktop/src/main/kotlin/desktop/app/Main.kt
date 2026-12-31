@@ -1134,6 +1134,21 @@ fun main(args: Array<String>) {
                 },
                 lyricsOnVideos = { settingsRepo.setLyricsOnVideos(!settingsRepo.current.lyrics.onVideos) },
                 vocabMining = { settingsRepo.setLyricsVocabMining(!settingsRepo.current.lyricsVocabMining) },
+                lyricsIntoFile = {
+                    val song = player.state.value.current
+                    if (song != null) {
+                        val file = if (song.isLocal) {
+                            offline.lyricsFileOf(song)
+                        } else {
+                            offline.downloads.downloads.value[song.id]?.takeIf { it.lossless }?.ownFile?.let(::File)
+                                ?: offline.syncedFileOf(song)
+                                ?: offline.lyricsFileOf(song)
+                        }
+                        if (file != null && file.isFile && desktop.offline.FileLyrics.canWrite(file)) {
+                            offline.saveLyricsIntoFile(song, file)
+                        }
+                    }
+                },
             )
             // Duplicate songs (dedup): the separate prism_dedup.db, LocalLibrary + DesktopDownloads files, likes/playlists,
             // SongVersions picks; refreshes on folder/download changes and drives the manual scan walk.
@@ -1175,7 +1190,7 @@ fun main(args: Array<String>) {
             val navigator = remember { DesktopNavigator(firstRunRoute) }
             // A phone backup's library brought into this computer's database (the account page).
             // Home's holiday mixes (made from YouTube Music signed out) and New from your artists, kept in the data folder.
-            val homeExtras = remember(ytm, musicSource, services, artistPrefs) {
+            val homeExtras = remember(ytm, musicSource, services, artistPrefs, releaseRadar) {
                 desktop.foryou.HomeExtras(
                     holidays = desktop.foryou.HolidayMixesStore(File(dataDir, "seasonal"), appScope, { mix, week ->
                         com.prism.music.data.seasonal.HolidayMixMaker(com.prism.music.data.seasonal.YouTubeHolidaySources(ytm)).build(mix, week)
@@ -1183,11 +1198,12 @@ fun main(args: Array<String>) {
                     newReleases = desktop.foryou.NewReleases(
                         File(dataDir, "release_radar.json"),
                         musicSource::artist,
-                        // Home's "New from your artists" reads this legacy store; ReleaseRadar is the only one that
-                        // announces new releases now, so this callback stays silent (no duplicate NEW_RELEASES notices).
+                        // Home's "New from your artists" now prefers ReleaseRadar; this legacy store stays as fallback
+                        // and silent (ReleaseRadar is the single NEW_RELEASES notification producer).
                         favorites = { artistPrefs.favorites.value.mapTo(HashSet()) { it.id } },
                     ),
                     scope = appScope,
+                    radar = releaseRadar,
                 )
             }
             val libraryImporter = remember {

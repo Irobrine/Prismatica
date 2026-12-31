@@ -143,8 +143,8 @@ class ScansPageUiTest {
             )) {
                 rule.onAllNodesWithText(group)[0].performScrollTo().assertIsDisplayed()
             }
-            // Android-only rows are left out honestly.
-            rule.onAllNodesWithText(tr(R.string.download_video_songs)).assertCountEquals(0)
+            // Wave 5 parity: downloading each music video's song is a desktop feature now, so its switch is shown.
+            rule.onAllNodesWithText(tr(R.string.download_video_songs)).assertCountEquals(1)
             // Rows at rest say nothing; no dead actions.
             ui.action.clear()
             rule.onNodeWithText(tr(R.string.get_missing_lyrics)).performScrollTo().performClick()

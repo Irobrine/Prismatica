@@ -1,5 +1,6 @@
 package desktop.foryou
 
+import com.prism.music.data.db.ReleaseEntity
 import com.prism.music.data.foryou.Mix
 import com.prism.music.data.seasonal.HolidayMixes
 import kotlinx.coroutines.CoroutineScope
@@ -17,16 +18,30 @@ class HomeExtras(
     val holidays: HolidayMixesStore? = null,
     val newReleases: NewReleases? = null,
     private val scope: CoroutineScope? = null,
+    /** Release Radar's database-backed store: preferred for Home once it has rows. */
+    val radar: ReleaseRadar? = null,
 ) {
-    /** New releases to show (none without a [newReleases]). */
+    /** Legacy New releases to show (none without a [newReleases]). */
     val releases: StateFlow<List<NewReleases.Release>> = newReleases?.fresh ?: MutableStateFlow(emptyList())
 
-    /** Home came into view with New from your artists on it: a look round [artists] when one is due, in the background. */
+    /** Release Radar rows for Home (empty without [radar] or before its first read). */
+    val radarReleases: StateFlow<List<ReleaseEntity>> = radar?.freshReleases ?: MutableStateFlow(emptyList())
+
+    /** Home came into view with New from your artists on it: a look round when one is due, in the background. */
     fun lookForReleases(artists: suspend () -> List<NewReleases.Artist>) {
-        val r = newReleases ?: return
         val s = scope ?: return
-        if (!r.due()) return
-        s.launch(Dispatchers.Default) { runCatching { r.refresh(artists()) }.onFailure { System.err.println("new releases: $it") } }
+        val r = radar
+        if (r != null) {
+            if (!r.due()) return
+            s.launch(Dispatchers.Default) {
+                runCatching { r.refresh(minHours = 12) }.onFailure { System.err.println("new releases: $it") }
+                runCatching { r.reload() }.onFailure { System.err.println("new releases: $it") }
+            }
+            return
+        }
+        val legacy = newReleases ?: return
+        if (!legacy.due()) return
+        s.launch(Dispatchers.Default) { runCatching { legacy.refresh(artists()) }.onFailure { System.err.println("new releases: $it") } }
     }
 
     companion object { val None = HomeExtras() }

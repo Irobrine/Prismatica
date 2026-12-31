@@ -63,7 +63,7 @@ class NotifierAndJobsTest {
         t = 10 * 60_000
         assertNull(n.takeLink())
         assertEquals(Route.Replay, routeOf("prism://replay"))
-        assertEquals(Route.Home, routeOf("prism://releases"))
+        assertEquals(Route.NewReleases, routeOf("prism://releases"))
         assertEquals(Route.Settings("accounts_sharing"), routeOf("prism://bring"))
         assertNull(routeOf("prism://somewhere-else"))
     }

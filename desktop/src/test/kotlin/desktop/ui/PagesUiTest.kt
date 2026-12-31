@@ -2,11 +2,13 @@ package desktop.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import com.prism.music.data.innertube.ChartCountry
@@ -515,6 +517,8 @@ class PagesUiTest {
         assertEquals(listOf(song1, song3), player.playQueueCalls.last().first)
         assertEquals(0, player.playQueueCalls.last().second)
 
+        rule.onNodeWithTag("playlist_list").performScrollToNode(hasTestTag("playlist_track_s3"))
+        rule.waitForIdle()
         rule.onNodeWithTag("playlist_track_s3").performClick()
         rule.waitForIdle()
         assertEquals(listOf(song1, song3), player.playQueueCalls.last().first)

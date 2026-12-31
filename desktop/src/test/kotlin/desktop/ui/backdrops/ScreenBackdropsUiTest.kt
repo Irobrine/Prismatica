@@ -311,6 +311,7 @@ class ScreenBackdropsUiTest {
     fun performanceModeIsSaidOnTheEditor() {
         val repo = TestSettings.fresh()
         repo.setPerformanceMode(true)
+        repo.readsBack { it.performanceMode }
         showSettings(repo)
         open()
         rule.onNodeWithTag(ScreenBackgroundsTags.PAGE).assertExists()
