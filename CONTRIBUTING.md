@@ -97,6 +97,7 @@ If you change a screen background, run `BackdropRenderTest` and look at the cont
 ## Pull requests
 
 - Keep each pull request to one change, and say what it fixes or adds and how you checked it (which phone, PC, or emulator; light and dark mode for UI changes).
+- Keep parity between the Android app and the Windows desktop app (`desktop/`): when a feature, setting, behavior, or fix changes on one platform, make the matching change on the other too (or say why it only applies to one).
 - Match the surrounding code: Kotlin, Jetpack Compose, the same naming and comment style. Dependencies are wired by hand in `AppContainer.kt` (no Hilt/Dagger).
 - Don't enable R8/minification. NewPipe Extractor and Rhino rely on reflection.
 - New libraries need a license compatible with GPL-3.0, and an entry in `ui/screens/LicensesPage.kt` (plus its license text in `app/src/main/assets/licenses/` if it isn't one already there).
