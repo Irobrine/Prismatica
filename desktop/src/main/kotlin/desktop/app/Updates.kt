@@ -70,11 +70,13 @@ class DesktopUpdates(
         object Windows : Launcher {
             override fun install(msi: File) {
                 // Per-user updates on secondary drives hit Config.Msi Error 1926 when rollback backups are created
-                // without elevation; the MSI also carries DISABLEROLLBACK/MSIFASTINSTALL, passed here as well so a
-                // package cached from an older build is handled too.
+                // without elevation; run msiexec through the RunAs verb so Windows prompts for UAC and the update can
+                // write Config.Msi. The flags are also passed here so a package cached from an older build is handled.
+                val args = "/i \"${msi.absolutePath}\" DISABLEROLLBACK=1 MSIFASTINSTALL=7"
+                val script = "Start-Process -FilePath 'msiexec.exe' -ArgumentList '" +
+                    args.replace("'", "''") + "' -Verb RunAs"
                 ProcessBuilder(
-                    "msiexec", "/i", msi.absolutePath,
-                    "DISABLEROLLBACK=1", "MSIFASTINSTALL=7",
+                    "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script,
                 ).start()
             }
             override fun open(url: String) {

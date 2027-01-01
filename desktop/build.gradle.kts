@@ -716,9 +716,10 @@ val releaseMsi by tasks.registering(Copy::class) {
 /**
  * Per-user MSI updates installed on a secondary NTFS drive (e.g. E:\) otherwise fail with Windows Installer
  * Error 1926 ("Could not set file security for ...\Config.Msi\*.rbf. Error: 5") because a non-elevated installer lacks
- * WRITE_DAC there. Set DISABLEROLLBACK=1 (no Config.Msi rollback backups) and MSIFASTINSTALL=7 in the built package.
- * Runs after packageMsi and is idempotent; CI and releaseMsi depend on it too because packageMsi may be restored from
- * the Gradle build cache without running its own doLast action.
+ * WRITE_DAC there. Clear the "elevation not required" bit in the Summary Information Word Count so Windows shows UAC
+ * and runs the installer elevated (the old package's removal still needs Config.Msi access), and set
+ * DISABLEROLLBACK=1/MSIFASTINSTALL=7 as extra guards. Runs after packageMsi and is idempotent; CI and releaseMsi depend
+ * on it too because packageMsi may be restored from the Gradle build cache without running its own doLast action.
  */
 fun patchMsi(file: File) {
     if (!file.isFile) error("MSI not found: ${file.path}")
@@ -732,7 +733,7 @@ fun patchMsi(file: File) {
 }
 val patchMsiProperties by tasks.registering {
     group = "distribution"
-    description = "Sets DISABLEROLLBACK=1 and MSIFASTINSTALL=7 in the built MSI for per-user secondary-drive updates"
+    description = "Makes the built MSI require elevation and sets DISABLEROLLBACK=1/MSIFASTINSTALL=7 for secondary-drive updates"
     dependsOn("packageMsi")
     val msi = layout.buildDirectory.file("compose/binaries/main/msi/Prismatica-${msiVersionOf(prismVersion, desktopMsiRevision)}.msi")
     inputs.file(msi)
