@@ -69,7 +69,13 @@ class DesktopUpdates(
 
         object Windows : Launcher {
             override fun install(msi: File) {
-                ProcessBuilder("msiexec", "/i", msi.absolutePath).start()
+                // Per-user updates on secondary drives hit Config.Msi Error 1926 when rollback backups are created
+                // without elevation; the MSI also carries DISABLEROLLBACK/MSIFASTINSTALL, passed here as well so a
+                // package cached from an older build is handled too.
+                ProcessBuilder(
+                    "msiexec", "/i", msi.absolutePath,
+                    "DISABLEROLLBACK=1", "MSIFASTINSTALL=7",
+                ).start()
             }
             override fun open(url: String) {
                 java.awt.Desktop.getDesktop().browse(java.net.URI(url))

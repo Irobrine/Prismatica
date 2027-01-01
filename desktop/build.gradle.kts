@@ -707,10 +707,46 @@ val genBuildInfo by tasks.registering {
 
 /** The installer under the name it is released with: Prismatica-Setup-<version>[-preview].msi, beside jpackage's own. */
 val releaseMsi by tasks.registering(Copy::class) {
-    dependsOn("packageMsi")
+    dependsOn("patchMsiProperties")
     from(layout.buildDirectory.dir("compose/binaries/main/msi")) { include("Prismatica-${msiVersionOf(prismVersion, desktopMsiRevision)}.msi") }
     into(layout.buildDirectory.dir("release"))
     rename { "Prismatica-Setup-$prismVersion${if (prismPreview) "-preview" else ""}.msi" }
+}
+
+/**
+ * Per-user MSI updates installed on a secondary NTFS drive (e.g. E:\) otherwise fail with Windows Installer
+ * Error 1926 ("Could not set file security for ...\Config.Msi\*.rbf. Error: 5") because a non-elevated installer lacks
+ * WRITE_DAC there. Set DISABLEROLLBACK=1 (no Config.Msi rollback backups) and MSIFASTINSTALL=7 in the built package.
+ * Runs after packageMsi and is idempotent; CI and releaseMsi depend on it too because packageMsi may be restored from
+ * the Gradle build cache without running its own doLast action.
+ */
+fun patchMsi(file: File) {
+    if (!file.isFile) error("MSI not found: ${file.path}")
+    val script = layout.projectDirectory.file("scripts/patch-msi-properties.ps1").asFile
+    val process = ProcessBuilder(
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", script.absolutePath, file.absolutePath,
+    ).inheritIO().start()
+    val code = process.waitFor()
+    if (code != 0) error("patching MSI properties failed (exit $code): ${file.path}")
+}
+val patchMsiProperties by tasks.registering {
+    group = "distribution"
+    description = "Sets DISABLEROLLBACK=1 and MSIFASTINSTALL=7 in the built MSI for per-user secondary-drive updates"
+    dependsOn("packageMsi")
+    val msi = layout.buildDirectory.file("compose/binaries/main/msi/Prismatica-${msiVersionOf(prismVersion, desktopMsiRevision)}.msi")
+    inputs.file(msi)
+    outputs.file(msi)
+    // Always run: packageMsi can be restored from cache, and the script is a no-op when already patched.
+    outputs.upToDateWhen { false }
+    doLast { patchMsi(msi.get().asFile) }
+}
+afterEvaluate {
+    tasks.matching { it.name == "packageMsi" }.configureEach {
+        doLast {
+            patchMsi(layout.buildDirectory.file("compose/binaries/main/msi/Prismatica-${msiVersionOf(prismVersion, desktopMsiRevision)}.msi").get().asFile)
+        }
+    }
 }
 sourceSets.main { kotlin.srcDir(genBuildInfo) }
 

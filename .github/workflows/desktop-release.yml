@@ -67,7 +67,7 @@ jobs:
       - name: Package Windows MSI installer
         shell: pwsh
         run: |
-          ./gradlew -p desktop packageMsi -Ponline --stacktrace
+          ./gradlew -p desktop packageMsi patchMsiProperties -Ponline --stacktrace
 
       - name: Stage installer and SHA-256
         shell: pwsh
