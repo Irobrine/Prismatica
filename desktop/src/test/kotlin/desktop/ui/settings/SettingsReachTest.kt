@@ -182,7 +182,9 @@ class SettingsReachTest {
         // download_video_songs, local_skip_folders, local_sections, swipe_feed, replay_hide_milestones, pip_mode,
         // lyrics_vocab_mining and soundproof_* (8 keys; SoundProof sub-page, map page moved to Recommendations & history),
         // all B (desktop versions; none class A so the sync list stays the phone's). 17 more reachable: 343 + 17 = 360.
-        assertEquals("rows in the map", 519, map.size)
+        // 345: Play on a PC's four phone-side keys (pc_bridge_on/address/name/kbps), C on the desktop: the phone
+        //      chooses the computer; the desktop just receives its stream over the sync link.
+        assertEquals("rows in the map", 523, map.size)
         // 281: "stop when swiped away" is C on a computer (the close button has the desktop's own key, 7 Dec).
         // 284: the equalizer and Prism Spatial (eq, soft_spatial, soft_spatial_amount) are A since the desktop's own sound
         // chain runs them (milestone 4, B16 and B17).

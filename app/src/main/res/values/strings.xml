@@ -7089,4 +7089,23 @@
     </plurals>
     <string name="backup_vocal_stems">Sing full vocals</string>
     <string name="backup_vocal_stems_detail">Full-quality separated vocal tracks for Sing karaoke mode (large; otherwise separated again when needed)</string>
+    <string name="play_on_a_pc">Play on a PC</string>
+    <string name="play_on_a_pc_info">Your phone keeps playing and doing all of Prismatica\'s processing (normalization, the equalizer, crossfade and the rest), and a paired Prismatica Desktop plays the finished sound, losslessly, on its own speakers or earbuds at its own volume. The computer must be paired with this phone for sync (Settings → Speakers, TVs &amp; browser → Sync) and Prism open on it. If the PC goes away, the music pauses where you were and carries on when it\'s back, unless you paused or played something meanwhile.</string>
+    <string name="pc_audio">Play on a PC</string>
+    <string name="pc_bridge_pc">PC</string>
+    <string name="pc_bridge_pick">Pick a paired computer</string>
+    <string name="pc_bridge_pick_info">The computer has to be paired with this phone for sync first, with Prism open on it.</string>
+    <string name="pc_bridge_paired">Paired for sync</string>
+    <string name="pc_bridge_none_paired">No computer is paired for sync yet. Pair one from the Sync section above (scan the QR code in Prism\'s Settings → Sync on the computer).</string>
+    <string name="pc_bridge_computer">Computer</string>
+    <string name="pc_bridge_other_device">Other device</string>
+    <string name="pc_bridge_play_on">Play on %1$s</string>
+    <string name="pc_bridge_connect_now">Connect now</string>
+    <string name="pc_bridge_connecting">Connecting to %1$s…</string>
+    <string name="pc_bridge_retrying">Can\'t reach %1$s. Is Prism open on it? Trying again…</string>
+    <string name="pc_bridge_connected">Playing on %1$s</string>
+    <string name="pc_bridge_stream">16-bit stereo, %1$s kHz, %2$s s buffered</string>
+    <string name="pc_bridge_disconnected_on_pc">Disconnected on the PC</string>
+    <string name="pc_bridge_keywords">computer windows laptop desktop sync lossless pcm speakers earbuds headphones stream</string>
+    <string name="root_pc_bridge_on">Playing on a PC</string>
 </resources>

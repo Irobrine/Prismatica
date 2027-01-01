@@ -306,6 +306,15 @@ class MixEngine(
         if (together) abort("stopped", MixWhy.TOGETHER, always = true) else abort("stopped", MixWhy.CASTING, always = true)
     }
 
+    /**
+     * Ends a blend under way because the sound moves between the phone and a PC (Play on a PC): the players' outputs are
+     * rebuilt, which a tail can't survive half-way. Not a refusal: the next blend is planned as usual.
+     */
+    fun stopForOutputSwitch() {
+        skip?.stop("the output moved")
+        abort("the output moved", null, again = true)
+    }
+
     /** The blend got ready was planned before the ending song's scan was in ([movedByScan]), and when that was last looked for. */
     private var scanMissing = false
     private var scanLookedAt = 0L

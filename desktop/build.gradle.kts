@@ -96,6 +96,8 @@ val copyShared by tasks.registering(Sync::class) {
             "com/prism/music/sync/link/SyncTransport.kt",
             "com/prism/music/sync/link/SyncNode.kt",
             "com/prism/music/sync/link/SyncRounds.kt",
+            // Phone → PC playback stream (the phone's player sends finished PCM; the desktop plays it).
+            "com/prism/music/sync/link/PcStreamWire.kt",
             // The live view ("playing on your other device", 1.9.1): the phone's own, over that link (desktop.sync.DesktopLive).
             "com/prism/music/sync/live/LiveRemote.kt",
             "com/prism/music/sync/live/LiveWire.kt",

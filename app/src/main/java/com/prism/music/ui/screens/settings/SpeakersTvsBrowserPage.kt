@@ -119,6 +119,8 @@ fun SpeakersTvsBrowserPage(bottomPadding: Dp, find: String? = null, showBack: Bo
             val paired by c.handoff.pairedDevices.collectAsState()
             if (shown != null || paired.isNotEmpty()) PairedDevicesRow(shown, paired) { c.handoff.forget(it) }
         }
+        // Play on a PC: the phone's finished sound goes to a paired Prismatica Desktop over the sync link.
+        group(tr(R.string.pc_audio)) { PcBridgeRows() }
         // Phone/desktop sync (plan-sync.md section Q): a group on this page, not a page of its own (a new page needs the
         // owner's word).
         group(tr(R.string.device_sync)) {
@@ -438,6 +440,74 @@ private fun PairedDevicesRow(shown: ShownCode?, paired: List<Pair<String, String
 
 // ---------------------------------------------------------------------------- Play on a PC
 
+/**
+ * Play on a PC: the switch (its line says how the connection is going), the paired computer to play on, and
+ * "Connect now" while it isn't connected. It uses the computers already paired for sync, so no Bluetooth permission is
+ * needed.
+ */
+@Composable
+private fun PcBridgeRows() {
+    val c = LocalContainer.current
+    val s = LocalAppSettings.current
+    val bridge = c.pcBridge
+    val state by bridge.state.collectAsState()
+    val stats by bridge.stats.collectAsState()
+    val peers by c.handoff.syncPairings.peers.collectAsState()
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val pc = s.sound.pcBridge
+    val pcName = (state as? com.prism.music.bridge.PcAudioBridge.State.Connected)?.pcName ?: pc.name
+    SwitchRow(
+        tr(R.string.play_on_a_pc), pc.on,
+        value = if (pc.on) pcBridgeStatus(state, stats) else null,
+        info = tr(R.string.play_on_a_pc_info),
+    ) { on ->
+        if (!on) c.settings.setPcBridgeOn(false)
+        else if (pc.address.isBlank()) picking = true else c.settings.setPcBridgeOn(true)
+    }
+    PickRow(tr(R.string.pc_bridge_pc), pcName.ifBlank { tr(R.string.pc_bridge_pick) }) { picking = true }
+    val connected = state is com.prism.music.bridge.PcAudioBridge.State.Connected
+    if (pc.on && pc.address.isNotBlank() && !connected) {
+        LinkRow(tr(R.string.pc_bridge_connect_now), action = true) { bridge.connectNow() }
+    }
+    if (picking) RowsSheet(tr(R.string.pc_bridge_pc), { picking = false }, info = tr(R.string.pc_bridge_pick_info)) {
+        ConnectSheetHeader(tr(R.string.pc_bridge_paired))
+        if (peers.isEmpty()) ConnectSheetText(tr(R.string.pc_bridge_none_paired))
+        peers.forEach { p ->
+            ConnectSheetLine(
+                p.name, tr(R.string.pc_bridge_computer),
+                onClick = {
+                    c.settings.setPcBridgePc(p.id, p.name)
+                    picking = false
+                },
+                icon = if (p.id == pc.address) PrismIcons.Check else null,
+                iconLabel = tr(R.string.pc_bridge_play_on, p.name),
+            )
+        }
+    }
+}
+
+/** The switch's line: how the connection to the PC is going, and what plays while connected. */
+internal fun pcBridgeStatus(
+    state: com.prism.music.bridge.PcAudioBridge.State,
+    stats: com.prism.music.bridge.PcAudioBridge.Stats?,
+): String? = when (state) {
+    com.prism.music.bridge.PcAudioBridge.State.Off -> null
+    is com.prism.music.bridge.PcAudioBridge.State.Connecting -> when {
+        state.error == null -> tr(R.string.pc_bridge_connecting, state.pc)
+        else -> tr(R.string.pc_bridge_retrying, state.pc)
+    }
+    is com.prism.music.bridge.PcAudioBridge.State.Connected -> {
+        val on = tr(R.string.pc_bridge_connected, state.pcName)
+        if (stats == null || stats.sampleRate <= 0) on
+        else on + " · " + tr(
+            R.string.pc_bridge_stream,
+            java.text.DecimalFormat("0.#").format(stats.sampleRate / 1000.0),
+            java.text.DecimalFormat("0.0").format(stats.bufferedMs / 1000.0),
+        )
+    }
+    is com.prism.music.bridge.PcAudioBridge.State.Ended -> tr(R.string.pc_bridge_disconnected_on_pc)
+}
+
 // ---------------------------------------------------------------------------- What the sheets hold besides rows
 
 /**
@@ -506,6 +576,7 @@ internal fun ConnectSheetText(text: String) {
  */
 fun speakersTvsBrowserValue(s: AppSettings, dark: Boolean): String =
     listOfNotNull(
+        if (s.sound.pcBridge.on) tr(R.string.root_pc_bridge_on) else null,
         if (s.webRemote) tr(R.string.browser_remote_on) else null, if (s.handoffAvailable) tr(R.string.root_handoff_on) else null,
     )
         .joinToString(" · ").ifEmpty { tr(R.string.root_connect_short) }
@@ -524,6 +595,8 @@ val speakersTvsBrowserIndex: List<SettingEntry> by lazy {
     val tvGroup = tr(R.string.prism_on_a_tv)
     val browser = tr(R.string.cn_browser_remote)
     val handoff = tr(R.string.handoff)
+    val pcGroup = tr(R.string.pc_audio)
+    val pcWords = tr(R.string.pc_bridge_keywords)
     val sync = tr(R.string.device_sync)
     val syncWords = tr(R.string.device_sync_keywords)
     with(SettingNeeds) {
@@ -549,6 +622,10 @@ val speakersTvsBrowserIndex: List<SettingEntry> by lazy {
             ),
             SettingEntry(page, handoff, tr(R.string.pairing_code), tr(R.string.handoff_pair_code), shown = tr(R.string.handoff_pairing_code)),
             SettingEntry(page, handoff, tr(R.string.cn_paired_devices), tr(R.string.cn_paired_keywords)),
+            // Play on a PC (over the sync link to a paired computer).
+            SettingEntry(page, pcGroup, tr(R.string.play_on_a_pc), pcWords),
+            SettingEntry(page, pcGroup, tr(R.string.pc_bridge_pc), pcWords),
+            SettingEntry(page, pcGroup, tr(R.string.pc_bridge_connect_now), pcWords),
             // Phone/desktop sync: the devices and Sync now show once a computer is paired; their lines still find the group.
             SettingEntry(page, sync, tr(R.string.device_sync_devices), syncWords),
             SettingEntry(page, sync, tr(R.string.device_sync_now), syncWords + " " + tr(R.string.device_sync_now_info)),

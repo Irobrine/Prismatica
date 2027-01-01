@@ -401,6 +401,10 @@ Speakers, TVs & browser	web_remote	A		Browser remote	Connect and casting
 Speakers, TVs & browser	handoff_available	A		Others can move playback here	Connect and casting
 Speakers, TVs & browser	sync_look_settings	A		Keep look and settings the same on synced devices	Phone/desktop sync (plan-sync.md D3)
 Speakers, TVs & browser	live_view	A		Playing on your other device	1.9.1 (I379): what a synced device plays, with its controls
+Speakers, TVs & browser	pc_bridge_on	C		Play on a PC	Phone sends its finished sound to a paired computer over sync; the desktop has no switch
+Speakers, TVs & browser	pc_bridge_address	C		The paired computer to play on	Sync pairing's device id, chosen on the phone
+Speakers, TVs & browser	pc_bridge_name	C		The paired computer's name	Chosen on the phone
+Speakers, TVs & browser	pc_bridge_kbps	C		Play on a PC quality (old setting)	Kept for old backups; playback streaming is lossless
 Accounts & sharing	discord_presence	B		Discord status	Through the Discord app on this computer (local pipe), no Discord sign-in
 Accounts & sharing	share_youtube_links	A		Share youtube.com links	
 Accounts & sharing	playlist_mirror	A		Keep Prism's playlists in the YouTube account	Sync 1b: the same switch and mirrors (PrismPlaylistMirror)

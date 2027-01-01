@@ -1,0 +1,565 @@
+package com.prism.music.bridge
+
+import android.content.Context
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import com.prism.music.AppContainer
+import com.prism.music.playback.AudioDiagnostics
+import com.prism.music.sync.link.PcStreamWire
+import com.prism.music.sync.link.SyncConversation
+import com.prism.music.sync.link.SyncPeer
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Play on a PC, in the consolidated app: the phone keeps playing and doing all of Prism's processing, and a paired
+ * Prismatica Desktop plays the finished sound, losslessly, on its default output device. Unlike the old separate
+ * bridge it rides the encrypted Prism sync link ([com.prism.music.sync.link.SyncNode]) that already connects the phone
+ * to a paired computer over the home network or USB, so no Bluetooth pairing or extra PC app is needed.
+ *
+ * The phone stays in charge of the queue, controls, effects and clock. Each player output opens a stream on the
+ * desktop and sends stereo 16-bit PCM in small chunks, paced by how much the desktop has actually played; the desktop
+ * reports what it played, so the phone's position, lyrics and Mix timing follow what is heard.
+ */
+class PcAudioBridge(private val app: Context, private val c: AppContainer) {
+    /** What the playback service needs when the sound moves between the phone and the PC. */
+    interface Hooks {
+        /** Before the players' outputs are rebuilt: a blend in progress ends (its tail can't move mid-way). */
+        fun beforeSwitch()
+        /** After [routing] changed. */
+        fun routingChanged()
+    }
+
+    sealed interface State {
+        data object Off : State
+        /** Connecting to [pc], or waiting after [error] for the next try. */
+        data class Connecting(val pc: String, val error: String? = null) : State
+        /** Connected to [pcName]: the phone's sound goes there. */
+        data class Connected(val pc: String, val pcName: String) : State
+        /** The listener disconnected, or the bridge was turned off. */
+        data class Ended(val pc: String, val reason: String) : State
+    }
+
+    /** What is streaming now, for the settings page. */
+    data class Stats(
+        val streams: Int,
+        val sampleRate: Int,
+        val channels: Int,
+        val bufferedMs: Long,
+        val underruns: Long,
+    )
+
+    private val _state = MutableStateFlow<State>(State.Off)
+    val state: StateFlow<State> = _state.asStateFlow()
+    private val _stats = MutableStateFlow<Stats?>(null)
+    val stats: StateFlow<Stats?> = _stats.asStateFlow()
+
+    /** The players' sound goes to the PC (outputs made from now on are the PC's). */
+    @Volatile var routing: Boolean = false
+        private set
+
+    private val resume = BridgeResume()
+    /** The bridge paused and will play again when the PC is back ([BridgeResume.waiting]). */
+    val waiting: Boolean get() = resume.waiting
+
+    private var player: ExoPlayer? = null
+    private var hooks: Hooks? = null
+    private var jobs = emptyList<Job>()
+    private val listener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = resume.changed(playWhenReady)
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (timeline.isEmpty) resume.cancel()
+        }
+    }
+
+    /** The playback service's scope (main thread), while attached. */
+    @Volatile private var mainScope: CoroutineScope? = null
+
+    /** The sync session currently open, if any. */
+    @Volatile private var activeSession: PcSession? = null
+
+    private val linkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var linkJob: Job? = null
+    private var linkGeneration = 0
+
+    /** The bridge is on with a PC picked (the setting). */
+    @Volatile private var wanted = false
+    @Volatile private var pickedId: String = ""
+    @Volatile private var pickedName: String = ""
+    /** Disconnect was pressed: don't reconnect by itself until asked (or the setting is toggled). */
+    @Volatile private var userStopped = false
+
+    /** The playback service's player, from its start ([scope]: its main-thread scope). */
+    fun attach(player: ExoPlayer, hooks: Hooks, scope: CoroutineScope) {
+        this.player = player
+        this.hooks = hooks
+        this.mainScope = scope
+        player.addListener(listener)
+        jobs = listOf(
+            scope.launch {
+                c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect { pc ->
+                    apply(pc.on, pc.address, pc.name)
+                }
+            },
+        )
+    }
+
+    fun detach() {
+        jobs.forEach { it.cancel() }
+        jobs = emptyList()
+        player?.removeListener(listener)
+        stopLink()
+        setRouting(false)
+        resume.cancel()
+        player = null
+        hooks = null
+        mainScope = null
+        wanted = false
+        _state.value = State.Off
+        _stats.value = null
+    }
+
+    private fun apply(on: Boolean, address: String, name: String) {
+        val peerId = address.trim()
+        val pcName = name.trim().ifBlank { peerId }
+        if (!on || peerId.isEmpty()) {
+            // Turned off: the music comes back to the phone and carries on.
+            resume.cancel()
+            leave()
+            wanted = false
+            pickedId = ""
+            pickedName = ""
+            stopLink()
+            _state.value = State.Off
+            _stats.value = null
+            return
+        }
+        val changed = !wanted || pickedId != peerId
+        wanted = true
+        pickedId = peerId
+        pickedName = pcName
+        userStopped = false
+        if (changed || linkJob?.isActive != true) {
+            stopLink()
+            startLink()
+        }
+    }
+
+    private fun startLink() {
+        val id = pickedId
+        val pcLabel = pickedName.ifBlank { id }
+        if (id.isEmpty() || !wanted) return
+        val gen = ++linkGeneration
+        linkJob = linkScope.launch {
+            var attempt = 1
+            while (isActive && gen == linkGeneration && wanted && !userStopped) {
+                _state.value = State.Connecting(pcLabel, (state.value as? State.Connecting)?.error)
+                val peer = findPeer(id)
+                if (peer == null) {
+                    _state.value = State.Connecting(pcLabel, "Can't find $pcLabel. Is Prism open on the PC?")
+                    delay(2_000)
+                    attempt++
+                    continue
+                }
+                var lastError: String? = null
+                try {
+                    c.syncLink.session(peer) { conv ->
+                        val s = PcSession(conv, this@PcAudioBridge)
+                        activeSession = s
+                        postMain {
+                            if (gen == linkGeneration && activeSession === s) connected(peer)
+                        }
+                        try {
+                            s.run()
+                        } finally {
+                            if (activeSession === s) activeSession = null
+                            s.close()
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    lastError = e.message ?: e.javaClass.simpleName
+                }
+                if (gen != linkGeneration) return@launch
+                postMain {
+                    if (gen == linkGeneration && activeSession == null) disconnected(lastError)
+                }
+                if (!wanted || userStopped || gen != linkGeneration) break
+                _state.value = State.Connecting(pcLabel, lastError)
+                delay(RETRY_MS[(attempt - 1).coerceIn(0, RETRY_MS.lastIndex)])
+                attempt++
+            }
+        }
+    }
+
+    private suspend fun findPeer(id: String): SyncPeer? {
+        c.syncLink.peers().value.firstOrNull { it.device == id }?.let { return it }
+        c.syncLink.lastKnown(id)?.let { return it }
+        return withTimeoutOrNull(FIND_MS) {
+            c.syncLink.peers().first { list -> list.any { it.device == id } }
+        }?.firstOrNull { it.device == id }
+    }
+
+    private fun stopLink() {
+        linkGeneration++
+        linkJob?.cancel()
+        linkJob = null
+        activeSession?.close()
+        activeSession = null
+    }
+
+    private fun postMain(block: () -> Unit) {
+        val scope = mainScope
+        if (scope != null) scope.launch { runCatching(block) } else linkScope.launch(Dispatchers.Main) { runCatching(block) }
+    }
+
+    private fun connected(peer: SyncPeer) {
+        val p = player ?: return
+        if (!wanted || userStopped) return
+        _state.value = State.Connected(pickedId, peer.name.ifBlank { pickedName })
+        AudioDiagnostics.log("bridge", "connected to ${peer.name}; routing the sound to the PC")
+        if (!routing) {
+            setRouting(true)
+            switchOutputs(p)
+        }
+        if (resume.returned(p.mediaItemCount > 0 && p.playbackState != Player.STATE_IDLE)) {
+            AudioDiagnostics.log("bridge", "the PC is back: playing on")
+            p.play()
+        }
+    }
+
+    private fun disconnected(error: String?) {
+        val p = player
+        val wasRouting = routing
+        _state.value = State.Connecting(pickedName.ifBlank { pickedId }, error)
+        _stats.value = null
+        if (wasRouting) {
+            AudioDiagnostics.log("bridge", "the link went: ${error ?: "connection closed"}")
+            setRouting(false)
+            if (p != null) {
+                if (resume.lost(p.playWhenReady)) {
+                    AudioDiagnostics.log("bridge", "the PC went: paused, waiting for it")
+                    p.pause()
+                }
+                switchOutputs(p)
+            }
+        }
+    }
+
+    /** Back to the phone on purpose: no pause, no resume. */
+    private fun leave() {
+        val p = player ?: return
+        if (!routing) return
+        AudioDiagnostics.log("bridge", "back to the phone")
+        setRouting(false)
+        switchOutputs(p)
+    }
+
+    private fun setRouting(on: Boolean) {
+        if (routing == on) return
+        routing = on
+        hooks?.routingChanged()
+    }
+
+    /**
+     * Makes the players build their outputs again (now the PC's, or the phone's): a seek to where the player is. While
+     * the PC was playing that is the last place it confirmed, so nothing is skipped when the PC goes.
+     */
+    private fun switchOutputs(p: ExoPlayer) {
+        hooks?.beforeSwitch()
+        if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) return
+        val at = p.currentPosition.coerceAtLeast(0)
+        p.seekTo(p.currentMediaItemIndex, if (at > 0) at - 1 else 1)
+    }
+
+    /** Disconnect from the PC (the music comes back to the phone and carries on). */
+    fun disconnect() {
+        AudioDiagnostics.log("bridge", "disconnected on the phone")
+        userStopped = true
+        resume.cancel()
+        leave()
+        stopLink()
+        _state.value = State.Ended(pickedName.ifBlank { pickedId }, "Disconnected")
+        _stats.value = null
+    }
+
+    /** Connect again after [disconnect] (or to skip the wait between tries). */
+    fun connectNow() {
+        if (!wanted || pickedId.isBlank()) return
+        userStopped = false
+        if (activeSession != null) return
+        // Restart now instead of waiting out the retry delay.
+        stopLink()
+        startLink()
+    }
+
+    /** Alias kept for the settings row's wording. */
+    fun reconnect() = connectNow()
+
+    /** Opens a stream on the connected PC, or null when no session is up. Playback thread. */
+    internal fun openStream(sampleRate: Int, channels: Int, bits: Int, thresholdMs: Int, gain: Float): PcStreamHandle? =
+        activeSession?.openStream(sampleRate, channels, bits, thresholdMs, gain)
+
+    /** Recomputes the stats line from the active session's streams. Any thread. */
+    internal fun refreshStats(session: PcSession) {
+        if (activeSession !== session) return
+        val all = session.handles()
+        val main = all.lastOrNull { it.pcState == PcStreamWire.STATE_PLAYING } ?: all.lastOrNull() ?: return
+        val buffered = ((main.pcReceived - main.pcPlayed).coerceAtLeast(0) * 1000L / main.rate.coerceAtLeast(1))
+        val next = Stats(
+            streams = all.size,
+            sampleRate = main.rate,
+            channels = 2,
+            bufferedMs = buffered,
+            underruns = all.sumOf { it.pcUnderruns },
+        )
+        if (_stats.value != next) _stats.value = next
+    }
+
+    private companion object {
+        const val FIND_MS = 15_000L
+        val RETRY_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 15_000L, 30_000L, 60_000L, 120_000L)
+    }
+
+    /** One request on the wire, waiting for its answer. */
+    private class Outgoing(val bytes: ByteArray, val future: CompletableFuture<ByteArray>)
+
+    /**
+     * One open sync session to a paired computer. Requests are sent one at a time on the session's own coroutine; the
+     * playback threads enqueue requests and wait for their answers (so audio is naturally paced by the link).
+     */
+    internal class PcSession(private val conv: SyncConversation, val bridge: PcAudioBridge) {
+        private val queue = LinkedBlockingDeque<Outgoing>()
+        private val streams = java.util.concurrent.ConcurrentHashMap<Int, PcStreamHandle>()
+        private val nextStreamId = AtomicInteger(1)
+        @Volatile var alive = true
+            private set
+
+        suspend fun run() {
+            var lastSent = System.nanoTime()
+            try {
+                while (alive) {
+                    val out = queue.poll(100, TimeUnit.MILLISECONDS)
+                    if (out == null) {
+                        // Keep the session (and its paused stream) alive through the desktop's idle timeout.
+                        if (System.nanoTime() - lastSent > PING_NS) {
+                            try {
+                                conv.exchange(PcStreamWire.encodeRequest(PcStreamWire.Request(op = PcStreamWire.OP_PING)))
+                                lastSent = System.nanoTime()
+                            } catch (e: Throwable) {
+                                alive = false
+                                failAll(e)
+                                throw e
+                            }
+                        }
+                        continue
+                    }
+                    if (!alive) {
+                        out.future.completeExceptionally(IOException("connection closed"))
+                        break
+                    }
+                    try {
+                        val raw = conv.exchange(out.bytes)
+                        lastSent = System.nanoTime()
+                        out.future.complete(raw)
+                    } catch (e: Throwable) {
+                        alive = false
+                        out.future.completeExceptionally(IOException(e.message ?: "connection lost"))
+                        failAll(e)
+                        throw e
+                    }
+                }
+            } finally {
+                alive = false
+                failAll(IOException("connection closed"))
+            }
+        }
+
+        fun request(req: PcStreamWire.Request, tail: ByteArray? = null, timeoutMs: Long = 5_000): PcStreamWire.Reply {
+            if (!alive) throw IOException("the connection to the PC is closed")
+            val out = Outgoing(PcStreamWire.encodeRequest(req, tail), CompletableFuture())
+            queue.offerLast(out)
+            return try {
+                val raw = out.future.get(timeoutMs, TimeUnit.MILLISECONDS)
+                val (reply, _) = PcStreamWire.decodeReply(raw)
+                if (!reply.ok) throw IOException(reply.error ?: "the PC refused")
+                reply
+            } catch (e: TimeoutException) {
+                out.future.cancel(true)
+                throw IOException("the PC didn't answer")
+            } catch (e: ExecutionException) {
+                throw (e.cause as? IOException) ?: IOException(e.cause?.message ?: "connection lost")
+            }
+        }
+
+        fun openStream(sampleRate: Int, channels: Int, bits: Int, thresholdMs: Int, gain: Float): PcStreamHandle? {
+            if (!alive) return null
+            val id = nextStreamId.getAndIncrement()
+            val reply = runCatching {
+                request(
+                    PcStreamWire.Request(
+                        op = PcStreamWire.OP_OPEN, streamId = id, sampleRate = sampleRate, channels = channels,
+                        bits = bits, startThresholdMs = thresholdMs, gain = gain,
+                    ),
+                )
+            }.getOrNull() ?: return null
+            val handle = PcStreamHandle(id, sampleRate, reply, this)
+            streams[id] = handle
+            return handle
+        }
+
+        fun handles(): List<PcStreamHandle> = streams.values.toList()
+
+        fun removeStream(id: Int) {
+            streams.remove(id)
+        }
+
+        fun close() {
+            alive = false
+            failAll(IOException("connection closed"))
+            queue.clear()
+            streams.values.forEach { it.markDead() }
+            streams.clear()
+        }
+
+        private fun failAll(e: Throwable) {
+            val list = ArrayList<Outgoing>()
+            queue.drainTo(list)
+            val cause = if (e is kotlinx.coroutines.CancellationException) IOException("connection closed") else e
+            list.forEach { it.future.completeExceptionally(IOException(cause.message ?: "connection lost")) }
+        }
+
+        private companion object {
+            const val PING_NS = 10_000_000_000L
+        }
+    }
+
+    /**
+     * One stream opened on the desktop: its id, format and last reported state. The playback threads push PCM chunks
+     * and read how much the PC has played; [room] keeps at most [MAX_AHEAD_MS] ahead.
+     */
+    internal class PcStreamHandle(
+        val id: Int,
+        val rate: Int,
+        initial: PcStreamWire.Reply,
+        private val session: PcSession,
+    ) {
+        val lock = Any()
+        @Volatile var dead = false
+        @Volatile var closed = false
+        var acceptedFrames = 0L
+        @Volatile var pcPlayed = 0L
+        @Volatile var pcReceived = 0L
+        @Volatile var pcState = initial.state
+        @Volatile var pcUnderruns = initial.underruns
+        @Volatile var statusAt = 0L
+
+        private val maxAheadFrames = rate.toLong() * MAX_AHEAD_MS / 1000L
+
+        fun room(): Int = synchronized(lock) {
+            if (dead || closed) 0
+            else (maxAheadFrames - (acceptedFrames - pcPlayed)).coerceIn(0L, maxAheadFrames).toInt()
+        }
+
+        /** Sends [frames] stereo 16-bit frames starting at [firstFrame]; true when the PC took them. */
+        fun push(firstFrame: Long, frames: Int, pcm: ByteArray): Boolean {
+            if (dead || closed) return false
+            return try {
+                val reply = session.request(
+                    PcStreamWire.Request(op = PcStreamWire.OP_AUDIO, streamId = id, firstFrame = firstFrame, frames = frames),
+                    pcm, timeoutMs = 5_000,
+                )
+                synchronized(lock) {
+                    acceptedFrames = firstFrame + frames
+                    pcPlayed = reply.played
+                    pcReceived = reply.received
+                    pcState = reply.state
+                    pcUnderruns = reply.underruns
+                    statusAt = System.nanoTime()
+                }
+                session.bridge.refreshStats(session)
+                true
+            } catch (e: Exception) {
+                markDead()
+                false
+            }
+        }
+
+        /** Asks the PC for fresh played/received counters (when the send buffer is full and no audio flows). */
+        fun refreshStatus() {
+            if (dead || closed) return
+            val now = System.nanoTime()
+            synchronized(lock) {
+                if (now - lastRefreshAt < REFRESH_EVERY_NS) return
+                lastRefreshAt = now
+            }
+            runCatching {
+                val reply = session.request(PcStreamWire.Request(op = PcStreamWire.OP_STATUS, streamId = id), timeoutMs = 1_500)
+                synchronized(lock) {
+                    pcPlayed = reply.played
+                    pcReceived = reply.received
+                    pcState = reply.state
+                    pcUnderruns = reply.underruns
+                    statusAt = System.nanoTime()
+                }
+                session.bridge.refreshStats(session)
+            }.onFailure { markDead() }
+        }
+
+        private var lastRefreshAt = 0L
+
+        fun control(op: String, value: Float = 0f) {
+            if (dead || closed) return
+            runCatching {
+                val reply = session.request(PcStreamWire.Request(op = op, streamId = id, value = value), timeoutMs = 3_000)
+                synchronized(lock) {
+                    pcPlayed = reply.played
+                    pcReceived = reply.received
+                    pcState = reply.state
+                    pcUnderruns = reply.underruns
+                    statusAt = System.nanoTime()
+                }
+                session.bridge.refreshStats(session)
+            }.onFailure { if (op == PcStreamWire.OP_CLOSE) dead = true }
+        }
+
+        fun closeStream() {
+            if (closed) return
+            closed = true
+            if (dead) return
+            runCatching {
+                session.request(PcStreamWire.Request(op = PcStreamWire.OP_CLOSE, streamId = id), timeoutMs = 1_500)
+            }
+            session.removeStream(id)
+        }
+
+        fun markDead() {
+            dead = true
+        }
+
+        private companion object {
+            const val MAX_AHEAD_MS = 2_000L
+            const val REFRESH_EVERY_NS = 20_000_000L
+        }
+    }
+}

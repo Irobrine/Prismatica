@@ -82,6 +82,7 @@ object SpeakersTvsBrowserPage : PageSpec {
         SettingsPageFrame(SettingsPage.SPEAKERS_TVS_BROWSER, ctx, keys) {
             if (connect != null) Devices(connect)
             if (connect != null) Together(connect, ctx)
+            if (connect != null) Group(tr(R.string.d_play_on_a_pc)) { PhonePlayback(connect) }
             Group(tr(R.string.cn_browser_remote)) {
                 SwitchRow(
                     tr(R.string.control_from_a_browser), ctx.s.webRemote, info = tr(R.string.play_search_and_see_the_queue),
@@ -106,6 +107,27 @@ object SpeakersTvsBrowserPage : PageSpec {
                 },
             ) { ctx.prefs.setSyncLookSettings(it) }
         }
+    }
+}
+
+/** Phone → PC playback streaming: what a paired phone is playing here, or how to turn it on there. */
+@Composable
+private fun PhonePlayback(connect: DesktopConnect) {
+    val server = connect.playback ?: return
+    val playing by server.playing.collectAsState()
+    val p = playing
+    if (p == null) {
+        LinkRow(tr(R.string.d_phone_stream_waiting), value = tr(R.string.d_phone_stream_waiting_info), action = true) {}
+    } else {
+        val stateWord = when (p.state) {
+            com.prism.music.sync.link.PcStreamWire.STATE_PLAYING -> tr(R.string.d_phone_stream_playing)
+            com.prism.music.sync.link.PcStreamWire.STATE_BUFFERING -> tr(R.string.d_phone_stream_buffering)
+            com.prism.music.sync.link.PcStreamWire.STATE_PAUSED -> tr(R.string.d_phone_stream_paused)
+            com.prism.music.sync.link.PcStreamWire.STATE_STARVED -> tr(R.string.d_phone_stream_starved)
+            else -> tr(R.string.d_phone_stream_ended)
+        }
+        val rate = java.text.DecimalFormat("0.#").format(p.sampleRate / 1000.0)
+        LinkRow(p.peerName, value = "$stateWord · " + tr(R.string.d_phone_stream_format, rate, p.channels), action = true) {}
     }
 }
 

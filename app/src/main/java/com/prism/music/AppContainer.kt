@@ -1644,6 +1644,8 @@ class AppContainer(val app: Application) {
 
     /** Prism Connect: playback moving between Prism devices on the same Wi-Fi. */
     val handoff by lazy { com.prism.music.connect.Handoff(app, this) }
+    /** Play on a PC: the phone's finished sound goes to a paired Prismatica Desktop over the sync link. */
+    val pcBridge by lazy { com.prism.music.bridge.PcAudioBridge(app, this) }
     /**
      * Phone/desktop sync on this phone (plan-sync.md Part 2): the adapters' runner on the phone's stores, its requests
      * over [syncLink] (each session's account check first, then data), other devices' requests answered by it, and the

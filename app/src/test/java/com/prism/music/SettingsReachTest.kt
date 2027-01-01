@@ -137,6 +137,7 @@ class SettingsReachTest {
         Allowed("nerd_stats", Why.DEAD, "the stats panel opens from the ⋯ menu; nothing reads or writes the stored switch"),
         Allowed("cast_mark", Why.DEAD, "the cast mark is no longer a choice; still travels in Looks"),
         Allowed("lyrics_everywhere", Why.DEAD, "nothing reads it; still travels in Looks and is put back by Lyrics & Sing's reset"),
+        Allowed("pc_bridge_kbps", Why.DEAD, "the old Bluetooth bridge's Opus quality; Play on a PC over sync is always lossless"),
         // Seeds of the 1.6.3 migration to offline_gb: read once, never written.
         Allowed("cache_size_mb", Why.LEGACY, "the song cache's size before 1.6.3, read once to seed offline_gb"),
         Allowed("smart_download_gb", Why.LEGACY, "Smart Downloads' space before 1.6.3, read once to seed offline_gb"),

@@ -69,6 +69,8 @@ class DesktopConnect(
     val nearby: Nearby,
     /** Listen Together (B41): hosting a session, or in one. */
     val together: DesktopTogether,
+    /** Phone → PC playback streaming over the sync link (null before it is made, or in tests that don't stream). */
+    val playback: desktop.sync.PlaybackStreamServer? = null,
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
     /**
@@ -173,6 +175,8 @@ class DesktopConnect(
             output: () -> Pair<String, String>? = { null },
             /** The time parties by link go by ([desktop.net.StreamHttp.networkTime]). */
             partyClock: () -> Long = System::currentTimeMillis,
+            /** Phone → PC playback streaming server, wrapped into the sync handler by Main. */
+            playback: desktop.sync.PlaybackStreamServer? = null,
         ): DesktopConnect {
             val name = ConnectReceiver.defaultName()
             val shared = SharedFinder { NetworkCard.home()?.let { JmdnsFinder(it.address, name) } }
@@ -197,7 +201,7 @@ class DesktopConnect(
             val sync = desktop.sync.DesktopSyncLink.create(
                 pairings, scope, addresses = desktop.sync.DesktopSyncLink.addressFile(File(dataDir, "sync-addresses.txt")), card = card,
             )
-            return DesktopConnect(player, remote, cast, handoff, nearby, together, settings, scope, sync, card).also { it.start() }
+            return DesktopConnect(player, remote, cast, handoff, nearby, together, playback, settings, scope, sync, card).also { it.start() }
         }
     }
 }

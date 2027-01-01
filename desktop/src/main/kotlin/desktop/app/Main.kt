@@ -575,6 +575,8 @@ fun main(args: Array<String>) {
                 desktop.enhance.EnhanceParts.create(dataDir, net.http).also { desktop.enhance.EnhanceParts.shared = it }
             }
             val enhanceOffload = remember(enhanceParts) { desktop.sync.EnhanceOffloadServer(enhanceParts.engine) }
+            // Phone → PC playback streaming: the phone's finished sound plays on this computer's default output.
+            val playbackStream = remember { desktop.sync.PlaybackStreamServer().also { server -> shutdown.background.set(AutoCloseable { server.close() }) } }
             val singPlayer = remember { java.util.concurrent.atomic.AtomicReference<PlayerController?>() }
             val singParts = remember {
                 desktop.sing.SingSetup.sing(dataDir, net.http, net.streamHttp, { net.resolver }, { settingsRepo.current }, { singPlayer.get()?.state?.value?.current?.id }, gpu = enhanceParts.separator)
@@ -1059,6 +1061,7 @@ fun main(args: Array<String>) {
                     desktop.connect.DesktopConnect.create(
                         player, settingsRepo, signIn.pairings, dataDir, net.http, desktop.player.StreamTrackOpener(r, net.streamHttp),
                         ytm, { lyricsRepo }, appScope, output = { corrections.outputNow()?.let { it.key to it.name } }, partyClock = net.networkTime::now,
+                        playback = playbackStream,
                     )
                 }
             }.also { connectRef.set(it); it?.together?.saveOwn = { own -> queueStore.saveNow(own) } }
@@ -1469,7 +1472,7 @@ fun main(args: Array<String>) {
                         val live = desktop.sync.DesktopSyncLink.live(node, signIn, player, connect.handoff, settingsRepo, connect.shown, appScope)
                         connect.live.value = live
                         desktop.sync.DesktopSyncLink.plug(s, node, signIn, appScope, live, once)
-                        node.handler = enhanceOffload.wrap(node.handler)
+                        node.handler = playbackStream.wrap(enhanceOffload.wrap(node.handler))
                     }
                     s.start()
                 }

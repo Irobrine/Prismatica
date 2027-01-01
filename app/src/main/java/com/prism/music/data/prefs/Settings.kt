@@ -1601,6 +1601,23 @@ data class SoundPrefs(
     val skipBlend: Boolean = false,
     /** I103 (1.8.9.5, D4): "Compatible equalizer", the plain 5-band Equalizer in place of DynamicsProcessing. Off by default. */
     val eqCompatible: Boolean = false,
+    /** Play on a PC ([PcBridgePrefs]): the phone's finished sound plays on a paired Prismatica Desktop. */
+    val pcBridge: PcBridgePrefs = PcBridgePrefs(),
+)
+
+/**
+ * Play on a PC: the phone keeps playing and doing all of Prism's processing, and a paired Prismatica Desktop plays the
+ * finished sound over the encrypted sync link. Not part of a Look: it's this phone's.
+ */
+data class PcBridgePrefs(
+    /** Keep connected to [address] (the sync pairing's device id) and play there while connected. */
+    val on: Boolean = false,
+    /** The paired computer's device id, or "" before one is picked. */
+    val address: String = "",
+    /** Its name when picked, shown until the PC says its own. */
+    val name: String = "",
+    /** Kept for old backups/settings compatibility: 0 lossless. */
+    val kbps: Int = 0,
 )
 
 /** The longest fixed crossfade, in seconds (#351; it was 12). [com.prism.music.playback.MixEngine] and its tail player are good for it. */
@@ -3371,6 +3388,11 @@ class SettingsRepository(
         val carLyricsTranslation = booleanPreferencesKey("car_lyrics_translation")
         val lyricsMotionSpeed = floatPreferencesKey("lyrics_motion_speed")
         val eqCompatible = booleanPreferencesKey("eq_compatible")
+        // [PcBridgePrefs].
+        val pcBridgeOn = booleanPreferencesKey("pc_bridge_on")
+        val pcBridgeAddress = stringPreferencesKey("pc_bridge_address")
+        val pcBridgeName = stringPreferencesKey("pc_bridge_name")
+        val pcBridgeKbps = intPreferencesKey("pc_bridge_kbps")
         val navBarTint = stringPreferencesKey("nav_bar_tint")
         val canvasBrightness = floatPreferencesKey("canvas_brightness")
         val screenSpeed = stringPreferencesKey("screen_speed")
@@ -3597,6 +3619,8 @@ class SettingsRepository(
                 "sync_look_settings",
                 // 1.9.1 (I379): whether the other device's music shows here is about the devices, not a look.
                 "live_view",
+                // Play on a PC: this phone's paired computer, not a look.
+                "pc_bridge_on", "pc_bridge_address", "pc_bridge_name", "pc_bridge_kbps",
                 // 1.8.7.6: where a canvas comes from (Spotify, with the listener's own sign-in), and its one-time offer.
                 "canvas_spotify_first", "canvas_spotify_offered",
                 // 1.8.8.5 (#616): the screen in a car without Android Auto, and which Bluetooth device is the car: this phone's own.
@@ -3897,6 +3921,12 @@ class SettingsRepository(
                 ownLossyFiles = p[K.ownLossyFiles] ?: d.sound.ownLossyFiles,
                 skipBlend = p[K.skipBlend] ?: d.sound.skipBlend,
                 eqCompatible = p[K.eqCompatible] ?: d.sound.eqCompatible,
+                pcBridge = PcBridgePrefs(
+                    on = p[K.pcBridgeOn] ?: d.sound.pcBridge.on,
+                    address = p[K.pcBridgeAddress] ?: d.sound.pcBridge.address,
+                    name = p[K.pcBridgeName] ?: d.sound.pcBridge.name,
+                    kbps = (p[K.pcBridgeKbps] ?: d.sound.pcBridge.kbps).coerceIn(0, 512),
+                ),
             ),
             behavior = BehaviorPrefs(
                 lockPortrait = p[K.lockPortrait] ?: d.behavior.lockPortrait,
@@ -5327,6 +5357,16 @@ class SettingsRepository(
     fun setCarLyricsTranslation(v: Boolean) = edit { it[K.carLyricsTranslation] = v }
     fun setLyricsMotionSpeed(v: Float) = edit { it[K.lyricsMotionSpeed] = v.coerceIn(0.5f, 2f) }
     fun setEqCompatible(v: Boolean) = edit { it[K.eqCompatible] = v }
+    /** Play on a PC on or off ([PcBridgePrefs.on]). */
+    fun setPcBridgeOn(v: Boolean) = edit { it[K.pcBridgeOn] = v }
+    /** The paired PC to play on (picking one turns it on). */
+    fun setPcBridgePc(address: String, name: String) = edit {
+        it[K.pcBridgeAddress] = address
+        it[K.pcBridgeName] = name
+        it[K.pcBridgeOn] = true
+    }
+    /** Kept for old backups/settings compatibility. */
+    fun setPcBridgeKbps(v: Int) = edit { it[K.pcBridgeKbps] = v.coerceIn(0, 512) }
     fun setNavBarTint(v: NavBarTint) = edit { it[K.navBarTint] = v.name }
     fun setCanvasBrightness(v: Float) = edit { it[K.canvasBrightness] = v.coerceIn(0.5f, 1.5f) }
     fun setScreenSpeed(v: ScreenSpeed) = edit { it[K.screenSpeed] = v.name }
