@@ -17,6 +17,15 @@ import kotlinx.coroutines.flow.StateFlow
 interface LiveRemote {
     val state: StateFlow<LiveState>
 
+    /** Whether "Play here" (bring the other device's whole queue over) is offered; a Play-on-a-PC stream has no full queue to move. */
+    val canPlayHere: Boolean get() = true
+
+    /** Like/unlike the song on the other device, where the source supports it. */
+    suspend fun setLiked(liked: Boolean): LiveResult = LiveResult.Failed(LiveWhy.REFUSED)
+
+    /** A stream playing here takes the media keys even when this computer's paused player still has a song loaded. */
+    val takesKeysWhenPaused: Boolean get() = false
+
     suspend fun play(): LiveResult
     suspend fun pause(): LiveResult
     suspend fun next(): LiveResult
@@ -70,6 +79,8 @@ data class LiveNow(
     val coming: List<LiveSong>,
     /** 0 to 100 (the phone's media volume, Prism's own on Windows); null when it doesn't say. */
     val volume: Int?,
+    /** The other device's liked state for the song, when the source carries it (Play on a PC); null when not known. */
+    val liked: Boolean? = null,
 )
 
 /** What a [LiveSong] is. */

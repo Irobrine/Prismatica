@@ -576,7 +576,13 @@ fun main(args: Array<String>) {
             }
             val enhanceOffload = remember(enhanceParts) { desktop.sync.EnhanceOffloadServer(enhanceParts.engine) }
             // Phone → PC playback streaming: the phone's finished sound plays on this computer's default output.
-            val playbackStream = remember { desktop.sync.PlaybackStreamServer().also { server -> shutdown.background.set(AutoCloseable { server.close() }) } }
+            val playbackStream = remember { desktop.sync.PlaybackStreamServer() }
+            // The old Bridge's Bluetooth mode: a paired phone can stream over Bluetooth Classic RFCOMM too.
+            val bluetoothStream = remember(playbackStream) { desktop.sync.BluetoothAudioServer(playbackStream) }
+            DisposableEffect(playbackStream, bluetoothStream) {
+                shutdown.background.set(AutoCloseable { bluetoothStream.close(); playbackStream.close() })
+                onDispose { bluetoothStream.close() }
+            }
             val singPlayer = remember { java.util.concurrent.atomic.AtomicReference<PlayerController?>() }
             val singParts = remember {
                 desktop.sing.SingSetup.sing(dataDir, net.http, net.streamHttp, { net.resolver }, { settingsRepo.current }, { singPlayer.get()?.state?.value?.current?.id }, gpu = enhanceParts.separator)
@@ -1704,9 +1710,13 @@ fun main(args: Array<String>) {
             val playerState by player.steadyState()
             // "Playing on your other device" (desktop.ui.live): null with its switch off, when nothing follows the phone.
             val liveRemote by remember(connect) { connect?.live ?: MutableStateFlow(null) }.collectAsState()
+            // Play on a PC: the streaming phone's song, queue and buttons use the desktop's own player UI (no switch needed).
+            val phoneStreamLive = remember(playbackStream, player) { desktop.ui.live.PhoneStreamLive(playbackStream, player, appScope) }
+            val phoneStreamState by phoneStreamLive.state.collectAsState()
+            val liveSource = if (phoneStreamState.now != null) phoneStreamLive else liveRemote?.takeIf { appSettings.behavior.liveView }
             val songShifts = remember(dataDir) { android.content.FilePrefsContext.shared(File(dataDir, "prefs")).getSharedPreferences(desktop.sync.DesktopSync.LYRIC_OFFSETS, 0) }
             val live = desktop.ui.live.rememberLiveScreens(
-                liveRemote.takeIf { appSettings.behavior.liveView }, player.state, remember(connect) { connect?.shown ?: MutableStateFlow(false) },
+                liveSource, player.state, remember(connect) { connect?.shown ?: MutableStateFlow(false) },
             ) { id -> runCatching { songShifts.getLong(id, 0L) }.getOrDefault(0L) }
             val liveKeys by rememberUpdatedState(live)
             // The phone's player while its song has the bar: the mini player and the accent go by it too.

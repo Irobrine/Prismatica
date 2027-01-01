@@ -42,7 +42,7 @@ object LiveTags {
 }
 
 /** The phone's player as the player bar and the full player draw it: its buttons, and "Play here" ([moving]: under way). */
-class AwayView(val player: AwayPlayer, val moving: Boolean, val onPlayHere: () -> Unit)
+class AwayView(val player: AwayPlayer, val moving: Boolean, val onPlayHere: () -> Unit, val showPlayHere: Boolean = true)
 
 /** The green dot and "Playing on (phone)", where the artist's name stands for this computer's own song. */
 @Composable

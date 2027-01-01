@@ -860,7 +860,7 @@ private fun AwayCapsule(away: AwayView, modifier: Modifier) {
         LiveLine(
             tr(R.string.playing_on, away.player.device), MaterialTheme.typography.labelMedium, colors.fullPlayerOnBg, Modifier.widthIn(max = 280.dp), dark = true,
         )
-        PlayHereButton(away.moving, colors.fullPlayerButtonBg, colors.fullPlayerButtonIcon, onClick = away.onPlayHere)
+        if (away.showPlayHere) PlayHereButton(away.moving, colors.fullPlayerButtonBg, colors.fullPlayerButtonIcon, onClick = away.onPlayHere)
     }
 }
 

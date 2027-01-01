@@ -464,6 +464,26 @@ private fun PcBridgeRows() {
         if (!on) c.settings.setPcBridgeOn(false)
         else if (pc.address.isBlank()) picking = true else c.settings.setPcBridgeOn(true)
     }
+    val context = LocalContext.current
+    var btPermitted by remember { mutableStateOf(com.prism.music.bridge.PcBluetooth.permitted(context)) }
+    var btTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, picking) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                btPermitted = com.prism.music.bridge.PcBluetooth.permitted(context)
+                btTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val askBluetooth = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { ok ->
+        btPermitted = ok
+        btTick++
+    }
     PickRow(tr(R.string.pc_bridge_pc), pcName.ifBlank { tr(R.string.pc_bridge_pick) }) { picking = true }
     PickListRow(
         tr(R.string.pc_bridge_quality), com.prism.music.bridge.PcOpusEncoder.CHOICES, pc.kbps, ::pcBridgeQuality,
@@ -488,6 +508,37 @@ private fun PcBridgeRows() {
                 iconLabel = tr(R.string.pc_bridge_play_on, p.name),
             )
         }
+        // The old Bridge's Bluetooth mode: paired Bluetooth computers, plus a way to pair one in system settings.
+        ConnectSheetHeader(tr(R.string.pc_bridge_paired_bluetooth))
+        if (!btPermitted) {
+            ConnectSheetLine(
+                tr(R.string.pc_bridge_allow), null,
+                onClick = { askBluetooth.launch(android.Manifest.permission.BLUETOOTH_CONNECT) },
+            )
+        } else if (!com.prism.music.bridge.PcBluetooth.enabled(context)) {
+            ConnectSheetText(tr(R.string.pc_bridge_bluetooth_off))
+        } else {
+            val bonded = remember(btTick, picking, btPermitted) { com.prism.music.bridge.PcBluetooth.paired(context) }
+            if (bonded.isEmpty()) ConnectSheetText(tr(R.string.pc_bridge_none_bluetooth))
+            bonded.forEach { b ->
+                val given = "bt:" + b.address
+                ConnectSheetLine(
+                    b.name, if (b.computer) tr(R.string.pc_bridge_computer) else tr(R.string.pc_bridge_other_device),
+                    onClick = {
+                        c.settings.setPcBridgePc(given, b.name)
+                        picking = false
+                    },
+                    icon = if (given == pc.address) PrismIcons.Check else null,
+                    iconLabel = tr(R.string.pc_bridge_play_on, b.name),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        LinkRow(
+            tr(R.string.pc_bridge_pair_new), value = tr(R.string.pc_bridge_pair_new_info), external = true,
+        ) {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        }
     }
 }
 
@@ -505,7 +556,13 @@ internal fun pcBridgeStatus(
         else -> tr(R.string.pc_bridge_retrying, state.pc)
     }
     is com.prism.music.bridge.PcAudioBridge.State.Connected -> {
-        val on = tr(R.string.pc_bridge_connected, state.pcName)
+        val transport = when (state.transport) {
+            "usb" -> tr(R.string.pc_bridge_transport_usb)
+            "bluetooth" -> tr(R.string.pc_bridge_transport_bluetooth)
+            "network" -> tr(R.string.pc_bridge_transport_network)
+            else -> ""
+        }
+        val on = tr(R.string.pc_bridge_connected, state.pcName) + if (transport.isNotEmpty()) " · $transport" else ""
         val secs = java.text.DecimalFormat("0.0").format(stats?.bufferedMs?.div(1000.0) ?: 0.0)
         if (stats == null || stats.sampleRate <= 0) on
         else if (stats.codec == com.prism.music.sync.link.PcStreamWire.CODEC_OPUS) on + " · " + tr(R.string.pc_bridge_stream_opus, stats.kbps, secs)

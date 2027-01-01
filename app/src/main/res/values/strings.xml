@@ -7115,4 +7115,13 @@
     <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
     <string name="pc_bridge_opus_detail">Compressed, fits a slow link</string>
     <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s buffered</string>
+    <string name="pc_bridge_paired_bluetooth">Paired over Bluetooth</string>
+    <string name="pc_bridge_none_bluetooth">No PC is paired with this phone over Bluetooth yet. Pair one in Android\'s Bluetooth settings first.</string>
+    <string name="pc_bridge_pair_new">Pair a new PC</string>
+    <string name="pc_bridge_pair_new_info">Opens Bluetooth settings</string>
+    <string name="pc_bridge_bluetooth_off">Bluetooth is off</string>
+    <string name="pc_bridge_allow">Allow Prismatica to use Bluetooth to connect</string>
+    <string name="pc_bridge_transport_bluetooth">Bluetooth</string>
+    <string name="pc_bridge_transport_usb">USB</string>
+    <string name="pc_bridge_transport_network">Wi-Fi</string>
 </resources>

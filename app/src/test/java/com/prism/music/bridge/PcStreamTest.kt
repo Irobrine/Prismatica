@@ -56,6 +56,17 @@ class PcStreamTest {
         assertEquals(32767.toShort(), shorts.get(1))
     }
     @Test
+    fun framedTransportRoundTripsAcrossStreams() {
+        val frame = PcStreamWire.encodeRequest(PcStreamWire.Request(op = PcStreamWire.OP_NOW_PLAYING, title = "A"))
+        val bytes = java.io.ByteArrayOutputStream()
+        PcStreamWire.writeFrame(bytes, frame)
+        PcStreamWire.writeFrame(bytes, frame)
+        val input = java.io.ByteArrayInputStream(bytes.toByteArray())
+        assertArrayEquals(frame, PcStreamWire.readFrame(input))
+        assertArrayEquals(frame, PcStreamWire.readFrame(input))
+        assertEquals(null, PcStreamWire.readFrame(input))
+    }
+    @Test
     fun opusPayloadRoundTripsAndCountsFrames() {
         val packets = listOf(byteArrayOf(0x08, 1, 2), byteArrayOf(0x48, 3, 4, 5))
         val encoded = PcStreamWire.encodeOpusPackets(packets)

@@ -1,14 +1,21 @@
 package com.prism.music.bridge
 
+import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.prism.music.AppContainer
 import com.prism.music.playback.AudioDiagnostics
 import com.prism.music.sync.link.PcStreamWire
 import com.prism.music.sync.link.SyncConversation
+import com.prism.music.sync.link.SyncIds
 import com.prism.music.sync.link.SyncPeer
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingDeque
@@ -29,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -57,8 +65,8 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         data object Off : State
         /** Connecting to [pc], or waiting after [error] for the next try. */
         data class Connecting(val pc: String, val error: String? = null) : State
-        /** Connected to [pcName]: the phone's sound goes there. */
-        data class Connected(val pc: String, val pcName: String) : State
+        /** Connected to [pcName] over [transport]: the phone's sound goes there. */
+        data class Connected(val pc: String, val pcName: String, val transport: String = TRANSPORT_NETWORK) : State
         /** The listener disconnected, or the bridge was turned off. */
         data class Ended(val pc: String, val reason: String) : State
     }
@@ -86,6 +94,11 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
     /** Quality: 0 lossless (PCM), else Opus at this many kbit/s. Applies from the next output. */
     @Volatile var opusKbps: Int = 0
         private set
+
+    /** The active connection is the USB cable (no compression there, whatever the Quality setting). */
+    @Volatile var onUsb: Boolean = false
+        private set
+    @Volatile private var currentTransport = TRANSPORT_NETWORK
 
     private val resume = BridgeResume()
     /** The bridge paused and will play again when the PC is back ([BridgeResume.waiting]). */
@@ -146,6 +159,16 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
             scope.launch {
                 combine(c.player.queue, c.player.upNext, c.player.currentIndex) { _, _, _ -> }.collect { publishNowPlaying() }
             },
+            scope.launch {
+                combine(c.library.likedIds, c.library.dislikedIds) { _, _ -> }.collect { publishNowPlaying() }
+            },
+            scope.launch {
+                while (true) {
+                    delay(NOW_PLAYING_EVERY_MS)
+                    if (routing) publishNowPlaying()
+                }
+            },
+            scope.launch { usbWatch() },
         )
     }
 
@@ -193,33 +216,59 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
 
     private fun startLink() {
         val id = pickedId
-        val pcLabel = pickedName.ifBlank { id }
+        val pcLabel = pickedName.ifBlank { id.removePrefix(BT_PREFIX) }
         if (id.isEmpty() || !wanted) return
         val gen = ++linkGeneration
         linkJob = linkScope.launch {
             var attempt = 1
             while (isActive && gen == linkGeneration && wanted && !userStopped) {
                 _state.value = State.Connecting(pcLabel, (state.value as? State.Connecting)?.error)
-                val peer = findPeer(id)
-                if (peer == null) {
-                    _state.value = State.Connecting(pcLabel, "Can't find $pcLabel. Is Prism open on the PC?")
-                    delay(2_000)
-                    attempt++
-                    continue
-                }
                 var lastError: String? = null
+                var ran = false
                 try {
-                    c.syncLink.session(peer) { conv ->
-                        val s = PcSession(conv, this@PcAudioBridge)
-                        activeSession = s
-                        postMain {
-                            if (gen == linkGeneration && activeSession === s) connected(peer)
+                    if (id.startsWith(BT_PREFIX)) {
+                        ran = runBluetooth(gen, SyncPeer(id, pcLabel))
+                    } else {
+                        // 1. The USB cable (adb reverse): no network or Bluetooth needed.
+                        if (usbCableReady()) {
+                            try {
+                                ran = runSync(gen, TRANSPORT_USB, SyncPeer(id, pcLabel), usb = true)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                lastError = e.message ?: e.javaClass.simpleName
+                            }
                         }
-                        try {
-                            s.run()
-                        } finally {
-                            if (activeSession === s) activeSession = null
-                            s.close()
+                        // 2. The home network (the sync link).
+                        if (!ran && gen == linkGeneration && isActive && wanted && !userStopped) {
+                            val peer = findPeer(id)
+                            if (peer != null) {
+                                try {
+                                    ran = runSync(gen, TRANSPORT_NETWORK, peer, usb = false)
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Throwable) {
+                                    lastError = e.message ?: e.javaClass.simpleName
+                                }
+                            } else if (!usbCableReady()) {
+                                // 3. A paired Bluetooth PC with the same name: the old Bridge's mode, without Wi-Fi.
+                                val bt = runCatching { PcBluetooth.findByName(app, pcLabel) }.getOrNull()
+                                if (bt != null) {
+                                    try {
+                                        ran = runBluetooth(gen, SyncPeer(id, pcLabel), bt.address)
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        lastError = e.message ?: e.javaClass.simpleName
+                                    }
+                                }
+                            }
+                            if (!ran && lastError == null) {
+                                _state.value = State.Connecting(pcLabel, "Can't find $pcLabel. Is Prism open on the PC?")
+                                delay(2_000)
+                                attempt++
+                                continue
+                            }
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -240,12 +289,92 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
     }
 
     private suspend fun findPeer(id: String): SyncPeer? {
+        if (c.syncLink.homeNetwork == null) return null
         c.syncLink.peers().value.firstOrNull { it.device == id }?.let { return it }
         c.syncLink.lastKnown(id)?.let { return it }
         return withTimeoutOrNull(FIND_MS) {
             c.syncLink.peers().first { list -> list.any { it.device == id } }
         }?.firstOrNull { it.device == id }
     }
+
+    /** Runs one sync-link session (network or USB). Returns true once it was opened and ran. */
+    private suspend fun runSync(gen: Int, transport: String, peer: SyncPeer, usb: Boolean): Boolean {
+        val block: suspend (SyncConversation) -> Unit = { conv ->
+            runPcSession(gen, transport, peer, PcSession(SyncPcExchange(conv), this))
+        }
+        if (usb) c.syncLink.usbSession(pickedId, block) else c.syncLink.session(peer, block)
+        return true
+    }
+
+    /** Runs one Bluetooth RFCOMM session to [address] (the picked Bluetooth PC, or a paired fallback). */
+    private suspend fun runBluetooth(gen: Int, peer: SyncPeer, address: String = pickedId.removePrefix(BT_PREFIX)): Boolean {
+        val socket = PcBluetooth.connect(app, address)
+        runPcSession(gen, TRANSPORT_BLUETOOTH, peer, PcSession(RfcommPcExchange(socket), this))
+        return true
+    }
+
+    private suspend fun runPcSession(gen: Int, transport: String, peer: SyncPeer, s: PcSession) {
+        activeSession = s
+        currentTransport = transport
+        onUsb = transport == TRANSPORT_USB
+        postMain {
+            if (gen == linkGeneration && activeSession === s) connected(peer)
+        }
+        try {
+            s.run()
+        } finally {
+            if (activeSession === s) {
+                activeSession = null
+                onUsb = false
+            }
+            s.close()
+        }
+    }
+
+    /** While connected over the network, moves to the USB cable when it appears, and back when it goes. */
+    private suspend fun usbWatch() {
+        while (true) {
+            delay(USB_WATCH_MS)
+            val id = pickedId
+            if (!wanted || userStopped || id.isBlank() || id.startsWith(BT_PREFIX)) continue
+            val session = activeSession ?: continue
+            val cable = withContext(Dispatchers.IO) { usbCableReady() }
+            if (onUsb && !cable) {
+                AudioDiagnostics.log("bridge", "the USB cable went: switching transport")
+                postMain {
+                    if (activeSession === session && linkGeneration > 0) {
+                        stopLink()
+                        startLink()
+                    }
+                }
+            } else if (!onUsb && cable) {
+                val reachable = withContext(Dispatchers.IO) { usbReachable() }
+                if (reachable) {
+                    AudioDiagnostics.log("bridge", "the USB cable answers: moving to USB")
+                    postMain {
+                        if (activeSession === session) {
+                            stopLink()
+                            startLink()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isPlugged(): Boolean {
+        val battery = runCatching { app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        return (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }
+
+    private fun adbEnabled(): Boolean =
+        runCatching { android.provider.Settings.Global.getInt(app.contentResolver, android.provider.Settings.Global.ADB_ENABLED, 0) == 1 }.getOrDefault(false)
+
+    private fun usbCableReady(): Boolean = isPlugged() && adbEnabled()
+
+    private fun usbReachable(): Boolean = runCatching {
+        Socket().use { it.connect(InetSocketAddress("127.0.0.1", SyncIds.PORT), USB_PROBE_MS); true }
+    }.getOrDefault(false)
 
     private fun stopLink() {
         linkGeneration++
@@ -263,8 +392,9 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
     private fun connected(peer: SyncPeer) {
         val p = player ?: return
         if (!wanted || userStopped) return
-        _state.value = State.Connected(pickedId, peer.name.ifBlank { pickedName })
-        AudioDiagnostics.log("bridge", "connected to ${peer.name}; routing the sound to the PC")
+        val transport = currentTransport
+        _state.value = State.Connected(pickedId, peer.name.ifBlank { pickedName }, transport)
+        AudioDiagnostics.log("bridge", "connected to ${peer.name} over $transport; routing the sound to the PC")
         if (!routing) {
             setRouting(true)
             switchOutputs(p)
@@ -407,6 +537,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
                 liked = song != null && song.id in c.library.likedIds.value,
                 disliked = song != null && c.library.isDisliked(song.id),
                 songId = song?.id.orEmpty(),
+                deviceName = phoneName(),
                 upNext = run {
                     val q = pc.queue.value
                     pc.upNext.value.take(15).mapNotNull { idx ->
@@ -422,9 +553,13 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         )
     }
 
+    private fun phoneName(): String =
+        runCatching { android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+
     /** Opens a stream on the connected PC, or null when no session is up. Playback thread. */
     internal fun openStream(sampleRate: Int, channels: Int, bits: Int, thresholdMs: Int, gain: Float): PcStreamHandle? =
-        activeSession?.openStream(sampleRate, channels, bits, thresholdMs, gain, opusKbps)
+        activeSession?.openStream(sampleRate, channels, bits, thresholdMs, gain, if (onUsb) 0 else opusKbps)
 
     /** Recomputes the stats line from the active session's streams. Any thread. */
     internal fun refreshStats(session: PcSession) {
@@ -446,17 +581,48 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
 
     private companion object {
         const val FIND_MS = 15_000L
+        const val USB_WATCH_MS = 2_000L
+        const val USB_PROBE_MS = 400
+        const val NOW_PLAYING_EVERY_MS = 5_000L
+        const val BT_PREFIX = "bt:"
+        const val TRANSPORT_NETWORK = "network"
+        const val TRANSPORT_USB = "usb"
+        const val TRANSPORT_BLUETOOTH = "bluetooth"
         val RETRY_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 15_000L, 30_000L, 60_000L, 120_000L)
     }
 
     /** One request on the wire, waiting for its answer. */
     private class Outgoing(val bytes: ByteArray, val future: CompletableFuture<ByteArray>)
 
+    /** How a session's requests and answers travel: the sync link, USB (through it) or Bluetooth RFCOMM. */
+    internal interface PcExchange {
+        suspend fun exchange(request: ByteArray): ByteArray
+        fun close() {}
+    }
+
+    private class SyncPcExchange(private val conv: SyncConversation) : PcExchange {
+        override suspend fun exchange(request: ByteArray): ByteArray = conv.exchange(request)
+    }
+
+    /** A secure Bluetooth Classic RFCOMM socket carrying length-prefixed [PcStreamWire] frames. */
+    private class RfcommPcExchange(private val socket: BluetoothSocket) : PcExchange {
+        private val input = socket.inputStream
+        private val output = socket.outputStream
+        private val ioLock = Any()
+        override suspend fun exchange(request: ByteArray): ByteArray = withContext(Dispatchers.IO) {
+            synchronized(ioLock) {
+                PcStreamWire.writeFrame(output, request)
+                PcStreamWire.readFrame(input) ?: throw IOException("the PC closed the connection")
+            }
+        }
+        override fun close() { runCatching { socket.close() } }
+    }
+
     /**
      * One open sync session to a paired computer. Requests are sent one at a time on the session's own coroutine; the
      * playback threads enqueue requests and wait for their answers (so audio is naturally paced by the link).
      */
-    internal class PcSession(private val conv: SyncConversation, val bridge: PcAudioBridge) {
+    internal class PcSession(private val link: PcExchange, val bridge: PcAudioBridge) {
         private val queue = LinkedBlockingDeque<Outgoing>()
         private val streams = java.util.concurrent.ConcurrentHashMap<Int, PcStreamHandle>()
         private val nextStreamId = AtomicInteger(1)
@@ -473,7 +639,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
                         // any command the PC queued while the phone was paused.
                         if (System.nanoTime() - lastSent > PING_NS) {
                             try {
-                                val raw = conv.exchange(PcStreamWire.encodeRequest(PcStreamWire.Request(op = PcStreamWire.OP_PING)))
+                                val raw = link.exchange(PcStreamWire.encodeRequest(PcStreamWire.Request(op = PcStreamWire.OP_PING)))
                                 lastSent = System.nanoTime()
                                 handleCommandIn(raw)
                             } catch (e: Throwable) {
@@ -489,7 +655,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
                         break
                     }
                     try {
-                        val raw = conv.exchange(out.bytes)
+                        val raw = link.exchange(out.bytes)
                         lastSent = System.nanoTime()
                         handleCommandIn(raw)
                         out.future.complete(raw)
@@ -574,6 +740,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
             queue.clear()
             streams.values.forEach { it.encoder?.release(); it.markDead() }
             streams.clear()
+            runCatching { link.close() }
         }
 
         private fun failAll(e: Throwable) {

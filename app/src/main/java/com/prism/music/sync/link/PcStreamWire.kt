@@ -5,6 +5,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
 
 /**
  * The phone -> PC playback stream's wire format, shared by both apps (copied into the desktop's shared sources as it
@@ -23,6 +26,12 @@ import java.io.IOException
 object PcStreamWire {
     /** Frame tag distinguishing playback-stream frames from DATA (0), LIVE (1) and enhance-offload (2). */
     const val TAG: Byte = 3
+
+    /** Bluetooth RFCOMM service UUID the desktop advertises and the phone connects to (same as the old Bridge). */
+    val BLUETOOTH_SERVICE_UUID: UUID = UUID.fromString("b8f1d1a4-5e3c-4c0e-9a3b-7d2f6c41e9a7")
+    const val BLUETOOTH_SERVICE_NAME = "Prismatica Audio Bridge"
+    /** Longest framed message on the raw Bluetooth transport (header + audio payload). */
+    const val MAX_FRAME_BYTES = 16 * 1024 * 1024
 
     const val OP_OPEN = "open"
     const val OP_AUDIO = "audio"
@@ -101,6 +110,8 @@ object PcStreamWire {
         val liked: Boolean = false,
         val disliked: Boolean = false,
         val songId: String = "",
+        /** OP_NOW_PLAYING: the phone's friendly name (so the desktop's player UI names it). */
+        val deviceName: String = "",
         /** OP_NOW_PLAYING: the next songs in the phone's play order (a short window for the PC's queue). */
         val upNext: List<QueueItem> = emptyList(),
     )
@@ -203,6 +214,42 @@ object PcStreamWire {
             else -> if (packet.size >= 2) packet[1].toInt() and 0x3F else 0
         }
         return perFrame * count
+    }
+
+    /** Writes [frame] with a 4-byte big-endian length prefix (the raw Bluetooth transport). */
+    fun writeFrame(out: OutputStream, frame: ByteArray) {
+        val n = frame.size
+        out.write((n ushr 24) and 0xFF)
+        out.write((n ushr 16) and 0xFF)
+        out.write((n ushr 8) and 0xFF)
+        out.write(n and 0xFF)
+        out.write(frame)
+        out.flush()
+    }
+
+    /** Reads one 4-byte-length-prefixed frame; null at a clean end of stream. */
+    fun readFrame(input: InputStream): ByteArray? {
+        val head = ByteArray(4)
+        var got = 0
+        while (got < 4) {
+            val n = input.read(head, got, 4 - got)
+            if (n < 0) {
+                if (got == 0) return null
+                throw IOException("truncated frame header")
+            }
+            got += n
+        }
+        val len = ((head[0].toInt() and 0xFF) shl 24) or ((head[1].toInt() and 0xFF) shl 16) or
+            ((head[2].toInt() and 0xFF) shl 8) or (head[3].toInt() and 0xFF)
+        if (len !in 1..MAX_FRAME_BYTES) throw IOException("bad frame length $len")
+        val out = ByteArray(len)
+        got = 0
+        while (got < len) {
+            val n = input.read(out, got, len - got)
+            if (n < 0) throw IOException("truncated frame body")
+            got += n
+        }
+        return out
     }
 
     private fun encode(headerJson: String, tail: ByteArray?): ByteArray {

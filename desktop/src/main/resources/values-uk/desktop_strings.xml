@@ -615,4 +615,12 @@
     <string name="d_storage_unavailable">Storage details aren\'t available right now.</string>
     <string name="d_vocab_offline_note">Offline JMdict, KANJIDIC2 and Kanjium data aren\'t bundled on desktop yet; definitions are looked up online from Jisho when available.</string>
     <string name="d_vocab_export_saved">Saved: %1$s</string>
+<string name="d_play_on_a_pc">Play on a PC</string>
+<string name="d_phone_stream_waiting">Play from a paired phone</string>
+<string name="d_phone_stream_waiting_info">Pair a phone for sync (Settings → Sync → Pair a device), then turn on Play on a PC in Prism on the phone. Its music plays here, losslessly, on this computer\'s default output.</string>
+<string name="d_phone_stream_playing">Playing from phone</string>
+<string name="d_phone_stream_buffering">Buffering from phone</string>
+<string name="d_phone_stream_paused">Paused from phone</string>
+<string name="d_phone_stream_starved">Waiting for audio from phone</string>
+<string name="d_phone_stream_ended">Ended</string>
 </resources>

@@ -51,6 +51,9 @@ class AwayPlayer internal constructor(
 
     /** A file or a feed's episode of the phone's has no YouTube id: it can't be liked. */
     val canLike: Boolean get() = shown().song.id != null
+    /** The phone's own liked state when it sends one (Play on a PC); null for the sync live view. */
+    val liked: Boolean? get() = shown().liked
+    fun setLiked(liked: Boolean) = press { live.setLiked(liked) }
     /** Its length isn't known (a live station, or a song just starting): there's no place in it to go to. */
     val lengthKnown: Boolean get() = shown().durationMs > 0
     val hasVolume: Boolean get() = shown().volume != null

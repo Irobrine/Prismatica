@@ -110,10 +110,13 @@ class LiveScreens(
     // ------------------------------------------------------------ Keys
 
     /**
-     * The keyboard's and Windows' media keys are this computer's player's, also while the phone's song has the bar. Only
-     * with nothing at all to play here do they go to the phone: they'd do nothing otherwise.
+     * The keyboard's and Windows' media keys are this computer's player's while it plays; when the phone's song has the
+     * bar (the local player is paused or idle) they go to the phone, as the old Bridge did.
      */
-    val takesKeys: Boolean get() = bar && here.value.current == null
+    val takesKeys: Boolean get() = bar && !here.value.playing && (live.takesKeysWhenPaused || here.value.current == null)
+
+    /** A Play-on-a-PC stream has no whole phone queue to bring over, so its player hides "Play here". */
+    val canPlayHere: Boolean get() = live.canPlayHere
 
     /** A media key ([desktop.os.onMediaButton]'s for this computer's player). False: it isn't the phone's. */
     fun mediaButton(b: MediaButton): Boolean {

@@ -879,12 +879,15 @@ fun PrismDesktopShell(
         val theirs = live?.away
         val playerShown = (fullPlayerOpen || playerLeaving) && !(fullPlayerTheirs && theirs == null)
         val theirView = theirs?.let {
-            AwayView(it, live.moving) {
+            AwayView(it, live.moving, {
                 // Their player open as the music comes over: this computer's own takes its place.
                 live.playHere { if (fullPlayerTheirs && fullPlayerOpen) { handedOver = true; fullPlayerTheirs = false } }
-            }
+            }, showPlayHere = live.canPlayHere)
         }
-        val theirLiked = theirs?.song?.id?.let { it in likedIds } == true
+        val theirLiked = theirs?.liked ?: (theirs?.song?.id?.let { it in likedIds } == true)
+        val toggleTheirLike: (desktop.ui.live.AwayPlayer) -> Unit = { p ->
+            p.liked?.let { p.setLiked(!it) } ?: toggleLikeFor(p.song)
+        }
         // The song played last (this week), for the Ambient frost when nothing plays yet.
         val lastPlayed by produceState<com.prism.music.data.model.Song?>(null, listening) {
             value = runCatching { listening.plays(System.currentTimeMillis() - 7 * 24 * 3_600_000L).maxByOrNull { it.at }?.song }.getOrNull()
@@ -894,7 +897,7 @@ fun PrismDesktopShell(
         Column(Modifier.fillMaxSize()) {
         if (playerShown && fullPlayerTheirs && theirView != null) {
             LiveFullPlayer(
-                theirView, theirLiked, onToggleLike = { toggleLikeFor(theirView.player.song) }, onClose = { fullPlayerOpen = false },
+                theirView, theirLiked, onToggleLike = { toggleTheirLike(theirView.player) }, onClose = { fullPlayerOpen = false },
                 lyricsLoader = lyricsLoader, prefs = playerPrefs, leaving = playerLeaving && !fullPlayerOpen, modifier = Modifier.weight(1f),
             )
         } else if (playerShown) {
@@ -1739,7 +1742,7 @@ fun PrismDesktopShell(
                 liked = if (bar != null) theirLiked else isCurrentLiked,
                 lyricsActive = fullPlayerOpen,
                 queueActive = fullPlayerOpen && fullPlayerTab == FullPlayerTab.UP_NEXT,
-                onToggleLike = { if (bar != null) toggleLikeFor(bar.song) else toggleLike() },
+                onToggleLike = { if (bar != null) toggleTheirLike(bar) else toggleLike() },
                 onToggleShuffle = { player.toggleShuffle() },
                 onPrevious = { bar?.previous() ?: player.previous() },
                 onTogglePlay = { bar?.togglePlay() ?: player.togglePlay() },

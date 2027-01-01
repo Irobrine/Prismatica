@@ -210,6 +210,27 @@ class SyncNode(
     /** Whether looking is patient now ([patientUntil]). */
     val patient: Boolean get() = System.currentTimeMillis() < patientUntil
 
+    /**
+     * A session over a USB cable, through the desktop's `adb reverse` tunnel: the phone connects to its own loopback
+     * port [SyncIds.PORT], which adb forwards to the computer's sync server. Works with no Wi-Fi at all; the pairing
+     * keys still prove both ends. The caller must have an adb reverse set up (the desktop app does it while a phone is
+     * plugged in with USB debugging on).
+     */
+    suspend fun <T> usbSession(device: String, block: suspend (SyncConversation) -> T): T {
+        val pairing = pairingOf(device) ?: throw SyncException(SyncException.Reason.REFUSED, "not paired for sync")
+        val peer = SyncPeer(
+            device, pairing.name,
+            listOf(InetSocketAddress(InetAddress.getLoopbackAddress(), SyncIds.PORT)),
+        )
+        val usb = usbClient ?: SyncClient(
+            me, kind, ::pairingOf, limits,
+            reach = { it.isLoopbackAddress }, budget = SyncBudget(limits.inFlightBytes),
+        ).also { usbClient = it }
+        return usb.session(peer, block)
+    }
+
+    @Volatile private var usbClient: SyncClient? = null
+
     private val _seen = MutableSharedFlow<String?>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /**

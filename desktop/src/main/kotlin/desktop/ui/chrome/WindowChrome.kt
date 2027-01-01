@@ -1101,7 +1101,7 @@ private fun BarRow(p: BarParts, modifier: Modifier) {
                 Spacer(Modifier.width(if (narrow) 4.dp else 8.dp))
                 desktop.ui.player.PlayerBarMenu(state, p.sleep, colors.navText)
             }
-            if (away != null) PlayHereButton(
+            if (away != null && away.showPlayHere) PlayHereButton(
                 away.moving, colors.playButtonBg, colors.playButtonIcon, Modifier.padding(start = if (narrow) 6.dp else 12.dp).widthIn(max = 220.dp), away.onPlayHere,
             )
         }

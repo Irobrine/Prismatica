@@ -94,6 +94,18 @@ class PlaybackStreamServer(
         }
     }
 
+    /** One raw [PcStreamWire] frame from a non-sync transport (Bluetooth RFCOMM), answered like a sync request. */
+    fun handleFrame(peerId: String, peerName: String, raw: ByteArray): ByteArray =
+        handle(SyncPeer(peerId, peerName), raw)
+
+    /** A raw transport closed: its phone streams stop now rather than waiting for the 15 s idle reaper. */
+    fun peerClosed(peerId: String) {
+        val keys = streams.keys.filter { it.peerId == peerId }
+        for (k in keys) streams.remove(k)?.close()
+        nowPlaying.remove(peerId)
+        updatePlaying()
+    }
+
     /** Sends a transport command to the phone that is streaming now (the phone carries it out as its own button). */
     fun command(name: String, arg: Long = 0): Boolean {
         val peer = _playing.value?.peerId ?: lastPeer.get() ?: return false
@@ -101,7 +113,7 @@ class PlaybackStreamServer(
         return true
     }
 
-    private suspend fun handle(peer: SyncPeer, raw: ByteArray): ByteArray {
+    private fun handle(peer: SyncPeer, raw: ByteArray): ByteArray {
         notePeerName(peer)
         lastPeer.set(peer.device)
         reapStale()
@@ -133,6 +145,7 @@ class PlaybackStreamServer(
                 PcStreamWire.OP_STATUS -> withStream(key) { it.reply() }
                 PcStreamWire.OP_NOW_PLAYING -> {
                     streams.forEach { (k, stream) -> if (k.peerId == peer.device) stream.touch() }
+                    if (request.deviceName.isNotBlank()) peerNames[peer.device] = request.deviceName
                     nowPlaying[peer.device] = PhoneNowPlaying(
                         title = request.title, artist = request.artist, album = request.album, songId = request.songId,
                         durationMs = request.durationMs, positionMs = request.positionMs, playing = request.playing,
