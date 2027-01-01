@@ -514,16 +514,16 @@ dependencies {
 }
 
 /**
- * The packaged app's Java options (Prism.cfg). Memory: Java would take up to a quarter of the computer's (12 GB of 48),
+ * The packaged app's Java options (Prismatica.cfg). Memory: Java would take up to a quarter of the computer's (12 GB of 48),
  * starting at a 64th. Prism starts small and gives memory back sooner (the free ratios). 2 GB is a limit, not what it takes: a
  * library of 20,000 songs needs about 200 MB, but a playlist's page draws every row at once, and 10,000 likes took 680 MB.
  * START_ARCHIVE is the class data archive Prism makes for itself after its first start (desktop.app.StartArchive): named
- * from the app's folder (%LOCALAPPDATA%\PrismApp) into the data folder beside it. Not there, or not right for these jars:
- * Java starts without it (forward slashes: jpackage drops the others). VerifySharedSpaces checks its contents first (no
- * measurable time), so a damaged one is passed over.
+ * from the app's folder (e.g. `PrismaticaApp`) into the data folder inside it (`PrismaticaApp/Prism`). Not there, or not
+ * right for these jars: Java starts without it (forward slashes: jpackage drops the others). VerifySharedSpaces checks
+ * its contents first (no measurable time), so a damaged one is passed over.
  */
 val HEAP_OPTIONS = listOf("-Xms64m", "-Xmx2g", "-XX:MinHeapFreeRatio=20", "-XX:MaxHeapFreeRatio=40")
-val START_ARCHIVE = listOf("-XX:SharedArchiveFile=\$ROOTDIR/../Prism/start/prism.jsa", "-XX:+VerifySharedSpaces")
+val START_ARCHIVE = listOf("-XX:SharedArchiveFile=\$ROOTDIR/Prism/start/prism.jsa", "-XX:+VerifySharedSpaces")
 
 compose.desktop {
     application {
@@ -541,8 +541,8 @@ compose.desktop {
             modules("java.instrument", "java.management", "jdk.management", "java.net.http", "jdk.accessibility", "jdk.dynalink", "jdk.unsupported", "java.naming", "jdk.crypto.ec", "java.sql")
             // B49: no installer file associations (they can take a music type over); the installed app adds itself to
             // "Open with" and registers prism:// links instead (desktop.app.WindowsRegistration).
-            // The program goes to %LOCALAPPDATA%\PrismaticaApp. Uninstalling, and so every update, deletes the whole install
-            // folder, and the default (%LOCALAPPDATA%\Prism) is the data folder: the library and the sign-in would go too.
+            // The program goes to %LOCALAPPDATA%\PrismaticaApp. Its data lives inside that folder (`PrismaticaApp\Prism`),
+            // so a custom install location keeps the program and its library together on that drive.
             // One folder name only: the installer tool refuses a nested one for a per-user install (ICE64).
             windows { installationPath = "PrismaticaApp"; iconFile.set(file("icons/prism.ico")); menuGroup = "Prismatica"; upgradeUuid = "9a4e7c2b-8f1d-4e63-b2a9-7c5d1e3f8b42"; shortcut = true; perUserInstall = true }
         }
@@ -848,7 +848,7 @@ tasks.test {
     // desktop/picture: the tests use FFmpeg's whole natives jar, not the trimmed copy the app ships (see ffmpegNatives).
     classpath = classpath.filter { it.name != FFMPEG_NATIVES_SHIPPED }
     finalizedBy(shippedFfmpegTest)
-    // Tests never touch the real data folder (%LOCALAPPDATA%\Prism): desktop.data.DesktopPaths reads this first.
+    // Tests never touch the real data folder (DesktopPaths): desktop.data.DesktopPaths reads this first.
     systemProperty("prism.data", layout.buildDirectory.dir("test-data").get().asFile.absolutePath)
 }
 

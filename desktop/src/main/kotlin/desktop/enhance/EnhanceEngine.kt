@@ -61,15 +61,7 @@ class EnhancePaths(val root: File) {
     companion object {
         fun forDataDir(dataDir: File): EnhancePaths = EnhancePaths(File(dataDir, "enhance"))
 
-        fun default(): EnhancePaths {
-            val localAppData = System.getenv("LOCALAPPDATA")
-            val base = if (!localAppData.isNullOrBlank()) {
-                File(localAppData, "Prism")
-            } else {
-                File(System.getProperty("user.home"), ".local/share/Prism")
-            }
-            return EnhancePaths(File(base, "enhance"))
-        }
+        fun default(): EnhancePaths = EnhancePaths.forDataDir(desktop.data.DesktopPaths.dataDir)
     }
 }
 

@@ -288,7 +288,7 @@ fun main(args: Array<String>) {
         }
     }
     Beside("prism-words") { com.prism.music.tr(com.prism.music.R.string.app_name) }
-    // The database (%LOCALAPPDATA%\Prism\prism.db): opened once here, closed at exit. Without it (a file from a newer
+    // The database (`<data>\prism.db`): opened once here, closed at exit. Without it (a file from a newer
     // Prism, a broken file) Prism still plays, keeping nothing.
     val opened = runCatching { desktop.data.DesktopDatabase.open() }
         .onFailure { System.err.println("database not opened: ${it.message}") }

@@ -54,7 +54,7 @@ object SingleInstance {
         }
     }
 
-    /** One data folder for the whole app ([desktop.data.DesktopPaths]: %LOCALAPPDATA%\Prism, or `-Dprism.data`). */
+    /** One data folder for the whole app ([desktop.data.DesktopPaths], or `-Dprism.data`). */
     fun defaultDataDir(): File = desktop.data.DesktopPaths.dataDir
 
     fun acquire(

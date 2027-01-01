@@ -71,7 +71,7 @@ data class StorageBreakdown(
 
 /**
  * Measures and clears Prism's stored resources on the desktop (the phone's StorageResources). All folders are under
- * [dataDir] (`%LOCALAPPDATA%\Prism` or `-Dprism.data`); symbolic links are never followed and nothing outside the data
+ * [dataDir] (`Prismatica\Prism` or `-Dprism.data`); symbolic links are never followed and nothing outside the data
  * folder is touched. Measurement is read-only. Cleaning delegates to the owning stores when given
  * ([downloads], [videoDownloads], [canvasStore], [clips]) and to injectable hooks (Sing, analysis, enhance, image
  * cache, updates, waves) with safe folder-clearing defaults for everything else. Absent folders and locked files are

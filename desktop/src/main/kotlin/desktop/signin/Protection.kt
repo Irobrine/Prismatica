@@ -5,16 +5,11 @@ import com.sun.jna.platform.win32.WinCrypt
 import java.io.File
 
 /**
- * Where the sign-in lives: the data folder `%LOCALAPPDATA%\Prism`, or `-Dprism.data=<folder>` (tests, checks).
- * A tiny resolver of this branch's own; the orchestrator merges it with the shared `DesktopPaths` (same rule).
+ * Where the sign-in lives: the app's data folder ([desktop.data.DesktopPaths], including `-Dprism.data=<folder>` for
+ * tests and checks).
  */
 internal object SignInPaths {
-    fun dataDir(): File {
-        System.getProperty("prism.data")?.takeIf { it.isNotBlank() }?.let { return File(it) }
-        val local = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
-            ?: File(System.getProperty("user.home", "."), "AppData/Local").path
-        return File(local, "Prism")
-    }
+    fun dataDir(): File = desktop.data.DesktopPaths.dataDir
 }
 
 /** Seals bytes so only this Windows user can open them again. */

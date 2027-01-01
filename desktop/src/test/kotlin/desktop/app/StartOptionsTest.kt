@@ -24,8 +24,8 @@ class StartOptionsTest {
 
     @Test fun theArchiveIsNamedWherePrismPutsIt() {
         val archive = options("START_ARCHIVE")
-        // From the app's folder (%LOCALAPPDATA%\PrismApp) into the data folder beside it (StartArchive.here checks both are there).
-        assertTrue("$archive", "-XX:SharedArchiveFile=\$ROOTDIR/../Prism/${StartArchive.FOLDER}/${StartArchive.NAME}" in archive)
+        // From the app's folder (e.g. `PrismaticaApp`) into the data folder inside it (StartArchive.here checks both are there).
+        assertTrue("$archive", "-XX:SharedArchiveFile=\$ROOTDIR/Prism/${StartArchive.FOLDER}/${StartArchive.NAME}" in archive)
         // A damaged one is found out before it's used.
         assertTrue("$archive", "-XX:+VerifySharedSpaces" in archive)
         assertTrue(build.contains("installationPath = \"PrismaticaApp\""))

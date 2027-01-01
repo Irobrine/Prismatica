@@ -21,13 +21,13 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A quicker start (1.9.1, PC1): Prism's own classes, kept ready for Java in one file, a class data archive
- * (`%LOCALAPPDATA%\Prism\start\prism.jsa`, about 105 MB). Without it Java reads and checks some 10,000 classes at every start.
+ * (`%LOCALAPPDATA%\PrismaticaApp\Prism\start\prism.jsa` for a default install, about 105 MB). Without it Java reads and checks some 10,000 classes at every start.
  *
  * Java ties an archive to the full paths, sizes and times of the jars it was made from, so it can't come in the
  * installer: the installer brings the list of classes (`start/classes.lst` in the jar, made by desktop/start/make_class_list.py),
  * and Prism makes the archive here once per version, [QUIET_MS] after its window shows, in the background at the lowest
- * priority: the same Prism.exe with Java's dump options in its surroundings, where Java writes the file and ends before
- * any of Prism runs. Prism.cfg names the file (desktop/build.gradle.kts, START_ARCHIVE), so the next start uses it.
+ * priority: the same Prismatica.exe with Java's dump options in its surroundings, where Java writes the file and ends before
+ * any of Prism runs. Prismatica.cfg names the file (desktop/build.gradle.kts, START_ARCHIVE), so the next start uses it.
  *
  * It must never keep Prism from starting. Java itself passes over an archive that is missing, cut short or made for other
  * jars, and checks its contents (`-XX:+VerifySharedSpaces`). It is written under another name, tried once, and only then
@@ -164,7 +164,7 @@ internal class StartArchive(
 
     companion object {
         const val NAME = "prism.jsa"
-        /** The folder in the data folder, and beside it the app's (Prism.cfg names the file from there: START_ARCHIVE). */
+        /** The folder in the data folder, and beside it the app's (Prismatica.cfg names the file from there: START_ARCHIVE). */
         const val FOLDER = "start"
         internal const val NEW = "new.jsa"
         internal const val LIST = "classes.lst"
@@ -188,24 +188,25 @@ internal class StartArchive(
         fun quietMs(): Long = System.getProperty(SWITCH)?.toLongOrNull()?.times(1_000) ?: QUIET_MS
 
         /**
-         * For the installed app whose data folder stands beside it as Prism.cfg expects (`PrismApp` and `Prism`), else null:
-         * a development run, a test, a copy with a data folder of its own, an app installed elsewhere.
+         * For the installed app whose data folder is inside it as Prismatica.cfg expects (`Prismatica` and
+         * `Prismatica/Prism`), else null: a development run, a test, a copy with a data folder of its own, an app
+         * installed elsewhere.
          */
         fun here(dataDir: File, exe: String? = Relaunch.appPath(), ownData: String? = System.getProperty("prism.data"), switch: String? = System.getProperty(SWITCH)): StartArchive? {
             val app = File(exe ?: return null).absoluteFile.parentFile ?: return null
             if (!ownData.isNullOrBlank() && switch == null) return null
-            val beside = File(app.parentFile ?: return null, "Prism")
+            val beside = File(app, "Prism")
             if (runCatching { beside.canonicalFile != dataDir.canonicalFile }.getOrDefault(true)) return null
             return StartArchive(
                 folder = File(dataDir, FOLDER),
-                build = "${BuildInfo.VERSION} ${File(app, "app/Prism.cfg").lastModified()}",
+                build = "${BuildInfo.VERSION} ${File(app, "app/Prismatica.cfg").lastModified()}",
                 inUse = ::javaUsesIt,
                 maker = PrismExe(exe),
                 classList = { StartArchive::class.java.getResourceAsStream("/start/classes.lst")?.use { it.readBytes() } },
             )
         }
 
-        /** Java's own word on whether it runs on a class data archive (Prism.cfg names only this one). */
+        /** Java's own word on whether it runs on a class data archive (Prismatica.cfg names only this one). */
         internal fun javaUsesIt(): Boolean =
             java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean::class.java)
                 .getVMOption("UseSharedSpaces").value.toBoolean()
@@ -228,7 +229,7 @@ internal class StartArchive(
     /** The installed Prism.exe, started with Java's options in its surroundings instead of with Prism's work. */
     internal class PrismExe(private val exe: String, private val limitSeconds: Long = 900) : Maker {
         // Names without a folder, run in that folder: the folder's letters (spaces, é) never pass through an option.
-        // Not JAVA_TOOL_OPTIONS: Prism.cfg's own options come after those and would win; after _JAVA_OPTIONS nothing comes.
+        // Not JAVA_TOOL_OPTIONS: Prismatica.cfg's own options come after those and would win; after _JAVA_OPTIONS nothing comes.
         override fun make(folder: File, list: String, out: String): Boolean =
             run(folder, "-Xshare:dump -XX:SharedClassListFile=$list -XX:SharedArchiveFile=$out")
 

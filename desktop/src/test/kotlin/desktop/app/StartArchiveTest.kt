@@ -148,16 +148,17 @@ class StartArchiveTest {
     }
 
     @Test fun onlyForTheInstalledAppBesideItsDataFolder() {
-        val app = File(tmp.root, "PrismApp").apply { mkdirs() }
-        val exe = File(app, "Prism.exe").path
-        val data = File(tmp.root, "Prism").apply { mkdirs() }
+        val app = File(tmp.root, "Prismatica").apply { mkdirs() }
+        val exe = File(app, "Prismatica.exe").path
+        val data = File(app, "Prism").apply { mkdirs() }
         assertNotNull(StartArchive.here(data, exe, ownData = null, switch = null))
         // A development run or a test, a copy with a data folder of its own, installed elsewhere.
         assertNull(StartArchive.here(data, exe = null, ownData = null, switch = null))
         assertNull(StartArchive.here(data, exe, ownData = data.path, switch = null))
         assertNotNull(StartArchive.here(data, exe, ownData = data.path, switch = "5"))
-        assertNull(StartArchive.here(data, File(tmp.newFolder("Elsewhere", "PrismApp"), "Prism.exe").path, ownData = null, switch = null))
-        // This very test runs with a data folder of its own, and not from Prism.exe.
+        assertNull(StartArchive.here(data, File(tmp.newFolder("Elsewhere", "Prismatica"), "Prismatica.exe").path, ownData = null, switch = null))
+        assertNull(StartArchive.here(File(tmp.newFolder("Prismatica2"), "Prism"), File(tmp.root, "Prismatica/Prismatica.exe").path, ownData = null, switch = null))
+        // This very test runs with a data folder of its own, and not from Prismatica.exe.
         assertNull(StartArchive.here(desktop.data.DesktopPaths.dataDir))
     }
 

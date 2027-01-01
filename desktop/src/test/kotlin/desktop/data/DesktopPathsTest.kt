@@ -25,12 +25,12 @@ class DesktopPathsTest {
     }
 
     @Test
-    fun anInstalledAppKeepsItsDataBesideItsInstallFolderOnThatDrive() {
+    fun anInstalledAppKeepsItsDataInsideItsInstallFolder() {
         val dir = Files.createTempDirectory("prism-install-").toFile()
         try {
             val install = File(dir, "PrismaticaApp").apply { mkdirs() }
             val exe = File(install, "Prismatica.exe").apply { writeText("") }
-            assertEquals(File(dir, "Prism"), DesktopPaths.resolve(property = null, localAppData = "C:\\Users\\someone\\AppData\\Local", home = "C:\\Users\\someone", appPath = exe.path))
+            assertEquals(File(install, "Prism"), DesktopPaths.resolve(property = null, localAppData = "C:\\Users\\someone\\AppData\\Local", home = "C:\\Users\\someone", appPath = exe.path))
         } finally {
             dir.deleteRecursively()
         }
@@ -47,17 +47,21 @@ class DesktopPathsTest {
     }
 
     /**
-     * Uninstalling (and so every update) deletes the whole install folder, so it can't be the data folder or hold it:
-     * the installer's default for this app, `%LOCALAPPDATA%\Prism`, is where the library and the sign-in are.
+     * The listener's data travels inside the installed app's folder (`PrismaticaApp\Prism`), so an install on another
+     * drive keeps its library and sign-in with it.
      */
     @Test
-    fun theInstallerNeverPutsPrismInItsDataFolder() {
+    fun theInstallerKeepsPrismInsideItsDataFolder() {
         val build = File("build.gradle.kts").readText()
-        val local = File("C:/Users/someone/AppData/Local")
         val named = Regex("""installationPath = "([^"]+)"""").find(build)?.groupValues?.get(1)
-        val install = File(local, named ?: Regex("""packageName = "([^"]+)"""").find(build)!!.groupValues[1])
-        val data = DesktopPaths.resolve(property = null, localAppData = local.path, home = "C:/Users/someone")
-        assertFalse("$install is removed on uninstall and holds $data", data.startsWith(install))
-        assertFalse("$data holds the program in $install", install.startsWith(data))
+        val dir = Files.createTempDirectory("prism-install-").toFile()
+        try {
+            val install = File(dir, named ?: Regex("""packageName = "([^"]+)"""").find(build)!!.groupValues[1]).apply { mkdirs() }
+            val exe = File(install, "Prismatica.exe").apply { writeText("") }
+            val data = DesktopPaths.resolve(property = null, localAppData = "C:/Users/someone/AppData/Local", home = "C:/Users/someone", appPath = exe.path)
+            assertTrue("$data is not inside the install folder $install", data.startsWith(install))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
