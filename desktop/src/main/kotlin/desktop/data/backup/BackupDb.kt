@@ -10,8 +10,13 @@ import java.io.File
  * the phone's BackupScans tables and row copy, on the desktop's bundled SQLite (before Room has opened the file).
  */
 object BackupDb {
-    /** prism.db's tables of scan results: analysis and its tags, measurements, saved lyrics and readings, video matches. */
-    val SCAN_TABLES = listOf("song_analysis", "song_auto_tags", "song_traits", "lyrics", "romanized", "video_songs")
+    /**
+     * prism.db's tables of scan results: analysis and its tags, measurements, saved lyrics and readings, video matches
+     * and the sleep votes/listening signals the scans read (matching the phone's BackupScans.MAIN_TABLES).
+     */
+    val SCAN_TABLES = listOf(
+        "song_analysis", "song_auto_tags", "song_traits", "lyrics", "romanized", "video_songs", "sleep_votes", "song_signals",
+    )
 
     /** prism_dedup.db's tables owned by Scan results; the rest of its tables belong to History/listener decisions. */
     val DEDUP_TABLES = listOf("dedup_fingerprints")

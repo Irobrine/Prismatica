@@ -16,8 +16,11 @@ internal object BackupScans {
     /** The manifest's mark that Scan results is a part of its own ([BackupPart.SCANS]); 0 in backups made before. */
     const val VERSION = 1
 
-    /** prism.db's tables of scan results: analysis and its tags, measurements, saved lyrics and readings, video matches. */
-    val MAIN_TABLES = listOf("song_analysis", "song_auto_tags", "song_traits", "lyrics", "romanized", "video_songs")
+    /** prism.db's tables of scan results: analysis and its tags, measurements, saved lyrics and readings, video matches, sleep votes and listening signals. */
+    val MAIN_TABLES = listOf(
+        "song_analysis", "song_auto_tags", "song_traits", "lyrics", "romanized", "video_songs",
+        "sleep_votes", "song_signals",
+    )
 
     /** prism_dedup.db's: the fingerprints. The pairs, pins and set-aside files are the listener's decisions (History). */
     val DEDUP_TABLES = listOf("dedup_fingerprints")
@@ -93,9 +96,10 @@ internal object BackupScans {
 
     /**
      * Puts [from]'s rows of [tables] in place of [into]'s, in the columns both have (one may be a version older). A table
-     * either lacks is left as [into] has it, and so is one that won't copy: its rows stay rather than half of each.
+     * either lacks is left as [into] has it, and so is one that won't copy (unless [strict], when the failure is thrown):
+     * its rows stay rather than half of each. Restore/merge passes `strict = true` so a failed merge refuses the restore.
      */
-    fun copyRows(into: File, from: File, tables: List<String>) {
+    fun copyRows(into: File, from: File, tables: List<String>, strict: Boolean = false) {
         open(into).use { d ->
             d.execSQL("ATTACH DATABASE ? AS src", arrayOf(from.path))
             try {
@@ -111,6 +115,7 @@ internal object BackupScans {
                         d.execSQL("INSERT OR REPLACE INTO main.`$t` ($cols) SELECT $cols FROM src.`$t`")
                         d.setTransactionSuccessful()
                     } catch (e: Exception) {
+                        if (strict) throw e
                         android.util.Log.w("PrismBackup", "scan results of $t not merged: $e")
                     } finally {
                         d.endTransaction()

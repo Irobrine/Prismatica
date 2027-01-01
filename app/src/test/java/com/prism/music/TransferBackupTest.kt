@@ -31,6 +31,15 @@ class TransferBackupTest {
     private fun put(rel: String, text: String) = File(data, rel).apply { parentFile?.mkdirs(); writeText(text) }
     private fun xml(body: String) = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n$body</map>\n"
 
+    private fun sqliteDb(rel: String, table: String) {
+        val f = File(data, rel).apply { parentFile?.mkdirs(); delete() }
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(f, null).use { db ->
+            db.execSQL("CREATE TABLE IF NOT EXISTS `$table` (id TEXT PRIMARY KEY)")
+            db.execSQL("INSERT INTO `$table` (id) VALUES ('one')")
+        }
+        listOf("-wal", "-shm", "-journal").forEach { File(f.path + it).delete() }
+    }
+
     private fun frames(bytes: ByteArray): Map<String, Frame> {
         val input = DataInputStream(ByteArrayInputStream(bytes))
         val magic = ByteArray(TransferWire.MAGIC.length)
@@ -66,7 +75,7 @@ class TransferBackupTest {
             put("files/stems/song1.pcm", "stem")
             put("files/scan_files.json", """{"files":[]}""")
             put("files/lyrics-enhance/jobs.json", "in-progress")
-            put("databases/prism_dedup.db", "dedup")
+            sqliteDb("databases/prism_dedup.db", "dedup_fingerprints")
             val manifest = c.backup.transferManifest()
             assertFalse("Accounts never travel", "ACCOUNTS" in manifest.parts)
             val names = manifest.entries.map { it.name }.toSet()
@@ -74,9 +83,15 @@ class TransferBackupTest {
             assertTrue("shared_prefs/looks.xml" in names)
             assertTrue("files/looks/my-one.json" in names)
             assertTrue("files/stems/song1.pcm" in names)
+            assertTrue("the dedup database travels with a transfer", "databases/prism_dedup.db" in names)
+            val dedupEntry = manifest.entries.first { it.name == "databases/prism_dedup.db" }
+            assertEquals(-1L, dedupEntry.size)
+            assertTrue("dedup is fingerprinted like the other database: ${dedupEntry.sig}", dedupEntry.sig.startsWith("db:"))
+            assertTrue("vocabulary bookmarks travel with the library", "files/library/vocab_bookmarks.json" in names)
+            assertTrue("Canvas picks travel with the library", "files/library/canvas_clips.json" in names)
             for (bad in listOf(
                 "files/account/prism-account.json", "shared_prefs/spotify.xml", "shared_prefs/lastfm.xml",
-                "files/models/model.bin", "files/scan_files.json", "files/lyrics-enhance/jobs.json", "databases/prism_dedup.db",
+                "files/models/model.bin", "files/scan_files.json", "files/lyrics-enhance/jobs.json",
             )) {
                 assertFalse("$bad is not compatible with a computer", bad in names)
             }
@@ -108,7 +123,14 @@ class TransferBackupTest {
             assertTrue("files/looks/my-one.json" in all)
             assertTrue("files/stems/song1.pcm" in all)
             assertTrue("shared_prefs/looks.xml" in all)
+            assertTrue("the dedup database is sent", "databases/prism_dedup.db" in all)
+            assertTrue("the library sends vocabulary bookmarks", "files/library/vocab_bookmarks.json" in all)
+            assertTrue("the library sends Canvas picks", "files/library/canvas_clips.json" in all)
             assertFalse(all.keys.any { it.startsWith("files/account/") || it.startsWith("files/models/") || it == "shared_prefs/spotify.xml" })
+            // The snapshot of the dedup database is a whole SQLite database, and its frame matches the byte length sent.
+            val dedupFrame = all.getValue("databases/prism_dedup.db")
+            assertEquals(dedupFrame.total, dedupFrame.start + dedupFrame.bytes.size.toLong())
+            assertTrue("SQLite header", dedupFrame.bytes.copyOfRange(0, 15).decodeToString() == "SQLite format 3")
 
             // A changed file gets a new fingerprint so the next transfer sends only it.
             val before = manifest.entries.first { it.name == "files/library/prism.json" }.sig

@@ -94,13 +94,30 @@ object LookKinds {
         "playlist_mirror",
     )
 
+    /** A local file path in a setting's text: a PHOTO background/header, a file/content URI, or a drive/rooted path. */
+    private val LOCAL_PATH = Regex("""(?:^|["'=,;\s|])(?:[A-Za-z]:[\\/]|/)[^\s"',;|]{2,}""")
+
+    private fun localValue(value: String): Boolean =
+        "PHOTO|" in value || "file://" in value || "content://" in value || LOCAL_PATH.containsMatchIn(value)
+
     /**
      * Whether a setting's value means the same on another device: not one that points at a file here (a photo
-     * background, an imported font), which another device couldn't open.
+     * background or home header picture, an imported font), which another device couldn't open. A value carrying a
+     * device path is never sent either; the last portable one stays held in the store for it.
      */
-    fun portable(name: String, tagged: String): Boolean = when (name) {
-        "backdrops" -> "PHOTO|" !in tagged
-        "font_choice", "lyrics_font" -> tagged != "s:CUSTOM"
+    fun portable(name: String, tagged: String): Boolean {
+        val value = tagged.substringAfter(':', tagged)
+        if (localValue(value)) return false
+        return when (name) {
+            "font_choice", "lyrics_font" -> tagged != "s:CUSTOM"
+            else -> true
+        }
+    }
+
+    /** Whether [tagged] is a finite number when its kind is a float or double. */
+    private fun finiteNumber(tagged: String): Boolean = when (tagged.substringBefore(':', "")) {
+        "f" -> tagged.substringAfter(':', "").toFloatOrNull()?.isFinite() == true
+        "d" -> tagged.substringAfter(':', "").toDoubleOrNull()?.isFinite() == true
         else -> true
     }
 
@@ -127,16 +144,27 @@ object LookKinds {
             return out
         }
 
+        /** Whether [tagged] reads, is finite when numeric, and has the kind [name] is kept as where known. */
+        private fun acceptable(name: String, tagged: String): Boolean {
+            if (!BackupValue.reads(tagged) || !finiteNumber(tagged)) return false
+            val expected = settings.lookKinds[name] ?: OnceSettings.SENT[name]?.singleOrNull()
+            return expected == null || tagged.substringBefore(':', "") == expected.toString()
+        }
+
         override fun applyIncoming(changed: Map<String, String?>) {
             if (changed.isEmpty()) return
             // Switched off, nothing is taken in and nothing counts as delivered: it waits for the switch (the runner
             // doesn't register this kind then; this is the guard if a change gets here anyway).
             check(gate()) { "Keep look and settings the same is off" }
-            // A value this build can't read (or too long to keep) is refused, before anything is written (review S-1): a
-            // skipped one would read as removed here at the next scan. A file-bound one ([portable]) is left out by rule.
-            changed.entries.firstOrNull { (k, v) -> k in SYNCED && v != null && (v.length > 100_000 || !BackupValue.reads(v)) }
-                ?.let { LibraryKinds.unreadable(name, it.key) }
-            val wanted = changed.filter { (k, v) -> k in SYNCED && (v == null || (v.length <= 100_000 && portable(k, v))) }
+            // A value this build can't read, is of the wrong kind or isn't finite (or too long to keep) is refused,
+            // before anything is written (review S-1): a skipped one would read as removed here at the next scan. A
+            // file-bound one ([portable]) is left out by rule.
+            changed.entries.firstOrNull { (k, v) ->
+                k in SYNCED && v != null && (v.length > 100_000 || !acceptable(k, v))
+            }?.let { LibraryKinds.unreadable(name, it.key) }
+            val wanted = changed.filter { (k, v) ->
+                k in SYNCED && (v == null || (v.length <= 100_000 && acceptable(k, v) && portable(k, v)))
+            }
             if (wanted.isEmpty()) return
             runBlocking {
                 settings.editNow { p ->

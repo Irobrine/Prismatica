@@ -70,7 +70,7 @@ object ScanFilesCheck {
     internal suspend fun drop(c: AppContainer, keep: Set<String>) {
         val db = c.db.openHelper.writableDatabase
         val gone = HashSet<String>()
-        for (table in listOf("song_analysis", "song_auto_tags", "song_traits", "lyrics")) {
+        for (table in listOf("song_analysis", "song_auto_tags", "song_traits", "lyrics", "sleep_votes", "song_signals", "video_songs")) {
             val ids = runCatching {
                 db.query("SELECT DISTINCT songId FROM `$table` WHERE songId LIKE '${Song.LOCAL_PREFIX}%'").use { r ->
                     buildList { while (r.moveToNext()) add(r.getString(0)) }

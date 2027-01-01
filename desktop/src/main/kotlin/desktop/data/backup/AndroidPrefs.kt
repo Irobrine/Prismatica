@@ -101,8 +101,9 @@ object AndroidPrefs {
     /**
      * The desktop's text values as the phone's file, each key the kind [kinds] names (every other key the kind named for
      * [ANY_KEY], else text). Besides an exact key, a kinds map may give a prefix rule as `"prefix*"` (for files whose
-     * keys mix kinds by their prefix, such as kept_scans' `marked_` booleans and `ids_` sets); the longest matching
-     * prefix wins. A value that doesn't read as its kind is left out rather than written as something the phone would
+     * keys mix kinds by their prefix, such as kept_scans' `marked_` booleans and `ids_` sets) or a suffix rule as `"*suffix"`
+     * (for files whose keys mix kinds by their ending, such as local_no_art's `*@` stamps); the longest matching
+     * prefix or suffix wins. A value that doesn't read as its kind is left out rather than written as something the phone would
      * fail on.
      */
     fun fromDesktop(values: Map<String, String>, kinds: Map<String, Kind>): Map<String, Value> = values.entries
@@ -119,17 +120,21 @@ object AndroidPrefs {
             v?.let { k to it }
         }.toMap(LinkedHashMap())
 
-    /** The kind of [key]: an exact rule, else the longest `"prefix*"` rule, else [ANY_KEY], else text. */
+    /** The kind of [key]: an exact rule, else the longest `"prefix*"` or `"*suffix"` rule, else [ANY_KEY], else text. */
     private fun kindOf(key: String, kinds: Map<String, Kind>): Kind {
         kinds[key]?.let { return it }
         var best: Kind? = null
         var bestLength = -1
         for ((rule, kind) in kinds) {
-            if (rule.length <= 1 || !rule.endsWith("*")) continue
-            val prefix = rule.dropLast(1)
-            if (key.startsWith(prefix) && prefix.length > bestLength) {
+            if (rule == ANY_KEY || rule.length <= 1) continue
+            val matchLength = when {
+                rule.endsWith("*") -> rule.dropLast(1).takeIf { key.startsWith(it) }?.length
+                rule.startsWith("*") -> rule.drop(1).takeIf { key.endsWith(it) }?.length
+                else -> null
+            } ?: continue
+            if (matchLength > bestLength) {
                 best = kind
-                bestLength = prefix.length
+                bestLength = matchLength
             }
         }
         return best ?: kinds[ANY_KEY] ?: Kind.STRING

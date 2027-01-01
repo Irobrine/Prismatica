@@ -47,12 +47,19 @@ class PendingRestoreDesktopSettingsTest {
 
     @Test fun aPhoneRestoreKeepsThisComputersDesktopSettings() {
         val dir = tmp.newFolder("phone-restore")
-        setLocal(dir, "made_up" to "local", "desktop_keep_playing_in_tray" to "true", "desktop_queue_panel_hidden" to "true")
+        setLocal(
+            dir,
+            "made_up" to "local",
+            "platform_only_setting" to "keep-me",
+            "desktop_keep_playing_in_tray" to "true",
+            "desktop_queue_panel_hidden" to "true",
+        )
         val z = zip(dir, "com.prism.music", """{"made_up":"s:phone","dark_mode":"b:true","desktop_queue_panel_hidden":"b:false"}""")
         assertTrue(BackupKit.restore(z, dir) is PendingRestore.Result.Done)
         val s = settingsOf(dir)
         assertEquals("s:phone", s["made_up"])
         assertEquals("b:true", s["dark_mode"])
+        assertEquals("a setting the phone backup lacks stays", "s:keep-me", s["platform_only_setting"])
         assertEquals("phone restore keeps desktop_* as they were", "b:true", s["desktop_keep_playing_in_tray"])
         assertEquals("a phone backup never overwrites desktop_*", "b:true", s["desktop_queue_panel_hidden"])
     }

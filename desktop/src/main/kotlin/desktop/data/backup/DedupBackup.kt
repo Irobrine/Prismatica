@@ -67,13 +67,19 @@ object DedupBackup {
         throw last ?: IOException("couldn't snapshot the duplicate-songs database")
     }
 
-    /** Copies [srcDb] (and its optional [srcWal]) to [target], folds the log in and validates the result. */
-    fun prepareFrom(srcDb: File, srcWal: File?, target: File) {
+    /**
+     * Copies [srcDb] (and its optional write-ahead or rollback journal) to [target], folds the log in and validates the
+     * result.
+     */
+    fun prepareFrom(srcDb: File, srcWal: File?, target: File, srcJournal: File? = null) {
         if (target.exists()) target.deleteRecursively()
         target.parentFile?.mkdirs()
         srcDb.copyTo(target, overwrite = true)
         if (srcWal != null && srcWal.isFile && srcWal.length() > 0L) {
             srcWal.copyTo(sidecar(target, "-wal"), overwrite = true)
+        }
+        if (srcJournal != null && srcJournal.isFile && srcJournal.length() > 0L) {
+            srcJournal.copyTo(sidecar(target, "-journal"), overwrite = true)
         }
         foldAndValidate(target)
     }

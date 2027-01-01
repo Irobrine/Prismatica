@@ -7,13 +7,16 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 
 /**
  * A Japanese vocabulary word bookmarked from lyrics during word mining.
  * Keyed by `lemma|reading` so homographs with different readings can be saved independently.
  * Includes lightweight SRS mastery fields (`mastery`, `reviewCount`, `nextReviewAt`) for flashcard study.
  */
+@Serializable
 @Entity(
     tableName = "vocab_bookmarks",
     indices = [Index(value = ["createdAt"])],
@@ -148,4 +151,17 @@ interface VocabBookmarkDao {
 
     @Query("DELETE FROM vocab_bookmarks")
     suspend fun clearAll()
+
+    @Query("SELECT * FROM vocab_bookmarks ORDER BY createdAt DESC")
+    suspend fun all(): List<VocabBookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAll(rows: List<VocabBookmarkEntity>)
+
+    /** A restored library's bookmarks, in place of these ([Backup.readPendingVocabBookmarks]). */
+    @Transaction
+    suspend fun replaceAll(rows: List<VocabBookmarkEntity>) {
+        clearAll()
+        if (rows.isNotEmpty()) putAll(rows)
+    }
 }

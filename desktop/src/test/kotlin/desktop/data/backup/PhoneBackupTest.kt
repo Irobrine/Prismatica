@@ -101,8 +101,32 @@ class PhoneBackupTest {
     @Test
     fun aBackupFromBefore178HoldsEveryPartButDownloads() {
         PhoneBackup.read(zip(text("prism-backup.json", manifest(format = 1, parts = null))), work).use { b ->
-            assertEquals(setOf(BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.ACCOUNTS), b.parts)
+            assertEquals(setOf(BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.SCANS, BackupPart.ACCOUNTS), b.parts)
             assertEquals(emptyMap<String, Any>(), b.settings)
+            assertNull(b.database)
+        }
+    }
+
+    @Test
+    fun readRespectsPartsForSettingsAndDatabase() {
+        // Settings is not among the parts: the settings file is ignored even if present.
+        val historyOnly = zip(
+            text("prism-backup.json", manifest(parts = "\"HISTORY\"")),
+            text("settings.json", """{"dark_mode":"b:true"}"""),
+            "databases/prism.db" to phoneDb().readBytes(),
+        )
+        PhoneBackup.read(historyOnly, work).use { b ->
+            assertEquals(emptyMap<String, Any>(), b.settings)
+            assertNotNull(b.database)
+        }
+        // History/Scan results is not among the parts: the database is not unpacked.
+        val settingsOnly = zip(
+            text("prism-backup.json", manifest(parts = "\"SETTINGS\"")),
+            text("settings.json", """{"dark_mode":"b:true"}"""),
+            "databases/prism.db" to phoneDb().readBytes(),
+        )
+        PhoneBackup.read(settingsOnly, work).use { b ->
+            assertEquals(true, b.settings["dark_mode"])
             assertNull(b.database)
         }
     }
@@ -244,7 +268,7 @@ class PhoneBackupTest {
         DesktopDatabase.open(desktopFile).use { desktop ->
             runBlocking { desktop.lyrics.put(LyricsEntity("d1", "LRCLIB", true, "[00:02.00] desktop line", 2)) }
             try {
-                PhoneBackup.read(f, work).use { importLibrary(it, desktop, keepIn = File(tmp.root, "kept")) }
+                PhoneBackup.read(f, work).use { importLibrary(it, desktop, replace = true, keepIn = File(tmp.root, "kept")) }
                 fail("a broken database came in")
             } catch (e: PhoneBackupException) {
                 assertEquals("That file isn't a Prism backup", e.message)
@@ -302,20 +326,24 @@ class PhoneBackupTest {
         val kept = File(tmp.root, "kept")
         DesktopDatabase.open(desktopFile).use { desktop ->
             runBlocking { desktop.lyrics.put(LyricsEntity("d1", "LRCLIB", true, "[00:02.00] desktop line", 2)) }
-            val result = PhoneBackup.read(backupWith(phoneDb()), work).use { importLibrary(it, desktop, keepIn = kept) }
-            result as LibraryImport.Imported
-            assertEquals(PrismDatabase.VERSION, result.fromVersion)
-            assertEquals(1, result.songs)
-            assertEquals(2, result.plays)
-            // The phone's rows are the desktop's now, through the same holder (and its lyric cache).
-            runBlocking {
-                assertEquals(2, desktop.db.desktopLibrary().playCount())
-                assertEquals("Made-up phone song", desktop.db.songs().get("p1")?.title)
-                assertEquals("[00:01.00] made-up line", desktop.lyrics.get("p1", "LRCLIB")?.content)
+            PhoneBackup.read(backupWith(phoneDb()), work).use { backup ->
+                // A database holding only cached lyrics still counts as this computer's own library: ask first.
+                assertEquals(LibraryImport.DesktopHasLibrary, importLibrary(backup, desktop, keepIn = kept))
+                val result = importLibrary(backup, desktop, replace = true, keepIn = kept)
+                result as LibraryImport.Imported
+                assertEquals(PrismDatabase.VERSION, result.fromVersion)
+                assertEquals(1, result.songs)
+                assertEquals(2, result.plays)
+                // The phone's rows are the desktop's now, through the same holder (and its lyric cache).
+                runBlocking {
+                    assertEquals(2, desktop.db.desktopLibrary().playCount())
+                    assertEquals("Made-up phone song", desktop.db.songs().get("p1")?.title)
+                    assertEquals("[00:01.00] made-up line", desktop.lyrics.get("p1", "LRCLIB")?.content)
+                }
+                // The desktop's own file was kept first.
+                assertTrue(result.keptCopy.isFile)
+                assertEquals(kept.canonicalFile, result.keptCopy.parentFile.canonicalFile)
             }
-            // The desktop's own file was kept first.
-            assertTrue(result.keptCopy.isFile)
-            assertEquals(kept.canonicalFile, result.keptCopy.parentFile.canonicalFile)
         }
         // And it all stays after closing.
         DesktopDatabase.open(desktopFile).use { assertEquals(2, runBlocking { it.db.desktopLibrary().playCount() }) }
@@ -373,7 +401,7 @@ class PhoneBackupTest {
             runBlocking { desktop.lyrics.put(LyricsEntity("d1", "LRCLIB", true, "[00:02.00] desktop line", 2)) }
             PhoneBackup.read(backupWith(newer), work).use { b ->
                 try {
-                    importLibrary(b, desktop, keepIn = File(tmp.root, "kept"))
+                    importLibrary(b, desktop, replace = true, keepIn = File(tmp.root, "kept"))
                     fail("a version 14 database was brought in")
                 } catch (e: PhoneBackupException) {
                     assertEquals("That backup is from a newer Prism; update first", e.message)
@@ -391,7 +419,55 @@ class PhoneBackupTest {
         val desktopFile = File(tmp.newFolder("desktop"), "prism.db")
         DesktopDatabase.open(desktopFile).use { desktop ->
             PhoneBackup.read(backupWith(null), work).use { assertEquals(LibraryImport.NoLibraryInBackup, importLibrary(it, desktop)) }
+            // A Scan results-only backup can carry a database, but not a library to bring in.
+            val scansOnly = zip(
+                text("prism-backup.json", manifest(parts = "\"SCANS\"")),
+                "databases/prism.db" to phoneDb().readBytes(),
+            )
+            PhoneBackup.read(scansOnly, work).use { b ->
+                assertEquals(setOf(BackupPart.SCANS), b.parts)
+                assertNotNull("scan results travel with their database", b.database)
+                assertEquals(LibraryImport.NoLibraryInBackup, importLibrary(b, desktop))
+            }
         }
+    }
+
+    /** An integrity=1 backup is verified whole by PhoneBackup.read: a changed entry or manifest is refused. */
+    @Test
+    fun phoneBackupReadVerifiesItsIntegrityList() {
+        fun sha(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val settings = """{"made_up":"s:yes"}""".toByteArray()
+        val m = """{"format":2,"app":"com.prism.music","parts":["SETTINGS"],"integrity":1,"scans":1}""".toByteArray()
+        val integrity = """{"version":1,"entries":{"settings.json":"${sha(settings)}"},"manifest":"${sha(m)}"}""".toByteArray()
+        val good = zip("prism-backup.json" to m, "settings.json" to settings, "prism-integrity.json" to integrity)
+        PhoneBackup.read(good, work).use { b -> assertEquals("yes", b.settings["made_up"]) }
+
+        val tampered = zip("prism-backup.json" to m, "settings.json" to """{"made_up":"s:no"}""".toByteArray(), "prism-integrity.json" to integrity)
+        try {
+            PhoneBackup.read(tampered, work).close()
+            fail("read a tampered integrity backup")
+        } catch (e: PhoneBackupException) {
+            assertEquals("That file isn't a Prism backup", e.message)
+        }
+        // A missing integrity list, or one that doesn't list every entry, is refused too.
+        val missingList = zip("prism-backup.json" to m, "settings.json" to settings)
+        try {
+            PhoneBackup.read(missingList, work).close()
+            fail("read a backup without its integrity list")
+        } catch (e: PhoneBackupException) {
+            assertEquals("That file isn't a Prism backup", e.message)
+        }
+        val incomplete = zip(
+            "prism-backup.json" to m, "settings.json" to settings, "extra.txt" to "x".toByteArray(),
+            "prism-integrity.json" to integrity,
+        )
+        try {
+            PhoneBackup.read(incomplete, work).close()
+            fail("read a backup whose integrity list leaves an entry out")
+        } catch (e: PhoneBackupException) {
+            assertEquals("That file isn't a Prism backup", e.message)
+        }
+        assertEquals(emptyList<String>(), work.list()?.toList().orEmpty())
     }
 
     @Test

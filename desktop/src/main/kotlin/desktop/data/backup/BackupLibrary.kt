@@ -3,9 +3,11 @@ package desktop.data.backup
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
 import com.prism.music.data.db.BlendEntity
+import com.prism.music.data.db.CanvasClipEntity
 import com.prism.music.data.db.SongTagEntity
 import com.prism.music.data.db.TransitionEntity
 import com.prism.music.data.db.VideoSongEntity
+import com.prism.music.data.db.VocabBookmarkEntity
 import com.prism.music.data.db.toEntity
 import com.prism.music.data.innertube.InnerTube
 import com.prism.music.data.model.Song
@@ -39,6 +41,8 @@ data class LibraryData(
     val transitions: TransitionsFile,
     val blends: BlendsFile = BlendsFile(),
     val videoSongs: List<VideoSongEntity> = emptyList(),
+    val vocabBookmarks: List<VocabBookmarkEntity> = emptyList(),
+    val canvasClips: List<CanvasClipEntity> = emptyList(),
 )
 
 /**
@@ -51,16 +55,26 @@ object BackupLibrary {
     const val TRANSITIONS_ENTRY = "files/library/transitions.json"
     const val BLENDS_ENTRY = "files/library/blends.json"
     const val VIDEO_SONGS_ENTRY = "files/library/video_songs.json"
+    const val VOCAB_BOOKMARKS_ENTRY = "files/library/vocab_bookmarks.json"
+    const val CANVAS_CLIPS_ENTRY = "files/library/canvas_clips.json"
     private const val MAX_TAG = 40
 
     fun tagsJson(t: TagsFile): String = InnerTube.json.encodeToString(TagsFile.serializer(), t)
     fun transitionsJson(t: TransitionsFile): String = InnerTube.json.encodeToString(TransitionsFile.serializer(), t)
     fun blendsJson(b: BlendsFile): String = InnerTube.json.encodeToString(BlendsFile.serializer(), b)
     fun videoSongsJson(v: List<VideoSongEntity>): String = InnerTube.json.encodeToString(ListSerializer(VideoSongEntity.serializer()), v)
+    fun vocabBookmarksJson(v: List<VocabBookmarkEntity>): String =
+        InnerTube.json.encodeToString(ListSerializer(VocabBookmarkEntity.serializer()), v)
+    fun canvasClipsJson(v: List<CanvasClipEntity>): String =
+        InnerTube.json.encodeToString(ListSerializer(CanvasClipEntity.serializer()), v)
     fun tags(text: String): TagsFile = InnerTube.json.decodeFromString(TagsFile.serializer(), text)
     fun transitions(text: String): TransitionsFile = InnerTube.json.decodeFromString(TransitionsFile.serializer(), text)
     fun blends(text: String): BlendsFile = InnerTube.json.decodeFromString(BlendsFile.serializer(), text)
     fun videoSongs(text: String): List<VideoSongEntity> = InnerTube.json.decodeFromString(ListSerializer(VideoSongEntity.serializer()), text)
+    fun vocabBookmarks(text: String): List<VocabBookmarkEntity> =
+        InnerTube.json.decodeFromString(ListSerializer(VocabBookmarkEntity.serializer()), text)
+    fun canvasClips(text: String): List<CanvasClipEntity> =
+        InnerTube.json.decodeFromString(ListSerializer(CanvasClipEntity.serializer()), text)
 
     /** The tags and transitions in [db] (a file nothing else has open). */
     fun read(db: File): Pair<TagsFile, TransitionsFile> = readAll(db).let { it.tags to it.transitions }
@@ -70,15 +84,23 @@ object BackupLibrary {
         runBlocking {
             val dao = r.backup()
             val tags = dao.taggedSongs().groupBy { it.tag }.map { (tag, rows) -> TagEntry(tag, rows.map { TaggedSong(it.song.toSong(), it.addedAt) }) }
-            LibraryData(TagsFile(tags), TransitionsFile(dao.transitions()), BlendsFile(dao.blends()), dao.videoSongs())
+            val library = r.desktopLibrary()
+            LibraryData(
+                TagsFile(tags),
+                TransitionsFile(dao.transitions()),
+                BlendsFile(dao.blends()),
+                dao.videoSongs(),
+                library.vocabBookmarks(),
+                library.canvasClips(),
+            )
         }
     }
 
     /**
      * Every tag in [db] replaced by [tags] and every transition by [transitions] (null leaves that one as it is), in one
      * transaction: songs a tag names that the database doesn't have yet go in (one it has keeps what it knows), as the
-     * phone's TagStore.replaceWith does. Tags are tidied the phone's way; podcast episodes aren't tagged. Blends and the
-     * music videos' matches replace the database's when given.
+     * phone's TagStore.replaceWith does. Tags are tidied the phone's way; podcast episodes aren't tagged. Blends, the
+     * music videos' matches, vocabulary bookmarks and Canvas clips replace the database's when given.
      */
     fun replace(
         db: File,
@@ -86,6 +108,8 @@ object BackupLibrary {
         transitions: TransitionsFile?,
         blends: BlendsFile? = null,
         videoSongs: List<VideoSongEntity>? = null,
+        vocabBookmarks: List<VocabBookmarkEntity>? = null,
+        canvasClips: List<CanvasClipEntity>? = null,
     ) = onFile(db) { r ->
         runBlocking {
             r.useWriterConnection { t ->
@@ -114,6 +138,14 @@ object BackupLibrary {
                         dao.clearVideoSongs()
                         videoSongs.chunked(500).forEach { dao.putVideoSongs(it) }
                     }
+                    if (vocabBookmarks != null) {
+                        r.desktopLibrary().clearVocabBookmarks()
+                        vocabBookmarks.chunked(500).forEach { r.desktopLibrary().putVocabBookmarks(it) }
+                    }
+                    if (canvasClips != null) {
+                        r.desktopLibrary().clearCanvasClips()
+                        canvasClips.chunked(500).forEach { r.desktopLibrary().putCanvasClips(it) }
+                    }
                 }
             }
         }
@@ -136,6 +168,7 @@ object BackupLibrary {
         }
         DesktopDatabase.foldLog(db)
         DesktopDatabase.sidecar(db, "-shm").delete()
+        DesktopDatabase.sidecar(db, "-journal").delete()
         return result
     }
 }

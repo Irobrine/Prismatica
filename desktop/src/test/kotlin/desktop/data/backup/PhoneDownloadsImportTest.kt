@@ -234,12 +234,14 @@ class PhoneDownloadsImportTest {
         assertEquals(setOf(BackupPart.DOWNLOADS), BackupRestore.partsOf(zip))
         val restored = BackupKit.restore(zip, data) as PendingRestore.Result.Done
         assertTrue(BackupPart.DOWNLOADS in restored.staged.partSet)
-        // The staged hand-over and audio are put in place, not the phone's raw cache/prefs.
+        // The staged hand-over and audio are put in place. The phone's raw cache and Downloads prefs are kept under
+        // phone/ as well, so a phone -> desktop -> phone round trip loses nothing.
         assertTrue(File(data, DownloadImport.FILE).isFile)
         assertTrue(File(data, "downloads/s1.webm").isFile)
-        assertFalse(File(data, "phone/files/downloads").exists())
-        assertFalse(File(data, "phone/shared_prefs/download_formats.xml").exists())
-        assertFalse(File(data, "phone/shared_prefs/download_added_times.xml").exists())
+        assertTrue(File(data, "phone/files/downloads/$uidHex.uid").isFile)
+        assertTrue(File(data, "phone/files/downloads").walkTopDown().any { it.isFile && it.name.endsWith(".v3.exo") })
+        assertTrue(File(data, "phone/shared_prefs/download_formats.xml").isFile)
+        assertTrue(File(data, "phone/shared_prefs/download_added_times.xml").isFile)
 
         val d = downloads(data).also { opened += it }
         assertEquals(setOf("s1", "s3", "s4"), d.downloads.value.keys)

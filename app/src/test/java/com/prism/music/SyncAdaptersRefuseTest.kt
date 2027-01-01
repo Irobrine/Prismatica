@@ -1,6 +1,8 @@
 package com.prism.music
 
 import android.content.Context
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
 import com.prism.music.data.PrismLibrary
 import com.prism.music.data.db.PrismDatabase
@@ -30,8 +32,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -192,6 +197,28 @@ class SyncAdaptersRefuseTest {
         val name = LookKinds.SYNCED.first()
         refuses("a setting whose value doesn't read") { LookKinds.Settings(settings, { true }).applyIncoming(mapOf(name to "i:not a number")) }
         refuses("a setting of no known type") { LookKinds.Settings(settings, { true }).applyIncoming(mapOf(name to "zz")) }
+        refuses("a NaN float setting") { LookKinds.Settings(settings, { true }).applyIncoming(mapOf("backdrop_dim" to "f:NaN")) }
+        refuses("an infinite float setting") { LookKinds.Settings(settings, { true }).applyIncoming(mapOf("backdrop_dim" to "f:Infinity")) }
+        refuses("a setting of the wrong kind") { LookKinds.Settings(settings, { true }).applyIncoming(mapOf("accent" to "s:red")) }
+        assertTrue(runBlocking { settings.prefsLatest().asMap() }.filterKeys { it.name in setOf("backdrop_dim", "accent") }.isEmpty())
+        // A readable value of the right kind still lands.
+        LookKinds.Settings(settings, { true }).applyIncoming(mapOf("accent" to "i:123"))
+        assertEquals(123, runBlocking { settings.prefsLatest()[intPreferencesKey("accent")] })
+    }
+
+    /** Photo paths and other device-local paths are never portable; a plain design name is. */
+    @Test
+    fun lookSettingsPhotoAndDevicePathsAreNotPortable() {
+        assertFalse(LookKinds.portable("home_header_picture", "s:PHOTO|/storage/emulated/0/Pictures/a.jpg"))
+        assertFalse(LookKinds.portable("backdrops", """s:{"HOME":"PHOTO|/data/user/0/com.prism.music/files/a.jpg"}"""))
+        assertFalse(LookKinds.portable("home_header_picture", "s:/storage/emulated/0/Pictures/a.jpg"))
+        assertFalse(LookKinds.portable("greeting_text", """s:C:\Users\me\Pictures\a.jpg"""))
+        assertTrue(LookKinds.portable("home_header_picture", "s:AURORA"))
+        assertTrue(LookKinds.portable("backdrops", """s:{"HOME":"AURORA"}"""))
+        // An incoming device-local value is left out by rule (not applied, not refused).
+        val settings = SettingsRepository(app, scope)
+        LookKinds.Settings(settings, { true }).applyIncoming(mapOf("home_header_picture" to "s:PHOTO|/storage/emulated/0/a.jpg"))
+        assertNull(runBlocking { settings.prefsLatest()[stringPreferencesKey("home_header_picture")] })
     }
 
     /** A Look that reads but can't be saved (a full disk) is refused too: taken quietly, it would read as deleted here. */

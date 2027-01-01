@@ -636,6 +636,7 @@ class CollectionUiTest {
                 }
             }
             rule.waitUntil(5_000) { count("downloads_collections") > 0 }
+            rule.waitUntil(5_000) { count("downloads_collections_albums_header") > 0 && count("downloads_collections_playlists_header") > 0 }
             rule.onNodeWithTag("downloads_collections_albums_header").assertExists()
             rule.onNodeWithTag("downloads_collections_playlists_header").assertExists()
             rule.onNodeWithTag("downloads_collection_album_alb1").assertExists()

@@ -144,14 +144,28 @@ class DesktopSync(
 
     private fun runnerHeld() = runner.held(com.prism.music.sync.SyncFailure.FULL)
 
-    /** A play this computer just wrote: recorded for the other devices (desktop.data.PlayHistory's onPlay), off its thread. */
-    fun recordPlay(e: PlayEventEntity, song: SongEntity?): Job? {
+    /**
+     * A change of this device's written straight to the store (a play, a removal), off the caller's thread: the store
+     * may still be opening. Then an exchange without a scan (the change is its own).
+     */
+    private fun write(block: (SyncStore) -> Unit): Job? {
         if (pairedPeers.value.isEmpty() && store.get() == null) return null
         return scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runner.engine()?.store?.let { s -> if (DbKinds.recordPlay(s, e, song) == DbKinds.Recorded.HELD) runnerHeld() }
+            runner.engine()?.store?.let { s -> runCatching { block(s) }.onFailure { System.err.println("sync: write failed: $it") } }
             runner.changed(scan = false)
         }
     }
+
+    /** A play this computer just wrote: recorded for the other devices (desktop.data.PlayHistory's onPlay), off its thread. */
+    fun recordPlay(e: PlayEventEntity, song: SongEntity?): Job? =
+        write { s -> if (DbKinds.recordPlay(s, e, song) == DbKinds.Recorded.HELD) runnerHeld() }
+
+    /** Plays taken out of history ("Remove from history"): gone on the other devices too. */
+    fun playsRemoved(events: List<PlayEventEntity>): Job? = write { s -> if (!DbKinds.removePlays(s, events)) runnerHeld() }
+
+    /** Undo of a removal: the plays back, on the other devices too. */
+    fun playsRestored(events: List<PlayEventEntity>, songs: Map<String, SongEntity>): Job? =
+        write { s -> if (!DbKinds.restorePlays(s, events, songs)) runnerHeld() }
 
     /**
      * The sign-in changed ([now]: signed in). Signed in, likes are off at once, before the account's likes are read in
@@ -218,7 +232,10 @@ class DesktopSync(
                 add(DbKinds.SongsKind(sdb))
                 add(DbKinds.PlaysKind(sdb))
                 // Likes only while signed out of YouTube: the runner leaves the kind out while signed in (likesGate).
-                add(DbKinds.LikesKind(sdb, store, on = likesOn))
+                // Those that came from another device are noted, as on the phone, so none is ever sent to an account.
+                add(DbKinds.LikesKind(sdb, store, on = likesOn) { liked, unliked ->
+                    noteReceivedLikes(parts.prefs(RECEIVED_LIKES), add = liked, remove = unliked)
+                })
             }
             add(UserLyricsKind(parts.userLyrics))
             val gate = { parts.settings.current.behavior.syncLookSettings }
@@ -234,6 +251,20 @@ class DesktopSync(
         const val DISLIKES = "dislikes"
         const val EXCLUSIONS = "exclusions"
         const val ARTIST_PREFS = "artist_prefs"
+
+        /** The songs liked here by another device over home sync (`ids`): kept out of account mirroring. */
+        const val RECEIVED_LIKES = "sync_received_likes"
+
+        /** [RECEIVED_LIKES] in [prefs]. */
+        fun receivedLikes(prefs: SharedPreferences): Set<String> = prefs.getStringSet("ids", null)?.toSet().orEmpty()
+
+        /** Adds [add] to [RECEIVED_LIKES] and takes [remove] out (liked here, or seen on the account: the listener's own). */
+        @Synchronized
+        fun noteReceivedLikes(prefs: SharedPreferences, add: Collection<String> = emptyList(), remove: Collection<String> = emptyList()) {
+            val now = receivedLikes(prefs)
+            val next = now + add - remove.toSet()
+            if (next != now) prefs.edit().putStringSet("ids", next).commit()
+        }
     }
 
     /** The desktop's own covers as sync's [PrefsKinds.CoverBook]: nothing kept, nothing taken, until covers exist this run. */

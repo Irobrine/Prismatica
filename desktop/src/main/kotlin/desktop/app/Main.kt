@@ -854,7 +854,10 @@ fun main(args: Array<String>) {
             }
             // desktop/picture (B28): music videos, a picture on the player's clock (the sound stays the player's).
             val musicVideos = remember {
-                desktop.video.MusicVideos(ytm, { net.resolver }, net.streamHttp, net.http, File(dataDir, "video"), appScope, { settingsRepo.current })
+                desktop.video.MusicVideos(
+                    ytm, { net.resolver }, net.streamHttp, net.http, File(dataDir, "video"), appScope, { settingsRepo.current },
+                    videoSyncFile = File(File(dataDir, "prefs"), "video_sync.json"),
+                )
             }
             // Saved offline videos: a saved video plays from its file with no network, and video downloads use ytm.
             remember(offline, musicVideos) { musicVideos.offline = offline.videoDownloads; Unit }
@@ -862,7 +865,11 @@ fun main(args: Array<String>) {
             LaunchedEffect(player, services) { services.start(player, { settingsRepo.current }, settingsRepo.flow, appScope) }
             // Plays kept the phone's way (desktop.data.PlayHistory), from the player's state.
             LaunchedEffect(player) {
-                if (database != null) desktop.data.PlayHistory(database, { settingsRepo.current.behavior }, onPlay = { e, song -> sync.get()?.recordPlay(e, song) })
+                if (database != null) desktop.data.PlayHistory(
+                    database, { settingsRepo.current.behavior },
+                    onPlay = { e, song -> sync.get()?.recordPlay(e, song) },
+                    excluded = { song, source -> exclusions.outOfTaste(song, source.originId) },
+                )
                     .also { shutdown.history.set(it); it.watch(player, this) }
             }
             // Made for you and radio (desktop.foryou): mixes from this computer's plays, radio when the queue ends.
@@ -1352,7 +1359,15 @@ fun main(args: Array<String>) {
             val rawPrefs by settingsRepo.prefsNow.collectAsState()
             // Wave 5 shared Library order/history (also provided through AppLocals by the shell) and speed-dial removals.
             val libraryOrder = remember(dataDir) { desktop.data.LibraryOrder.open(dataDir) }
-            val historyData = remember(database) { database?.let { desktop.data.DatabaseHistory(it) } }
+            val historyData = remember(database) {
+                database?.let { db ->
+                    desktop.data.DatabaseHistory(
+                        db,
+                        onRemoved = { events -> sync.get()?.playsRemoved(events) },
+                        onRestored = { events, songs -> sync.get()?.playsRestored(events, songs) },
+                    )
+                }
+            }
             val libraryPrefs = remember(dataDir) {
                 prefsContext.getSharedPreferences(desktop.data.LibraryOrder.PREFS, android.content.Context.MODE_PRIVATE)
             }

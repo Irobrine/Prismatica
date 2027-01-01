@@ -74,9 +74,10 @@ class BackupActions(
 
 /** The desktop's words for backing up (phone strings where they fit, else `d_` ones). */
 object BackupWords {
-    /** The parts a computer backs up (downloads stay on the phone), in the phone's order. */
+    /** The parts a computer backs up, in the phone's order. */
     val PARTS = listOf(
-        BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.SCANS, BackupPart.ACCOUNTS, BackupPart.VOCAL_STEMS,
+        BackupPart.SETTINGS, BackupPart.LIBRARY, BackupPart.HISTORY, BackupPart.SCANS, BackupPart.ACCOUNTS, BackupPart.DOWNLOADS,
+        BackupPart.VOCAL_STEMS,
     )
     /** The parts a restore can bring: a phone backup's finished downloads are copied into this computer's downloads. */
     val RESTORE_PARTS = listOf(

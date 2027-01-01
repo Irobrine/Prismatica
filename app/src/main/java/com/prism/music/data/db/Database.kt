@@ -169,6 +169,7 @@ data class HeatmapEntity(
  * own choices for the song. One row a song that was looked at: [videoId] null means no loop, [why] says which rule said
  * so (shown in diagnostics); a row is asked again once it is old ([checkedAt]) unless the listener chose something.
  */
+@Serializable
 @Entity(tableName = "canvas_clips")
 data class CanvasClipEntity(
     @PrimaryKey val songId: String,
@@ -905,6 +906,22 @@ interface CanvasClipDao {
 
     @Query("SELECT COUNT(*) FROM canvas_clips WHERE videoId IS NOT NULL")
     suspend fun count(): Int
+
+    @Query("SELECT * FROM canvas_clips ORDER BY songId")
+    suspend fun all(): List<CanvasClipEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAll(rows: List<CanvasClipEntity>)
+
+    @Query("DELETE FROM canvas_clips")
+    suspend fun clearAll()
+
+    /** A restored library's Canvas picks, in place of these ([Backup.readPendingCanvasClips]). */
+    @Transaction
+    suspend fun replaceAll(rows: List<CanvasClipEntity>) {
+        clearAll()
+        if (rows.isNotEmpty()) putAll(rows)
+    }
 }
 
 @Dao

@@ -287,7 +287,8 @@ class PhoneUsbTransfer(
                     )
                 }
             }
-            if (plans.isEmpty() && !backupManifestFile.isFile) {
+            if (plans.isEmpty()) {
+                // Deletions or changed manifest metadata only: fetch the fresh manifest and stage the current cache.
                 fetchBundle(adbPath, device.serial, authority, emptyList(), 0L, remoteByName, onManifest, onEntryStart, onBytes, onEntryDone)
             }
         } finally {
@@ -577,7 +578,7 @@ class PhoneUsbTransfer(
 
     companion object {
         val DEFAULT_AUTHORITIES = listOf("com.prismatica.music.transfer", "com.prism.music.transfer", "com.prismatica.music.dev.transfer")
-        private const val MANIFEST_MAX = 32L * 1024 * 1024
+        private const val MANIFEST_MAX = 128L * 1024 * 1024
         private const val MAX_ENTRY = 4L * 1024 * 1024 * 1024
         private const val MAX_NAME_BYTES = 4096
         private const val SPACE_RESERVE_BYTES = 128L * 1024 * 1024

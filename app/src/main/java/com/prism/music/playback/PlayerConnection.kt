@@ -349,6 +349,14 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         updateShift()
     }
 
+    /** Incoming sync changes: the playing song's saved offset is read again from its file and applied (main thread). */
+    fun reloadLyricOffset() {
+        scope.launch {
+            _lyricOffset.value = offsetKey()?.let { c.lyricOffsets.getLong(it, 0L) } ?: 0L
+            updateShift()
+        }
+    }
+
     /** Drops the saved audio offset of a song that isn't playing, after its lyrics were timed anew. */
     fun forgetLyricOffset(songId: String) {
         if (!c.lyricOffsets.contains(songId)) return

@@ -8,6 +8,7 @@ import com.prism.music.data.model.Song
 import com.prism.music.data.prefs.BehaviorPrefs
 import desktop.player.PlayerController
 import desktop.player.PlayerState
+import desktop.player.QueueSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,8 +26,9 @@ import java.util.concurrent.TimeUnit
  *   ([HistoryPause.keepsPlay]: heard at least the "counts as played" time, 10 s unless changed, history not paused,
  *   not a podcast episode), with the time it ended and how long it was heard;
  * - as each song starts (history not paused) it is saved in `songs` with its "last played" time, as the phone's
- *   LibraryRepository.recordPlayed does, so History can show it.
- * Not yet on the desktop: the queue kind as the play's `source` (null here) and taste exclusions (`excluded` false).
+ *   LibraryRepository.recordPlayed does, so History can show it;
+ * - each play carries its queue kind as `source` (and "smart" / "dj", as the phone's sourceOf) and whether it was out of
+ *   taste ([excluded]), set when the song started, so sync passes the attribution on to the other devices.
  *
  * Writes go one at a time on a thread of their own, each one transaction ([DesktopDatabase.write]); while a phone's
  * library is being swapped in they wait and then go to the new database. [close] writes the song still on and waits
@@ -41,11 +43,15 @@ class PlayHistory(
     private val now: () -> Long = System::currentTimeMillis,
     /** A play was written (with its song's row): sync records it for the other devices (desktop.sync.DesktopSync). */
     private val onPlay: (PlayEventEntity, com.prism.music.data.db.SongEntity?) -> Unit = { _, _ -> },
+    /** Whether a play of [song] from [source] is left out of taste (the phone's Exclusions.outOfTaste). */
+    private val excluded: (Song, QueueSource) -> Boolean = { _, _ -> false },
 ) : AutoCloseable {
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "prism-history").apply { isDaemon = true } }
 
     private var tracked: Song? = null
     private var trackedKey = 0L
+    private var trackedSource: String? = null
+    private var trackedExcluded = false
     private var heardMs = 0L
     /** When the song started being heard (elapsed clock), or -1 while it isn't. */
     private var heardSince = -1L
@@ -67,7 +73,14 @@ class PlayHistory(
             flush()
             tracked = song
             trackedKey = s.playKey
-            if (song != null) started(song)
+            if (song != null) {
+                trackedSource = sourceOf(s)
+                trackedExcluded = excluded(song, s.queueSource)
+                started(song)
+            } else {
+                trackedSource = null
+                trackedExcluded = false
+            }
         }
         if (song != null && s.playing && !s.buffering && !s.skipping) heardSince = t
     }
@@ -79,13 +92,25 @@ class PlayHistory(
     private fun step(t: Long): Long =
         (t - heardSince).coerceAtMost(tracked?.durationSec?.takeIf { it > 0 }?.times(1000L) ?: LONGEST_STEP_MS)
 
+    /** The play's `source` as the phone names it: "dj", "smart", or the queue's kind, or null for no queue source. */
+    private fun sourceOf(s: PlayerState): String? = when {
+        s.djOn -> "dj"
+        s.index >= 0 && s.index in s.smartPicks -> "smart"
+        s.queueSource == QueueSource.NONE -> null
+        else -> s.queueSource.kind.name.lowercase()
+    }
+
     /** Writes the song that was on, if the phone's rule keeps it, and starts counting from nothing. */
     private fun flush() {
         val song = tracked ?: return
+        val source = trackedSource
+        val excluded = trackedExcluded
+        trackedSource = null
+        trackedExcluded = false
         val ms = heardMs
         heardMs = 0
         if (!HistoryPause.keepsPlay(prefs(), ms, song.isEpisode, now())) return
-        val event = PlayEventEntity(songId = song.id, timestamp = now(), playedMs = ms, source = null, excluded = false)
+        val event = PlayEventEntity(songId = song.id, timestamp = now(), playedMs = ms, source = source, excluded = excluded)
         write("play of ${song.id}") { db ->
             // The song's row first, so History's join finds it even if the start's write was missed.
             if (db.songs().get(song.id) == null) db.songs().upsert(song.toEntity())

@@ -38,8 +38,13 @@ class MusicVideos(
     dir: File,
     private val scope: CoroutineScope,
     private val settings: () -> AppSettings,
+    /** Where the video lag measurements are kept; the app passes `<data>/prefs/video_sync.json`, tests keep the default. */
+    videoSyncFile: File = File(dir, "video_sync.json"),
 ) {
-    val sync = DesktopVideoSync(http, resolver, File(dir.apply { mkdirs() }, "video_sync.json"), scope)
+    val sync = run {
+        dir.mkdirs()
+        DesktopVideoSync(http, resolver, videoSyncFile.apply { parentFile?.mkdirs() }, scope)
+    }
 
     /** Where the video shows while [mode] is on. */
     enum class Where { PLAYER, FULL_WINDOW, SMALL_WINDOW }

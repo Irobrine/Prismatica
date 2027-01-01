@@ -85,6 +85,10 @@ class BackupPartsTest {
         DesktopParts.PREFS_HOME.forEach { (name, dir) ->
             assertTrue("$name in $dir", dir == "prefs" || dir == "looks" || dir == "canvas")
             assertTrue("$name has no phone part", PhoneParts.prefsPart(name) != null)
+            assertTrue(
+                "$name has no PHONE_KINDS or MIXED_PHONE_PREFS mapping",
+                name in DesktopParts.PHONE_KINDS || name in DesktopParts.MIXED_PHONE_PREFS,
+            )
         }
         DesktopParts.PHONE_KINDS.keys.forEach { assertTrue("$it has no prefs home", it in DesktopParts.PREFS_HOME) }
         DesktopParts.MIXED_PHONE_PREFS.forEach { assertTrue("$it has no prefs home", it in DesktopParts.PREFS_HOME) }
@@ -111,25 +115,35 @@ class BackupPartsTest {
         for (bad in listOf("../x", "files/../../x", "/files/x", "files\\x", "C:/x", "files//x", "files/./x", "files/x.", "shared_prefs/a/b.xml")) {
             assertFalse(bad, BackupRestore.takes(bad, all))
         }
-        assertFalse(BackupRestore.takes("files/downloads/a.m4a", all + BackupPart.DOWNLOADS))
-        // The phone's Media3 cache and download metadata are read for the desktop's own download store.
+        // The phone's Downloads files and preferences travel with Downloads (imported and kept for the phone).
+        assertTrue(BackupRestore.takes("files/downloads/a.m4a", all + BackupPart.DOWNLOADS))
         assertTrue(BackupRestore.takes("databases/exoplayer_internal.db", all + BackupPart.DOWNLOADS))
         assertTrue(BackupRestore.takes("files/downloads/0/12.0.34.v3.exo", all + BackupPart.DOWNLOADS))
         assertTrue(BackupRestore.takes("files/downloads/1a2b.uid", all + BackupPart.DOWNLOADS))
         assertTrue(BackupRestore.takes("shared_prefs/download_formats.xml", all + BackupPart.DOWNLOADS))
+        assertTrue(BackupRestore.takes("shared_prefs/download_failures.xml", all + BackupPart.DOWNLOADS))
         assertFalse(BackupRestore.takes("files/downloads/0/12.0.34.v3.exo", all))
         assertFalse(BackupRestore.takes("databases/exoplayer_internal.db", all))
         assertFalse(BackupRestore.takes("shared_prefs/download_formats.xml", all))
         assertFalse(BackupRestore.takes("shared_prefs/lastfm.xml", all))
+        // The phone's scan media index is kept for the phone under Scan results (never restored into live data).
+        assertTrue(BackupRestore.takes("files/scan_files.json", all + BackupPart.SCANS))
+        assertFalse(BackupRestore.takes("files/scan_files.json", all))
         assertFalse(BackupRestore.takes("files/library/prism.json", all - BackupPart.LIBRARY))
         assertTrue(BackupRestore.takes("desktop/prefs/exclusions.json", all))
         assertFalse(BackupRestore.takes("desktop/prefs/exclusions.json", all - BackupPart.HISTORY))
         assertTrue(BackupRestore.takes("desktop/backdrops/photo.jpg", all))
         assertFalse(BackupRestore.takes("desktop/somewhere/else.txt", all))
-        // The duplicate songs database travels with History and Scan results.
+        // Custom Looks and schedules travel as live files, never as desktop preference maps.
+        assertFalse(BackupRestore.takes("desktop/looks/my-one.json", all))
+        assertFalse(BackupRestore.takes("desktop/looks/schedule.json", all))
+        assertTrue(BackupRestore.takes("files/looks/my-one.json", all))
+        // The duplicate songs database travels with History and Scan results, with any of its logs.
         assertTrue(BackupRestore.takes("databases/prism_dedup.db", all))
         assertTrue(BackupRestore.takes("databases/prism_dedup.db", setOf(BackupPart.SCANS)))
         assertTrue(BackupRestore.takes("databases/prism_dedup.db-wal", setOf(BackupPart.HISTORY)))
+        assertTrue(BackupRestore.takes("databases/prism_dedup.db-journal", setOf(BackupPart.HISTORY)))
+        assertTrue(BackupRestore.takes("databases/prism.db-journal", setOf(BackupPart.SCANS)))
         assertFalse(BackupRestore.takes("databases/prism_dedup.db", all - BackupPart.HISTORY - BackupPart.SCANS))
     }
 

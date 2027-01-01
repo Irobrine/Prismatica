@@ -42,7 +42,9 @@ class KeptPlaylists(
     /** Keeps [id] from now on (its songs come down with [sync]), or stops, leaving its downloads as they are. */
     fun set(id: String, keep: Boolean) {
         val key = PlaylistDownloads.keepKey(id)
+        val was = key in kept()
         setKept(key, keep)
+        if (was != keep) com.prism.music.sync.SyncSignal.changed()
         // Asked to keep it: all of it, what was deleted before included.
         synchronized(lock) { reads.edit().remove(DELETED + key).remove(key).apply() }
     }
@@ -54,6 +56,7 @@ class KeptPlaylists(
         stops.incrementAndGet()
         val lists = kept()
         lists.forEach { setKept(it, false) }
+        if (lists.isNotEmpty()) com.prism.music.sync.SyncSignal.changed()
         synchronized(lock) {
             val e = reads.edit()
             reads.all.keys.filter { it.startsWith(DELETED) }.forEach(e::remove)

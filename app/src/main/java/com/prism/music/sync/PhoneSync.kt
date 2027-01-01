@@ -237,6 +237,8 @@ class PhoneSync(
                         SyncKinds.FAVORITE_ARTIST -> c.artistPrefs.reload()
                         SyncKinds.EXCLUSION -> com.prism.music.data.foryou.Exclusions.reloadAll()
                         SyncKinds.DISLIKE -> c.library.dislikedIds.value = prefs(DISLIKES).getStringSet("ids", emptySet()).orEmpty().toSet()
+                        SyncKinds.BEST_PART -> c.bestParts.reload()
+                        SyncKinds.LYRIC_OFFSET -> c.player.reloadLyricOffset()
                     }
                 },
             )

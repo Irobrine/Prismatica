@@ -150,7 +150,9 @@ class KeptPlaylists(private val c: AppContainer) {
     /** Keeps [id] from now on, starting with what it has now (or stops, leaving its downloads as they are). */
     fun set(id: String, keep: Boolean) {
         val key = PlaylistDownloads.keepKey(id)
+        val was = key in kept()
         c.settings.setKeptPlaylist(key, keep)
+        if (was != keep) com.prism.music.sync.SyncSignal.changed()
         // Asked to keep it: all of it, what was deleted before included.
         synchronized(deletedLock) { reads.edit().remove(DELETED + key).apply() }
         if (keep) c.scope.launch(Dispatchers.IO) { runCatching { sync(key, now = true) } }
@@ -161,6 +163,7 @@ class KeptPlaylists(private val c: AppContainer) {
         stops++
         val lists = kept()
         lists.forEach { c.settings.setKeptPlaylist(it, false) }
+        if (lists.isNotEmpty()) com.prism.music.sync.SyncSignal.changed()
         if (lists.isEmpty()) return
         synchronized(deletedLock) {
             val e = reads.edit()

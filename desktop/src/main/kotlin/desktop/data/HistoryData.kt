@@ -6,6 +6,7 @@ import com.prism.music.data.db.HistoryRow
 import com.prism.music.data.db.PlayEventEntity
 import com.prism.music.data.db.PlayedSongNames
 import com.prism.music.data.db.PrismDatabase
+import com.prism.music.data.db.SongEntity
 import com.prism.music.data.db.toEntity
 import com.prism.music.data.model.Song
 import com.prism.music.tr
@@ -62,8 +63,16 @@ interface HistoryData {
 /** Convenience alias for [HistoryData.Removed], matching the phone's HistoryRemoval.Removed. */
 typealias HistoryRemoved = HistoryData.Removed
 
-/** This computer's plays in [database] (`play_events`), the phone's History: live rows, search and transactional undo. */
-class DatabaseHistory(private val database: DesktopDatabase) : HistoryData {
+/**
+ * This computer's plays in [database] (`play_events`), the phone's History: live rows, search and transactional undo.
+ * [onRemoved] and [onRestored] run after the database transaction has finished (never inside its lock), as the phone's
+ * HistoryRemoval tells sync: plays removed here go on the other devices too, and Undo writes them again.
+ */
+class DatabaseHistory(
+    private val database: DesktopDatabase,
+    private val onRemoved: (List<PlayEventEntity>) -> Unit = {},
+    private val onRestored: (List<PlayEventEntity>, Map<String, SongEntity>) -> Unit = { _, _ -> },
+) : HistoryData {
     override val canRemove: Boolean get() = true
 
     override fun rows(limit: Int, minMs: Long): Flow<List<HistoryRow>> =
@@ -87,18 +96,24 @@ class DatabaseHistory(private val database: DesktopDatabase) : HistoryData {
     override suspend fun remove(ids: Collection<Long>): HistoryData.Removed? {
         if (ids.isEmpty()) return null
         val list = ids.distinct()
-        return withContext(Dispatchers.IO) {
+        val removed = withContext(Dispatchers.IO) {
             runCatching { database.write { db -> removeInDb(db, list) } }.getOrNull()
         }
+        if (removed != null) runCatching { onRemoved(removed.events) }
+        return removed
     }
 
-    override suspend fun removeAllOfSong(songId: String): HistoryData.Removed? = withContext(Dispatchers.IO) {
-        runCatching {
-            database.write { db ->
-                val ids = db.plays().idsOfSong(songId)
-                if (ids.isEmpty()) null else removeInDb(db, ids)
-            }
-        }.getOrNull()
+    override suspend fun removeAllOfSong(songId: String): HistoryData.Removed? {
+        val removed = withContext(Dispatchers.IO) {
+            runCatching {
+                database.write { db ->
+                    val ids = db.plays().idsOfSong(songId)
+                    if (ids.isEmpty()) null else removeInDb(db, ids)
+                }
+            }.getOrNull()
+        }
+        if (removed != null) runCatching { onRemoved(removed.events) }
+        return removed
     }
 
     private suspend fun removeInDb(db: PrismDatabase, list: List<Long>): HistoryData.Removed? {
@@ -117,13 +132,23 @@ class DatabaseHistory(private val database: DesktopDatabase) : HistoryData {
         return HistoryData.Removed(events, before)
     }
 
-    override suspend fun restore(removed: HistoryData.Removed) = withContext(Dispatchers.IO) {
-        database.write { db ->
-            db.plays().reinsert(removed.events)
-            for ((songId, at) in removed.lastPlayed) {
-                val now = db.songs().get(songId)?.lastPlayed ?: continue
-                if (at > now) db.songs().touch(songId, at)
+    override suspend fun restore(removed: HistoryData.Removed) {
+        withContext(Dispatchers.IO) {
+            database.write { db ->
+                db.plays().reinsert(removed.events)
+                for ((songId, at) in removed.lastPlayed) {
+                    val now = db.songs().get(songId)?.lastPlayed ?: continue
+                    if (at > now) db.songs().touch(songId, at)
+                }
             }
+        }
+        runCatching {
+            val songs = withContext(Dispatchers.IO) {
+                database.read { db ->
+                    removed.events.map { it.songId }.distinct().chunked(CHUNK).flatMap { db.songs().getAll(it) }.associateBy { it.id }
+                }
+            }
+            onRestored(removed.events, songs)
         }
     }
 

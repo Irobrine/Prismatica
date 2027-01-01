@@ -167,11 +167,12 @@ class DesktopBackupTest {
         for (n in listOf("files/library/prism.json", "files/rewind/2025.json")) {
             assertEquals(n, phoneZip.getValue(n), File(b, "phone/$n").readBytes().toList())
         }
-        // Never kept as phone files: the phone's raw download cache (only finished audio is imported), the other
-        // accounts' keys, Discord's sign-in, the old settings store, and prefs the desktop keeps itself.
-        for (n in listOf("files/downloads", "files/account", "files/datastore", "shared_prefs/lastfm.xml", "shared_prefs/discord.xml", "shared_prefs/download_skips.xml", "shared_prefs/artist_prefs.xml")) {
+        // Never kept as phone files: the other accounts' keys, Discord's sign-in, the old settings store, and prefs the
+        // desktop keeps itself. The phone's download files and other Downloads prefs are now kept for the phone.
+        for (n in listOf("files/account", "files/datastore", "shared_prefs/lastfm.xml", "shared_prefs/discord.xml", "shared_prefs/download_skips.xml", "shared_prefs/artist_prefs.xml")) {
             assertFalse(n, File(b, "phone/$n").exists())
         }
+        assertTrue(File(b, "phone/files/downloads/ddddddddddd.m4a").isFile)
         assertFalse(File(b, "phone/files/library/tags.json").exists())
         // The settings, and the sign-in for the sealed store.
         val s = settingsOf(b)

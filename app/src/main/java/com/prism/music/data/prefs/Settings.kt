@@ -4444,20 +4444,33 @@ class SettingsRepository(
 
     /**
      * Puts a backup's settings in place: those of the parts it holds replace what's here ([settings]: every setting but
-     * the sign-in; [accounts]: the sign-in), the rest stay as they are.
+     * the sign-in; [accounts]: the sign-in), the rest stay as they are. [keepMissing] (a desktop-made backup) keeps this
+     * phone's own settings the backup doesn't mention instead of replacing the whole set.
+     *
+     * The desktop's own `desktop_*` settings live beside the phone's in its backup, but are never imported here.
      */
-    suspend fun fromBackup(values: Map<String, String>, settings: Boolean, accounts: Boolean) = editNow { p ->
-        p.asMap().keys.filter { k -> if (k.name in accountKeys) accounts else settings }.forEach { k ->
+    suspend fun fromBackup(values: Map<String, String>, settings: Boolean, accounts: Boolean, keepMissing: Boolean = false) = editNow { p ->
+        val incoming = values.filterKeys { !it.startsWith("desktop_") }
+        val replaced = incoming.keys.filter { name -> if (name in accountKeys) accounts else settings }.toSet()
+        p.asMap().keys.filter { k ->
+            val name = k.name
+            when {
+                name in accountKeys -> if (!accounts) false else !keepMissing || name in replaced
+                // The desktop's own settings don't belong on the phone: strip any and ignore the backup's.
+                name.startsWith("desktop_") -> settings
+                else -> if (!settings) false else !keepMissing || name in replaced
+            }
+        }.forEach { k ->
             @Suppress("UNCHECKED_CAST") p.remove(k as Preferences.Key<Any>)
         }
-        values.forEach { (name, tagged) ->
+        incoming.forEach { (name, tagged) ->
             if (if (name in accountKeys) !accounts else !settings) return@forEach
             BackupValue.put(p, name, tagged)
         }
         // 1.8.9.6 (I274): a backup without Smart Downloads' answer must not turn it on at the next start. Only backups from
         // before 1.8.1.1 lack it (newer ones carry the "decided" flag); Home asks about Smart Downloads instead.
         // [keepSmartDownloads] is for installs that were using the old default, not for a restore.
-        if (settings && "smart_downloads" !in values) p[smartDownloadsKept] = true
+        if (settings && "smart_downloads" !in incoming) p[smartDownloadsKept] = true
     }
 
     /**

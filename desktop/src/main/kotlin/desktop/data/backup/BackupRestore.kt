@@ -1,17 +1,23 @@
 package desktop.data.backup
 
+import androidx.datastore.preferences.SecretKeys
+import androidx.datastore.preferences.core.PreferencesSerializer
 import com.prism.music.R
 import com.prism.music.data.BackupCrypto
 import com.prism.music.data.TransferEntry
 import com.prism.music.data.db.PrismDatabase
+import com.prism.music.data.prefs.BackupValue
 import com.prism.music.tr
 import desktop.data.DesktopDatabase
 import desktop.data.NotADatabaseException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import okio.buffer
+import okio.source
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -170,7 +176,8 @@ object BackupRestore {
                 val max = when (e.name) {
                     PhoneBackup.SETTINGS_ENTRY -> limits.settings
                     PhoneBackup.DB_ENTRY, PhoneBackup.DEDUP_DB_ENTRY -> limits.database
-                    PhoneBackup.WAL_ENTRY, PhoneBackup.DEDUP_WAL_ENTRY -> limits.wal
+                    PhoneBackup.WAL_ENTRY, PhoneBackup.DEDUP_WAL_ENTRY,
+                    PhoneBackup.JOURNAL_ENTRY, PhoneBackup.DEDUP_JOURNAL_ENTRY -> limits.wal
                     PhoneDownloads.EXO_DB -> limits.database
                     PhoneDownloads.EXO_DB_WAL, PhoneDownloads.EXO_DB_JOURNAL -> limits.wal
                     else -> limits.file
@@ -221,7 +228,7 @@ object BackupRestore {
             val desktopMade = manifest.app == DesktopBackup.APP
             if (manifest.integrity > 1) throw refused()
             // What's taken, by name; anything else in the zip is passed over unread (the phone does the same).
-            val taken = z.entries().asSequence().filter { !it.isDirectory && takes(it.name, parts, split) }.toList()
+            val taken = z.entries().asSequence().filter { !it.isDirectory && takes(it.name, parts, split, manifest.parts == null) }.toList()
             val names = taken.map { it.name }
             if (names.size != names.toSet().size) throw refused()
             val zipDir = File(into, "zip").apply { mkdirs() }
@@ -230,7 +237,8 @@ object BackupRestore {
                 val max = when (e.name) {
                     PhoneBackup.SETTINGS_ENTRY -> limits.settings
                     PhoneBackup.DB_ENTRY, PhoneBackup.DEDUP_DB_ENTRY -> limits.database
-                    PhoneBackup.WAL_ENTRY, PhoneBackup.DEDUP_WAL_ENTRY -> limits.wal
+                    PhoneBackup.WAL_ENTRY, PhoneBackup.DEDUP_WAL_ENTRY,
+                    PhoneBackup.JOURNAL_ENTRY, PhoneBackup.DEDUP_JOURNAL_ENTRY -> limits.wal
                     PhoneDownloads.EXO_DB -> limits.database
                     PhoneDownloads.EXO_DB_WAL, PhoneDownloads.EXO_DB_JOURNAL -> limits.wal
                     else -> limits.file
@@ -261,7 +269,9 @@ object BackupRestore {
                 parts = BackupPart.entries.filter { it in parts }.map { it.name },
                 desktopMade = desktopMade,
                 database = (BackupPart.HISTORY in parts || BackupPart.SCANS in parts) && File(zipDir, PhoneBackup.DB_ENTRY).isFile,
-                accounts = BackupPart.ACCOUNTS in parts,
+                // A whole pre-1.7.8 backup carrying only the settings store has no sign-in values to take: keep this
+                // computer's sign-in rather than reading it as "signed out".
+                accounts = BackupPart.ACCOUNTS in parts && File(zipDir, PhoneBackup.SETTINGS_ENTRY).isFile,
                 createdAt = manifest.createdAt, versionName = manifest.versionName.take(40),
                 splitScans = split,
             )
@@ -283,15 +293,21 @@ object BackupRestore {
     private fun build(zipDir: File, into: File, staged: Staged, manifestDownloads: List<com.prism.music.data.model.Song>) {
         val parts = staged.partSet
         val split = staged.splitScans
-        File(zipDir, PhoneBackup.SETTINGS_ENTRY).takeIf { it.isFile }?.let { f ->
-            runCatching { JSON.decodeFromString(VALUES, f.readText()) }.getOrElse { throw refused(it) }
-            f.copyTo(File(into, PhoneBackup.SETTINGS_ENTRY))
+        val settingsEntry = File(zipDir, PhoneBackup.SETTINGS_ENTRY).takeIf { it.isFile }
+        if (settingsEntry != null) {
+            runCatching { JSON.decodeFromString(VALUES, settingsEntry.readText()) }.getOrElse { throw refused(it) }
+            settingsEntry.copyTo(File(into, PhoneBackup.SETTINGS_ENTRY))
+        } else if (BackupPart.SETTINGS in parts) {
+            // A whole backup from before 1.7.8 may carry only the settings store's protobuf. Read its non-secret
+            // values as the phone's settings.json so a legacy backup restores its settings on the computer too.
+            stageLegacySettings(zipDir, into)
         }
         if (staged.database) {
             val dir = File(into, "db").apply { mkdirs() }
             val db = File(dir, "prism.db")
             File(zipDir, PhoneBackup.DB_ENTRY).copyTo(db)
             File(zipDir, PhoneBackup.WAL_ENTRY).takeIf { it.isFile }?.copyTo(DesktopDatabase.sidecar(db, "-wal"))
+            File(zipDir, PhoneBackup.JOURNAL_ENTRY).takeIf { it.isFile }?.copyTo(DesktopDatabase.sidecar(db, "-journal"))
             prepareDatabase(db, dir)
         }
         // The duplicate songs database (the phone's phone part split its tables like ours); kept beside prism.db,
@@ -300,8 +316,9 @@ object BackupRestore {
             val dir = File(into, "db").apply { mkdirs() }
             val dst = File(dir, "prism_dedup.db")
             val wal = File(zipDir, PhoneBackup.DEDUP_WAL_ENTRY).takeIf { it.isFile }
+            val journal = File(zipDir, PhoneBackup.DEDUP_JOURNAL_ENTRY).takeIf { it.isFile }
             try {
-                DedupBackup.prepareFrom(src, wal, dst)
+                DedupBackup.prepareFrom(src, wal, dst, journal)
             } catch (e: DedupDatabaseTooNewException) {
                 throw PhoneBackupException(tr(R.string.that_backup_is_from_a_newer), e)
             } catch (e: InvalidDedupDatabaseException) {
@@ -328,6 +345,14 @@ object BackupRestore {
                 runCatching { BackupLibrary.videoSongs(f.readText()) }.getOrElse { throw refused(it) }
                 f.copyTo(File(lib, "video_songs.json"))
             }
+            File(zipDir, BackupLibrary.VOCAB_BOOKMARKS_ENTRY).takeIf { it.isFile }?.let { f ->
+                runCatching { BackupLibrary.vocabBookmarks(f.readText()) }.getOrElse { throw refused(it) }
+                f.copyTo(File(lib, "vocab_bookmarks.json"))
+            }
+            File(zipDir, BackupLibrary.CANVAS_CLIPS_ENTRY).takeIf { it.isFile }?.let { f ->
+                runCatching { BackupLibrary.canvasClips(f.readText()) }.getOrElse { throw refused(it) }
+                f.copyTo(File(lib, "canvas_clips.json"))
+            }
         }
         // The desktop's preference files: its own copies when the backup was made here, else read from the phone's.
         val prefs = File(into, "prefs")
@@ -335,7 +360,7 @@ object BackupRestore {
         File(zipDir, DesktopBackup.DESKTOP).takeIf { it.isDirectory }?.let { d ->
             for (dir in DesktopParts.PREFS_DIRS) File(d, dir).listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }.forEach { f ->
                 val name = f.name.removeSuffix(".json")
-                if (dir == "canvas" && name !in DesktopParts.CANVAS_PREFS) return@forEach
+                if (!DesktopBackup.isPrefFile(dir, name)) return@forEach
                 if (PhoneParts.prefsPart(name, split) !in parts) return@forEach
                 runCatching { JSON.decodeFromString(VALUES, f.readText()) }.getOrElse { throw refused(it) }
                 File(prefs, "$dir/${f.name}").also { it.parentFile.mkdirs(); f.copyTo(it) }
@@ -352,21 +377,12 @@ object BackupRestore {
             val name = f.name.removeSuffix(".xml")
             val part = PhoneParts.partOf("shared_prefs/${f.name}", split)
             if (part !in parts) return@forEach
-            // Downloads' preferences are read by the download importer; none is kept for the phone.
-            if (part == BackupPart.DOWNLOADS && name !in DesktopParts.PREFS_HOME) return@forEach
             if (name == "playlist_covers") {
                 // A desktop-made backup's covers come from its own desktop/covers folder (restored above as own/).
                 if (!staged.desktopMade) stageCovers(zipDir, into, f)
                 return@forEach
             }
             val values = runCatching { f.inputStream().use { AndroidPrefs.read(it) } }.getOrElse { throw refused(it) }
-            if (name == "milestones") {
-                // Desktop Replay keeps its milestones at the data folder's root (milestones.json); the phone's file
-                // stays kept for the phone too.
-                stageLive(into, "milestones.json", JSON.encodeToString(VALUES, AndroidPrefs.toDesktop(values)).toByteArray())
-                File(into, "phone/${PhoneParts.SHARED_PREFS}${f.name}").also { it.parentFile.mkdirs(); f.copyTo(it) }
-                return@forEach
-            }
             val home = DesktopParts.PREFS_HOME[name]
             if (home == null) {
                 // Not one the desktop keeps itself: kept as it came, for the phone.
@@ -386,15 +402,20 @@ object BackupRestore {
         if (files.isDirectory) files.walkTopDown().filter { it.isFile }.forEach { f ->
             val rel = PhoneParts.FILES_DIR + f.relativeTo(files).invariantSeparatorsPath
             if (rel == BackupLibrary.TAGS_ENTRY || rel == BackupLibrary.TRANSITIONS_ENTRY ||
-                rel == BackupLibrary.BLENDS_ENTRY || rel == BackupLibrary.VIDEO_SONGS_ENTRY
+                rel == BackupLibrary.BLENDS_ENTRY || rel == BackupLibrary.VIDEO_SONGS_ENTRY ||
+                rel == BackupLibrary.VOCAB_BOOKMARKS_ENTRY || rel == BackupLibrary.CANVAS_CLIPS_ENTRY
             ) return@forEach
-            if (rel == "files/scan_files.json") return@forEach
-            // The cache spans the importer just turned into the desktop's own downloads aren't kept as phone files.
-            if (PhoneParts.partOf(rel, split) == BackupPart.DOWNLOADS) return@forEach
+            if (rel == "files/datastore/prism_settings.preferences_pb" || rel == "files/datastore") return@forEach
             val live = liveTarget(rel)
-            val ownHandled = rel.startsWith("files/backdrops/") || rel.startsWith("files/covers/") || rel == "files/backdrops" || rel == "files/covers"
-            if (staged.desktopMade && ownHandled) return@forEach // the desktop's own folder (own/) restores these
             val putLive = live != null && (!staged.desktopMade || rel in liveMarker)
+            val ownHandled = rel.startsWith("files/backdrops/") || rel.startsWith("files/covers/") ||
+                rel == "files/backdrops" || rel == "files/covers"
+            if (staged.desktopMade && ownHandled) return@forEach // the desktop's own folder (own/) restores these
+            // A desktop-made backup's imports/ and soundproof/ also live in own/; its kept phone copies (not marked
+            // live) still stay under phone/ for the phone.
+            val ownAlsoLive = rel == "files/imports" || rel.startsWith("files/imports/") ||
+                rel == "files/soundproof" || rel.startsWith("files/soundproof/")
+            if (staged.desktopMade && ownAlsoLive && putLive) return@forEach
             if (putLive) stageLiveFile(into, live!!, f)
             if (rel.startsWith("files/stems/")) return@forEach // the stems live in sing/stems; no second copy
             // The Prism Account travels in the live account folder; never a second phone copy. (A desktop-made
@@ -403,6 +424,8 @@ object BackupRestore {
             // A desktop-made backup restores the live copies into live/, not into a kept phone copy (unless the live
             // marker says this entry wasn't one of them, as in older backups that kept it only under phone/).
             if (staged.desktopMade && putLive) return@forEach
+            // Downloads files (raw phone cache, saved canvas, enhanced audio) and scan_files.json have no desktop live
+            // target: they stay under phone/ for a phone round trip (Downloads audio is also imported separately).
             File(into, "phone/$rel").also { it.parentFile.mkdirs(); f.copyTo(it) }
         }
         // The desktop's own files (screen-background photos, its equalizer's headphone list, songs' loudness).
@@ -415,6 +438,31 @@ object BackupRestore {
                 from.copyRecursively(dest)
             }
         }
+    }
+
+    /**
+     * A pre-1.7.8 whole backup carried the settings store's own protobuf (never its sign-in here): its non-secret
+     * preferences become a staged `settings.json`, tagged as the phone does; false when the backup has no such file.
+     */
+    private fun stageLegacySettings(zipDir: File, into: File): Boolean {
+        val source = listOf(
+            File(zipDir, "files/datastore/prism_settings.preferences_pb"),
+            File(zipDir, "datastore/prism_settings.preferences_pb"),
+        ).firstOrNull { it.isFile } ?: return false
+        val prefs = try {
+            source.inputStream().source().buffer().use { buffered ->
+                runBlocking { PreferencesSerializer.readFrom(buffered) }
+            }
+        } catch (e: Throwable) {
+            throw refused(e)
+        }
+        val values = LinkedHashMap<String, String>()
+        for ((key, value) in prefs.asMap()) {
+            if (key.name in SecretKeys.NAMES) continue
+            BackupValue.tag(value)?.let { values[key.name] = it }
+        }
+        File(into, PhoneBackup.SETTINGS_ENTRY).writeText(JSON.encodeToString(VALUES, values))
+        return true
     }
 
     /** Where a phone backup's `files/...` entry lands in the desktop's data folder, or null when it stays phone-only. */
@@ -523,6 +571,7 @@ object BackupRestore {
             }
             DesktopDatabase.foldLog(db)
             DesktopDatabase.sidecar(db, "-shm").delete()
+            DesktopDatabase.sidecar(db, "-journal").delete()
         } catch (e: PhoneBackupException) {
             throw e
         } catch (e: Exception) {
@@ -545,29 +594,30 @@ object BackupRestore {
         if (m.app.isBlank() || m.bring) throw refused()
         if (m.format > PhoneBackup.FORMAT) throw PhoneBackupException(tr(R.string.that_backup_is_from_a_newer))
         val parts = m.parts?.mapNotNull { n -> BackupPart.entries.firstOrNull { it.name == n } }?.toSet()
-            ?: (BackupPart.entries.toSet() - setOf(BackupPart.VOCAL_STEMS, BackupPart.SCANS) - if (m.withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
+            ?: (BackupPart.entries.toSet() - setOf(BackupPart.VOCAL_STEMS) - if (m.withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
         return ReadManifest(m, parts, hash)
     }
 
     /** Whether the entry [name] is one the restore of [parts] takes. */
-    internal fun takes(name: String, parts: Set<BackupPart>, split: Boolean = true): Boolean {
+    internal fun takes(name: String, parts: Set<BackupPart>, split: Boolean = true, wholeLegacy: Boolean = false): Boolean {
         if (!safeName(name)) return false
+        if (wholeLegacy && (name == "files/datastore/prism_settings.preferences_pb" || name == "datastore/prism_settings.preferences_pb")) {
+            return true
+        }
         return when {
             name == PhoneBackup.MANIFEST || name == INTEGRITY -> false
             name == PhoneBackup.SETTINGS_ENTRY -> BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts
-            name == PhoneBackup.DB_ENTRY || name == PhoneBackup.WAL_ENTRY -> BackupPart.HISTORY in parts || BackupPart.SCANS in parts
-            name == PhoneBackup.DEDUP_DB_ENTRY || name == PhoneBackup.DEDUP_WAL_ENTRY -> BackupPart.HISTORY in parts || BackupPart.SCANS in parts
+            name == PhoneBackup.DB_ENTRY || name == PhoneBackup.WAL_ENTRY || name == PhoneBackup.JOURNAL_ENTRY ->
+                BackupPart.HISTORY in parts || BackupPart.SCANS in parts
+            name == PhoneBackup.DEDUP_DB_ENTRY || name == PhoneBackup.DEDUP_WAL_ENTRY || name == PhoneBackup.DEDUP_JOURNAL_ENTRY ->
+                BackupPart.HISTORY in parts || BackupPart.SCANS in parts
             name == PhoneDownloads.EXO_DB || name == PhoneDownloads.EXO_DB_WAL || name == PhoneDownloads.EXO_DB_JOURNAL ->
                 BackupPart.DOWNLOADS in parts
-            // The phone's own media index names its local files: never the computer's.
-            name == "files/scan_files.json" -> false
-            // The phone's Media3 download cache: only its spans and uid file are read (into the desktop's downloads).
-            name.startsWith(PhoneDownloads.PREFIX) ->
-                BackupPart.DOWNLOADS in parts && PhoneDownloads.isCacheEntry(name.removePrefix(PhoneDownloads.PREFIX))
-            // The download importer's own metadata; other Downloads preferences aren't used on the computer.
-            name.startsWith(PhoneDownloads.PREFS) && name.count { it == '/' } == 1 && name.endsWith(".xml") &&
-                name.removePrefix(PhoneDownloads.PREFS).removeSuffix(".xml") in PhoneDownloads.PREF_NAMES ->
-                BackupPart.DOWNLOADS in parts
+            // The phone's own media index names its local files: kept for the phone, never restored into desktop live data.
+            name == "files/scan_files.json" -> BackupPart.SCANS in parts
+            // The phone's Media3 download cache and finished files travel with Downloads (the importer reads the cache;
+            // the raw files stay kept for the phone).
+            name.startsWith(PhoneDownloads.PREFIX) -> BackupPart.DOWNLOADS in parts
             name.startsWith("${DesktopBackup.DESKTOP}/") -> {
                 val rest = name.removePrefix("${DesktopBackup.DESKTOP}/")
                 val top = rest.substringBefore('/')
@@ -579,7 +629,7 @@ object BackupRestore {
                     top in DesktopParts.PREFS_DIRS -> {
                         val pref = rest.substringAfter('/').removeSuffix(".json")
                         rest.count { it == '/' } == 1 && rest.endsWith(".json") &&
-                            (top != "canvas" || pref in DesktopParts.CANVAS_PREFS) &&
+                            DesktopBackup.isPrefFile(top, pref) &&
                             PhoneParts.prefsPart(pref, split) in parts
                     }
                     else -> false
@@ -587,10 +637,7 @@ object BackupRestore {
             }
             name.startsWith(PhoneParts.SHARED_PREFS) -> {
                 if (name.count { it == '/' } != 1 || !name.endsWith(".xml")) return false
-                val part = PhoneParts.partOf(name, split)
-                val prefName = name.removePrefix(PhoneParts.SHARED_PREFS).removeSuffix(".xml")
-                keeps(part, parts) ||
-                    (part == BackupPart.DOWNLOADS && BackupPart.DOWNLOADS in parts && prefName in DesktopParts.PREFS_HOME)
+                keeps(PhoneParts.partOf(name, split), parts)
             }
             name.startsWith(PhoneParts.FILES_DIR) ->
                 keeps(PhoneParts.partOf(name, split), parts) || keepsAccountFile(name, parts)
@@ -607,18 +654,17 @@ object BackupRestore {
         BackupPart.ACCOUNTS in parts && (rel == "files/account" || rel.startsWith("files/account/"))
 
     /**
-     * Whether a phone file of [part] is taken as a plain phone file. Downloads are handled by [PhoneDownloads] (only
-     * its cache spans and metadata are read) and the Accounts part's files are never taken: those are the Last.fm,
-     * Spotify and Prism Account connections, keys to those accounts, which the computer would have to keep in plain
-     * files. Only the YouTube Music sign-in comes over (sealed, from `settings.json`); the others are connected again on
-     * the computer.
+     * Whether a phone file of [part] is taken as a plain phone file (Downloads too, now kept for the phone as well as
+     * read by [PhoneDownloads]). The Accounts part's files are never taken: those are the Last.fm, Spotify and Prism
+     * Account connections, keys to those accounts, which the computer would have to keep in plain files. Only the
+     * YouTube Music sign-in comes over (sealed, from `settings.json`); the others are connected again on the computer.
      */
     private fun keeps(part: BackupPart?, parts: Set<BackupPart>) =
-        part != null && part != BackupPart.DOWNLOADS && part != BackupPart.ACCOUNTS && part in parts
+        part != null && part != BackupPart.ACCOUNTS && part in parts
 
     /** A plain relative path: no climbing out, no drive or root, no empty or odd segments. */
     internal fun safeName(name: String): Boolean {
-        if (name.isEmpty() || name.length > 512 || name.startsWith("/") || name.contains('\\') || name.contains(':')) return false
+        if (name.isEmpty() || name.length > 512 || name.startsWith("/") || name.contains('\\') || name.contains(':') || ".." in name) return false
         return name.split('/').all { s -> s.isNotEmpty() && s != "." && s != ".." && s.none { it.isISOControl() } && !s.endsWith(".") && !s.endsWith(" ") }
     }
 

@@ -1392,6 +1392,13 @@ class AppContainer(val app: Application) {
             val f = java.io.File(app.filesDir, "library/" + com.prism.music.data.blend.Blends.PENDING)
             if (f.isFile) blends.readPending(f)
         }
+        // Restored backup's vocabulary bookmarks and Canvas picks (they go with the Library), read in once.
+        scope.launch(Dispatchers.IO) {
+            runCatching { com.prism.music.data.Backup.readPendingVocabBookmarks(db, app.filesDir) }
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching { com.prism.music.data.Backup.readPendingCanvasClips(db, app.filesDir) }
+        }
         // GitHub #182: bringing the library over had starred every library song's artist; those come off once, unless the
         // account follows them. Retried on a later launch when the account's follows couldn't be asked for.
         whenOnScreen {

@@ -132,7 +132,7 @@ object DesktopParts {
         "lyric_offsets" to "prefs", "lyrics_choice" to "prefs", "lyrics_search_as" to "prefs", "lyrics_word_shift" to "prefs",
         "romanize_songs" to "prefs", "video_sync" to "prefs", "local_album_tags" to "prefs", "local_lengths" to "prefs",
         "local_no_art" to "prefs", "youtube_live" to "prefs", "snoozed_tracks" to "prefs", "snooze_play_counts" to "prefs",
-        "home_cards" to "prefs", "blend" to "prefs", "song_metadata" to "prefs", "playlist_added" to "prefs",
+        "home_cards" to "prefs", "milestones" to "prefs", "blend" to "prefs", "song_metadata" to "prefs", "playlist_added" to "prefs",
         "library_order" to "prefs", "liked_playlist" to "prefs", "recent_collections" to "prefs",
         // Scan results (SCANS): the desktop's own song scan reads the same prefs names; YouTube figures and the kept
         // playlists' read records are kept here too.
@@ -179,7 +179,14 @@ object DesktopParts {
      */
     val PHONE_KINDS: Map<String, Map<String, AndroidPrefs.Kind>> = mapOf(
         "for_you_feedback" to emptyMap(),
+        "for_you" to emptyMap(),
         "exclusions" to emptyMap(),
+        // Discover's weekly mixes/offers are text; which songs were tried are epoch milliseconds.
+        "discover" to mapOf(
+            "week:*" to AndroidPrefs.Kind.STRING,
+            "offered:*" to AndroidPrefs.Kind.STRING,
+            "tried:*" to AndroidPrefs.Kind.LONG,
+        ),
         "looks" to mapOf("seasons_ended" to AndroidPrefs.Kind.SET),
         "icon_style" to mapOf("like_star" to AndroidPrefs.Kind.BOOLEAN, "rounded" to AndroidPrefs.Kind.BOOLEAN),
         // The phone's HistoryImports and ImportReminders keys, each with its kind there.
@@ -187,7 +194,52 @@ object DesktopParts {
         "song_versions" to emptyMap(),
         "best_part_mine" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
         "dislikes" to mapOf("ids" to AndroidPrefs.Kind.SET),
+        "episode_progress" to emptyMap(),
         "episode_played" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        "lyric_offsets" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        "lyrics_choice" to emptyMap(),
+        "lyrics_search_as" to emptyMap(),
+        "lyrics_word_shift" to emptyMap(),
+        "romanize_songs" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.BOOLEAN),
+        "video_sync" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        "local_album_tags" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.BOOLEAN),
+        "local_lengths" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
+        // Local files' "no art" keys are booleans, and "<id>@" stamps are text (the suffix rule wins over ANY_KEY).
+        "local_no_art" to mapOf(
+            AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.BOOLEAN,
+            "*@" to AndroidPrefs.Kind.STRING,
+        ),
+        "youtube_live" to mapOf(
+            "on" to AndroidPrefs.Kind.BOOLEAN,
+            "snapshot" to AndroidPrefs.Kind.STRING,
+            "sent" to AndroidPrefs.Kind.SET,
+            "guard_failures" to AndroidPrefs.Kind.INT,
+            "guard_paused_until" to AndroidPrefs.Kind.LONG,
+        ),
+        "snoozed_tracks" to emptyMap(),
+        "snooze_play_counts" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.INT),
+        "home_cards" to emptyMap(),
+        "blend" to mapOf(
+            "who" to AndroidPrefs.Kind.STRING,
+            "name" to AndroidPrefs.Kind.STRING,
+            "both:*" to AndroidPrefs.Kind.BOOLEAN,
+        ),
+        "song_metadata" to emptyMap(),
+        "playlist_added" to emptyMap(),
+        "liked_playlist" to mapOf(
+            "id" to AndroidPrefs.Kind.STRING,
+            "title" to AndroidPrefs.Kind.STRING,
+            "synced_at" to AndroidPrefs.Kind.LONG,
+            "ids" to AndroidPrefs.Kind.SET,
+        ),
+        "recent_collections" to emptyMap(),
+        // Milestones: when first looked at, seen milestone keys, last look and the day of it.
+        "milestones" to mapOf(
+            "since" to AndroidPrefs.Kind.LONG,
+            "seen" to AndroidPrefs.Kind.SET,
+            "looked" to AndroidPrefs.Kind.LONG,
+            "looked_day" to AndroidPrefs.Kind.LONG,
+        ),
         "song_loudness" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.FLOAT),
         "song_peak" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.FLOAT),
         "song_loudness_version" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.INT),
@@ -218,10 +270,10 @@ object DesktopParts {
         "download_auto_retry" to mapOf(AndroidPrefs.ANY_KEY to AndroidPrefs.Kind.LONG),
         "offline_mode" to mapOf("on" to AndroidPrefs.Kind.BOOLEAN),
         "eq_presets" to emptyMap(),
-        // Library order, recent searches and the desktop's language pick are text.
+        // Library order, recent searches and the desktop's language pick (its restart time is epoch milliseconds).
         "library_order" to emptyMap(),
         "search" to emptyMap(),
-        "language" to emptyMap(),
+        "language" to mapOf("restart_at" to AndroidPrefs.Kind.LONG),
         // Artist choices: favorites JSON text, signatures text, page colours ints, the one-time repair boolean.
         "artist_prefs" to mapOf(
             "favorites" to AndroidPrefs.Kind.STRING,
@@ -285,6 +337,12 @@ object DesktopParts {
         "files/fonts" to "fonts",
         "files/backdrops" to "backdrops",
         "files/offline" to "offline",
+        // The phone's imports folder, RSS feeds and playlist mirrors the desktop keeps at the same names under library/.
+        "files/imports" to "imports",
+        "files/library/rss-shows.json" to "library/rss-shows.json",
+        "files/library/playlist-mirrors.json" to "library/playlist-mirrors.json",
+        // SoundProof's dump index and cache.
+        "files/soundproof" to "soundproof",
         // Prism Account: the phone's files/account/profile.json + picture.jpg (the rest of Accounts stays refused).
         "files/account" to "account",
     )
@@ -310,6 +368,24 @@ object DesktopParts {
         "canvas/saved_covers.json" to BackupPart.DOWNLOADS,
         "canvas/clips_saved" to BackupPart.DOWNLOADS,
         "canvas/clips_downloads.json" to BackupPart.DOWNLOADS,
+        // Desktop downloads: the audio files and their index, plus saved offline videos.
+        "downloads" to BackupPart.DOWNLOADS,
+        "downloads.json" to BackupPart.DOWNLOADS,
+        "video" to BackupPart.DOWNLOADS,
+        // Bring your history's own state (desktop imports/library.json and spotify-library.json).
+        "imports" to BackupPart.HISTORY,
+        // Replay's notice clock state (desktop only; phone recap/rewind prefs stay under phone/).
+        "replay_notices.json" to BackupPart.HISTORY,
+        // SoundProof's dump index and cache.
+        "soundproof" to BackupPart.SETTINGS,
+        // Your files' index and covers, uploads' kept lists, and prefs/uploads.json (phone name "uploads" never
+        // travels; handled as the desktop's own file instead of changing PhoneParts).
+        "local_files.json" to BackupPart.LIBRARY,
+        "local_art" to BackupPart.LIBRARY,
+        "uploads.json" to BackupPart.LIBRARY,
+        "prefs/uploads.json" to BackupPart.LIBRARY,
+        // Spotify playlists mirrored into the desktop's shelf.
+        "spotify/shelf.json" to BackupPart.LIBRARY,
     )
 
     /** What came in phone backups that the desktop doesn't use yet, kept with the backup's own paths. */

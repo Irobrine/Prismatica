@@ -98,6 +98,8 @@ class DesktopBackup(
                     put(BackupLibrary.TRANSITIONS_ENTRY, BackupLibrary.transitionsJson(data.transitions).toByteArray())
                     put(BackupLibrary.BLENDS_ENTRY, BackupLibrary.blendsJson(data.blends).toByteArray())
                     put(BackupLibrary.VIDEO_SONGS_ENTRY, BackupLibrary.videoSongsJson(data.videoSongs).toByteArray())
+                    put(BackupLibrary.VOCAB_BOOKMARKS_ENTRY, BackupLibrary.vocabBookmarksJson(data.vocabBookmarks).toByteArray())
+                    put(BackupLibrary.CANVAS_CLIPS_ENTRY, BackupLibrary.canvasClipsJson(data.canvasClips).toByteArray())
                 }
                 for ((dir, name, file) in desktopPrefs) {
                     if (PhoneParts.prefsPart(name) !in parts) continue
@@ -117,6 +119,8 @@ class DesktopBackup(
                 // The desktop's own files the phone keeps under files/, written as the phone has them.
                 if (BackupPart.LIBRARY in parts) {
                     putIfFile("files/library/prism.json", File(dataDir, "library/prism.json"))
+                    putIfFile("files/library/rss-shows.json", File(dataDir, "library/rss-shows.json"))
+                    putIfFile("files/library/playlist-mirrors.json", File(dataDir, "library/playlist-mirrors.json"))
                     putTree("files/offline", File(dataDir, "offline"))
                     exportCovers(parts, zip, liveEntries)
                 }
@@ -124,12 +128,14 @@ class DesktopBackup(
                     putTree("files/waves", File(dataDir, "waves"))
                     putTree("files/user_lyrics", File(dataDir, "user_lyrics"))
                     putTree("files/rewind", File(dataDir, "rewind"))
+                    putIfFile("files/imports/library.json", File(dataDir, "imports/library.json"))
                 }
                 if (BackupPart.VOCAL_STEMS in parts) putTree("files/stems", File(dataDir, "sing/stems"))
                 if (BackupPart.SETTINGS in parts) {
                     putTree("files/looks", File(dataDir, "looks")) { it == "looks.json" || it == "icon_style.json" }
                     putTree("files/fonts", File(dataDir, "fonts"))
                     putTree("files/backdrops", File(dataDir, "backdrops"))
+                    putTree("files/soundproof", File(dataDir, "soundproof"))
                 }
                 // The Prism Account is restored on the phone from files/account (its own desktop copy travels in own/).
                 if (BackupPart.ACCOUNTS in parts) putTree("files/account", File(dataDir, "account"), markLive = false)
@@ -138,7 +144,7 @@ class DesktopBackup(
                     // The Prism Account goes out from the live account folder (files/account above), never a kept copy.
                     if (name == "files/account" || name.startsWith("files/account/")) continue
                     val p = PhoneParts.partOf(name) ?: continue
-                    if (p !in parts || p == BackupPart.DOWNLOADS) continue
+                    if (p !in parts) continue
                     if (mappedToLive(name) && name in liveEntries) continue
                     // A kept phone preference the desktop now maps live is written from prefs/ above; never add it twice.
                     if (name.startsWith(PhoneParts.SHARED_PREFS) && name.endsWith(".xml") && name.count { it == '/' } == 1) {
@@ -173,7 +179,7 @@ class DesktopBackup(
                 if (!src.isFile) continue
                 put("files/covers/$file", src.readBytes())
                 liveEntries += "files/covers/$file"
-                values[key] = AndroidPrefs.Value(AndroidPrefs.Kind.STRING, "file:///data/user/0/com.prism.music/files/covers/$file")
+                values[key] = AndroidPrefs.Value(AndroidPrefs.Kind.STRING, "file:///data/user/0/com.prismatica.music/files/covers/$file")
             } else if (value.startsWith("http://") || value.startsWith("https://")) {
                 values[key] = AndroidPrefs.Value(AndroidPrefs.Kind.STRING, value)
             }
@@ -184,9 +190,12 @@ class DesktopBackup(
     /** Phone entries that are exported from the desktop's live copies instead of the kept `phone/` ones. */
     private fun mappedToLive(rel: String): Boolean {
         if (rel == "files/library/prism.json" || rel == "files/library/blends.json" || rel == "files/library/video_songs.json") return true
+        if (rel == "files/library/rss-shows.json" || rel == "files/library/playlist-mirrors.json") return true
+        if (rel == "files/imports/library.json") return true
         if (rel == "shared_prefs/playlist_covers.xml") return true
         return listOf("files/waves/", "files/user_lyrics/", "files/rewind/", "files/stems/", "files/looks/", "files/fonts/",
-            "files/backdrops/", "files/offline/", "files/covers/", "files/account/").any { rel.startsWith(it) }
+            "files/backdrops/", "files/offline/", "files/covers/", "files/account/", "files/imports/", "files/soundproof/")
+            .any { rel.startsWith(it) }
     }
 
     /** About how big a backup of [parts] would be, in bytes (the files it takes; the settings are small). */
@@ -199,16 +208,25 @@ class DesktopBackup(
         prefsFiles(dataDir).forEach { (_, name, f) -> if (PhoneParts.prefsPart(name) in parts) n += f.length() }
         DesktopParts.OWN.forEach { (name, p) -> if (p in parts) n += filesUnder(File(dataDir, name)).sumOf { it.second.length() } }
         filesUnder(File(dataDir, DesktopParts.PHONE_DIR)).forEach { (rel, f) -> if (PhoneParts.partOf(rel.removePrefix("/")) in parts) n += f.length() }
-        if (BackupPart.LIBRARY in parts) n += listOf("library/prism.json").sumOf { File(dataDir, it).length() } + filesUnder(File(dataDir, "offline")).sumOf { it.second.length() }
-        if (BackupPart.HISTORY in parts) n += listOf("waves", "user_lyrics", "rewind").sumOf { filesUnder(File(dataDir, it)).sumOf { p -> p.second.length() } }
+        if (BackupPart.LIBRARY in parts) {
+            n += listOf("library/prism.json", "library/rss-shows.json", "library/playlist-mirrors.json")
+                .sumOf { File(dataDir, it).length() } + filesUnder(File(dataDir, "offline")).sumOf { it.second.length() }
+        }
+        if (BackupPart.HISTORY in parts) {
+            n += listOf("waves", "user_lyrics", "rewind").sumOf { filesUnder(File(dataDir, it)).sumOf { p -> p.second.length() } }
+            n += File(dataDir, "imports/library.json").length()
+        }
         if (BackupPart.VOCAL_STEMS in parts) n += filesUnder(File(dataDir, "sing/stems")).sumOf { it.second.length() }
-        if (BackupPart.SETTINGS in parts) n += listOf("looks", "fonts", "backdrops").sumOf { filesUnder(File(dataDir, it)).sumOf { p -> p.second.length() } }
+        if (BackupPart.SETTINGS in parts) {
+            n += listOf("looks", "fonts", "backdrops", "soundproof").sumOf { filesUnder(File(dataDir, it)).sumOf { p -> p.second.length() } }
+        }
         return n
     }
 
     private fun manifest(parts: Set<BackupPart>) = PhoneBackup.Manifest(
         format = PhoneBackup.FORMAT, app = APP, versionCode = 0, versionName = versionName, createdAt = System.currentTimeMillis(),
-        withDownloads = false, parts = BackupPart.entries.filter { it in parts }.map { it.name }, bring = false, scans = 1,
+        withDownloads = false, parts = BackupPart.entries.filter { it in parts }.map { it.name }, bring = false,
+        scans = SCANS_VERSION,
     )
 
     companion object {
@@ -216,13 +234,27 @@ class DesktopBackup(
         const val APP = "com.prism.music.desktop"
         /** The desktop's own entries: the phone skips them. */
         const val DESKTOP = "desktop"
+        /** The phone's BackupScans.VERSION: Scan results is a part of its own. */
+        const val SCANS_VERSION = 1
         private val MANIFEST_JSON = Json { encodeDefaults = true }
         private val VALUES = MapSerializer(String.serializer(), String.serializer())
+
+        /**
+         * Whether [name] in [dir] is a preference file the desktop keeps as `<name>.json`: the canvas folder holds
+         * saved data and caches beside its two prefs, and the looks folder holds the listener's own Looks, day/night
+         * schedule and history beside looks/icon_style; those other files travel through `files/looks` and must never be
+         * read as preference maps.
+         */
+        internal fun isPrefFile(dir: String, name: String): Boolean = when (dir) {
+            "canvas" -> name in DesktopParts.CANVAS_PREFS
+            "looks" -> DesktopParts.PREFS_HOME[name] == "looks"
+            else -> true
+        }
 
         /** The desktop's preference files: (folder, name, file) for each `<name>.json` in [DesktopParts.PREFS_DIRS]. */
         internal fun prefsFiles(dataDir: File): List<Triple<String, String, File>> = DesktopParts.PREFS_DIRS.flatMap { dir ->
             File(dataDir, dir).listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }
-                .filter { dir != "canvas" || it.name.removeSuffix(".json") in DesktopParts.CANVAS_PREFS }
+                .filter { isPrefFile(dir, it.name.removeSuffix(".json")) }
                 .sortedBy { it.name }.map { Triple(dir, it.name.removeSuffix(".json"), it) }
         }
 

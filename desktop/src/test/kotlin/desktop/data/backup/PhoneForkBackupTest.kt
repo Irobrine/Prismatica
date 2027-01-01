@@ -111,7 +111,9 @@ class PhoneForkBackupTest {
             }
         }
         assertEquals("-9.5", DesktopBackup.readPrefs(File(b, "prefs/song_loudness.json"))?.get("scan-song"))
-        assertFalse("the phone's media index never travels", File(b, "phone/files/scan_files.json").exists())
+        // The phone's media index is kept for the phone under phone/ (never restored into live desktop data).
+        assertEquals("""{"files":[]}""", File(b, "phone/files/scan_files.json").readText())
+        assertFalse(File(b, "files/scan_files.json").exists())
         assertTrue(File(b, "loudness.properties").readText().contains("m.scan-song=-9.5"))
     }
 

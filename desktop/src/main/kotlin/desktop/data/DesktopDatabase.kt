@@ -346,7 +346,8 @@ class DesktopDatabase private constructor(val file: File, @Volatile private var 
             RandomAccessFile(file, "r").use { it.readFully(header) }
             if (!header.copyOfRange(0, 16).contentEquals(SQLITE_MAGIC)) throw NotADatabaseException(file, "not an SQLite file")
             val wal = sidecar(file, "-wal")
-            if (!wal.exists() || wal.length() == 0L) {
+            val journal = sidecar(file, "-journal")
+            if ((!wal.exists() || wal.length() == 0L) && (!journal.exists() || journal.length() == 0L)) {
                 return ((header[60].toInt() and 0xff) shl 24) or ((header[61].toInt() and 0xff) shl 16) or
                     ((header[62].toInt() and 0xff) shl 8) or (header[63].toInt() and 0xff)
             }
@@ -364,6 +365,7 @@ class DesktopDatabase private constructor(val file: File, @Volatile private var 
                 val copy = File(dir, "check.db")
                 file.copyTo(copy)
                 sidecar(file, "-wal").takeIf { it.exists() }?.copyTo(sidecar(copy, "-wal"))
+                sidecar(file, "-journal").takeIf { it.exists() }?.copyTo(sidecar(copy, "-journal"))
                 val c = BundledSQLiteDriver().open(copy.absolutePath)
                 try {
                     return read(c)

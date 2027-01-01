@@ -235,6 +235,19 @@ class DesktopSyncTest {
         assertTrue("${pc.runner.status.value}", pc.runner.status.value !is SyncStatus.Failed)
     }
 
+    /** A like from another device is noted in the desktop's sync_received_likes file, as on the phone; unliked takes it out. */
+    @Test
+    fun likesFromAnotherDeviceAreNotedOnTheDesktop() = runBlocking {
+        val (phone, pc) = pair()
+        assertEquals(1, phone.runner.syncAll())
+        phone.like(A, 1_000)
+        assertEquals(1, phone.runner.syncAll())
+        assertEquals(setOf(A), DesktopSync.receivedLikes(pc.prefs(DesktopSync.RECEIVED_LIKES)))
+        phone.unlike(A)
+        assertEquals(1, phone.runner.syncAll())
+        assertTrue(DesktopSync.receivedLikes(pc.prefs(DesktopSync.RECEIVED_LIKES)).isEmpty())
+    }
+
     /**
      * One side signed in: no like goes either way. The signed-in phone sends none of its likes (the account has them),
      * takes none of the computer's, and shows nothing for them: no failure, nothing held or stuck.
@@ -657,6 +670,47 @@ class DesktopSyncTest {
         DbKinds.removePlays(phone.runner.engine()!!.store, e)
         phone.runner.syncAll()
         assertEquals(listOf(A to 1_000L, C to 3_000L), pc.plays())
+    }
+
+    /** Removing and Undoing plays in the desktop's History writes the PLAY markers/values through DesktopSync, as on the phone. */
+    @Test
+    fun historyRemovalAndUndoOnTheDesktopSyncsPlayMarkersAndValues() = runBlocking {
+        val (phone, pc) = pair()
+        pc.play(A, 1_000)
+        assertTrue(pc.runner.runFirstSync(phonePeer))
+        pc.runner.syncAll()
+        assertTrue(until { phone.plays() == listOf(A to 1_000L) })
+        val history = desktop.data.DatabaseHistory(
+            pc.db,
+            onRemoved = { events -> pc.sync.playsRemoved(events) },
+            onRestored = { events, songs -> pc.sync.playsRestored(events, songs) },
+        )
+        val store = pc.runner.engine()!!.store
+        val playId = Plays.id(A, 1_000)
+        val eventId = pc.db.read { d -> d.plays().events(0, Long.MAX_VALUE) }.single { it.songId == A && it.timestamp == 1_000L }.id
+
+        // "Remove from history" on the computer: a deletion marker is written and the phone's play goes too.
+        val removed = history.remove(listOf(eventId))!!
+        assertEquals(1, removed.count)
+        assertTrue(until { store.get(SyncKinds.PLAY, playId)?.value == null })
+        pc.runner.syncAll()
+        assertTrue(until { phone.plays().isEmpty() })
+
+        // Undo: the play is written again, with its song, and reaches the phone again.
+        history.restore(removed)
+        assertTrue(until { store.value(SyncKinds.PLAY, playId) != null })
+        pc.runner.syncAll()
+        assertTrue(until { phone.plays() == listOf(A to 1_000L) })
+
+        // Removing every play of the song does the same; undo brings it back once more.
+        val all = history.removeAllOfSong(A)!!
+        assertTrue(until { store.get(SyncKinds.PLAY, playId)?.value == null })
+        pc.runner.syncAll()
+        assertTrue(until { phone.plays().isEmpty() })
+        history.restore(all)
+        assertTrue(until { store.value(SyncKinds.PLAY, playId) != null })
+        pc.runner.syncAll()
+        assertTrue(until { phone.plays() == listOf(A to 1_000L) })
     }
 
     @Test

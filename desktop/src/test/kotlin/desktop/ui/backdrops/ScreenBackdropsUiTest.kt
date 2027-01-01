@@ -268,6 +268,8 @@ class ScreenBackdropsUiTest {
         // The fade is offered only while a screen shows Now playing.
         rule.onNodeWithTag(ScreenBackgroundsTags.FADE).assertDoesNotExist()
         rule.onNodeWithTag(ScreenBackgroundsTags.tile(Backdrop.ARTWORK)).performScrollTo().performClick()
+        // The stored backdrop reaches the editor through the settings flow: wait for it before looking for the fade.
+        repo.readsBack { s -> s.backdrops.values.any { Backdrop.parse(it).first == Backdrop.ARTWORK } }
         rule.onNodeWithTag(ScreenBackgroundsTags.FADE).performScrollTo().performClick()
         assertEquals(true, repo.readsBack { it.view.backdropFade }.view.backdropFade)
     }

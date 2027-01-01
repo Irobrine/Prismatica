@@ -37,6 +37,9 @@ class ClipRepositoryChoicesTest {
         override suspend fun delete(songId: String) { rows.remove(songId) }
         override suspend fun clearGuesses() { rows.values.removeAll { !it.picked && it.prefer == null && it.rejectedVideos.isEmpty() } }
         override suspend fun count() = rows.values.count { it.videoId != null }
+        override suspend fun all() = rows.values.sortedBy { it.songId }
+        override suspend fun putAll(rows: List<CanvasClipEntity>) { rows.forEach { put(it) } }
+        override suspend fun clearAll() { rows.clear() }
     }
 
     /** A network where the search always finds [found], an official video that moves; what was asked is kept. */

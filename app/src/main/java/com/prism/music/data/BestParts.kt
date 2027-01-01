@@ -9,6 +9,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -39,6 +40,23 @@ class BestParts(private val c: AppContainer) {
         com.prism.music.sync.SyncSignal.changed()
         val now = _current.value?.takeIf { it.songId == song.id } ?: return
         _current.value = now.copy(startMs = ms ?: startFor(song, now.heat, own = false), mine = ms != null)
+    }
+
+    /**
+     * Incoming sync changes: the playing song's own best part is read again from the prefs; if one was removed, the
+     * automatic curve/chorus is worked out again off the main thread.
+     */
+    fun reload() {
+        val now = _current.value ?: return
+        val own = mine(now.songId)
+        if (own != null) {
+            _current.value = now.copy(startMs = own, mine = true)
+            return
+        }
+        if (!now.mine) return
+        _current.value = now.copy(startMs = null, mine = false)
+        val song = c.player.currentSong.value?.takeIf { it.id == now.songId } ?: return
+        c.scope.launch { runCatching { refine(song) } }
     }
 
     /** Where [song]'s best part would be without the listener's own (the most replayed part, or the chorus). */

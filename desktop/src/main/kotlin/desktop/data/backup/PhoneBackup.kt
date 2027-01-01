@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
@@ -26,6 +27,14 @@ enum class BackupPart { SETTINGS, LIBRARY, HISTORY, SCANS, ACCOUNTS, DOWNLOADS, 
 
 /** A backup that can't be read, in words for the listener (the phone's own messages where it has them). */
 class PhoneBackupException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** One integrity list: the manifest's own hash and every other entry's, as the phone writes it. */
+@Serializable
+private data class BackupIntegrityFile(
+    val version: Int = 1,
+    val entries: Map<String, String> = emptyMap(),
+    val manifest: String = "",
+)
 
 /**
  * A phone's backup file (data/Backup.kt: a zip with `prism-backup.json` first, `settings.json`, and the app's own
@@ -75,10 +84,17 @@ class PhoneBackup private constructor(
     )
 
     /**
-     * The phone's `prism.db` and, when it was in the backup, its write-ahead log (its shared-memory index isn't needed:
-     * SQLite builds it again).
+     * The phone's `prism.db` and, when it was in the backup, its write-ahead or rollback journal (its shared-memory
+     * index isn't needed: SQLite builds it again).
      */
-    class DatabaseFiles(val db: File, val wal: File?, val dedupDb: File? = null, val dedupWal: File? = null)
+    class DatabaseFiles(
+        val db: File,
+        val wal: File?,
+        val dedupDb: File? = null,
+        val dedupWal: File? = null,
+        val journal: File? = null,
+        val dedupJournal: File? = null,
+    )
 
     /** How big each entry may be once unpacked. */
     data class Limits(
@@ -99,11 +115,11 @@ class PhoneBackup private constructor(
         const val SETTINGS_ENTRY = "settings.json"
         const val DB_ENTRY = "databases/prism.db"
         const val WAL_ENTRY = "$DB_ENTRY-wal"
+        const val JOURNAL_ENTRY = "$DB_ENTRY-journal"
         const val DEDUP_DB_ENTRY = "databases/prism_dedup.db"
         const val DEDUP_WAL_ENTRY = "$DEDUP_DB_ENTRY-wal"
-
-        /** The entries read: each must be there at most once. */
-        private val READ = setOf(MANIFEST, SETTINGS_ENTRY, DB_ENTRY, WAL_ENTRY, DEDUP_DB_ENTRY, DEDUP_WAL_ENTRY)
+        const val DEDUP_JOURNAL_ENTRY = "$DEDUP_DB_ENTRY-journal"
+        const val INTEGRITY_ENTRY = "prism-integrity.json"
 
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -135,33 +151,60 @@ class PhoneBackup private constructor(
                     throw PhoneBackupException(tr(R.string.couldn_t_open_that_file), e)
                 }
                 zf.use { z ->
-                    val names = z.entries().asSequence().map { it.name }.filter { it in READ }.toList()
-                    if (names.size != names.toSet().size) throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
-                    val manifestText = z.entry(MANIFEST)?.let { z.readText(it, limits.manifest) }
-                        ?: throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                    // A file with any entry repeated twice is refused: the phone's reader would take the last, this
+                    // one another, so neither could be trusted.
+                    val allNames = z.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
+                    if (allNames.size != allNames.toSet().size) throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                    val manifestEntry = z.entry(MANIFEST) ?: throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                    val manifestBytes = z.readBytes(manifestEntry, limits.manifest)
+                    val manifestText = String(manifestBytes, Charsets.UTF_8)
                     val m = runCatching { json.decodeFromString(Manifest.serializer(), manifestText) }
                         .getOrElse { throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), it) }
                     // Prism's when its manifest names an app (any of Prism's ids); a "Bring your Prism" bundle isn't a backup.
                     if (m.app.isBlank() || m.bring) throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
                     if (m.format > FORMAT) throw PhoneBackupException(tr(R.string.that_backup_is_from_a_newer))
+                    if (m.integrity > 1) throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
                     val parts = m.parts?.mapNotNull { n -> BackupPart.entries.firstOrNull { it.name == n } }?.toSet()
-                        ?: (BackupPart.entries.toSet() - setOf(BackupPart.VOCAL_STEMS, BackupPart.SCANS) - if (m.withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
-                    val settings = z.entry(SETTINGS_ENTRY)?.let { e ->
-                        val text = z.readText(e, limits.settings)
-                        val raw = runCatching { json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), text) }
+                        ?: (BackupPart.entries.toSet() - setOf(BackupPart.VOCAL_STEMS) - if (m.withDownloads) emptySet() else setOf(BackupPart.DOWNLOADS))
+                    if (m.integrity == 1) {
+                        val integrityEntry = z.entry(INTEGRITY_ENTRY) ?: throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                        val integrityText = String(z.readBytes(integrityEntry, limits.manifest), Charsets.UTF_8)
+                        val integrity = runCatching { json.decodeFromString(BackupIntegrityFile.serializer(), integrityText) }
                             .getOrElse { throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), it) }
-                        raw.mapNotNull { (k, v) -> decodeValue(v)?.let { k to it } }.toMap()
-                    }.orEmpty()
-                    val database = z.entry(DB_ENTRY)?.takeIf { withDatabase }?.let { e ->
+                        if (integrity.version > 1 || !integrity.manifest.equals(sha256(manifestBytes), true)) {
+                            throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                        }
+                        val listed = allNames.filter { it != MANIFEST && it != INTEGRITY_ENTRY }.toSet()
+                        if (integrity.entries.keys != listed) throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                        for (name in listed) {
+                            val e = z.entry(name) ?: throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                            val hash = z.sha256(e)
+                            if (!integrity.entries.getValue(name).equals(hash, true)) {
+                                throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2))
+                            }
+                        }
+                    }
+                    val settings = if (BackupPart.SETTINGS in parts || BackupPart.ACCOUNTS in parts) {
+                        z.entry(SETTINGS_ENTRY)?.let { e ->
+                            val text = z.readText(e, limits.settings)
+                            val raw = runCatching { json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), text) }
+                                .getOrElse { throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), it) }
+                            raw.mapNotNull { (k, v) -> decodeValue(v)?.let { k to it } }.toMap()
+                        }.orEmpty()
+                    } else emptyMap<String, Any>()
+                    val wantDb = withDatabase && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts)
+                    val database = if (wantDb) z.entry(DB_ENTRY)?.let { e ->
                         val dbDir = File(work, "databases").apply { mkdirs() }
                         val db = File(dbDir, "prism.db").also { z.unpack(e, it, limits.database) }
                         val wal = z.entry(WAL_ENTRY)?.let { z.unpack(it, File(dbDir, "prism.db-wal"), limits.wal) }
+                        val journal = z.entry(JOURNAL_ENTRY)?.let { z.unpack(it, File(dbDir, "prism.db-journal"), limits.wal) }
                         val dedup = z.entry(DEDUP_DB_ENTRY)?.let { d ->
                             File(dbDir, "prism_dedup.db").also { z.unpack(d, it, limits.database) }
                         }
                         val dedupWal = z.entry(DEDUP_WAL_ENTRY)?.let { z.unpack(it, File(dbDir, "prism_dedup.db-wal"), limits.wal) }
-                        DatabaseFiles(db, wal, dedup, dedupWal)
-                    }
+                        val dedupJournal = z.entry(DEDUP_JOURNAL_ENTRY)?.let { z.unpack(it, File(dbDir, "prism_dedup.db-journal"), limits.wal) }
+                        DatabaseFiles(db, wal, dedup, dedupWal, journal, dedupJournal)
+                    } else null
                     return PhoneBackup(m, parts, settings, database, work)
                 }
             } catch (e: Throwable) {
@@ -228,11 +271,33 @@ class PhoneBackup private constructor(
         /** An entry by its exact name, a file (not a folder). */
         private fun ZipFile.entry(name: String): ZipEntry? = getEntry(name)?.takeIf { !it.isDirectory && it.name == name }
 
-        private fun ZipFile.readText(e: ZipEntry, max: Long): String {
+        private fun ZipFile.readBytes(e: ZipEntry, max: Long): ByteArray {
             val out = java.io.ByteArrayOutputStream()
             entryStream(e).use { copyLimited(it, out, max, e.name) }
-            return out.toString(Charsets.UTF_8)
+            return out.toByteArray()
         }
+
+        private fun ZipFile.readText(e: ZipEntry, max: Long): String = String(readBytes(e, max), Charsets.UTF_8)
+
+        private fun ZipFile.sha256(e: ZipEntry): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(64 * 1024)
+            entryStream(e).use { input ->
+                while (true) {
+                    val n = try {
+                        input.read(buf)
+                    } catch (x: IOException) {
+                        throw PhoneBackupException(tr(R.string.that_file_isn_t_a_prism_2), x)
+                    }
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        private fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
         private fun ZipFile.unpack(e: ZipEntry, to: File, max: Long): File {
             to.outputStream().buffered().use { out -> entryStream(e).use { copyLimited(it, out, max, e.name) } }
@@ -289,6 +354,7 @@ sealed interface LibraryImport {
  * errors about it included).
  */
 fun importLibrary(backup: PhoneBackup, into: DesktopDatabase, replace: Boolean = false, keepIn: File = DesktopPaths.keptDir): LibraryImport {
+    if (BackupPart.HISTORY !in backup.parts) return LibraryImport.NoLibraryInBackup
     val files = backup.database ?: return LibraryImport.NoLibraryInBackup
     if (!replace && runBlocking { into.hasLibrary() }) return LibraryImport.DesktopHasLibrary
     val dir = Files.createTempDirectory(files.db.parentFile.toPath(), "prepare").toFile()
@@ -297,6 +363,7 @@ fun importLibrary(backup: PhoneBackup, into: DesktopDatabase, replace: Boolean =
         val copy = File(dir, "prism.db")
         files.db.copyTo(copy)
         files.wal?.copyTo(DesktopDatabase.sidecar(copy, "-wal"))
+        files.journal?.copyTo(DesktopDatabase.sidecar(copy, "-journal"))
         val (version, counts) = try {
             prepare(copy, dir)
         } catch (e: PhoneBackupException) {
@@ -310,7 +377,7 @@ fun importLibrary(backup: PhoneBackup, into: DesktopDatabase, replace: Boolean =
         val dedupPrepared: File? = files.dedupDb?.takeIf { it.isFile && it.length() > 0L }?.let { src ->
             val dst = File(dir, "prism_dedup.db")
             try {
-                DedupBackup.prepareFrom(src, files.dedupWal, dst)
+                DedupBackup.prepareFrom(src, files.dedupWal, dst, files.dedupJournal)
             } catch (e: DedupDatabaseTooNewException) {
                 throw PhoneBackupException(tr(R.string.that_backup_is_from_a_newer), e)
             } catch (e: InvalidDedupDatabaseException) {
@@ -360,5 +427,6 @@ private fun prepare(copy: File, work: File): Pair<Int, Pair<Int, Int>> {
     }
     DesktopDatabase.foldLog(copy)
     DesktopDatabase.sidecar(copy, "-shm").delete()
+    DesktopDatabase.sidecar(copy, "-journal").delete()
     return version to counts
 }

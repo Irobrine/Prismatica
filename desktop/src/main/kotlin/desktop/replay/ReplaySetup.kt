@@ -16,11 +16,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 
-/** The data folder as the shared code's Context: its SharedPreferences are files there (`<name>.json`), kept across runs. */
+/**
+ * The data folder as the shared code's Context: its SharedPreferences are files under `<data>/prefs` (`<name>.json`),
+ * the desktop's preference folder (the phone's `shared_prefs`), kept across runs.
+ */
 private class FileContext(dir: File) : android.content.Context(dir) {
     private val prefs = java.util.concurrent.ConcurrentHashMap<String, FilePrefs>()
+    private val prefsDir = File(dir, "prefs").apply { mkdirs() }
     override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences =
-        prefs.getOrPut(name) { FilePrefs(File(dataDir, "$name.json")) }
+        prefs.getOrPut(name) { FilePrefs(File(prefsDir, "$name.json")) }
 }
 
 /** Puts Replay together for the window (desktop.app.Main): what it counts, kept Rewinds, milestones and notices. */
@@ -47,9 +51,20 @@ object ReplaySetup {
             app = FileContext(dataDir),
             scope = scope,
         ).also { c -> c.player.queuePlayer = { songs, i, _, shuffle -> play(songs, i, shuffle) } }
+        // Milestones moved from the data folder's root into prefs/ (the phone's shared_prefs/milestones.xml): an older
+        // computer's file is carried over once.
+        val prefsDir = File(dataDir, "prefs")
+        val milestonesFile = File(prefsDir, "milestones.json")
+        val legacyMilestones = File(dataDir, "milestones.json")
+        if (!milestonesFile.isFile && legacyMilestones.isFile) {
+            prefsDir.mkdirs()
+            if (!legacyMilestones.renameTo(milestonesFile)) {
+                runCatching { legacyMilestones.copyTo(milestonesFile, overwrite = true); legacyMilestones.delete() }
+            }
+        }
         val milestones = MilestoneWatch(
             stats = { stats },
-            prefsOf = { FilePrefs(File(dataDir, "milestones.json")) },
+            prefsOf = { FilePrefs(milestonesFile) },
             on = { settings().behavior.milestoneNotify },
             notify = { text -> notices.post(tr(R.string.ms_new), text, ReplayLinks.REPLAY) },
             scope = scope,

@@ -747,7 +747,7 @@ class BackupPartsTest {
         assertFalse("the mark stays in the staging folder", File(data, "cleared").exists())
     }
 
-    /** History from a newer Prism, whose database this one can't read (Room would empty it): refused, nothing changed. */
+    /** History or Scan results from a newer Prism, whose database this one can't read (Room would empty it): refused. */
     @Test fun aNewerDatabaseIsRefused() {
         val made = lazy { AppContainer(app) }
         try {
@@ -759,21 +759,130 @@ class BackupPartsTest {
             app.deleteDatabase("version.db")
             assertNull(Backup.databaseVersion(write("files/not-a-database", "old history")))
 
-            fun restore(version: Int, parts: String): Throwable? {
+            var calls = 0
+            fun restore(version: Int, parts: String, entry: String = "databases/prism.db"): Throwable? {
                 val db = java.nio.ByteBuffer.allocate(100).put("SQLite format 3".toByteArray()).putInt(60, version).array()
                 val zip = java.io.ByteArrayOutputStream().also { out ->
                     java.util.zip.ZipOutputStream(out).use { z ->
                         z.putNextEntry(java.util.zip.ZipEntry("prism-backup.json"))
                         z.write("""{"format":2,"app":"${app.packageName}","parts":[$parts]}""".toByteArray()); z.closeEntry()
-                        z.putNextEntry(java.util.zip.ZipEntry("databases/prism.db")); z.write(db); z.closeEntry()
+                        z.putNextEntry(java.util.zip.ZipEntry(entry)); z.write(db); z.closeEntry()
                     }
                 }.toByteArray()
-                val uri = android.net.Uri.parse("content://made.up/backup-$version")
+                val uri = android.net.Uri.parse("content://made.up/backup-${calls++}")
                 org.robolectric.Shadows.shadowOf(app.contentResolver).registerInputStream(uri, zip.inputStream())
                 return runCatching { kotlinx.coroutines.runBlocking { Backup(c).stage(uri) } }.exceptionOrNull()
             }
             assertEquals(app.getString(R.string.that_backup_is_from_a_newer), restore(known + 1, "\"HISTORY\"")?.message)
+            assertEquals("Scans-only checks prism.db too", app.getString(R.string.that_backup_is_from_a_newer), restore(known + 1, "\"SCANS\"")?.message)
+            assertEquals(
+                "the dedup database's schema version is checked too",
+                app.getString(R.string.that_backup_is_from_a_newer),
+                restore(2, "\"HISTORY\"", "databases/prism_dedup.db")?.message,
+            )
             assertFalse("nothing waits for the next start", File(files, "restore_pending").exists())
         } finally { made.closeAfterTest() }
+    }
+
+    /** A desktop-made settings restore keeps phone-only settings absent from it, and never imports desktop_* keys. */
+    @Test fun desktopMadeSettingsRestoreKeepsPhoneOnlyValuesAndIgnoresDesktopKeys(): Unit = kotlinx.coroutines.runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val settings = com.prism.music.data.prefs.SettingsRepository(app, scope)
+        try {
+            settings.editNow {
+                it.clear()
+                it[androidx.datastore.preferences.core.booleanPreferencesKey("pure_black")] = true
+                it[androidx.datastore.preferences.core.stringPreferencesKey("phone_only_setting")] = "mine"
+            }
+            // A phone-made render of the same backup replaces the whole settings set (existing behavior).
+            settings.fromBackup(mapOf("pure_black" to "b:false"), settings = true, accounts = false)
+            val replaced = settings.forBackup(settings = true, accounts = false)
+            assertEquals("b:false", replaced["pure_black"])
+            assertFalse("a phone-made restore replaces the whole set", replaced.containsKey("phone_only_setting"))
+
+            settings.editNow {
+                it[androidx.datastore.preferences.core.booleanPreferencesKey("pure_black")] = true
+                it[androidx.datastore.preferences.core.stringPreferencesKey("phone_only_setting")] = "mine"
+            }
+            settings.fromBackup(
+                mapOf("pure_black" to "b:false", "desktop_eq" to "s:desktop", "desktop_only" to "b:true"),
+                settings = true, accounts = false, keepMissing = true,
+            )
+            val kept = settings.forBackup(settings = true, accounts = false)
+            assertEquals("b:false", kept["pure_black"])
+            assertEquals("s:mine", kept["phone_only_setting"])
+            assertFalse("desktop_* is never imported on the phone", kept.containsKey("desktop_eq"))
+            assertFalse(kept.containsKey("desktop_only"))
+            // A desktop_* value that somehow reached the phone is stripped by a settings restore too.
+            settings.editNow { it[androidx.datastore.preferences.core.stringPreferencesKey("desktop_stale")] = "old" }
+            settings.fromBackup(mapOf("pure_black" to "b:true"), settings = true, accounts = false, keepMissing = true)
+            assertFalse("desktop_* is stripped on the phone", settings.forBackup(settings = true, accounts = false).containsKey("desktop_stale"))
+
+            // Even a full restore ignores desktop_* keys from the backup.
+            settings.fromBackup(mapOf("pure_black" to "b:true", "desktop_x" to "s:ignored"), settings = true, accounts = false)
+            val full = settings.forBackup(settings = true, accounts = false)
+            assertFalse(full.containsKey("desktop_x"))
+            assertFalse(full.containsKey("phone_only_setting"))
+        } finally { settings.editNow { it.clear() } }
+    }
+
+    /**
+     * A desktop-made backup carries none of the phone's own phone-only files/prefs (downloads, canvas, enhancement,
+     * queue, Blends, artwork, lyrics-enhance, scan_files): restoring it replaces only the exact entries it staged.
+     */
+    @Test fun desktopMadeRestoreOnlyReplacesStagedFilesAndPrefs() {
+        phone()
+        write("shared_prefs/phone_only.xml", "phone pref")
+        write("shared_prefs/search.xml", "phone searches")
+        write("files/downloads/phone-song.bin", "phone audio")
+        write("files/canvas_saved/phone-clip.mp4", "phone canvas")
+        write("files/enhance-vocals/phone.json", "phone enhance")
+        write("files/queue.json", "phone queue")
+        write("files/blends/friend.jpg", "phone blend cover")
+        write("files/artwork/pic.jpg", "phone artwork")
+        write("files/lyrics-enhance/lyric.json", "phone timings")
+        write("files/scan_files.json", "phone scan list")
+        write("files/library/phone-cover.jpg", "phone library file")
+        write("files/library/vocab_bookmarks.json", "phone old vocab")
+        stage(
+            """{"format":2,"app":"com.prism.music.desktop","parts":["SETTINGS","LIBRARY","HISTORY","SCANS","DOWNLOADS"],"scans":1}""",
+            "settings.json" to """{"pure_black":"b:false","desktop_eq":"s:desktop"}""",
+            "shared_prefs/icon_style.xml" to "desktop settings",
+            "files/library/prism.json" to "desktop library",
+            "files/library/vocab_bookmarks.json" to "[]",
+            "files/queue.json" to "desktop queue",
+            "files/downloads/desktop-song.bin" to "desktop audio",
+            "files/scan_files.json" to "desktop scan list",
+            "databases/prism.db" to "desktop history",
+        )
+        Backup.applyPending(app)
+        assertEquals("desktop settings", read("shared_prefs/icon_style.xml"))
+        assertEquals("desktop library", read("files/library/prism.json"))
+        assertEquals("[]", read("files/library/vocab_bookmarks.json"))
+        assertEquals("desktop queue", read("files/queue.json"))
+        assertEquals("desktop audio", read("files/downloads/desktop-song.bin"))
+        assertEquals("desktop scan list", read("files/scan_files.json"))
+        assertEquals("desktop history", read("databases/prism.db"))
+        assertEquals("phone pref", read("shared_prefs/phone_only.xml"))
+        assertEquals("phone searches", read("shared_prefs/search.xml"))
+        assertEquals("phone audio", read("files/downloads/phone-song.bin"))
+        assertEquals("audio", read("files/downloads/blob"))
+        assertEquals("phone canvas", read("files/canvas_saved/phone-clip.mp4"))
+        assertEquals("phone enhance", read("files/enhance-vocals/phone.json"))
+        assertEquals("phone blend cover", read("files/blends/friend.jpg"))
+        assertEquals("phone artwork", read("files/artwork/pic.jpg"))
+        assertEquals("phone timings", read("files/lyrics-enhance/lyric.json"))
+        assertEquals("phone library file", read("files/library/phone-cover.jpg"))
+        assertTrue("desktop-made restore keeps missing phone settings", read("files/restore_settings.json")!!.contains("\"desktopMade\":true"))
+    }
+
+    /** A desktop-made backup that didn't stage a database keeps this phone's database even with History selected. */
+    @Test fun desktopMadeRestoreKeepsDatabaseWhenNoneWasStaged() {
+        phone()
+        write("databases/prism.db", "phone history")
+        stage("""{"format":2,"app":"com.prism.music.desktop","parts":["HISTORY"],"scans":1}""")
+        Backup.applyPending(app)
+        assertEquals("phone history", read("databases/prism.db"))
+        assertEquals("audio", read("files/downloads/blob"))
     }
 }

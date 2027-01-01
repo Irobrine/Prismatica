@@ -21,6 +21,7 @@ import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.Song
 import com.prism.music.data.model.UNKNOWN_ARTIST
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 
 /*
  * The desktop's copy of the phone's database (app/src/main/java/com/prism/music/data/db/Database.kt, version 13), so a
@@ -154,6 +155,7 @@ data class HeatmapEntity(
  * that was looked at: [videoId] null means no loop, [why] says which rule said so; a row is asked again once it is old
  * ([checkedAt]) unless the listener chose something.
  */
+@Serializable
 @Entity(tableName = "canvas_clips")
 data class CanvasClipEntity(
     @PrimaryKey val songId: String,
@@ -762,8 +764,13 @@ interface LyricsStampDao {
 interface DesktopLibraryDao {
     @Query(
         """SELECT (SELECT COUNT(*) FROM songs) + (SELECT COUNT(*) FROM play_events) + (SELECT COUNT(*) FROM imported_plays)
-           + (SELECT COUNT(*) FROM song_tags) + (SELECT COUNT(*) FROM transitions) + (SELECT COUNT(*) FROM blends)
-           + (SELECT COUNT(*) FROM recognitions)"""
+           + (SELECT COUNT(*) FROM import_matches) + (SELECT COUNT(*) FROM song_tags) + (SELECT COUNT(*) FROM transitions)
+           + (SELECT COUNT(*) FROM blends) + (SELECT COUNT(*) FROM recognitions) + (SELECT COUNT(*) FROM lyrics)
+           + (SELECT COUNT(*) FROM romanized) + (SELECT COUNT(*) FROM releases) + (SELECT COUNT(*) FROM mixes)
+           + (SELECT COUNT(*) FROM song_traits) + (SELECT COUNT(*) FROM video_songs) + (SELECT COUNT(*) FROM song_analysis)
+           + (SELECT COUNT(*) FROM song_auto_tags) + (SELECT COUNT(*) FROM sleep_votes) + (SELECT COUNT(*) FROM song_signals)
+           + (SELECT COUNT(*) FROM canvas_clips) + (SELECT COUNT(*) FROM vocab_bookmarks) + (SELECT COUNT(*) FROM genres)
+           + (SELECT COUNT(*) FROM motion_art) + (SELECT COUNT(*) FROM heatmaps)"""
     )
     suspend fun libraryRows(): Long
 
@@ -772,6 +779,24 @@ interface DesktopLibraryDao {
 
     @Query("SELECT COUNT(*) FROM play_events")
     suspend fun playCount(): Int
+
+    @Query("SELECT * FROM canvas_clips ORDER BY songId")
+    suspend fun canvasClips(): List<CanvasClipEntity>
+
+    @Query("DELETE FROM canvas_clips")
+    suspend fun clearCanvasClips()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putCanvasClips(rows: List<CanvasClipEntity>)
+
+    @Query("SELECT * FROM vocab_bookmarks ORDER BY createdAt DESC")
+    suspend fun vocabBookmarks(): List<VocabBookmarkEntity>
+
+    @Query("DELETE FROM vocab_bookmarks")
+    suspend fun clearVocabBookmarks()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putVocabBookmarks(rows: List<VocabBookmarkEntity>)
 }
 
 /** Saved Blends (B42): same table and queries as the phone's BlendDao. */
@@ -894,6 +919,7 @@ data class SongSignalEntity(
     val updatedAt: Long,
 )
 
+@Serializable
 @Entity(
     tableName = "vocab_bookmarks",
     indices = [Index(value = ["createdAt"])],

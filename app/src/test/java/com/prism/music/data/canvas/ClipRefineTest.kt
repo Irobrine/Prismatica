@@ -216,6 +216,9 @@ class ClipRefineTest {
         override suspend fun delete(songId: String) { rows.remove(songId) }
         override suspend fun clearGuesses() { rows.clear() }
         override suspend fun count() = rows.size
+        override suspend fun all() = rows.values.sortedBy { it.songId }
+        override suspend fun putAll(rows: List<CanvasClipEntity>) { rows.forEach { put(it) } }
+        override suspend fun clearAll() { rows.clear() }
     }
 
     private object NoNet : ClipFinder.Net {

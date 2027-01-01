@@ -117,6 +117,8 @@ object PendingRestore {
         val transitions = File(pending, "library/transitions.json").takeIf { it.isFile }?.let { BackupLibrary.transitions(it.readText()) }
         val blends = File(pending, "library/blends.json").takeIf { it.isFile }?.let { BackupLibrary.blends(it.readText()) }
         val videoSongs = File(pending, "library/video_songs.json").takeIf { it.isFile }?.let { BackupLibrary.videoSongs(it.readText()) }
+        val vocabBookmarks = File(pending, "library/vocab_bookmarks.json").takeIf { it.isFile }?.let { BackupLibrary.vocabBookmarks(it.readText()) }
+        val canvasClips = File(pending, "library/canvas_clips.json").takeIf { it.isFile }?.let { BackupLibrary.canvasClips(it.readText()) }
 
         // The staged dedup database is checked before anything live is touched (and again after a split merge).
         val stagedDedup = File(pending, "db/prism_dedup.db").takeIf { it.isFile }
@@ -139,13 +141,17 @@ object PendingRestore {
         if (newDb != null && BackupPart.LIBRARY !in parts && hasDatabase(live)) {
             // Only the history (or scans) is replaced: this computer's library rows stay with it.
             val mineData = BackupLibrary.readAll(copyOf(live, File(pending, "mine-library")))
-            BackupLibrary.replace(newDb, mineData.tags, mineData.transitions, mineData.blends, mineData.videoSongs)
+            BackupLibrary.replace(
+                newDb, mineData.tags, mineData.transitions, mineData.blends, mineData.videoSongs,
+                mineData.vocabBookmarks, mineData.canvasClips,
+            )
         }
-        if (BackupPart.LIBRARY in parts && (tags != null || transitions != null || blends != null || videoSongs != null)) {
+        if (BackupPart.LIBRARY in parts && (tags != null || transitions != null || blends != null || videoSongs != null ||
+                vocabBookmarks != null || canvasClips != null)) {
             // Only the library is replaced: into a copy of this computer's database (or a new one, when the history
             // is replaced by none or there was none).
             val target = newDb ?: if (BackupPart.HISTORY !in parts && BackupPart.SCANS !in parts && hasDatabase(live)) copyOf(live, File(pending, "db")) else emptyDatabase(File(pending, "db"))
-            BackupLibrary.replace(target, tags, transitions, blends, videoSongs)
+            BackupLibrary.replace(target, tags, transitions, blends, videoSongs, vocabBookmarks, canvasClips)
             newDb = target
         }
         val replaceDb = newDb != null && (BackupPart.HISTORY in parts || BackupPart.SCANS in parts || BackupPart.LIBRARY in parts || staged.database)
@@ -180,10 +186,19 @@ object PendingRestore {
         // The desktop's preference files of the parts: out with this computer's, in with the backup's.
         onStep("prefs")
         // (A phone's backup never holds the desktop's own ones, such as the music folders: those stay.)
+        val stagedPrefs = File(pending, "prefs")
+        val stagedPrefPaths = DesktopBackup.filesUnder(stagedPrefs).map { it.first.removePrefix("/") }.toSet()
         for ((dir, name, _) in DesktopBackup.prefsFiles(dataDir)) {
-            if (PhoneParts.prefsPart(name, staged.splitScans) in parts && (staged.desktopMade || name in DesktopParts.PREFS_HOME)) journal.moveOut(dataDir, "$dir/$name.json")
+            if (PhoneParts.prefsPart(name, staged.splitScans) !in parts) continue
+            val rel = "$dir/$name.json"
+            if (staged.desktopMade) {
+                journal.moveOut(dataDir, rel)
+            } else if (name in DesktopParts.PREFS_HOME && rel in stagedPrefPaths) {
+                // A phone backup replaces only the desktop pref files it actually carries: missing ones stay.
+                journal.moveOut(dataDir, rel)
+            }
         }
-        DesktopBackup.filesUnder(File(pending, "prefs")).forEach { (rel, f) -> journal.putIn(f, dataDir, rel.removePrefix("/")) }
+        DesktopBackup.filesUnder(stagedPrefs).forEach { (rel, f) -> journal.putIn(f, dataDir, rel.removePrefix("/")) }
 
         // The desktop's own files: only a backup made on a computer has them.
         onStep("own")
@@ -235,9 +250,10 @@ object PendingRestore {
             val mine = runBlocking { store.data.first() }.asMap()
                 .mapNotNull { (k, v) -> if (k.name in SecretKeys.NAMES) null else BackupValue.tag(v)?.let { k.name to it } }.toMap()
             journal.settings(mine)
-            // A phone's backup never holds this computer's own desktop_* choices: keep them. A desktop-made backup
-            // replaces the desktop_* keys it holds, and keeps any key it doesn't know (an older backup, a newer setting).
-            runBlocking { replaceSettings(store, values, restoreDesktop = staged.desktopMade, keepMissing = staged.desktopMade) }
+            // A phone's backup never holds this computer's own desktop_* choices: keep them. A phone backup also keeps
+            // any setting it doesn't mention (platform-only state). A desktop-made backup replaces the desktop_* keys
+            // it holds, and keeps any key it doesn't know (an older backup, a newer setting).
+            runBlocking { replaceSettings(store, values, restoreDesktop = staged.desktopMade, keepMissing = true) }
         }
         onStep("done")
     }
@@ -305,8 +321,10 @@ object PendingRestore {
         val copy = File(dir, name)
         file.copyTo(copy, overwrite = true)
         DesktopDatabase.sidecar(file, "-wal").takeIf { it.isFile }?.copyTo(DesktopDatabase.sidecar(copy, "-wal"), overwrite = true)
+        DesktopDatabase.sidecar(file, "-journal").takeIf { it.isFile }?.copyTo(DesktopDatabase.sidecar(copy, "-journal"), overwrite = true)
         DesktopDatabase.foldLog(copy)
         DesktopDatabase.sidecar(copy, "-shm").delete()
+        DesktopDatabase.sidecar(copy, "-journal").delete()
         return copy
     }
 
@@ -318,6 +336,7 @@ object PendingRestore {
         try { DesktopDatabase.forceOpen(room) } finally { room.close() }
         DesktopDatabase.foldLog(f)
         DesktopDatabase.sidecar(f, "-shm").delete()
+        DesktopDatabase.sidecar(f, "-journal").delete()
         return f
     }
 
@@ -413,15 +432,26 @@ object PendingRestore {
         Files.move(kept.toPath(), liveFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 
-    /** After a restore that worked: the database it replaced is kept in [keepIn]; the rest of [previous] goes. */
+    /**
+     * After a restore that worked: the databases it replaced (prism.db and prism_dedup.db, with their logs) are kept
+     * in [keepIn]; the rest of [previous] goes.
+     */
     private fun finish(previous: File, keepIn: File) {
-        val oldDb = File(previous, "files/prism.db")
-        if (oldDb.isFile && oldDb.length() > 0) runCatching {
+        val oldDb = File(previous, "files/$LIVE_DB")
+        val oldDedup = File(previous, "files/$LIVE_DEDUP_DB")
+        val hasMain = oldDb.isFile && oldDb.length() > 0
+        val hasDedup = oldDedup.isFile && oldDedup.length() > 0
+        if (hasMain || hasDedup) runCatching {
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
             val dir = generateSequence(0) { it + 1 }.map { n -> File(keepIn, "before-restore-$stamp${if (n == 0) "" else "-$n"}") }.first { !it.exists() }
             dir.mkdirs()
-            DB_FILES.take(2).forEach { name -> File(previous, "files/$name").takeIf { it.isFile }?.let { Files.move(it.toPath(), File(dir, name).toPath()) } }
-        }.onFailure { System.err.println("restore: couldn't keep the old database: $it") }
+            if (hasMain) {
+                DB_FILES.take(2).forEach { name -> File(previous, "files/$name").takeIf { it.isFile }?.let { Files.move(it.toPath(), File(dir, name).toPath()) } }
+            }
+            if (hasDedup) {
+                DEDUP_FILES.take(2).forEach { name -> File(previous, "files/$name").takeIf { it.isFile }?.let { Files.move(it.toPath(), File(dir, name).toPath()) } }
+            }
+        }.onFailure { System.err.println("restore: couldn't keep the old databases: $it") }
         previous.deleteRecursively()
     }
 
@@ -472,8 +502,9 @@ object PendingRestore {
      *
      * [restoreDesktop] false (a phone's backup): this computer's own `desktop_*` settings stay as they are, and any
      * `desktop_*` value in the backup is ignored. True (a desktop-made backup, or an undo): `desktop_*` keys are
-     * replaced too. [keepMissing] true keeps this computer's settings that [values] doesn't mention (an older
-     * desktop backup, a setting added since); false replaces the whole set (the exact undo, or a phone's restore).
+     * replaced too. [keepMissing] true keeps this computer's settings that [values] doesn't mention (a phone backup's
+     * platform-only settings, an older desktop backup, a setting added since); false replaces the whole set (the exact
+     * undo).
      */
     private suspend fun replaceSettings(
         store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>,
