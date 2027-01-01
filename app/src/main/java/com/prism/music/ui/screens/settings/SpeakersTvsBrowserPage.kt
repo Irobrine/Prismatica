@@ -465,6 +465,11 @@ private fun PcBridgeRows() {
         else if (pc.address.isBlank()) picking = true else c.settings.setPcBridgeOn(true)
     }
     PickRow(tr(R.string.pc_bridge_pc), pcName.ifBlank { tr(R.string.pc_bridge_pick) }) { picking = true }
+    PickListRow(
+        tr(R.string.pc_bridge_quality), com.prism.music.bridge.PcOpusEncoder.CHOICES, pc.kbps, ::pcBridgeQuality,
+        info = tr(R.string.pc_bridge_quality_info),
+        detail = { if (it == 0) tr(R.string.pc_bridge_lossless_detail) else tr(R.string.pc_bridge_opus_detail) },
+    ) { c.settings.setPcBridgeKbps(it) }
     val connected = state is com.prism.music.bridge.PcAudioBridge.State.Connected
     if (pc.on && pc.address.isNotBlank() && !connected) {
         LinkRow(tr(R.string.pc_bridge_connect_now), action = true) { bridge.connectNow() }
@@ -486,6 +491,9 @@ private fun PcBridgeRows() {
     }
 }
 
+/** A quality as the row says it: lossless, or Opus at its rate. */
+internal fun pcBridgeQuality(kbps: Int): String = if (kbps == 0) tr(R.string.pc_bridge_lossless) else tr(R.string.pc_bridge_opus, kbps)
+
 /** The switch's line: how the connection to the PC is going, and what plays while connected. */
 internal fun pcBridgeStatus(
     state: com.prism.music.bridge.PcAudioBridge.State,
@@ -498,12 +506,10 @@ internal fun pcBridgeStatus(
     }
     is com.prism.music.bridge.PcAudioBridge.State.Connected -> {
         val on = tr(R.string.pc_bridge_connected, state.pcName)
+        val secs = java.text.DecimalFormat("0.0").format(stats?.bufferedMs?.div(1000.0) ?: 0.0)
         if (stats == null || stats.sampleRate <= 0) on
-        else on + " · " + tr(
-            R.string.pc_bridge_stream,
-            java.text.DecimalFormat("0.#").format(stats.sampleRate / 1000.0),
-            java.text.DecimalFormat("0.0").format(stats.bufferedMs / 1000.0),
-        )
+        else if (stats.codec == com.prism.music.sync.link.PcStreamWire.CODEC_OPUS) on + " · " + tr(R.string.pc_bridge_stream_opus, stats.kbps, secs)
+        else on + " · " + tr(R.string.pc_bridge_stream, java.text.DecimalFormat("0.#").format(stats.sampleRate / 1000.0), secs)
     }
     is com.prism.music.bridge.PcAudioBridge.State.Ended -> tr(R.string.pc_bridge_disconnected_on_pc)
 }
@@ -625,6 +631,7 @@ val speakersTvsBrowserIndex: List<SettingEntry> by lazy {
             // Play on a PC (over the sync link to a paired computer).
             SettingEntry(page, pcGroup, tr(R.string.play_on_a_pc), pcWords),
             SettingEntry(page, pcGroup, tr(R.string.pc_bridge_pc), pcWords),
+            SettingEntry(page, pcGroup, tr(R.string.pc_bridge_quality), pcWords),
             SettingEntry(page, pcGroup, tr(R.string.pc_bridge_connect_now), pcWords),
             // Phone/desktop sync: the devices and Sync now show once a computer is paired; their lines still find the group.
             SettingEntry(page, sync, tr(R.string.device_sync_devices), syncWords),

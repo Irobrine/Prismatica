@@ -645,4 +645,8 @@
     <string name="d_phone_stream_starved">Waiting for audio from phone</string>
     <string name="d_phone_stream_ended">Ended</string>
     <string name="d_phone_stream_format">%1$s kHz, %2$d channels</string>
+    <string name="d_phone_stream_opus">Opus %1$d kbit/s</string>
+    <string name="d_phone_stream_buffered">%1$s s buffered</string>
+    <string name="d_phone_stream_underruns">%1$d underruns</string>
+    <string name="d_phone_up_next">Up next</string>
 </resources>

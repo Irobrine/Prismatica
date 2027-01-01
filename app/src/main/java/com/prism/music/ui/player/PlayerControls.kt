@@ -1404,6 +1404,44 @@ private fun PlayerButtonGlyph(
             PrismIcons.Comment, tr(R.string.comments), false, { onButton(b) }, width, enabled = !s.isLocal && !s.isRss,
         )
         PlayerButton.EQUALIZER -> BottomGlyph(PrismIcons.Equalizer, tr(R.string.equalizer), false, { onButton(b) }, width)
+        // Play on a PC: a tap disconnects from the PC or connects again (turns the bridge on when it's off; the settings
+        // first when no PC is picked yet); held, its settings. The bridge stays on: only the connection comes and goes.
+        PlayerButton.PC -> {
+            val settings = com.prism.music.ui.theme.LocalAppSettings.current
+            val bridge = settings.sound.pcBridge
+            val state by c.pcBridge.state.collectAsState()
+            val pcName = (state as? com.prism.music.bridge.PcAudioBridge.State.Connected)?.pcName ?: bridge.name
+            val connected = bridge.on && state is com.prism.music.bridge.PcAudioBridge.State.Connected
+            val trying = bridge.on && state is com.prism.music.bridge.PcAudioBridge.State.Connecting
+            var asked by remember { mutableStateOf<Boolean?>(null) }
+            val linked = connected || trying
+            LaunchedEffect(asked, linked) {
+                if (asked == null) return@LaunchedEffect
+                if (asked == linked) { asked = null; return@LaunchedEffect }
+                kotlinx.coroutines.delay(15_000)
+                asked = null
+            }
+            val shownOn = asked ?: linked
+            BottomGlyph(
+                PrismIcons.Laptop,
+                when {
+                    connected && asked != false -> tr(R.string.pc_bridge_connected, pcName)
+                    shownOn -> tr(R.string.disconnect)
+                    bridge.on -> tr(R.string.spot_reconnect)
+                    else -> tr(R.string.play_on_a_pc)
+                },
+                shownOn,
+                {
+                    when {
+                        shownOn -> { asked = false; c.pcBridge.disconnect() }
+                        bridge.on && bridge.address.isNotBlank() -> { asked = true; c.pcBridge.connectNow() }
+                        bridge.address.isBlank() -> onButton(b)
+                        else -> c.settings.setPcBridgeOn(true)
+                    }
+                },
+                width, onLongClick = { onButton(b) }, longPressLabel = tr(R.string.speakers_tvs_browser),
+            )
+        }
     }
 }
 
@@ -1641,24 +1679,27 @@ fun OutputCaption() {
     }
     var picking by remember { mutableStateOf(false) }
     val castState by c.cast.state.collectAsState()
+    val pcState by c.pcBridge.state.collectAsState()
+    val onPc = settings.sound.pcBridge.on && pcState is com.prism.music.bridge.PcAudioBridge.State.Connected
+    val pcName = (pcState as? com.prism.music.bridge.PcAudioBridge.State.Connected)?.pcName ?: settings.sound.pcBridge.name
     val castLabel = when (val cs = castState) {
         is com.prism.music.connect.CastState.Casting -> tr(R.string.playing_on, cs.renderer.name)
         is com.prism.music.connect.CastState.Connecting -> tr(R.string.connecting_to, cs.renderer.name)
         else -> null
     }
-    // Where the sound goes, after a dot of split light; while casting, a glass pill with the cast mark, so it's plain
-    // the music is playing somewhere else.
-    val away = castLabel != null
+    // Where the sound goes, after a dot of split light; while casting or playing on a PC, a glass pill with the mark, so
+    // it's plain the music is playing somewhere else.
+    val away = castLabel != null || onPc
     Row(
         Modifier.clip(CircleShape)
             .then(if (away) Modifier.background(Color.White.copy(alpha = 0.12f)).border(1.dp, com.prism.music.ui.theme.PrismTokens.spectrum, CircleShape) else Modifier)
             .clickable { picking = true }.padding(horizontal = if (away) 12.dp else 4.dp, vertical = if (away) 5.dp else 2.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (away) Icon(PrismIcons.Cast, null, Modifier.size(14.dp), tint = Color.White)
+        if (away) Icon(if (castLabel == null && onPc) PrismIcons.Laptop else PrismIcons.Cast, null, Modifier.size(14.dp), tint = Color.White)
         else Box(Modifier.size(6.dp).clip(CircleShape).background(com.prism.music.ui.theme.PrismTokens.spectrumRing()))
         Spacer(Modifier.width(7.dp))
-        val name = castLabel ?: current?.let { outputLabel(it, phoneName) } ?: phoneName
+        val name = castLabel ?: if (onPc) tr(R.string.playing_on, pcName) else current?.let { outputLabel(it, phoneName) } ?: phoneName
         val ink = Color.White.copy(alpha = if (away) 0.95f else 0.62f)
         val casting = (castState as? com.prism.music.connect.CastState.Casting)?.renderer
             ?: (castState as? com.prism.music.connect.CastState.Connecting)?.renderer
@@ -1759,11 +1800,16 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
     val castingTo = (castState as? com.prism.music.connect.CastState.Casting)?.renderer?.id
         ?: (castState as? com.prism.music.connect.CastState.Connecting)?.renderer?.id
     val castingName = (castState as? com.prism.music.connect.CastState.Casting)?.renderer?.name
+    // Play on a PC: while it plays there, none of the phone's own outputs is the one playing.
+    val settings = com.prism.music.ui.theme.LocalAppSettings.current
+    val bridgeState by c.pcBridge.state.collectAsState()
+    val onPc = settings.sound.pcBridge.on && bridgeState is com.prism.music.bridge.PcAudioBridge.State.Connected
+    val pcName = (bridgeState as? com.prism.music.bridge.PcAudioBridge.State.Connected)?.pcName ?: settings.sound.pcBridge.name
     com.prism.music.ui.components.ActionSheet(song?.let { c.covers.art(it) }, onDismiss) { _ ->
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)) {
             Text(tr(R.string.play_on), style = MaterialTheme.typography.titleLarge)
             Text(
-                castingName?.let { tr(R.string.playing_on, it) } ?: current?.let { tr(R.string.playing_on, outputLabel(it, phoneName)) } ?: tr(R.string.pick_where_the_music_plays),
+                castingName?.let { tr(R.string.playing_on, it) } ?: pcName.takeIf { onPc }?.let { tr(R.string.playing_on, it) } ?: current?.let { tr(R.string.playing_on, outputLabel(it, phoneName)) } ?: tr(R.string.pick_where_the_music_plays),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1772,7 +1818,7 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
         Column(Modifier.padding(bottom = 24.dp)) {
             OutputGroup(tr(R.string.this_phone_2)) {
                 options.forEach { d ->
-                    val selected = castingTo == null && current?.id == d.id
+                    val selected = castingTo == null && !onPc && current?.id == d.id
                     DeviceRow(
                         outputIcon(d), outputLabel(d, phoneName),
                         when {
@@ -1783,6 +1829,8 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
                         },
                         selected = selected,
                     ) {
+                        // Picking the phone's own output brings the music back from the PC.
+                        if (settings.sound.pcBridge.on) c.settings.setPcBridgeOn(false)
                         pc.setOutput(d)
                     }
                 }
@@ -1790,6 +1838,7 @@ fun OutputPickerSheet(phoneName: String, onDismiss: () -> Unit) {
                     if (MediaRouter2.getInstance(context).showSystemOutputSwitcher()) onDismiss()
                 }
             }
+            if (settings.sound.pcBridge.address.isNotBlank()) PcRow(pcName, bridgeState, settings.sound.pcBridge.on)
             // Prism devices first: a TV with Prism on it plays there in the app, rather than in its own Cast player.
             PrismDevices()
             SpeakersAndTvs(castState, castingTo)
@@ -1845,6 +1894,33 @@ internal fun DeviceRow(
             )
         }
         trailing?.invoke()
+    }
+}
+
+/**
+ * Play on a PC in the output picker (once a PC has been picked in Settings -> Speakers, TVs & browser): a tap plays
+ * there or comes back; its line says how the connection is going.
+ */
+@Composable
+private fun PcRow(name: String, state: com.prism.music.bridge.PcAudioBridge.State, on: Boolean) {
+    val c = LocalContainer.current
+    val connecting = on && state is com.prism.music.bridge.PcAudioBridge.State.Connecting
+    val connected = on && state is com.prism.music.bridge.PcAudioBridge.State.Connected
+    OutputGroup(tr(R.string.pc_audio)) {
+        DeviceRow(
+            PrismIcons.Laptop, name,
+            when {
+                !on -> tr(R.string.play_on_a_pc)
+                else -> com.prism.music.ui.screens.settings.pcBridgeStatus(state, null) ?: ""
+            },
+            selected = connected, busy = connecting,
+        ) {
+            when {
+                !on -> c.settings.setPcBridgeOn(true)
+                connected || connecting -> c.pcBridge.disconnect()
+                else -> c.pcBridge.connectNow()
+            }
+        }
     }
 }
 

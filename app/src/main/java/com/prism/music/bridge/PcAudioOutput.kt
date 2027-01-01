@@ -87,8 +87,7 @@ class PcAudioOutput internal constructor(
         val bytes = take * 4
         if (pcm.size < bytes) pcm = ByteArray(bytes)
         encodeStereo16(buffer, config.encoding, sourceChannels, take, pcm)
-        val firstFrame = synchronized(stream.lock) { stream.acceptedFrames }
-        if (!stream.push(firstFrame, take, pcm.copyOf(bytes))) return false
+        if (!stream.push(take, pcm.copyOf(bytes))) return false
         buffer.position(buffer.position() + take * frameBytes)
         return !buffer.hasRemaining()
     }
@@ -98,7 +97,7 @@ class PcAudioOutput internal constructor(
     }
 
     override fun stop() {
-        stream.control(PcStreamWire.OP_DRAIN)
+        stream.drain()
     }
 
     override fun release() {

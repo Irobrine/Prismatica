@@ -1,5 +1,6 @@
 package desktop.ui.settings.pages
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -118,19 +119,47 @@ private fun PhonePlayback(connect: DesktopConnect) {
     val p = playing
     if (p == null) {
         LinkRow(tr(R.string.d_phone_stream_waiting), value = tr(R.string.d_phone_stream_waiting_info), action = true) {}
+        return
+    }
+    val stateWord = when (p.state) {
+        com.prism.music.sync.link.PcStreamWire.STATE_PLAYING -> tr(R.string.d_phone_stream_playing)
+        com.prism.music.sync.link.PcStreamWire.STATE_BUFFERING -> tr(R.string.d_phone_stream_buffering)
+        com.prism.music.sync.link.PcStreamWire.STATE_PAUSED -> tr(R.string.d_phone_stream_paused)
+        com.prism.music.sync.link.PcStreamWire.STATE_STARVED -> tr(R.string.d_phone_stream_starved)
+        else -> tr(R.string.d_phone_stream_ended)
+    }
+    val rate = java.text.DecimalFormat("0.#").format(p.sampleRate / 1000.0)
+    val format = if (p.codec == com.prism.music.sync.link.PcStreamWire.CODEC_OPUS) {
+        tr(R.string.d_phone_stream_opus, p.kbps)
     } else {
-        val stateWord = when (p.state) {
-            com.prism.music.sync.link.PcStreamWire.STATE_PLAYING -> tr(R.string.d_phone_stream_playing)
-            com.prism.music.sync.link.PcStreamWire.STATE_BUFFERING -> tr(R.string.d_phone_stream_buffering)
-            com.prism.music.sync.link.PcStreamWire.STATE_PAUSED -> tr(R.string.d_phone_stream_paused)
-            com.prism.music.sync.link.PcStreamWire.STATE_STARVED -> tr(R.string.d_phone_stream_starved)
-            else -> tr(R.string.d_phone_stream_ended)
+        tr(R.string.d_phone_stream_format, rate, p.channels)
+    }
+    val buffered = tr(R.string.d_phone_stream_buffered, java.text.DecimalFormat("0.0").format(p.bufferedMs / 1000.0))
+    val extra = if (p.underruns > 0) " · " + tr(R.string.d_phone_stream_underruns, p.underruns) else ""
+    LinkRow(p.peerName, value = "$stateWord · $format · $buffered$extra", action = true, enabled = false) {}
+    val now = p.now
+    if (now != null && now.title.isNotBlank()) {
+        val sub = listOfNotNull(now.artist.takeIf { it.isNotBlank() }, now.album.takeIf { it.isNotBlank() }).joinToString(" · ")
+        LinkRow(now.title, value = sub.ifBlank { null }, enabled = false) {}
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ server.command(com.prism.music.sync.link.PcStreamWire.CMD_PREVIOUS) }) { Text(tr(R.string.previous_song)) }
+            TextButton({
+                val cmd = if (now.playing) com.prism.music.sync.link.PcStreamWire.CMD_PAUSE else com.prism.music.sync.link.PcStreamWire.CMD_PLAY
+                server.command(cmd)
+            }) { Text(if (now.playing) tr(R.string.widget_pause) else tr(R.string.widget_play)) }
+            TextButton({ server.command(com.prism.music.sync.link.PcStreamWire.CMD_NEXT) }) { Text(tr(R.string.next_song)) }
+            if (now.songId.isNotBlank()) TextButton({
+                server.command(com.prism.music.sync.link.PcStreamWire.CMD_LIKE, if (now.liked) 0L else 1L)
+            }) { Text(if (now.liked) tr(R.string.liked) else tr(R.string.widget_like)) }
         }
-        val rate = java.text.DecimalFormat("0.#").format(p.sampleRate / 1000.0)
-        LinkRow(p.peerName, value = "$stateWord · " + tr(R.string.d_phone_stream_format, rate, p.channels), action = true) {}
+        if (now.upNext.isNotEmpty()) {
+            Text(tr(R.string.d_phone_up_next), Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp), style = MaterialTheme.typography.titleSmall)
+            for (item in now.upNext.take(10)) {
+                LinkRow(item.title, value = item.artist.ifBlank { null }, action = true) { server.command(com.prism.music.sync.link.PcStreamWire.CMD_PLAY_QUEUED, item.index.toLong()) }
+            }
+        }
     }
 }
-
 @Composable
 private fun Devices(connect: DesktopConnect) {
     var looking by remember { mutableStateOf(false) }

@@ -1616,7 +1616,7 @@ data class PcBridgePrefs(
     val address: String = "",
     /** Its name when picked, shown until the PC says its own. */
     val name: String = "",
-    /** Kept for old backups/settings compatibility: 0 lossless. */
+    /** Quality: 0 lossless (PCM), else Opus at this many kbit/s. Applies from the next output. */
     val kbps: Int = 0,
 )
 
@@ -1800,7 +1800,9 @@ enum class PlayerButton(val label: String) {
     /** 1.8.5: keeps the song playing out of automatic queues for a while; a tap snoozes it or lets it back in. */
     SNOOZE(tr(R.string.snooze)),
     /** 1.8.6: shuffle songs of the playing artist (or album) right after it; held, how many of them. */
-    MORE_FROM_ARTIST(tr(R.string.more_from_this_artist)), MORE_FROM_ALBUM(tr(R.string.more_from_this_album));
+    MORE_FROM_ARTIST(tr(R.string.more_from_this_artist)), MORE_FROM_ALBUM(tr(R.string.more_from_this_album)),
+    /** Play on a PC: the phone's finished sound plays on a paired Prismatica Desktop. */
+    PC(tr(R.string.play_on_a_pc));
 
     companion object {
         /** As 1.7 had it: lyrics, the music video and the queue. */
@@ -5365,7 +5367,7 @@ class SettingsRepository(
         it[K.pcBridgeName] = name
         it[K.pcBridgeOn] = true
     }
-    /** Kept for old backups/settings compatibility. */
+    /** Play on a PC's quality: 0 lossless, else Opus at that many kbit/s. */
     fun setPcBridgeKbps(v: Int) = edit { it[K.pcBridgeKbps] = v.coerceIn(0, 512) }
     fun setNavBarTint(v: NavBarTint) = edit { it[K.navBarTint] = v.name }
     fun setCanvasBrightness(v: Float) = edit { it[K.canvasBrightness] = v.coerceIn(0.5f, 1.5f) }

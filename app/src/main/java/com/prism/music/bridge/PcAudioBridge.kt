@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,13 +33,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Play on a PC, in the consolidated app: the phone keeps playing and doing all of Prism's processing, and a paired
- * Prismatica Desktop plays the finished sound, losslessly, on its default output device. Unlike the old separate
- * bridge it rides the encrypted Prism sync link ([com.prism.music.sync.link.SyncNode]) that already connects the phone
- * to a paired computer over the home network or USB, so no Bluetooth pairing or extra PC app is needed.
+ * Prismatica Desktop plays the finished sound, losslessly (PCM) or Opus in the low-bitrate mode, on its default output
+ * device. Unlike the old separate bridge it rides the encrypted Prism sync link
+ * ([com.prism.music.sync.link.SyncNode]) that already connects the phone to a paired computer over the home network or
+ * USB, so no Bluetooth pairing or extra PC app is needed.
  *
  * The phone stays in charge of the queue, controls, effects and clock. Each player output opens a stream on the
- * desktop and sends stereo 16-bit PCM in small chunks, paced by how much the desktop has actually played; the desktop
- * reports what it played, so the phone's position, lyrics and Mix timing follow what is heard.
+ * desktop and sends stereo 16-bit PCM (or Opus packets) in small chunks, paced by how much the desktop has actually
+ * played; the desktop reports what it played, so the phone's position, lyrics and Mix timing follow what is heard.
+ * It also sends what is playing so the desktop can show it and its transport buttons, and carries the PC's commands
+ * back on its next request's answer.
  */
 class PcAudioBridge(private val app: Context, private val c: AppContainer) {
     /** What the playback service needs when the sound moves between the phone and the PC. */
@@ -66,6 +70,8 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         val channels: Int,
         val bufferedMs: Long,
         val underruns: Long,
+        val codec: Int = PcStreamWire.CODEC_PCM,
+        val kbps: Int = 0,
     )
 
     private val _state = MutableStateFlow<State>(State.Off)
@@ -75,6 +81,10 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
 
     /** The players' sound goes to the PC (outputs made from now on are the PC's). */
     @Volatile var routing: Boolean = false
+        private set
+
+    /** Quality: 0 lossless (PCM), else Opus at this many kbit/s. Applies from the next output. */
+    @Volatile var opusKbps: Int = 0
         private set
 
     private val resume = BridgeResume()
@@ -89,8 +99,16 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (timeline.isEmpty) resume.cancel()
         }
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION || reason == Player.DISCONTINUITY_REASON_REMOVE) publishNowPlaying()
+        }
+        override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_READY || state == Player.STATE_ENDED) publishNowPlaying()
+        }
+        override fun onRepeatModeChanged(repeatMode: Int) = publishNowPlaying()
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = publishNowPlaying()
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = publishNowPlaying()
     }
-
     /** The playback service's scope (main thread), while attached. */
     @Volatile private var mainScope: CoroutineScope? = null
 
@@ -117,8 +135,16 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         jobs = listOf(
             scope.launch {
                 c.settings.flow.map { it.sound.pcBridge }.distinctUntilChanged().collect { pc ->
-                    apply(pc.on, pc.address, pc.name)
+                    apply(pc.on, pc.address, pc.name, pc.kbps)
                 }
+            },
+            scope.launch {
+                // What's playing, for the PC's status and transport buttons: whenever a part of it changes.
+                combine(c.player.currentSong, c.player.isPlaying, c.player.shuffle, c.player.repeatMode) { _, _, _, _ -> }
+                    .collect { publishNowPlaying() }
+            },
+            scope.launch {
+                combine(c.player.queue, c.player.upNext, c.player.currentIndex) { _, _, _ -> }.collect { publishNowPlaying() }
             },
         )
     }
@@ -138,7 +164,8 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         _stats.value = null
     }
 
-    private fun apply(on: Boolean, address: String, name: String) {
+    private fun apply(on: Boolean, address: String, name: String, kbps: Int = 0) {
+        opusKbps = kbps.coerceIn(0, 512)
         val peerId = address.trim()
         val pcName = name.trim().ifBlank { peerId }
         if (!on || peerId.isEmpty()) {
@@ -246,6 +273,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
             AudioDiagnostics.log("bridge", "the PC is back: playing on")
             p.play()
         }
+        publishNowPlaying()
     }
 
     private fun disconnected(error: String?) {
@@ -316,9 +344,87 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
     /** Alias kept for the settings row's wording. */
     fun reconnect() = connectNow()
 
+    /** The PC's queued command from a reply: carried out on the main thread as Prism's own controls do. Any thread. */
+    internal fun onCommand(command: String, arg: Long) {
+        postMain { runCatching { handleCommand(command, arg) } }
+    }
+
+    private fun handleCommand(cmd: String, arg: Long) {
+        val pc = c.player
+        AudioDiagnostics.log("bridge", "the PC asked for $cmd ($arg)")
+        when (cmd) {
+            PcStreamWire.CMD_TOGGLE -> pc.togglePlay()
+            PcStreamWire.CMD_PLAY -> if (!pc.isPlaying.value) pc.togglePlay()
+            PcStreamWire.CMD_PAUSE -> if (pc.isPlaying.value) pc.togglePlay()
+            PcStreamWire.CMD_NEXT -> pc.next()
+            PcStreamWire.CMD_PREVIOUS -> pc.previous()
+            PcStreamWire.CMD_SHUFFLE -> pc.toggleShuffle()
+            PcStreamWire.CMD_REPEAT -> pc.cycleRepeat()
+            PcStreamWire.CMD_SEEK_TO, PcStreamWire.CMD_SEEK_BY -> {
+                val p = player ?: return
+                if (pc.currentSong.value?.isLive == true || !p.isCurrentMediaItemSeekable) return
+                val to = if (cmd == PcStreamWire.CMD_SEEK_TO) arg else p.currentPosition + arg
+                val end = p.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET } ?: Long.MAX_VALUE
+                pc.seekTo(to.coerceIn(0, (end - 1).coerceAtLeast(0)))
+            }
+            PcStreamWire.CMD_LIKE -> pc.currentSong.value?.let { c.library.setLiked(it, arg != 0L) }
+            PcStreamWire.CMD_NOT_FOR_ME -> pc.currentSong.value?.let { s ->
+                val on = arg != 0L
+                c.library.setDisliked(s, on)
+                if (on && pc.hasNext.value) pc.next()
+            }
+            PcStreamWire.CMD_PLAY_QUEUED -> pc.skipTo(arg.toInt())
+
+            // A newer PC's button: nothing here.
+        }
+    }
+
+    /** Sends what the phone plays to the PC (title, position, buttons' state). Main thread. */
+    private fun publishNowPlaying() {
+        val p = player ?: return
+        val s = activeSession ?: return
+        val pc = c.player
+        val song = pc.currentSong.value
+        val duration = p.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET && it > 0 && song?.isLive != true }
+            ?: (song?.durationSec?.toLong()?.times(1_000) ?: 0L)
+        s.notify(
+            PcStreamWire.Request(
+                op = PcStreamWire.OP_NOW_PLAYING,
+                title = song?.title.orEmpty(),
+                artist = song?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                album = song?.album?.title.orEmpty(),
+                durationMs = duration,
+                positionMs = p.currentPosition.coerceAtLeast(0),
+                playing = pc.isPlaying.value,
+                shuffle = pc.shuffle.value,
+                repeatMode = when (pc.repeatMode.value) {
+                    Player.REPEAT_MODE_ALL -> 1
+                    Player.REPEAT_MODE_ONE -> 2
+                    else -> 0
+                },
+                hasNext = pc.hasNext.value,
+                hasPrevious = pc.hasPrevious.value,
+                liked = song != null && song.id in c.library.likedIds.value,
+                disliked = song != null && c.library.isDisliked(song.id),
+                songId = song?.id.orEmpty(),
+                upNext = run {
+                    val q = pc.queue.value
+                    pc.upNext.value.take(15).mapNotNull { idx ->
+                        val e = q.getOrNull(idx) ?: return@mapNotNull null
+                        PcStreamWire.QueueItem(
+                            index = e.index, songId = e.song.id, title = e.song.title,
+                            artist = e.song.artists.joinToString(", ") { it.name },
+                            durationMs = e.song.durationSec.toLong() * 1_000L,
+                        )
+                    }
+                },
+            ),
+        )
+    }
+
     /** Opens a stream on the connected PC, or null when no session is up. Playback thread. */
     internal fun openStream(sampleRate: Int, channels: Int, bits: Int, thresholdMs: Int, gain: Float): PcStreamHandle? =
-        activeSession?.openStream(sampleRate, channels, bits, thresholdMs, gain)
+        activeSession?.openStream(sampleRate, channels, bits, thresholdMs, gain, opusKbps)
 
     /** Recomputes the stats line from the active session's streams. Any thread. */
     internal fun refreshStats(session: PcSession) {
@@ -332,6 +438,8 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
             channels = 2,
             bufferedMs = buffered,
             underruns = all.sumOf { it.pcUnderruns },
+            codec = main.codec,
+            kbps = main.kbps,
         )
         if (_stats.value != next) _stats.value = next
     }
@@ -361,11 +469,13 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
                 while (alive) {
                     val out = queue.poll(100, TimeUnit.MILLISECONDS)
                     if (out == null) {
-                        // Keep the session (and its paused stream) alive through the desktop's idle timeout.
+                        // Keep the session (and its paused stream) alive through the desktop's idle timeout, and pick up
+                        // any command the PC queued while the phone was paused.
                         if (System.nanoTime() - lastSent > PING_NS) {
                             try {
-                                conv.exchange(PcStreamWire.encodeRequest(PcStreamWire.Request(op = PcStreamWire.OP_PING)))
+                                val raw = conv.exchange(PcStreamWire.encodeRequest(PcStreamWire.Request(op = PcStreamWire.OP_PING)))
                                 lastSent = System.nanoTime()
+                                handleCommandIn(raw)
                             } catch (e: Throwable) {
                                 alive = false
                                 failAll(e)
@@ -381,6 +491,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
                     try {
                         val raw = conv.exchange(out.bytes)
                         lastSent = System.nanoTime()
+                        handleCommandIn(raw)
                         out.future.complete(raw)
                     } catch (e: Throwable) {
                         alive = false
@@ -393,6 +504,11 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
                 alive = false
                 failAll(IOException("connection closed"))
             }
+        }
+
+        private fun handleCommandIn(raw: ByteArray) {
+            val reply = runCatching { PcStreamWire.decodeReply(raw).first }.getOrNull() ?: return
+            reply.command?.let { bridge.onCommand(it, reply.commandArg) }
         }
 
         fun request(req: PcStreamWire.Request, tail: ByteArray? = null, timeoutMs: Long = 5_000): PcStreamWire.Reply {
@@ -412,18 +528,36 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
             }
         }
 
-        fun openStream(sampleRate: Int, channels: Int, bits: Int, thresholdMs: Int, gain: Float): PcStreamHandle? {
+        /** Sends a notification (now playing) without blocking; its answer is read for commands by [run]. */
+        fun notify(req: PcStreamWire.Request) {
+            if (!alive) return
+            val out = Outgoing(PcStreamWire.encodeRequest(req), CompletableFuture())
+            out.future.whenComplete { _, _ -> }
+            queue.offerLast(out)
+        }
+
+        fun openStream(sourceRate: Int, channels: Int, bits: Int, thresholdMs: Int, gain: Float, opusKbps: Int): PcStreamHandle? {
             if (!alive) return null
             val id = nextStreamId.getAndIncrement()
+            val encoder = if (opusKbps > 0 && channels in 1..2) {
+                runCatching { PcOpusEncoder(sourceRate, channels, opusKbps) }.getOrNull()
+            } else null
+            val codec = if (encoder != null) PcStreamWire.CODEC_OPUS else PcStreamWire.CODEC_PCM
+            val wireRate = encoder?.wireRate ?: sourceRate
             val reply = runCatching {
                 request(
                     PcStreamWire.Request(
-                        op = PcStreamWire.OP_OPEN, streamId = id, sampleRate = sampleRate, channels = channels,
-                        bits = bits, startThresholdMs = thresholdMs, gain = gain,
+                        op = PcStreamWire.OP_OPEN, streamId = id, sampleRate = wireRate, channels = channels,
+                        bits = bits, startThresholdMs = thresholdMs, gain = gain, codec = codec,
+                        preSkip = encoder?.preSkip ?: 0, kbps = if (encoder != null) opusKbps else 0,
                     ),
                 )
-            }.getOrNull() ?: return null
-            val handle = PcStreamHandle(id, sampleRate, reply, this)
+            }.getOrNull()
+            if (reply == null) {
+                encoder?.release()
+                return null
+            }
+            val handle = PcStreamHandle(id, sourceRate, wireRate, codec, if (encoder != null) opusKbps else 0, encoder, reply, this)
             streams[id] = handle
             return handle
         }
@@ -431,14 +565,14 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         fun handles(): List<PcStreamHandle> = streams.values.toList()
 
         fun removeStream(id: Int) {
-            streams.remove(id)
+            streams.remove(id)?.encoder?.release()
         }
 
         fun close() {
             alive = false
             failAll(IOException("connection closed"))
             queue.clear()
-            streams.values.forEach { it.markDead() }
+            streams.values.forEach { it.encoder?.release(); it.markDead() }
             streams.clear()
         }
 
@@ -450,17 +584,23 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         }
 
         private companion object {
-            const val PING_NS = 10_000_000_000L
+            const val PING_NS = 1_000_000_000L
         }
     }
 
     /**
-     * One stream opened on the desktop: its id, format and last reported state. The playback threads push PCM chunks
-     * and read how much the PC has played; [room] keeps at most [MAX_AHEAD_MS] ahead.
+     * One stream opened on the desktop: its id, format and last reported state. The playback threads push stereo
+     * 16-bit PCM chunks (encoded to Opus here when the low-bitrate mode is on) and read how much the PC has played;
+     * [room] keeps at most [MAX_AHEAD_MS] ahead.
      */
     internal class PcStreamHandle(
         val id: Int,
+        /** The player's own rate (what Media3 asks the position in). */
         val rate: Int,
+        val wireRate: Int,
+        val codec: Int,
+        val kbps: Int,
+        internal val encoder: PcOpusEncoder?,
         initial: PcStreamWire.Reply,
         private val session: PcSession,
     ) {
@@ -476,26 +616,40 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
 
         private val maxAheadFrames = rate.toLong() * MAX_AHEAD_MS / 1000L
 
+        private fun toSource(frames: Long): Long =
+            if (wireRate == rate) frames else (frames * rate + wireRate / 2) / wireRate
+
+        private fun update(reply: PcStreamWire.Reply) {
+            synchronized(lock) {
+                pcPlayed = toSource(reply.played)
+                pcReceived = toSource(reply.received)
+                pcState = reply.state
+                pcUnderruns = reply.underruns
+                statusAt = System.nanoTime()
+            }
+        }
+
         fun room(): Int = synchronized(lock) {
             if (dead || closed) 0
             else (maxAheadFrames - (acceptedFrames - pcPlayed)).coerceIn(0L, maxAheadFrames).toInt()
         }
 
-        /** Sends [frames] stereo 16-bit frames starting at [firstFrame]; true when the PC took them. */
-        fun push(firstFrame: Long, frames: Int, pcm: ByteArray): Boolean {
-            if (dead || closed) return false
+        /** Sends [frames] stereo 16-bit little-endian PCM frames; true when the PC took them. */
+        fun push(frames: Int, pcm: ByteArray): Boolean {
+            if (dead || closed || frames <= 0) return false
             return try {
-                val reply = session.request(
-                    PcStreamWire.Request(op = PcStreamWire.OP_AUDIO, streamId = id, firstFrame = firstFrame, frames = frames),
-                    pcm, timeoutMs = 5_000,
-                )
-                synchronized(lock) {
-                    acceptedFrames = firstFrame + frames
-                    pcPlayed = reply.played
-                    pcReceived = reply.received
-                    pcState = reply.state
-                    pcUnderruns = reply.underruns
-                    statusAt = System.nanoTime()
+                if (codec == PcStreamWire.CODEC_OPUS && encoder != null) {
+                    val msg = encoder.encode(pcm, frames, last = false)
+                    if (msg != null && msg.frames >= 0) sendOpus(msg)
+                    synchronized(lock) { acceptedFrames += frames }
+                } else {
+                    val firstFrame = synchronized(lock) { acceptedFrames }
+                    val reply = session.request(
+                        PcStreamWire.Request(op = PcStreamWire.OP_AUDIO, streamId = id, firstFrame = firstFrame, frames = frames),
+                        pcm, timeoutMs = 5_000,
+                    )
+                    synchronized(lock) { acceptedFrames = firstFrame + frames }
+                    update(reply)
                 }
                 session.bridge.refreshStats(session)
                 true
@@ -503,6 +657,31 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
                 markDead()
                 false
             }
+        }
+
+        private fun sendOpus(msg: PcOpusEncoder.Message) {
+            val payload = PcStreamWire.encodeOpusPackets(msg.packets)
+            val reply = session.request(
+                PcStreamWire.Request(
+                    op = PcStreamWire.OP_AUDIO, streamId = id, firstFrame = msg.firstFrame, frames = msg.frames,
+                ),
+                payload, timeoutMs = 5_000,
+            )
+            update(reply)
+        }
+
+        /** End of stream: flush the Opus encoder's remaining audio, then tell the PC to drain. */
+        fun drain() {
+            if (dead || closed) return
+            runCatching {
+                if (codec == PcStreamWire.CODEC_OPUS && encoder != null) {
+                    val msg = encoder.encodeSamples(ShortArray(0), 0, last = true)
+                    if (msg != null) sendOpus(msg)
+                }
+                val reply = session.request(PcStreamWire.Request(op = PcStreamWire.OP_DRAIN, streamId = id), timeoutMs = 3_000)
+                update(reply)
+                session.bridge.refreshStats(session)
+            }.onFailure { markDead() }
         }
 
         /** Asks the PC for fresh played/received counters (when the send buffer is full and no audio flows). */
@@ -515,13 +694,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
             }
             runCatching {
                 val reply = session.request(PcStreamWire.Request(op = PcStreamWire.OP_STATUS, streamId = id), timeoutMs = 1_500)
-                synchronized(lock) {
-                    pcPlayed = reply.played
-                    pcReceived = reply.received
-                    pcState = reply.state
-                    pcUnderruns = reply.underruns
-                    statusAt = System.nanoTime()
-                }
+                update(reply)
                 session.bridge.refreshStats(session)
             }.onFailure { markDead() }
         }
@@ -532,13 +705,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
             if (dead || closed) return
             runCatching {
                 val reply = session.request(PcStreamWire.Request(op = op, streamId = id, value = value), timeoutMs = 3_000)
-                synchronized(lock) {
-                    pcPlayed = reply.played
-                    pcReceived = reply.received
-                    pcState = reply.state
-                    pcUnderruns = reply.underruns
-                    statusAt = System.nanoTime()
-                }
+                update(reply)
                 session.bridge.refreshStats(session)
             }.onFailure { if (op == PcStreamWire.OP_CLOSE) dead = true }
         }
@@ -546,6 +713,7 @@ class PcAudioBridge(private val app: Context, private val c: AppContainer) {
         fun closeStream() {
             if (closed) return
             closed = true
+            encoder?.release()
             if (dead) return
             runCatching {
                 session.request(PcStreamWire.Request(op = PcStreamWire.OP_CLOSE, streamId = id), timeoutMs = 1_500)

@@ -689,6 +689,17 @@ fun main(args: Array<String>) {
                 offline.musicSource(musicSource, signedIn = { signIn.account.value != null }) { database?.read { db -> db.songs().liked() }?.map { it.toSong() }.orEmpty() }
             }
             val player = remember { createPlayerController(net, settingsRepo, inner, ytm, loudness, heard, corrections, eqPresets, podcasts, dataDir, database, offline = offline, sing = singParts.sing).also { shutdown.player.set(it as? AutoCloseable) } }
+
+            // Play on a PC: the desktop's volume slider is the PC's own volume for the phone's stream too, and a phone
+            // starting to play here takes over (the local player pauses, its queue kept) as the old bridge did.
+            LaunchedEffect(playbackStream, player) {
+                playbackStream.masterVolume = { player.state.value.volume }
+                playbackStream.playing.collect { p ->
+                    if (p != null && p.state == com.prism.music.sync.link.PcStreamWire.STATE_PLAYING && player.state.value.playing) {
+                        player.pause()
+                    }
+                }
+            }
             // The recording actually heard for a song (pick, matched local file, soundFrom): one resolver shared by the
             // scans, the analysis walk/job and the background scanner.
             val formIdOf: (String) -> String = { id -> (player as? desktop.player.DesktopPlayer)?.formIdOf(id) ?: id }

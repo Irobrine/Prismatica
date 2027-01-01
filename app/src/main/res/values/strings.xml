@@ -7108,4 +7108,11 @@
     <string name="pc_bridge_disconnected_on_pc">Disconnected on the PC</string>
     <string name="pc_bridge_keywords">computer windows laptop desktop sync lossless pcm speakers earbuds headphones stream</string>
     <string name="root_pc_bridge_on">Playing on a PC</string>
+    <string name="pc_bridge_quality">Quality</string>
+    <string name="pc_bridge_quality_info">Lossless sends the sound exactly as it plays, uncompressed, which needs about 1.5 Mbit/s over Wi-Fi or USB (a little more for loud music). If the computer stutters, Opus at 256 kbit/s fits a slow link and sounds the same to most ears; YouTube Music itself streams at about that rate. A change applies from the next song, skip or seek.</string>
+    <string name="pc_bridge_lossless">Lossless (PCM)</string>
+    <string name="pc_bridge_lossless_detail">Bit for bit, needs a good link</string>
+    <string name="pc_bridge_opus">Opus, %1$d kbit/s</string>
+    <string name="pc_bridge_opus_detail">Compressed, fits a slow link</string>
+    <string name="pc_bridge_stream_opus">Opus %1$d kbit/s, %2$s s buffered</string>
 </resources>
