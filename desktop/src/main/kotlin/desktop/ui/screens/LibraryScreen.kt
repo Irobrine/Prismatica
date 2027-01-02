@@ -399,6 +399,9 @@ fun LibraryScreen(
 
     // The persisted Library choices.
     val pinned by order.pinned.collectAsState()
+    val pinnedSongs by order.pinnedSongs.collectAsState()
+    val pinnedSongIds = remember(pinnedSongs) { pinnedSongs.mapTo(HashSet()) { it.id } }
+    val pinnedSongOrder = remember(pinnedSongs) { pinnedSongs.map { it.id } }
     val hidden by order.hiddenPlaylists.collectAsState()
     val playlistOrder by order.playlistOrder.collectAsState()
     val playlistSortName by order.playlistSort.collectAsState()
@@ -668,20 +671,25 @@ fun LibraryScreen(
                 }
                 val songsBase = mergedSongs.songs
                 val songsAddedAt = mergedSongs.addedAt
+                val hasAnySongs = songsBase.isNotEmpty() || pinnedSongs.isNotEmpty()
                 val onlyDownloadedSongs = songsDownloadedOnly && anyDownloads
                 var songSort by remember {
                     mutableStateOf(SongSort.entries.firstOrNull { it.name == order.sortOf(LibraryOrder.KEY_SONGS) } ?: SongSort.RECENT)
                 }
                 var songQuery by remember { mutableStateOf("") }
                 var choosingFrom by remember { mutableStateOf(false) }
-                val sortedSongs = remember(songsBase, songsAddedAt, songSort) {
-                    when (songSort) {
-                        SongSort.RECENT -> songsBase
-                        SongSort.ADDED -> songsBase.sortedByDescending { songsAddedAt[it.id] ?: 0L }
-                        SongSort.TITLE -> songsBase.sortedBy { it.title.lowercase() }
-                        SongSort.ARTIST -> songsBase.sortedWith(compareBy<Song> { it.primaryArtist.lowercase() }.thenBy { it.album?.title?.lowercase() ?: "" })
-                        SongSort.ALBUM -> songsBase.sortedWith(compareBy<Song> { it.album?.title?.lowercase() ?: "\uFFFF" }.thenBy { it.title.lowercase() })
+                // Pinned songs lead under every sort (newest pin first), using live Song data when in the selected
+                // sources; the current sort applies only to the non-pinned remainder.
+                val sortedSongs = remember(songsBase, pinnedSongs, songsAddedAt, songSort) {
+                    val (pinnedBlock, unpinned) = com.prism.music.data.PinnedSongs.splitForLibrary(songsBase, pinnedSongs)
+                    val sortedUnpinned = when (songSort) {
+                        SongSort.RECENT -> unpinned
+                        SongSort.ADDED -> unpinned.sortedByDescending { songsAddedAt[it.id] ?: 0L }
+                        SongSort.TITLE -> unpinned.sortedBy { it.title.lowercase() }
+                        SongSort.ARTIST -> unpinned.sortedWith(compareBy<Song> { it.primaryArtist.lowercase() }.thenBy { it.album?.title?.lowercase() ?: "" })
+                        SongSort.ALBUM -> unpinned.sortedWith(compareBy<Song> { it.album?.title?.lowercase() ?: "\uFFFF" }.thenBy { it.title.lowercase() })
                     }
+                    if (pinnedBlock.isEmpty()) sortedUnpinned else pinnedBlock + sortedUnpinned
                 }
                 val downloadedFilteredSongs = remember(sortedSongs, onlyDownloadedSongs, doneIds, activeSongsFrom.local) {
                     if (onlyDownloadedSongs) LibraryDownloaded.songs(sortedSongs, songDone, includeLocal = activeSongsFrom.local) else sortedSongs
@@ -702,7 +710,7 @@ fun LibraryScreen(
                 // Songs has its own dedup scope; hiding collapses duplicate groups to one row and keeps the rest in the
                 // queue. With hiding off nothing is allocated and the list renders exactly as before.
                 var expandedDedup by remember(selectedTab, shownSongs) { mutableStateOf(emptySet<String>()) }
-                val dedup = rememberDedupList(shownSongs, DedupScope.SONGS, expanded = expandedDedup, buildLines = false)
+                val dedup = rememberDedupList(shownSongs, DedupScope.SONGS, expanded = expandedDedup, buildLines = false, preferredIds = pinnedSongOrder)
                 val dedupController = LocalDedup.current
                 val dedupOutdated = rememberDedupOutdated(dedupController)
                 var dedupSheet by remember { mutableStateOf(false) }
@@ -895,7 +903,7 @@ fun LibraryScreen(
 
                 val tabsEmpty = when (selectedTab) {
                     LibraryTab.PLAYLISTS -> data.isEmpty && spotifyItems.isEmpty() && !(isLoggedIn && hasUploads) && smartLists.isEmpty() && folders.isEmpty()
-                    LibraryTab.SONGS -> songsBase.isEmpty() && activeSongsFrom.isDefault
+                    LibraryTab.SONGS -> !hasAnySongs && activeSongsFrom.isDefault
                     LibraryTab.ALBUMS -> data.albums.isEmpty()
                     LibraryTab.ARTISTS -> data.artists.isEmpty()
                     LibraryTab.TAGS -> tagSummaries.isEmpty()
@@ -976,7 +984,7 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            if (songsBase.isNotEmpty()) item(key = "songsSearch") {
+                            if (hasAnySongs) item(key = "songsSearch") {
                                 LibrarySearchField(
                                     query = songQuery,
                                     hint = if (activeSongsFrom.isDefault) tr(R.string.search_liked_songs) else tr(R.string.search_these_songs),
@@ -985,9 +993,10 @@ fun LibraryScreen(
                                     modifier = Modifier.padding(vertical = 2.dp),
                                 )
                             }
-                            if (songsBase.isNotEmpty()) item(key = "songsSort") {
+                            if (hasAnySongs) item(key = "songsSort") {
+                                val visibleCount = if (dedup.enabled) dedup.lines.count { !it.alternative } else shownSongs.size
                                 LibrarySortBar(
-                                    countText = songCount(shownSongs.size),
+                                    countText = songCount(visibleCount),
                                     options = SongSort.entries,
                                     selected = songSort,
                                     label = { if (it == SongSort.RECENT && !activeSongsFrom.isDefault) tr(R.string.original_order) else it.label },
@@ -996,7 +1005,7 @@ fun LibraryScreen(
                                     optionTag = { it.name.lowercase() },
                                 )
                             }
-                            if (songsBase.isNotEmpty() && shownSongs.isEmpty() && songQuery.isNotBlank()) item(key = "songsNone") {
+                            if (hasAnySongs && shownSongs.isEmpty() && songQuery.isNotBlank()) item(key = "songsNone") {
                                 Column(Modifier.fillMaxWidth().padding(vertical = 24.dp).testTag("library_songs_none"), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(tr(R.string.no_matches), style = MaterialTheme.typography.titleMedium, color = colors.material.onSurface)
                                     Text(tr(R.string.nothing_in_matches, tr(R.string.songs), songQuery.trim()) + ".", style = MaterialTheme.typography.bodySmall, color = colors.material.onSurfaceVariant)
@@ -1043,6 +1052,7 @@ fun LibraryScreen(
                                         badgeText = badge,
                                         onBadgeClick = badgeClick,
                                         badgeTag = badgeTag,
+                                        onUnpin = if (!line.alternative && song.id in pinnedSongIds) ({ order.setSongPinned(song, false) }) else null,
                                         modifier = Modifier.testTag("library_song_${song.id}"),
                                     )
                                 }
@@ -1057,6 +1067,7 @@ fun LibraryScreen(
                                         onArtistClick = { ref -> ref.id?.takeIf { it.isNotBlank() }?.let { aid -> onNavigate(Route.Artist(aid, ref.name)) } },
                                         songActions = songActions,
                                         listSize = shownSongs.size,
+                                        onUnpin = if (song.id in pinnedSongIds) ({ order.setSongPinned(song, false) }) else null,
                                         modifier = Modifier.testTag("library_song_${song.id}"),
                                     )
                                 }

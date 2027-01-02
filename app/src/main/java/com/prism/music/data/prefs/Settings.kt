@@ -1369,6 +1369,8 @@ enum class MenuGroup(val label: String) { SONG(tr(R.string.this_song)), LYRICS(t
  */
 enum class MenuAction(val group: MenuGroup, val fromPlayer: Boolean = false, val foldable: Boolean = !fromPlayer) {
     ADD_TO_PLAYLIST(MenuGroup.SONG),
+    /** Pin/unpin this song to the top of Library → Songs. */
+    PIN(MenuGroup.SONG),
     /** 1.8.3: the listener's own tags on the song. */
     TAGS(MenuGroup.SONG),
     /** 1.8.3: the listener's own title, artist, album and genre for the song, kept on this phone. */

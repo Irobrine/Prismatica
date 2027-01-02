@@ -646,6 +646,8 @@ fun CollectionTrackRow(
     canMoveDown: Boolean = false,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
+    /** Library → Songs: when non-null (pinned row), shows a filled pin button left of ⋮ (hidden while selecting). */
+    onUnpin: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = PrismDesktopTheme.colors
@@ -816,6 +818,23 @@ fun CollectionTrackRow(
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 ReorderArrow("ChevronUp", "rearrange_up_${song.id}", canMoveUp) { onMoveUp?.invoke() }
                 ReorderArrow("ChevronDown", "rearrange_down_${song.id}", canMoveDown) { onMoveDown?.invoke() }
+            }
+        }
+        if (onUnpin != null && selection?.selecting != true) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(shapes.pill)
+                    .clickable(onClick = onUnpin)
+                    .testTag("song_unpin_${song.id}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = PhoneIcons.named("Pin", filled = true),
+                    contentDescription = tr(R.string.unpin),
+                    tint = colors.material.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
         if (showMenu) {

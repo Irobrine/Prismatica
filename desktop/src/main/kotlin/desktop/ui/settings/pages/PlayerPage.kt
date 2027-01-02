@@ -133,6 +133,7 @@ private val desktopParts: List<PlayerPart>
 /** The ⋯ menu's actions in words (the phone's menuLabel). */
 internal fun menuLabel(a: MenuAction): String = when (a) {
     MenuAction.ADD_TO_PLAYLIST -> tr(R.string.add_to_playlist)
+    MenuAction.PIN -> tr(R.string.pin_to_the_top)
     MenuAction.TAGS -> tr(R.string.add_a_tag)
     MenuAction.RADIO -> tr(R.string.start_radio)
     MenuAction.DOWNLOAD -> tr(R.string.download)

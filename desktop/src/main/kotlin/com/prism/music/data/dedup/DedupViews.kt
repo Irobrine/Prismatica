@@ -19,6 +19,8 @@ class DedupViews(
     private val groups: List<Grouping.Group>,
     private val candidates: List<Candidate>,
     private val enabled: Boolean,
+    /** View-level preferred representatives (e.g. Library → Songs pinned songs), highest priority first. */
+    private val preferred: List<String> = emptyList(),
 ) {
     /**
      * Which group each version belongs to, and each group's candidates, worked out once from [groups] and [candidates].
@@ -39,11 +41,17 @@ class DedupViews(
 
     /** Representative of [group] among the versions actually in this collection ([present]) and reachable ([available]). */
     fun representative(group: Grouping.Group, present: Set<String>, available: Set<String>? = null): String? {
+        val reachable = available?.let { it intersect present } ?: present
+        // View-level preference (e.g. Library → Songs pins): when a group member is preferred and reachable here,
+        // it represents the group for this view without altering persisted duplicate-song pin preferences.
+        if (preferred.isNotEmpty()) {
+            val hit = preferred.firstOrNull { it in group.members && it in reachable }
+            if (hit != null) return hit
+        }
         // A group this view was not built from (a caller's own) still reads the whole candidate list, as it always did.
         val from = candidatesOfGroup[group.id] ?: candidates.filter { it.id in group.members }
         val pool = from.filter { it.id in present }
         if (pool.isEmpty()) return null
-        val reachable = available?.let { it intersect present } ?: present
         return Representative.select(pool, reachable)
     }
 

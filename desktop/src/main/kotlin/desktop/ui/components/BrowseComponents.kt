@@ -522,6 +522,8 @@ fun TrackRow(
     extraActions: List<SongMenuExtra> = emptyList(),
     /** Words before the length on the right (History's play time, "3×" for repeated plays). */
     trailingInfo: String? = null,
+    /** Library → Songs: when non-null (pinned row), shows a filled pin button left of ⋮; clicking unpins immediately. */
+    onUnpin: (() -> Unit)? = null,
 ) {
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
@@ -636,6 +638,23 @@ fun TrackRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.material.onSurfaceVariant,
             )
+        }
+        if (onUnpin != null) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(shapes.pill)
+                    .clickable(onClick = onUnpin)
+                    .testTag("song_unpin_${song.id}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = com.prism.music.ui.theme.PrismIcons.named("Pin", filled = true),
+                    contentDescription = com.prism.music.tr(com.prism.music.R.string.unpin),
+                    tint = colors.material.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
         if (showMenu) {
             SongMenuButton(

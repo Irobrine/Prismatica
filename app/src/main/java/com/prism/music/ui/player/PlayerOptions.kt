@@ -132,6 +132,7 @@ fun PlayerOptionsSheet(
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val liked by c.library.likedIds.collectAsState()
+    val pinnedSongIds by c.library.pinnedSongIds.collectAsState()
     val downloads by c.downloadState.collectAsState()
     val videos by c.videoState.collectAsState()
     // The song's two Canvas switches: its animated cover off ([hidden]), its loop from the music video off ([hiddenLoops]).
@@ -266,6 +267,17 @@ fun PlayerOptionsSheet(
     fun put(a: MenuAction, item: ActionItem?) { if (item != null) items[a] = listOf(item) }
     // This song
     put(MenuAction.ADD_TO_PLAYLIST, ActionItem(PrismIcons.PlaylistAdd, tr(R.string.add_to_playlist), keepOpen = true) { pickPlaylist = true })
+    if (com.prism.music.data.PinnedSongs.isEligible(song)) {
+        val isPinned = song.id in pinnedSongIds
+        put(
+            MenuAction.PIN,
+            ActionItem(
+                if (isPinned) PrismIcons.PinFilled else PrismIcons.Pin,
+                if (isPinned) tr(R.string.unpin) else tr(R.string.pin_to_the_top),
+                active = isPinned,
+            ) { c.library.setSongPinned(song, !isPinned) },
+        )
+    }
     put(MenuAction.TAGS, ActionItem(PrismIcons.Tag, tr(R.string.add_a_tag), value = com.prism.music.ui.components.tagsValue(songTags), active = songTags.isNotEmpty(), keepOpen = true) { tagging = true })
     // A YouTube song shows its edits on this phone just as a file does (the file and YouTube Music stay as they are).
     put(MenuAction.EDIT_METADATA, ActionItem(PrismIcons.Edit, tr(R.string.edit_metadata), active = c.metadata.of(song.id) != null, keepOpen = true) { editingMetadata = true })
@@ -572,6 +584,7 @@ internal fun translateMenuItems(
 /** An action's icon and name in Edit this menu, whatever song is playing. */
 internal fun menuIcon(a: MenuAction): ImageVector = when (a) {
     MenuAction.ADD_TO_PLAYLIST -> PrismIcons.PlaylistAdd
+    MenuAction.PIN -> PrismIcons.Pin
     MenuAction.TAGS -> PrismIcons.Tag
     MenuAction.EDIT_METADATA -> PrismIcons.Edit
     MenuAction.RADIO -> PrismIcons.Radio
@@ -628,6 +641,7 @@ internal fun menuIcon(a: MenuAction): ImageVector = when (a) {
 
 internal fun menuLabel(a: MenuAction): String = when (a) {
     MenuAction.ADD_TO_PLAYLIST -> tr(R.string.add_to_playlist)
+    MenuAction.PIN -> tr(R.string.pin_to_the_top)
     MenuAction.TAGS -> tr(R.string.add_a_tag)
     MenuAction.EDIT_METADATA -> tr(R.string.edit_metadata)
     MenuAction.RADIO -> tr(R.string.start_radio)

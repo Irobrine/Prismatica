@@ -526,6 +526,10 @@ fun LibraryScreen(bottomPadding: Dp) {
     }
     val songsBase = mergedSongs.songs
     val songsAddedAt = mergedSongs.addedAt
+    val pinnedSongs by c.library.pinnedSongs.collectAsState()
+    val pinnedSongIds = remember(pinnedSongs) { pinnedSongs.mapTo(HashSet()) { it.id } }
+    val pinnedSongOrder = remember(pinnedSongs) { pinnedSongs.map { it.id } }
+    val hasAnySongs = songsBase.isNotEmpty() || pinnedSongs.isNotEmpty()
     var choosingFrom by remember { mutableStateOf(false) }
     var dedupSheet by remember { mutableStateOf(false) }
     // #537: Songs' "Downloaded" chip.
@@ -748,14 +752,18 @@ fun LibraryScreen(bottomPadding: Dp) {
             var historyFocused by remember { mutableStateOf(false) }
             val searchingPlaylists = playlistQuery.isNotBlank() && !rearranging
             // Tab-specific derived lists live in the page: entering the Library composes only the page in view.
-            val sortedSongs = remember(songsBase, songsAddedAt, songSort, shownRev) {
-                when (songSort) {
-                    SongSort.RECENT -> songsBase
-                    SongSort.ADDED -> songsBase.sortedByKeyDescending { songsAddedAt[it.id] ?: 0L }
-                    SongSort.TITLE -> songsBase.sortedByKey { it.listShown.title.lowercase() }
-                    SongSort.ARTIST -> songsBase.sortedByKey({ it.listShown.primaryArtist.lowercase() }, { it.listShown.album?.title?.lowercase() ?: "" })
-                    SongSort.ALBUM -> songsBase.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
+            // Pinned songs lead under every sort (newest pin first), using live Song data when in the selected sources;
+            // the current sort applies only to the non-pinned remainder.
+            val sortedSongs = remember(songsBase, pinnedSongs, songsAddedAt, songSort, shownRev) {
+                val (pinnedBlock, unpinned) = com.prism.music.data.PinnedSongs.splitForLibrary(songsBase, pinnedSongs)
+                val sortedUnpinned = when (songSort) {
+                    SongSort.RECENT -> unpinned
+                    SongSort.ADDED -> unpinned.sortedByKeyDescending { songsAddedAt[it.id] ?: 0L }
+                    SongSort.TITLE -> unpinned.sortedByKey { it.listShown.title.lowercase() }
+                    SongSort.ARTIST -> unpinned.sortedByKey({ it.listShown.primaryArtist.lowercase() }, { it.listShown.album?.title?.lowercase() ?: "" })
+                    SongSort.ALBUM -> unpinned.sortedByKey({ it.listShown.album?.title?.lowercase() ?: "\uFFFF" }, { it.listShown.title.lowercase() })
                 }
+                if (pinnedBlock.isEmpty()) sortedUnpinned else pinnedBlock + sortedUnpinned
             }
             val downloadedFilteredSongs = remember(sortedSongs, onlyDownloadedSongs, doneIds, standIns, songsFrom.local) {
                 if (onlyDownloadedSongs) LibraryDownloaded.songs(sortedSongs, songDone, includeLocal = songsFrom.local) else sortedSongs
@@ -786,14 +794,15 @@ fun LibraryScreen(bottomPadding: Dp) {
                 }
             }
             val songLyricLines = remember(byName, lyricMatches) { com.prism.music.ui.components.lyricExtras(byName, lyricMatches) }
-            val shownSongs = remember(byName, songLyricLines, downloadedFilteredSongs) {
+            val shownSongs = remember(byName, songLyricLines, downloadedFilteredSongs, pinnedSongOrder) {
                 if (songLyricLines.isEmpty()) byName else {
                     val byId = downloadedFilteredSongs.associateBy { it.id }
-                    byName + songLyricLines.keys.mapNotNull { byId[it] }
+                    com.prism.music.data.PinnedSongs.pinnedFirst(byName + songLyricLines.keys.mapNotNull { byId[it] }, pinnedSongOrder)
                 }
             }
             // Library Songs has its own dedup scope, independent of a playlist's or Downloads' choice.
-            val dedup = rememberDedupList(shownSongs, com.prism.music.data.dedup.DedupScope.SONGS, buildLines = false)
+            // Pinned songs act as view-level preferred representatives so a pinned alternative is shown at the top.
+            val dedup = rememberDedupList(shownSongs, com.prism.music.data.dedup.DedupScope.SONGS, buildLines = false, preferredIds = pinnedSongOrder)
             // With hiding off, DedupListState.lines is already shownSongs in the same order; copying thousands of songs into
             // two more lists on every Library entry was pure allocation.
             val songsShown = remember(shownSongs, dedup) { if (dedup.enabled) dedup.lines.map { it.song } else shownSongs }
@@ -915,13 +924,16 @@ fun LibraryScreen(bottomPadding: Dp) {
                 else -> false
             }
             // Spell only the active page's search (#363): inactive pages neither ask for work nor take Back.
-            LaunchedEffect(pager.currentPage == page, tab, searchQuery.isNotBlank(), songsBase, albums, artists, myPlaylists, spotifyFollowed, folders) {
+            LaunchedEffect(pager.currentPage == page, tab, searchQuery.isNotBlank(), songsBase, pinnedSongs, albums, artists, myPlaylists, spotifyFollowed, folders) {
                 if (pager.currentPage != page || searchQuery.isBlank()) return@LaunchedEffect
                 val single = tr(R.string.single)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     c.titleSpellings.want(buildList {
                         when (tab) {
-                            LibTab.SONGS -> songsBase.forEach { addAll(listOfNotNull(it.title, it.artistText, it.album?.title)) }
+                            LibTab.SONGS -> {
+                                songsBase.forEach { addAll(listOfNotNull(it.title, it.artistText, it.album?.title)) }
+                                pinnedSongs.forEach { addAll(listOfNotNull(it.title, it.artistText, it.album?.title)) }
+                            }
                             LibTab.ALBUMS -> albums.forEach { add(it.title); addAll(albumNames(it.subtitle, single)) }
                             LibTab.ARTISTS -> artists.forEach { add(it.title) }
                             LibTab.PLAYLISTS -> {
@@ -1007,10 +1019,10 @@ fun LibraryScreen(bottomPadding: Dp) {
             // LocatePlayingRow hides itself when the setting is off, so there's no reason to scan the whole song list
             // for the playing row at every entry into the tab.
             val locateOn = settings.behavior.locatePlaying
-            val playingAt = remember(shownSongs, playingId, playingVideo, locateOn) {
-                if (!locateOn || playingId == null) -1 else com.prism.music.ui.components.LocatePlaying.indexIn(shownSongs, playingId, playingVideo)
+            val playingAt = remember(songsShown, playingId, playingVideo, locateOn) {
+                if (!locateOn || playingId == null) -1 else com.prism.music.ui.components.LocatePlaying.indexIn(songsShown, playingId, playingVideo)
             }
-            val playingRowId = com.prism.music.ui.components.LocatePlaying.rowId(shownSongs, playingAt, playingId)
+            val playingRowId = com.prism.music.ui.components.LocatePlaying.rowId(songsShown, playingAt, playingId)
             /** The search at the top of a tab; once typed in, it stays whatever's left of the list. */
             fun androidx.compose.foundation.lazy.grid.LazyGridScope.findField(
                 query: String, hint: String, count: Int, lyrics: com.prism.music.ui.components.LyricsMode? = null,
@@ -1047,7 +1059,7 @@ fun LibraryScreen(bottomPadding: Dp) {
             }
             val searchActive = when (tab) {
                 LibTab.PLAYLISTS -> !rearranging
-                LibTab.SONGS -> songsBase.isNotEmpty()
+                LibTab.SONGS -> hasAnySongs
                 LibTab.ALBUMS, LibTab.ARTISTS, LibTab.HISTORY -> true
                 else -> false
             }
@@ -1067,9 +1079,9 @@ fun LibraryScreen(bottomPadding: Dp) {
             }
             Box(Modifier.fillMaxSize()) {
             // Select many (1.8.3): the songs shown on Songs or History are what "All" picks; another tab ends the picking.
-            val pickList = remember(tab, shownSongs, fromAccountShown, accountHistory, phoneHistory) {
+            val pickList = remember(tab, songsShown, fromAccountShown, accountHistory, phoneHistory) {
                 when (tab) {
-                    LibTab.SONGS -> shownSongs
+                    LibTab.SONGS -> songsShown
                     LibTab.HISTORY -> if (fromAccountShown) accountHistory?.getOrNull().orEmpty().flatMap { it.second }.distinctBy { it.id }
                         else phoneHistory?.second.orEmpty().flatMap { day -> day.second.map { it.song } }.distinctBy { it.id }
                     else -> emptyList()
@@ -1097,7 +1109,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                 val empty = when (tab) {
                     LibTab.ALBUMS -> albums.isEmpty()
                     LibTab.ARTISTS -> artists.isEmpty()
-                    LibTab.SONGS -> songsBase.isEmpty() && songsFrom.isDefault
+                    LibTab.SONGS -> !hasAnySongs && songsFrom.isDefault
                     else -> false
                 }
                 if (empty) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -1331,7 +1343,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                     Spacer(Modifier.width(10.dp))
                                     androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 }
-                                if (songsBase.isNotEmpty()) {
+                                if (hasAnySongs) {
                                     Spacer(Modifier.weight(1f))
                                     Spacer(Modifier.width(8.dp))
                                     com.prism.music.ui.components.DedupToggle(com.prism.music.data.dedup.DedupScope.SONGS, dedup.enabled) { dedupSheet = true }
@@ -1342,7 +1354,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                 }
                             }
                         }
-                        if (songsBase.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                        if (hasAnySongs) item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 com.prism.music.ui.components.SearchField(
                                     songQuery, if (songsFrom.isDefault) tr(R.string.search_liked_songs) else tr(R.string.search_these_songs),
@@ -1356,7 +1368,7 @@ fun LibraryScreen(bottomPadding: Dp) {
                                 }
                             }
                         }
-                        if (songsBase.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                        if (hasAnySongs) item(span = { GridItemSpan(maxLineSpan) }) {
                             // Original order follows the chosen source blocks, each playlist in its own order.
                             SortBar(com.prism.music.data.model.songCount(songsShown.size), SongSort.entries, songSort, {
                                 if (it == SongSort.RECENT && !songsFrom.isDefault) tr(R.string.original_order) else it.label
@@ -1370,10 +1382,15 @@ fun LibraryScreen(bottomPadding: Dp) {
                         items(songsShown.size, key = { "s" + songsShown[it].id }, span = { GridItemSpan(maxLineSpan) }) { i ->
                             val s = songsShown[i]
                             androidx.compose.runtime.CompositionLocalProvider(com.prism.music.ui.components.LocalLyricMatches provides songLyricLines) {
-                                SongRow(s, Modifier.locatePulse(locate, s.id), swipe = settings.behavior.songSwipeLibrary, position = i) { c.player.playTapped(songsQueue, if (!dedup.enabled) i else songQueueIndex.value[s.id] ?: 0, source) }
+                                SongRow(
+                                    s, Modifier.locatePulse(locate, s.id),
+                                    swipe = settings.behavior.songSwipeLibrary,
+                                    position = i,
+                                    onUnpin = if (s.id in pinnedSongIds) ({ c.library.setSongPinned(s, false) }) else null,
+                                ) { c.player.playTapped(songsQueue, if (!dedup.enabled) i else songQueueIndex.value[s.id] ?: 0, source) }
                             }
                         }
-                        if (songsBase.isNotEmpty() && shownSongs.isEmpty() && songQuery.isNotBlank() && !hayBuilding) nothingFound(tr(R.string.songs), songQuery)
+                        if (hasAnySongs && shownSongs.isEmpty() && songQuery.isNotBlank() && !hayBuilding) nothingFound(tr(R.string.songs), songQuery)
                     }
                     LibTab.ALBUMS -> {
                         findField(
@@ -1535,7 +1552,7 @@ fun LibraryScreen(bottomPadding: Dp) {
             ) { _ -> gridState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { rowMarks.value[it.key as? String] } }
             // D54. Above the songs: where they're from, then (with any songs) the search and the sort.
             if (tab == LibTab.SONGS) LocatePlayingRow(locate, gridState, inList = playingAt >= 0, songId = playingRowId, bottomPadding = bottomPadding) {
-                playingAt + 1 + (if (songsBase.isNotEmpty()) 2 else 0)
+                playingAt + 1 + (if (hasAnySongs) 2 else 0)
             }
             if (tab == LibTab.HISTORY) HistoryUndoBar(
                 historyUndo, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = bottomPadding + 8.dp),

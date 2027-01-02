@@ -67,9 +67,13 @@ data class SongActions(
     val likedIds: Set<String> = emptySet(),
     /** Songs marked "Not for me" (the phone's dislikes): the menu shows/toggles it. */
     val dislikedIds: Set<String> = emptySet(),
+    /** Songs pinned to the top of Library → Songs. */
+    val pinnedSongIds: Set<String> = emptySet(),
     val onPlayNext: (Song) -> Unit = {},
     val onAddToQueue: (Song) -> Unit = {},
     val onToggleLike: (Song) -> Unit = {},
+    /** Pins or unpins [Song] at the top of Library → Songs; null falls back to LocalLibraryOrder when present. */
+    val onTogglePin: ((Song) -> Unit)? = null,
     /** Marks [Song] "Not for me" (or puts it back); null keeps the item inert in previews without library actions. */
     val onToggleDislike: ((Song) -> Unit)? = null,
     val onAddToPlaylist: (Song) -> Unit = {},
@@ -135,6 +139,13 @@ fun SongMenuButton(
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
     val isLiked = song.id in actions.likedIds
+    val libraryOrder = desktop.ui.shared.LocalLibraryOrder.current
+    val fallbackPinnedSongs = remember { kotlinx.coroutines.flow.MutableStateFlow<List<Song>>(emptyList()) }
+    val orderPinnedSongs by (libraryOrder?.pinnedSongs ?: fallbackPinnedSongs).collectAsState()
+    val effectiveTogglePin: ((Song) -> Unit)? = actions.onTogglePin ?: libraryOrder?.let { order ->
+        { s -> order.toggleSongPinned(s) }
+    }
+    val isPinned = if (actions.onTogglePin != null) song.id in actions.pinnedSongIds else orderPinnedSongs.any { it.id == song.id }
     // Song extras (milestone 4, B12): credits, details, versions and cover, where this run has them.
     val extras = desktop.data.extras.LocalSongExtras.current
     var extraOpen by remember { mutableStateOf<desktop.ui.extras.SongExtra?>(null) }
@@ -207,6 +218,29 @@ fun SongMenuButton(
                 },
                 modifier = Modifier.testTag("song_menu_add_playlist"),
             )
+            if (effectiveTogglePin != null && com.prism.music.data.PinnedSongs.isEligible(song)) {
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                com.prism.music.ui.theme.PrismIcons.named("Pin", filled = isPinned),
+                                contentDescription = null,
+                                tint = if (isPinned) colors.material.primary else colors.material.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                if (isPinned) com.prism.music.tr(com.prism.music.R.string.unpin) else com.prism.music.tr(com.prism.music.R.string.pin_to_the_top),
+                                color = if (isPinned) colors.material.primary else colors.material.onSurface,
+                            )
+                        }
+                    },
+                    onClick = {
+                        onExpandedChange(false)
+                        effectiveTogglePin(song)
+                    },
+                    modifier = Modifier.testTag("song_menu_pin"),
+                )
+            }
             // Download, or Remove download (desktop/offline, B22), and Skip in downloads / Include in downloads (#221).
             desktop.ui.offline.DownloadMenuItem(song) { onExpandedChange(false) }
             desktop.ui.offline.DownloadSkipMenuItem(song) { onExpandedChange(false) }

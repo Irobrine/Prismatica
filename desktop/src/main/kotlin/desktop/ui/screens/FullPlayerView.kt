@@ -602,6 +602,10 @@ fun FullPlayerView(
                         desktop.ui.player.SleepBadge(state, { sleepOpen = true }, ink = colors.fullPlayerMuted)
                     }
                     if (menuOpen) Box {
+                        val libraryOrder = desktop.ui.shared.LocalLibraryOrder.current
+                        val pinnedSongsFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<List<Song>>(emptyList()) }
+                        val pinnedSongs by (libraryOrder?.pinnedSongs ?: pinnedSongsFlow).collectAsState()
+                        val isSongPinned = song != null && pinnedSongs.any { it.id == song.id }
                         val menuEntries = buildPlayerMenuEntries(
                             settings, song, state, positionNow, onAddToPlaylist, onStartRadio, onOpenAlbum, onOpenArtist,
                             { panelOpen = false; lyricsOpen = true }, openQueue, onPrevious, onNext, prefs,
@@ -613,6 +617,10 @@ fun FullPlayerView(
                             openMetadata = { metadataOpen = true }, openRelated = { relatedPlaylistsOpen = true },
                             onMoreFrom = launchMoreFrom, onMoreFromCount = { menuOpen = false; moreFromCountFor = it }, moreFromCount = moreFromCount,
                             onNotForMe = onNotForMeAction,
+                            isPinned = isSongPinned,
+                            onTogglePin = libraryOrder?.let { order ->
+                                { song?.let { s -> order.setSongPinned(s, !isSongPinned) } }
+                            },
                         )
                         lyricToolActions(lyricTools, tools, song, lyrics, state.durationMs).forEach { (a, f) ->
                             if (a !in menuEntries) menuEntries[a] = PlayerMenuEntry(f)
@@ -891,6 +899,8 @@ private fun buildPlayerMenuEntries(
     onMoreFromCount: (MoreFrom) -> Unit = {},
     moreFromCount: Int = MoreFrom.DEFAULT_COUNT,
     onNotForMe: () -> Unit = {},
+    isPinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
 ): LinkedHashMap<MenuAction, PlayerMenuEntry> {
     val entries = LinkedHashMap<MenuAction, PlayerMenuEntry>()
     if (song == null) return entries
@@ -916,6 +926,16 @@ private fun buildPlayerMenuEntries(
 
     // This song
     onAddToPlaylist?.let { put(MenuAction.ADD_TO_PLAYLIST, PlayerMenuEntry(it)) }
+    if (onTogglePin != null && com.prism.music.data.PinnedSongs.isEligible(song)) {
+        put(
+            MenuAction.PIN,
+            PlayerMenuEntry(
+                onClick = onTogglePin,
+                label = if (isPinned) tr(R.string.unpin) else tr(R.string.pin_to_the_top),
+                active = isPinned,
+            ),
+        )
+    }
     hooks.tags?.let { put(MenuAction.TAGS, PlayerMenuEntry(it, label = tr(R.string.add_a_tag))) }
     ext?.metadata?.let { meta -> put(MenuAction.EDIT_METADATA, PlayerMenuEntry(openMetadata, active = meta.of(song.id) != null)) }
     onStartRadio?.let { put(MenuAction.RADIO, PlayerMenuEntry(it)) }

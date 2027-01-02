@@ -639,6 +639,31 @@ class LibraryRepository(private val c: AppContainer) {
         orderPrefs.edit().putString("pinned", now.joinToString("\n")).apply()
     }
 
+    /** Songs pinned to the top of Library → Songs (newest pin first), stored in `library_order` for backup/desktop parity. */
+    val pinnedSongs = MutableStateFlow(PinnedSongs.decode(orderPrefs.getString(PinnedSongs.KEY, null)))
+
+    /** Ids of songs pinned to the top of Library → Songs, for O(1) membership checks in rows and menus. */
+    val pinnedSongIds: StateFlow<Set<String>> = pinnedSongs.map { list -> list.mapTo(HashSet()) { it.id } }
+        .stateIn(c.scope, SharingStarted.Eagerly, pinnedSongs.value.mapTo(HashSet()) { it.id })
+
+    fun isSongPinned(id: String): Boolean = pinnedSongs.value.any { it.id == id }
+
+    @Synchronized fun setSongPinned(song: Song, on: Boolean) {
+        val next = if (on) PinnedSongs.pin(pinnedSongs.value, song) else PinnedSongs.unpin(pinnedSongs.value, song.id)
+        if (next == pinnedSongs.value) return
+        pinnedSongs.value = next
+        orderPrefs.edit().putString(PinnedSongs.KEY, PinnedSongs.encode(next)).apply()
+    }
+
+    @Synchronized fun setSongsPinned(songs: Collection<Song>, on: Boolean) {
+        val next = PinnedSongs.setPinned(pinnedSongs.value, songs, on)
+        if (next == pinnedSongs.value) return
+        pinnedSongs.value = next
+        orderPrefs.edit().putString(PinnedSongs.KEY, PinnedSongs.encode(next)).apply()
+    }
+
+    fun toggleSongPinned(song: Song) = setSongPinned(song, !isSongPinned(song.id))
+
     /**
      * L7 (1.8.8.5): playlists hidden from Library's Playlists without being deleted, by id without "VL". Kept apart from
      * the playlists themselves, so a sync that lists them again doesn't bring them back.

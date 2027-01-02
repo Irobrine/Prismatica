@@ -410,6 +410,9 @@ fun PrismDesktopShell(
     val favoriteArtistIds = remember(favoriteArtistList) { favoriteArtistList.map { it.id }.toSet() }
     val fallbackPinned = remember { MutableStateFlow<List<String>>(emptyList()) }
     val pinnedIds by (libraryOrder?.pinned ?: fallbackPinned).collectAsState()
+    val fallbackPinnedSongs = remember { MutableStateFlow<List<Song>>(emptyList()) }
+    val pinnedSongs by (libraryOrder?.pinnedSongs ?: fallbackPinnedSongs).collectAsState()
+    val pinnedSongIds = remember(pinnedSongs) { pinnedSongs.mapTo(HashSet()) { it.id } }
     val fallbackExcludedPlaylists = remember { MutableStateFlow<List<com.prism.music.data.foryou.Excluded>>(emptyList()) }
     val excludedPlaylists by (exclusions?.playlists ?: fallbackExcludedPlaylists).collectAsState()
     val fallbackSavedAlbums = remember { MutableStateFlow<List<com.prism.music.data.SavedAlbum>>(emptyList()) }
@@ -655,9 +658,11 @@ fun PrismDesktopShell(
         signedIn = signedIn,
         likedIds = likedIds,
         dislikedIds = dislikedIds,
+        pinnedSongIds = pinnedSongIds,
         onPlayNext = { player.playNext(listOf(it)) },
         onAddToQueue = { player.addToQueue(listOf(it)) },
         onToggleLike = ::toggleLikeFor,
+        onTogglePin = libraryOrder?.let { order -> { song -> order.toggleSongPinned(song) } },
         // "Not for me" works signed out too (kept locally in Dislikes and sent to the account after signing in).
         onToggleDislike = { song ->
             scope.launch { handleResult(actions.setDisliked(song, song.id !in dislikedIds)) }

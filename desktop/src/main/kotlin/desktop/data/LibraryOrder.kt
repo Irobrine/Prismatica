@@ -3,8 +3,10 @@ package desktop.data
 import android.content.Context
 import android.content.MemoryPrefs
 import android.content.SharedPreferences
+import com.prism.music.data.PinnedSongs
 import com.prism.music.data.PlaylistFolder
 import com.prism.music.data.model.BrowseItem
+import com.prism.music.data.model.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,10 @@ class LibraryOrder(private val prefs: SharedPreferences?) {
     private val _pinned = MutableStateFlow(lines(KEY_PINNED))
     /** Playlists, albums, artists and folders pinned to the top of their Library tab, newest pin first. */
     val pinned: StateFlow<List<String>> = _pinned.asStateFlow()
+
+    private val _pinnedSongs = MutableStateFlow(PinnedSongs.decode(readString(KEY_PINNED_SONGS)))
+    /** Songs pinned to the top of Library → Songs (newest pin first), shared with Android via `library_order`. */
+    val pinnedSongs: StateFlow<List<Song>> = _pinnedSongs.asStateFlow()
 
     private val _hiddenPlaylists = MutableStateFlow(lines(KEY_HIDDEN_PLAYLISTS).toSet())
     /** Playlists hidden from Library's Playlists (ids without `VL`). */
@@ -79,6 +85,26 @@ class LibraryOrder(private val prefs: SharedPreferences?) {
         putString(KEY_PINNED, now.joinToString("\n"))
     }
 
+    fun isSongPinned(id: String): Boolean = _pinnedSongs.value.any { it.id == id }
+
+    @Synchronized
+    fun setSongPinned(song: Song, on: Boolean) {
+        val next = if (on) PinnedSongs.pin(_pinnedSongs.value, song) else PinnedSongs.unpin(_pinnedSongs.value, song.id)
+        if (next == _pinnedSongs.value) return
+        _pinnedSongs.value = next
+        putString(KEY_PINNED_SONGS, PinnedSongs.encode(next))
+    }
+
+    @Synchronized
+    fun setSongsPinned(songs: Collection<Song>, on: Boolean) {
+        val next = PinnedSongs.setPinned(_pinnedSongs.value, songs, on)
+        if (next == _pinnedSongs.value) return
+        _pinnedSongs.value = next
+        putString(KEY_PINNED_SONGS, PinnedSongs.encode(next))
+    }
+
+    fun toggleSongPinned(song: Song) = setSongPinned(song, !isSongPinned(song.id))
+
     fun setHidden(id: String, on: Boolean) {
         val key = id.removePrefix("VL")
         val now = if (on) _hiddenPlaylists.value + key else _hiddenPlaylists.value - key
@@ -116,6 +142,7 @@ class LibraryOrder(private val prefs: SharedPreferences?) {
         const val KEY_PLAYLISTS = "playlists"
         const val KEY_PLAYLIST_SORT = "playlist_sort"
         const val KEY_PINNED = "pinned"
+        const val KEY_PINNED_SONGS = PinnedSongs.KEY
         const val KEY_HIDDEN_PLAYLISTS = "hidden_playlists"
         const val KEY_ALBUMS_FIRST_SEEN = "albums:first_seen"
 

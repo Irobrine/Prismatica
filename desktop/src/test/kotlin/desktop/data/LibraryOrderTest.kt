@@ -1,9 +1,18 @@
 package desktop.data
 
 import android.content.MemoryPrefs
+import com.prism.music.data.PinnedSongs
 import com.prism.music.data.PlaylistFolder
+import com.prism.music.data.dedup.Candidate
+import com.prism.music.data.dedup.DedupViews
+import com.prism.music.data.dedup.DisplayRow
+import com.prism.music.data.dedup.Grouping
+import com.prism.music.data.dedup.Quality
 import com.prism.music.data.model.AlbumItem
+import com.prism.music.data.model.ArtistRef
 import com.prism.music.data.model.PlaylistItem
+import com.prism.music.data.model.Song
+import desktop.ui.components.SelectionPlan
 import desktop.ui.screens.AlbumKind
 import desktop.ui.screens.albumKindInForce
 import desktop.ui.screens.albumsRecentlyAdded
@@ -124,5 +133,62 @@ class LibraryOrderTest {
         assertTrue(AlbumKind.ALBUMS.shows(album))
         assertTrue(AlbumKind.ALL.shows(single))
         assertTrue(AlbumKind.ALL.shows(album))
+    }
+
+    @Test fun pinnedSongsPersistInLibraryOrderAndMatchAndroidFormat() {
+        val prefs = MemoryPrefs()
+        val order = LibraryOrder(prefs)
+        val s1 = Song("s1", "First", artists = listOf(ArtistRef("Artist 1")))
+        val s2 = Song("s2", "Second", artists = listOf(ArtistRef("Artist 2")), isVideo = true)
+        val local = Song("${Song.LOCAL_PREFIX}9", "Local File")
+        val episode = Song("ep1", "Podcast Episode", isEpisode = true)
+        val live = Song("live1", "Live Stream", isLive = true)
+
+        order.setSongPinned(s1, true)
+        order.setSongPinned(s2, true)
+        order.setSongPinned(local, true)
+        order.setSongPinned(episode, true)
+        order.setSongPinned(live, true)
+
+        assertEquals(listOf("local:9", "s2", "s1"), order.pinnedSongs.value.map { it.id })
+        assertTrue(order.isSongPinned("s1"))
+        assertFalse(order.isSongPinned("ep1"))
+
+        // Stored under the shared key and readable by a fresh LibraryOrder instance.
+        val raw = prefs.getString(PinnedSongs.KEY, null)
+        assertEquals(listOf("local:9", "s2", "s1"), PinnedSongs.decode(raw).map { it.id })
+        assertEquals(listOf("local:9", "s2", "s1"), LibraryOrder(prefs).pinnedSongs.value.map { it.id })
+
+        // Toggle unpins an already-pinned song.
+        order.toggleSongPinned(s2)
+        assertEquals(listOf("local:9", "s1"), order.pinnedSongs.value.map { it.id })
+
+        // Batch pin/unpin via SelectionPlan.pin.
+        val (pinThem, toPin) = SelectionPlan.pin(listOf(s1, s2, episode), order.pinnedSongs.value.map { it.id }.toSet())
+        assertTrue(pinThem)
+        assertEquals(listOf("s2"), toPin.map { it.id })
+        order.setSongsPinned(toPin, pinThem)
+        assertEquals(listOf("s2", "local:9", "s1"), order.pinnedSongs.value.map { it.id })
+
+        val (unpinThem, toUnpin) = SelectionPlan.pin(listOf(s1, s2, episode), order.pinnedSongs.value.map { it.id }.toSet())
+        assertFalse(unpinThem)
+        assertEquals(listOf("s1", "s2"), toUnpin.map { it.id })
+        order.setSongsPinned(toUnpin, unpinThem)
+        assertEquals(listOf("local:9"), order.pinnedSongs.value.map { it.id })
+    }
+
+    @Test fun desktopDedupViewsPreferPinnedSongWithoutAlteringDedupPins() {
+        val group = Grouping.Group("g1", setOf("a", "b"))
+        val candidates = listOf(
+            Candidate("a", isVideo = false, quality = Quality(formatRank = 5), pinned = true),
+            Candidate("b", isVideo = false, quality = Quality(formatRank = 4), pinned = false),
+        )
+        val views = DedupViews(listOf(group), candidates, enabled = true, preferred = listOf("b"))
+        val rows = views.rows(listOf("b", "c", "a"))
+        assertEquals(2, rows.size)
+        val first = rows[0] as DisplayRow.Group
+        assertEquals("b", first.representative)
+        assertEquals(listOf("a"), first.alternatives)
+        assertEquals(listOf("b", "c"), views.queue(listOf("b", "c", "a")))
     }
 }

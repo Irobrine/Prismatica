@@ -77,6 +77,7 @@ internal fun buildDedupListState(
     enabled: Boolean,
     groups: List<Grouping.Group>,
     suggestions: List<Relation>,
+    preferredIds: List<String> = emptyList(),
 ): DedupListState {
     if (controller == null || !enabled) {
         // Lines are unused while hiding is off; callers that only need enabled/queue can skip the allocation.
@@ -87,7 +88,8 @@ internal fun buildDedupListState(
         }
     }
     val byId = songs.associateBy { it.id }
-    val views = controller.views(scope, controller.candidates(songs))
+    val views = if (preferredIds.isEmpty()) controller.views(scope, controller.candidates(songs))
+        else DedupViews(groups, controller.candidates(songs), enabled = true, preferred = preferredIds)
     // One ids list for both passes below, rather than a new list of every song for each.
     val ids = songs.map { it.id }
     val rows = views.rows(ids)
@@ -119,6 +121,7 @@ fun rememberDedupList(
     scope: DedupScope,
     expanded: Set<String> = emptySet(),
     buildLines: Boolean = true,
+    preferredIds: List<String> = emptyList(),
 ): DedupListState {
     val controller = LocalDedup.current
     val settings = LocalAppSettings.current
@@ -137,7 +140,7 @@ fun rememberDedupList(
     // again, even when the controller reads its own settings repository.
     val dedupSettings = settings.behavior.dedup
     val enabled = controller?.enabled(scope) == true
-    return remember(controller, songs, scope, groups, suggestions, enabled, expanded, buildLines, dedupSettings) {
+    return remember(controller, songs, scope, groups, suggestions, enabled, expanded, buildLines, dedupSettings, preferredIds) {
         buildDedupListState(
             songs = songs,
             scope = scope,
@@ -147,6 +150,7 @@ fun rememberDedupList(
             enabled = enabled,
             groups = groups,
             suggestions = suggestions,
+            preferredIds = preferredIds,
         )
     }
 }

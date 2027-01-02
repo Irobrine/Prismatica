@@ -201,6 +201,13 @@ object SelectionPlan {
      * not one). Already-snoozed songs are kept: snoozing them again only moves their days, never a second record.
      */
     fun snooze(songs: Collection<Song>): List<Song> = songs.filter { !it.isEpisode }.distinctBy { it.id }
+
+    /**
+     * Pin to the top of Library → Songs: if all selected eligible songs are already pinned, unpin them; otherwise pin
+     * the unpinned eligible ones. Only music songs are eligible (no episodes, RSS feeds, or live streams).
+     */
+    fun pin(songs: Collection<Song>, pinnedIds: Set<String>): Pair<Boolean, List<Song>> =
+        com.prism.music.data.PinnedSongs.selectionPlan(songs, pinnedIds)
 }
 
 /** The bar while songs are picked: how many, All, ✕, and what to do with them. Takes the place of the mini player and tabs. */
@@ -216,6 +223,7 @@ fun SelectionBar(selection: SongSelection, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val songs = picked.values.toList()
     val liked by c.library.likedIds.collectAsState()
+    val pinnedSongIds by c.library.pinnedSongIds.collectAsState()
     val downloads by c.downloadState.collectAsState()
     val standIns by c.downloadStandIns.collectAsState()
     val together by c.together.state.collectAsState()
@@ -308,6 +316,15 @@ fun SelectionBar(selection: SongSelection, modifier: Modifier = Modifier) {
             }
             val forList = SelectionPlan.forPlaylist(songs)
             actions += BarAction(PrismIcons.PlaylistAdd, tr(R.string.add_to_playlist), enabled = forList.isNotEmpty()) { addingTo = forList }
+            val (pinThem, pinWhich) = SelectionPlan.pin(songs, pinnedSongIds)
+            actions += BarAction(
+                if (pinThem) PrismIcons.Pin else PrismIcons.PinFilled,
+                if (pinThem) tr(R.string.pin_to_the_top) else tr(R.string.unpin),
+                enabled = pinWhich.isNotEmpty(),
+            ) {
+                c.library.setSongsPinned(pinWhich, pinThem)
+                selection.clear()
+            }
             val forTags = songs.filter(com.prism.music.data.TagStore::taggable)
             actions += BarAction(PrismIcons.Tag, tr(R.string.add_a_tag), enabled = forTags.isNotEmpty()) { tagging = forTags }
             actions += BarAction(PrismIcons.Edit, tr(R.string.edit_metadata), enabled = !none) { editingMetadata = songs }

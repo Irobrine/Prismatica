@@ -189,6 +189,8 @@ fun SongRow(
     albumInfo: String? = null,
     /** #488, #559: the row's place in its list, for "Rows in lists" (null: drawn plain whatever it says). */
     position: Int? = null,
+    /** Library → Songs: when non-null (pinned row), shows a filled pin button left of ⋯; tapping unpins immediately. */
+    onUnpin: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     // The likes, downloads and saved videos, collected once for the whole app (PrismRoot) rather than by each row: a
@@ -239,7 +241,7 @@ fun SongRow(
             else -> onLongClick ?: { menu = true }
         },
         onMore = { menu = true }, onClick = if (pick != null) ({ selection!!.toggle(song) }) else playPosted,
-        pick = pick, position = position,
+        pick = pick, position = position, onUnpin = onUnpin,
     )
 
     // A list that wraps its rows itself (SwipeToQueue) has the one swipe; without the app around it (a preview, a test)
@@ -317,6 +319,8 @@ fun SongRowLayout(
     pick: Boolean? = null,
     /** #488, #559: the row's place in its list, for "Rows in lists" (null: plain). */
     position: Int? = null,
+    /** Library → Songs: when non-null (pinned row), shows a filled pin button left of ⋯; tapping unpins immediately. */
+    onUnpin: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val lightPage = scheme.background.luminance() > 0.5f
@@ -408,8 +412,12 @@ fun SongRowLayout(
             // I142 (#695): on a light page white bars all but vanish: dark ones, and the spectrum in deeper tones.
             color = pageMark ?: if (ui.material) scheme.primary else songRowBarColor(lightPage, scheme.onSurface), spectrum = pageMark == null, deep = lightPage,
         )
-        if (pick == null) IconButton(onClick = onMore) { Icon(PrismIcons.More, tr(R.string.more), Modifier.size(20.dp), tint = scheme.ink3) }
-        else SongPickMark(pick)
+        if (pick == null) {
+            if (onUnpin != null) IconButton(onClick = onUnpin, Modifier.testTag("unpinSong:${song.id}")) {
+                Icon(PrismIcons.PinFilled, tr(R.string.unpin), Modifier.size(18.dp), tint = scheme.ink3)
+            }
+            IconButton(onClick = onMore) { Icon(PrismIcons.More, tr(R.string.more), Modifier.size(20.dp), tint = scheme.ink3) }
+        } else SongPickMark(pick)
     }
 }
 
@@ -1049,6 +1057,8 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
     val disliked by c.library.dislikedIds.collectAsState()
     val speedDialPinned by c.library.speedDialPinned.collectAsState()
     val onSpeedDial = speedDialPinned.any { it.id == song.id }
+    val pinnedSongIds by c.library.pinnedSongIds.collectAsState()
+    val isLibraryPinned = song.id in pinnedSongIds
     var pickPlaylist by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     var credits by remember { mutableStateOf(false) }
@@ -1131,6 +1141,11 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
         else if (song.isEpisode) ActionItem(PrismIcons.DoneAll, tr(R.string.mark_as_played)) { c.episodes.markPlayed(song.id) } else null,
     )
     val playlistItem = if (rss) null else ActionItem(PrismIcons.PlaylistAdd, tr(R.string.add_to_playlist), keepOpen = true) { pickPlaylist = true }
+    val pinItem = if (!com.prism.music.data.PinnedSongs.isEligible(song)) null else ActionItem(
+        if (isLibraryPinned) PrismIcons.PinFilled else PrismIcons.Pin,
+        if (isLibraryPinned) tr(R.string.unpin) else tr(R.string.pin_to_the_top),
+        active = isLibraryPinned,
+    ) { c.library.setSongPinned(song, !isLibraryPinned) }
     val tagItem = if (rss) null else ActionItem(PrismIcons.Tag, tr(R.string.add_a_tag), value = tagsValue(songTags), active = songTags.isNotEmpty(), keepOpen = true) { tagging = true }
     // Community playlists made around it: discovery beyond the artist's own page and the radio.
     val relatedItem = if (song.isEpisode || local || rss || song.isLive || song.isUpload) null
@@ -1218,6 +1233,7 @@ fun SongActionsSheet(song: Song, extra: List<SheetItem> = emptyList(), onNotForM
     put(com.prism.music.data.prefs.MenuAction.DOWNLOAD, listOfNotNull(downloadItem))
     put(com.prism.music.data.prefs.MenuAction.BEST_PART, listOfNotNull(bestPartItem))
     put(com.prism.music.data.prefs.MenuAction.ADD_TO_PLAYLIST, listOfNotNull(playlistItem))
+    put(com.prism.music.data.prefs.MenuAction.PIN, listOfNotNull(pinItem))
     put(com.prism.music.data.prefs.MenuAction.TAGS, listOfNotNull(tagItem))
     put(com.prism.music.data.prefs.MenuAction.PLAYLISTS_WITH_SONG, listOfNotNull(relatedItem))
     put(com.prism.music.data.prefs.MenuAction.EDIT_METADATA, listOf(metadataItem))

@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -181,6 +182,13 @@ object SelectionPlan {
     /** What a snooze would apply to (not episodes, once each). */
     fun snooze(songs: Collection<Song>): List<Song> = songs.filter { !it.isEpisode }.distinctBy { it.id }
 
+    /**
+     * Pin to the top of Library → Songs: if all selected eligible songs are already pinned, unpin them; otherwise pin
+     * the unpinned eligible ones. Only music songs are eligible (no episodes, RSS feeds, or live streams).
+     */
+    fun pin(songs: Collection<Song>, pinnedIds: Set<String>): Pair<Boolean, List<Song>> =
+        com.prism.music.data.PinnedSongs.selectionPlan(songs, pinnedIds)
+
     /** The plain-text list copied by the bar's Copy action. */
     fun copyText(songs: Collection<Song>, youtubeLinks: Boolean): String =
         songs.joinToString("\n") { s ->
@@ -242,10 +250,12 @@ fun SelectionBar(
     selection: SongSelection,
     modifier: Modifier = Modifier,
     likedIds: Set<String> = emptySet(),
+    pinnedSongIds: Set<String>? = null,
     downloaded: (Song) -> Boolean = { false },
     onPlayNext: ((List<Song>) -> Unit)? = null,
     onAddToQueue: ((List<Song>) -> Unit)? = null,
     onAddToPlaylist: ((List<Song>) -> Unit)? = null,
+    onSetPinned: ((List<Song>, Boolean) -> Unit)? = null,
     onAddTag: ((List<Song>) -> Unit)? = null,
     onSetLiked: ((List<Song>, Boolean) -> Unit)? = null,
     onDownload: ((List<Song>, Boolean) -> Unit)? = null,
@@ -259,6 +269,13 @@ fun SelectionBar(
     val songs = picked.values.toList()
     val colors = PrismDesktopTheme.colors
     val shapes = PrismDesktopTheme.shapes
+    val libraryOrder = desktop.ui.shared.LocalLibraryOrder.current
+    val fallbackPinned = remember { kotlinx.coroutines.flow.MutableStateFlow<List<Song>>(emptyList()) }
+    val orderPinned by (libraryOrder?.pinnedSongs ?: fallbackPinned).collectAsState()
+    val effectivePinnedIds = pinnedSongIds ?: remember(orderPinned) { orderPinned.mapTo(HashSet()) { it.id } }
+    val effectiveSetPinned: ((List<Song>, Boolean) -> Unit)? = onSetPinned ?: libraryOrder?.let { order ->
+        { list, on -> order.setSongsPinned(list, on) }
+    }
     var asking by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     val none = songs.isEmpty()
 
@@ -289,6 +306,18 @@ fun SelectionBar(
     val forList = SelectionPlan.forPlaylist(songs)
     if (onAddToPlaylist != null) actions += BarAction("add_playlist", PhoneIcons.named("PlaylistAdd"), tr(R.string.add_to_playlist), forList.isNotEmpty()) {
         onAddToPlaylist(forList); selection.clear()
+    }
+    if (effectiveSetPinned != null) {
+        val (pinThem, pinWhich) = SelectionPlan.pin(songs, effectivePinnedIds)
+        actions += BarAction(
+            "pin",
+            PhoneIcons.named("Pin", filled = !pinThem),
+            if (pinThem) tr(R.string.pin_to_the_top) else tr(R.string.unpin),
+            pinWhich.isNotEmpty(),
+        ) {
+            effectiveSetPinned(pinWhich, pinThem)
+            selection.clear()
+        }
     }
     val forTags = SelectionPlan.taggable(songs)
     if (onAddTag != null) actions += BarAction("add_tag", PhoneIcons.named("Tag"), tr(R.string.add_a_tag), forTags.isNotEmpty()) {
