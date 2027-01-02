@@ -127,9 +127,10 @@ internal fun Modifier.drawVocabUnderlines(
         val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()), 0f)
         val normalStroke = 1.5.dp.toPx()
         val savedStroke = 2.dp.toPx()
-        val yInset = 2.dp.toPx()
+        val minGapPx = 2.dp.toPx()
         val insetX = 1.dp.toPx()
         val masteredColor = Color(0xFF4CAF50)
+        val styleFontSize = layout.layoutInput.style.fontSize
 
         for (word in words) {
             val start = word.start.coerceIn(0, textLen - 1)
@@ -153,7 +154,12 @@ internal fun Modifier.drawVocabUnderlines(
                 val left = layout.getBoundingBox(from).left + insetX
                 val right = layout.getBoundingBox(to).right - insetX
                 if (right <= left) continue
-                val y = layout.getLineBottom(row) - yInset + topOffsetPx
+                val fontPx = if (styleFontSize.isSp) styleFontSize.toPx() else (layout.getLineBottom(row) - layout.getLineTop(row)) * 0.7f
+                val baseline = layout.getLineBaseline(row)
+                val lineBottom = layout.getLineBottom(row)
+                val gap = maxOf(minGapPx, fontPx * 0.14f)
+                val maxY = (lineBottom - stroke / 2f).coerceAtLeast(baseline)
+                val y = (baseline + gap).coerceAtMost(maxY) + topOffsetPx
                 drawLine(
                     color = lineColor,
                     start = Offset(left, y),

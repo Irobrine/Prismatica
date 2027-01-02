@@ -309,4 +309,25 @@ class JapaneseVocabMiningTest {
             }
         }
     }
+
+    @Test
+    fun vocabUnderlineAnchorsToBaselineAndAvoidsNextRowFurigana() {
+        val fontPx = 48f
+        val baseline = 150f
+        // Expanded by furigana room (+48px below the row) so lineBottom sits far below the characters.
+        val lineBottom = baseline + 64f
+        val stroke = 4f
+        val minGap = 4f
+        val topOffset = 20f
+        val y = com.prism.music.ui.player.vocabUnderlineY(baseline, lineBottom, fontPx, stroke, minGap, topOffset)
+        val expectedGap = fontPx * 0.14f
+        assertEquals(baseline + expectedGap + topOffset, y, 0.01f)
+
+        // Next wrapped row starts lineHeight (~112px) below this row's top; its furigana sits above its baseline (1.12 * fontPx,
+        // reading height ~0.45 * fontPx * 0.85). The underline must stay well above that furigana.
+        val rowHeight = 112f + 48f
+        val nextRowBaseline = baseline + rowHeight
+        val nextFuriganaTop = (48f + nextRowBaseline - fontPx * 1.12f - (fontPx * 0.45f * 0.85f) / 2f)
+        assertTrue("underline ($y) should not clip next row's furigana ($nextFuriganaTop)", y < nextFuriganaTop)
+    }
 }
