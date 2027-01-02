@@ -330,4 +330,23 @@ class JapaneseVocabMiningTest {
         val nextFuriganaTop = (48f + nextRowBaseline - fontPx * 1.12f - (fontPx * 0.45f * 0.85f) / 2f)
         assertTrue("underline ($y) should not clip next row's furigana ($nextFuriganaTop)", y < nextFuriganaTop)
     }
+
+    @Test
+    fun vocabUnderlineSeparatesAdjacentWordsVisibly() {
+        val fontPx = 48f
+        val stroke = 4f
+        val minInset = 6f
+        val first = com.prism.music.ui.player.vocabUnderlineHorizontalBounds(0f, 48f, fontPx, stroke, minInset)
+        val second = com.prism.music.ui.player.vocabUnderlineHorizontalBounds(48f, 96f, fontPx, stroke, minInset)
+        assertNotNull(first)
+        assertNotNull(second)
+        val visualLeftEnd = first!!.second + stroke / 2f
+        val visualRightStart = second!!.first - stroke / 2f
+        val visibleGap = visualRightStart - visualLeftEnd
+        assertTrue("adjacent word underlines should be visibly separated (gap=$visibleGap)", visibleGap >= 2f * minInset)
+
+        val narrow = com.prism.music.ui.player.vocabUnderlineHorizontalBounds(0f, 16f, fontPx, stroke, minInset)
+        assertNotNull("narrow single-character word keeps a valid underline", narrow)
+        assertTrue(narrow!!.first < narrow.second)
+    }
 }

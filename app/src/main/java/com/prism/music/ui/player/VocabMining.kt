@@ -74,6 +74,21 @@ internal fun vocabUnderlineY(
     return (baseline + gap).coerceAtMost(maxY) + topOffsetPx
 }
 
+internal fun vocabUnderlineHorizontalBounds(
+    rawLeft: Float,
+    rawRight: Float,
+    fontPx: Float,
+    strokePx: Float,
+    minInsetPx: Float,
+): Pair<Float, Float>? {
+    val rawWidth = rawRight - rawLeft
+    if (rawWidth <= 0f) return null
+    val inset = minOf(maxOf(minInsetPx, fontPx * 0.13f) + strokePx / 2f, rawWidth * 0.22f)
+    val left = rawLeft + inset
+    val right = rawRight - inset
+    return if (right > left) left to right else null
+}
+
 internal fun Modifier.drawVocabUnderlines(
     layout: TextLayoutResult?,
     words: List<MinableWord>?,
@@ -92,7 +107,7 @@ internal fun Modifier.drawVocabUnderlines(
         val normalStroke = 1.5.dp.toPx()
         val savedStroke = 2.dp.toPx()
         val minGapPx = 2.dp.toPx()
-        val insetX = 1.dp.toPx()
+        val minInsetPx = 3.dp.toPx()
         val masteredColor = Color(0xFF4CAF50)
         val styleFontSize = layout.layoutInput.style.fontSize
 
@@ -115,10 +130,14 @@ internal fun Modifier.drawVocabUnderlines(
                 val from = maxOf(start, layout.getLineStart(row))
                 val to = minOf(end, layout.getLineEnd(row, visibleEnd = true) - 1)
                 if (from > to) continue
-                val left = layout.getBoundingBox(from).left + insetX
-                val right = layout.getBoundingBox(to).right - insetX
-                if (right <= left) continue
                 val fontPx = if (styleFontSize.isSp) styleFontSize.toPx() else (layout.getLineBottom(row) - layout.getLineTop(row)) * 0.7f
+                val (left, right) = vocabUnderlineHorizontalBounds(
+                    layout.getBoundingBox(from).left,
+                    layout.getBoundingBox(to).right,
+                    fontPx,
+                    stroke,
+                    minInsetPx,
+                ) ?: continue
                 val y = vocabUnderlineY(layout.getLineBaseline(row), layout.getLineBottom(row), fontPx, stroke, minGapPx, topOffsetPx)
                 drawLine(
                     color = lineColor,
