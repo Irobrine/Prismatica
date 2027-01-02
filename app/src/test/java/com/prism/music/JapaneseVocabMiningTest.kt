@@ -349,4 +349,131 @@ class JapaneseVocabMiningTest {
         assertNotNull("narrow single-character word keeps a valid underline", narrow)
         assertTrue(narrow!!.first < narrow.second)
     }
+
+    @Test
+    fun comprehensiveMeaningAndPosFormatting() {
+        val entry = com.prism.music.data.lyrics.vocab.WordEntry(
+            headword = "見上げる",
+            reading = "みあげる",
+            romaji = "miageru",
+            otherForms = listOf("見上げる", "見上げます", "見上げ"),
+            senses = listOf(
+                com.prism.music.data.lyrics.vocab.WordSense(
+                    glosses = listOf("to look up at", "to look up to", "to respect"),
+                    partsOfSpeech = listOf("Godan verb", "Ichidan verb"),
+                ),
+                com.prism.music.data.lyrics.vocab.WordSense(
+                    glosses = listOf("to admire"),
+                    partsOfSpeech = listOf("Verb"),
+                    examples = listOf(com.prism.music.data.lyrics.vocab.WordExample("空を見上げる", "look up at the sky")),
+                ),
+            ),
+        )
+        val meaning = com.prism.music.data.lyrics.vocab.AnkiExporter.formatComprehensiveMeaning(entry)
+        assertTrue(meaning.contains("1. to look up at; to look up to; to respect"))
+        assertTrue(meaning.contains("2. to admire (Verb)"))
+        assertTrue(meaning.contains("Ex: 空を見上げる — look up at the sky"))
+        assertTrue(meaning.contains("Also: 見上げます、見上げ"))
+        assertEquals("Godan verb, Ichidan verb, Verb", com.prism.music.data.lyrics.vocab.AnkiExporter.formatPartsOfSpeech(entry, "fallback"))
+    }
+
+    @Test
+    fun ankiDroidExportUpdatesTemplateAndAssignsDeck() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        org.robolectric.Shadows.shadowOf(android.app.Application::class.java.cast(ctx)).grantPermissions(com.prism.music.data.lyrics.vocab.AnkiExporter.ANKIDROID_PERMISSION)
+
+        val templateUpdates = mutableListOf<Pair<android.net.Uri, Map<String, Any?>>>()
+        val bulkUris = mutableListOf<android.net.Uri>()
+        val cardUpdates = mutableListOf<Pair<android.net.Uri, Map<String, Any?>>>()
+        var failBulk = false
+
+        val provider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: android.net.Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): android.database.Cursor {
+                val cols = projection?.map { it }?.toTypedArray() ?: arrayOf("_id", "name")
+                val rows = when {
+                    uri.path == "/decks" -> listOf(arrayOf<Any>(100L, "Prismatica::夜に駆ける"))
+                    uri.path == "/models" -> listOf(arrayOf<Any>(200L, "Prismatica Japanese"))
+                    uri.path?.endsWith("/cards") == true -> listOf(arrayOf<Any>("0"))
+                    else -> emptyList()
+                }
+                val matrix = android.database.MatrixCursor(cols)
+                rows.forEach { matrix.addRow(it) }
+                return matrix
+            }
+            override fun getType(uri: android.net.Uri): String? = null
+            override fun insert(uri: android.net.Uri, values: android.content.ContentValues?): android.net.Uri? {
+                return when {
+                    uri.path == "/decks" -> android.net.Uri.withAppendedPath(uri, "100")
+                    uri.path == "/models" -> android.net.Uri.withAppendedPath(uri, "200")
+                    uri.path == "/notes" -> android.net.Uri.withAppendedPath(uri, "300")
+                    else -> null
+                }
+            }
+            override fun delete(uri: android.net.Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: android.net.Uri,
+                values: android.content.ContentValues?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+            ): Int {
+                val map = values?.keySet()?.associateWith { values.get(it) }.orEmpty()
+                if (uri.path?.contains("/templates/") == true) templateUpdates += uri to map
+                else if (uri.path?.contains("/cards/") == true) cardUpdates += uri to map
+                return 1
+            }
+            override fun bulkInsert(uri: android.net.Uri, values: Array<android.content.ContentValues>): Int {
+                bulkUris += uri
+                return if (failBulk) 0 else values.size
+            }
+        }
+        val providerInfo = android.content.pm.ProviderInfo().apply {
+            packageName = "com.ichi2.anki"
+            name = "CardContentProvider"
+            authority = "com.ichi2.anki.flashcards"
+            exported = true
+            applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = "com.ichi2.anki" }
+        }
+        org.robolectric.Shadows.shadowOf(ctx.packageManager).addOrUpdateProvider(providerInfo)
+        provider.attachInfo(ctx, providerInfo)
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("com.ichi2.anki.flashcards", provider)
+
+        val card = com.prism.music.data.lyrics.vocab.AnkiCardData(
+            word = "君", reading = "きみ", meaning = "you", pitchAccent = "[1] 頭高", partOfSpeech = "Noun", jlpt = "JLPT N5",
+            contextLine = "君の名は", songTitle = "夜に駆ける", artist = "YOASOBI", album = "",
+            tags = listOf("prismatica"),
+        )
+
+        // 1. Provider Spec v2 path: bulkInsert on notes?deckId=<deckId>.
+        val installed = ctx.packageManager.resolveContentProvider("com.ichi2.anki.flashcards", 0)
+        assertNotNull("AnkiDroid provider resolved", installed)
+        val res1 = kotlinx.coroutines.runBlocking {
+            com.prism.music.data.lyrics.vocab.AnkiExporter.exportToAnkiDroid(ctx, "Prismatica::夜に駆ける", listOf(card))
+        }
+        assertTrue("export result: $res1", res1.isSuccess)
+        assertEquals(1, res1.getOrThrow())
+        assertEquals(1, bulkUris.size)
+        assertEquals("100", bulkUris.first().getQueryParameter("deckId"))
+        assertTrue("existing model template is repaired", templateUpdates.any { it.first.path?.contains("200/templates/0") == true })
+        val tmplMap = templateUpdates.first { it.first.path?.contains("200/templates/0") == true }.second
+        assertEquals("Recognition", tmplMap["card_template_name"])
+        assertTrue((tmplMap["answer_format"] as String).contains("{{Meaning}}"))
+        assertFalse((tmplMap["answer_format"] as String).contains("\\n\\n"))
+        assertFalse((tmplMap["question_format"] as String).contains("\\n"))
+
+        // 2. Provider Spec v1 fallback: insert per note, update notes/{id}/cards/{ord} with deck_id.
+        failBulk = true
+        val res2 = kotlinx.coroutines.runBlocking {
+            com.prism.music.data.lyrics.vocab.AnkiExporter.exportToAnkiDroid(ctx, "Prismatica::夜に駆ける", listOf(card))
+        }
+        assertTrue(res2.isSuccess)
+        assertEquals(1, res2.getOrThrow())
+        assertTrue("fallback updates cards/0 with target deck_id", cardUpdates.any { it.first.path?.endsWith("/cards/0") == true && it.second["deck_id"] == 100L })
+    }
 }

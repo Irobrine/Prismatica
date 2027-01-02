@@ -85,15 +85,13 @@ object AnkiExporter {
     private const val CARD_A_FMT = """
 {{FrontSide}}
 <hr id="answer">
-<div class="reading">{{Reading}} {{#Pitch}}<span class="badge pitch">{{Pitch}}</span>{{/Pitch}}</div>
-<div class="meaning">{{Meaning}}</div>
+<div class="reading">{{#Reading}}<span>{{Reading}}</span>{{/Reading}} {{#Pitch}}<span class="badge pitch">{{Pitch}}</span>{{/Pitch}}</div>
+{{#Meaning}}<div class="meaning">{{Meaning}}</div>{{/Meaning}}
 <div class="meta">
   {{#PartOfSpeech}}<span class="badge">{{PartOfSpeech}}</span>{{/PartOfSpeech}}
   {{#JLPT}}<span class="badge jlpt">{{JLPT}}</span>{{/JLPT}}
 </div>
-<div class="song">
-  {{#Song}}♪ {{Song}}{{/Song}}{{#Artist}} — {{Artist}}{{/Artist}}{{#Album}} ({{Album}}){{/Album}}
-</div>
+{{#Song}}<div class="song">♪ {{Song}}{{#Artist}} — {{Artist}}{{/Artist}}{{#Album}} ({{Album}}){{/Album}}</div>{{/Song}}
 """
 
     private const val CARD_CSS = """
@@ -101,7 +99,7 @@ object AnkiExporter {
 .word { font-size: 38px; font-weight: 700; margin-bottom: 10px; }
 .context { font-size: 16px; color: #a1a1aa; margin-bottom: 12px; }
 .reading { font-size: 24px; color: #93c5fd; margin-bottom: 10px; }
-.meaning { font-size: 20px; margin-bottom: 12px; line-height: 1.45; }
+.meaning { font-size: 18px; margin: 12px auto; max-width: 440px; line-height: 1.5; text-align: left; white-space: pre-line; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.06); }
 .meta { margin-bottom: 10px; }
 .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 8px; background: #27272a; color: #d4d4d8; margin: 2px; }
 .badge.pitch { background: #3b2f4a; color: #d8b4fe; }
@@ -202,13 +200,24 @@ object AnkiExporter {
             val top = lookup.entries.firstOrNull()
             val headword = top?.headword ?: w.lemma.ifBlank { w.surface }
             val reading = top?.reading ?: w.lemmaReading ?: w.reading
-            val meaning = top?.senses?.take(2)?.joinToString(" / ") { s ->
-                s.glosses.take(3).joinToString("; ")
-            }.orEmpty()
-            val pos = top?.senses?.firstOrNull()?.partsOfSpeech?.firstOrNull() ?: w.pos
+            val senses = top?.senses.orEmpty().filter { it.glosses.isNotEmpty() }.take(5)
+            val firstPos = senses.firstOrNull()?.partsOfSpeech?.firstOrNull()
+            val meaning = if (senses.isEmpty()) {
+                ""
+            } else if (senses.size == 1) {
+                senses.first().glosses.take(6).joinToString("; ")
+            } else {
+                senses.mapIndexed { idx, s ->
+                    val pos = s.partsOfSpeech.firstOrNull()?.takeIf { it.isNotBlank() && it != firstPos }
+                    val gloss = s.glosses.take(5).joinToString("; ")
+                    if (pos != null) "${idx + 1}. $gloss ($pos)" else "${idx + 1}. $gloss"
+                }.joinToString("\n")
+            }
+            val pos = top?.senses?.flatMap { it.partsOfSpeech }?.filter { it.isNotBlank() }?.distinct()?.take(3)?.joinToString(", ")
+                .orEmpty().ifBlank { w.pos }
             val jlpt = top?.jlpt?.let { "JLPT N${it.removePrefix("N")}" }.orEmpty()
             val pitch = runCatching { pitchDict.lookup(headword, reading) }.getOrDefault(emptyList())
-                .firstOrNull()?.let { "[${it.downstep}] ${it.label}" }.orEmpty()
+                .map { "[${it.downstep}] ${it.label}" }.distinct().take(2).joinToString(" / ")
 
             val tags = buildList {
                 addAll(baseTags)

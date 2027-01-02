@@ -81,15 +81,13 @@ object AnkiExporter {
     private const val CARD_A_FMT = """
 {{FrontSide}}
 <hr id="answer">
-<div class="reading">{{Reading}} {{#Pitch}}<span class="badge pitch">{{Pitch}}</span>{{/Pitch}}</div>
-<div class="meaning">{{Meaning}}</div>
+<div class="reading">{{#Reading}}<span>{{Reading}}</span>{{/Reading}} {{#Pitch}}<span class="badge pitch">{{Pitch}}</span>{{/Pitch}}</div>
+{{#Meaning}}<div class="meaning">{{Meaning}}</div>{{/Meaning}}
 <div class="meta">
   {{#PartOfSpeech}}<span class="badge">{{PartOfSpeech}}</span>{{/PartOfSpeech}}
   {{#JLPT}}<span class="badge jlpt">{{JLPT}}</span>{{/JLPT}}
 </div>
-<div class="song">
-  {{#Song}}♪ {{Song}}{{/Song}}{{#Artist}} — {{Artist}}{{/Artist}}{{#Album}} ({{Album}}){{/Album}}
-</div>
+{{#Song}}<div class="song">♪ {{Song}}{{#Artist}} — {{Artist}}{{/Artist}}{{#Album}} ({{Album}}){{/Album}}</div>{{/Song}}
 """
 
     private const val CARD_CSS = """
@@ -97,13 +95,50 @@ object AnkiExporter {
 .word { font-size: 38px; font-weight: 700; margin-bottom: 10px; }
 .context { font-size: 16px; color: #a1a1aa; margin-bottom: 12px; }
 .reading { font-size: 24px; color: #93c5fd; margin-bottom: 10px; }
-.meaning { font-size: 20px; margin-bottom: 12px; line-height: 1.45; }
+.meaning { font-size: 18px; margin: 12px auto; max-width: 440px; line-height: 1.5; text-align: left; white-space: pre-line; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.06); }
 .meta { margin-bottom: 10px; }
 .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 8px; background: #27272a; color: #d4d4d8; margin: 2px; }
 .badge.pitch { background: #3b2f4a; color: #d8b4fe; }
 .badge.jlpt { background: #1e3a5f; color: #93c5fd; }
 .song { font-size: 13px; color: #71717a; margin-top: 8px; }
 """
+
+    /** Rich multi-sense definition block including readings notes, example sentences, and alternate forms. */
+    internal fun formatComprehensiveMeaning(entry: WordEntry): String {
+        val senses = entry.senses.filter { it.glosses.isNotEmpty() }.take(5)
+        if (senses.isEmpty()) return ""
+        val firstPos = senses.first().partsOfSpeech.firstOrNull()
+        val lines = if (senses.size == 1) {
+            listOf(senses.first().glosses.take(6).joinToString("; "))
+        } else {
+            senses.mapIndexed { idx, s ->
+                val pos = s.partsOfSpeech.firstOrNull()?.takeIf { it.isNotBlank() && it != firstPos }
+                val gloss = s.glosses.take(5).joinToString("; ")
+                if (pos != null) "${idx + 1}. $gloss ($pos)" else "${idx + 1}. $gloss"
+            }
+        }
+        val sb = StringBuilder(lines.joinToString("\n"))
+        val example = senses.firstNotNullOfOrNull { it.examples.firstOrNull { ex -> ex.japanese.isNotBlank() || ex.english.isNotBlank() } }
+        if (example != null) {
+            sb.append("\nEx: ")
+            if (example.japanese.isNotBlank()) sb.append(example.japanese)
+            if (example.japanese.isNotBlank() && example.english.isNotBlank()) sb.append(" — ")
+            if (example.english.isNotBlank()) sb.append(example.english)
+        }
+        val others = entry.otherForms.filter { it.isNotBlank() && it != entry.headword }.distinct().take(3)
+        if (others.isNotEmpty()) {
+            sb.append("\nAlso: ").append(others.joinToString("、"))
+        }
+        return sb.toString()
+    }
+
+    internal fun formatPartsOfSpeech(entry: WordEntry, fallback: String): String {
+        val all = entry.senses.flatMap { it.partsOfSpeech }.filter { it.isNotBlank() }.distinct().take(3)
+        return all.joinToString(", ").ifBlank { fallback }
+    }
+
+    internal fun formatPitchAccents(pitches: List<PitchAccentInfo>): String =
+        pitches.map { "[${it.downstep}] ${it.pattern.jpLabel}" }.distinct().take(2).joinToString(" / ")
 
     /** Whether AnkiDroid's ContentProvider API is installed and visible on this device. */
     fun isAnkiDroidInstalled(context: Context): Boolean =
@@ -135,6 +170,57 @@ object AnkiExporter {
             album = "",
             tags = tags,
         )
+    }
+
+    /** Enriches saved [bookmarks] with full dictionary definitions, readings, POS, JLPT, pitch, and examples when available. */
+    suspend fun fromBookmarksEnriched(
+        bookmarks: List<VocabBookmarkEntity>,
+        wordDict: JapaneseWordDictionary,
+        pitchDict: PitchAccentDictionary,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<AnkiCardData> = withContext(Dispatchers.IO) {
+        val total = bookmarks.size
+        bookmarks.mapIndexed { i, bm ->
+            onProgress(i + 1, total)
+            val seedWord = MinableWord(
+                start = 0,
+                end = bm.lemma.length.coerceAtLeast(1),
+                surface = bm.surface.ifBlank { bm.lemma },
+                lemma = bm.lemma,
+                normalizedForm = bm.lemma,
+                reading = bm.reading,
+                lemmaReading = bm.reading.takeIf { it.isNotBlank() },
+                pos = bm.partOfSpeech,
+            )
+            val lookup = runCatching { wordDict.lookup(seedWord) }.getOrNull()
+            val top = lookup?.entries?.firstOrNull()
+            val meaning = top?.let(::formatComprehensiveMeaning).orEmpty().ifBlank { bm.meaning }
+            val pos = top?.let { formatPartsOfSpeech(it, bm.partOfSpeech) }.orEmpty().ifBlank { bm.partOfSpeech }
+            val jlptRaw = top?.jlpt ?: bm.jlpt
+            val jlpt = jlptRaw?.takeIf { it.isNotBlank() }?.let { "JLPT N${it.removePrefix("N")}" }.orEmpty()
+            val pitches = runCatching { pitchDict.lookup(bm.lemma, bm.reading) }.getOrDefault(emptyList())
+            val pitch = formatPitchAccents(pitches).ifBlank { bm.pitchAccent.orEmpty() }
+            val tags = buildList {
+                add("prismatica")
+                add("prismatica::bookmarks")
+                if (bm.songTitle.isNotBlank()) add("song::${sanitizeTag(bm.songTitle)}")
+                if (bm.songArtist.isNotBlank()) add("artist::${sanitizeTag(bm.songArtist)}")
+                jlptRaw?.takeIf { it.isNotBlank() }?.let { add("jlpt::${sanitizeTag(it)}") }
+            }
+            AnkiCardData(
+                word = bm.lemma,
+                reading = bm.reading,
+                meaning = meaning,
+                pitchAccent = pitch,
+                partOfSpeech = pos,
+                jlpt = jlpt,
+                contextLine = bm.contextLine,
+                songTitle = bm.songTitle,
+                artist = bm.songArtist,
+                album = "",
+                tags = tags,
+            )
+        }
     }
 
     /**
@@ -212,13 +298,11 @@ object AnkiExporter {
             val top = lookup?.entries?.firstOrNull()
             val headword = top?.headword ?: w.lemma.ifBlank { w.surface }
             val reading = top?.reading ?: w.lemmaReading ?: w.reading
-            val meaning = top?.senses?.take(2)?.joinToString(" / ") { s ->
-                s.glosses.take(3).joinToString("; ")
-            }.orEmpty()
-            val pos = top?.senses?.firstOrNull()?.partsOfSpeech?.firstOrNull() ?: w.pos
+            val meaning = top?.let(::formatComprehensiveMeaning).orEmpty()
+            val pos = top?.let { formatPartsOfSpeech(it, w.pos) } ?: w.pos
             val jlpt = top?.jlpt?.let { "JLPT N${it.removePrefix("N")}" }.orEmpty()
             val pitch = runCatching { pitchDict.lookup(headword, reading) }.getOrDefault(emptyList())
-                .firstOrNull()?.let { "[${it.downstep}] ${it.pattern.jpLabel}" }.orEmpty()
+                .let(::formatPitchAccents)
 
             val tags = buildList {
                 addAll(baseTags)
@@ -265,20 +349,38 @@ object AnkiExporter {
             val modelId = findOrCreateAnkiDroidModel(cr, deckId)
                 ?: error("Could not access or create AnkiDroid note model")
 
-            // 3. Insert notes and assign cards to the chosen deck
-            var added = 0
-            for (card in cards) {
-                val values = ContentValues().apply {
+            // 3. Insert notes and assign cards to the chosen deck.
+            // Provider Spec v2 supports bulkInsert on notes?deckId=<deckId> so cards are created in deckId directly.
+            val valuesArr = Array(cards.size) { i ->
+                val card = cards[i]
+                ContentValues().apply {
                     put("mid", modelId)
                     put("flds", card.toFieldArray().joinToString(FIELD_SEPARATOR))
                     put("tags", card.tags.distinct().joinToString(" "))
                 }
+            }
+            val bulkUri = NOTES_URI.buildUpon().appendQueryParameter("deckId", deckId.toString()).build()
+            val bulkAdded = runCatching { cr.bulkInsert(bulkUri, valuesArr) }.getOrDefault(-1)
+            if (bulkAdded > 0) return@runCatching bulkAdded
+
+            // Fallback for Provider Spec v1: insert each note and move its cards via notes/{noteId}/cards/{ord}.
+            var added = 0
+            for (values in valuesArr) {
                 val noteUri = cr.insert(NOTES_URI, values) ?: continue
                 added++
-                // Ensure the newly created card lives in deckId even if the model existed with another default deck
                 val cardsUri = Uri.withAppendedPath(noteUri, "cards")
-                val cardValues = ContentValues().apply { put("deck_id", deckId) }
-                runCatching { cr.update(cardsUri, cardValues, null, null) }
+                val ords = ArrayList<String>()
+                runCatching {
+                    cr.query(cardsUri, arrayOf("ord"), null, null, null)?.use { c ->
+                        while (c.moveToNext()) ords += c.getString(0)
+                    }
+                }
+                val targets = ords.ifEmpty { listOf("0") }
+                for (ord in targets) {
+                    val cardUri = Uri.withAppendedPath(cardsUri, ord)
+                    val cardValues = ContentValues().apply { put("deck_id", deckId) }
+                    cr.update(cardUri, cardValues, null, null)
+                }
             }
             added
         }
@@ -287,38 +389,51 @@ object AnkiExporter {
     private fun findOrCreateAnkiDroidDeck(cr: android.content.ContentResolver, deckName: String): Long? {
         cr.query(DECKS_URI, arrayOf("deck_id", "deck_name"), null, null, null)?.use { c ->
             while (c.moveToNext()) {
-                if (c.getString(1).equals(deckName, ignoreCase = true)) return c.getLong(0)
+                if (c.getString(1)?.trim().equals(deckName, ignoreCase = true)) return c.getLong(0)
             }
         }
         val values = ContentValues().apply { put("deck_name", deckName) }
         return cr.insert(DECKS_URI, values)?.lastPathSegment?.toLongOrNull()
     }
 
+    private fun updateAnkiDroidModelTemplate(cr: android.content.ContentResolver, modelId: Long) {
+        // FlashCardsContract.CardTemplate uses card_template_name, question_format, and answer_format.
+        val templateUri = Uri.withAppendedPath(MODELS_URI, "$modelId/templates/0")
+        val tmplValues = ContentValues().apply {
+            put("card_template_name", "Recognition")
+            put("question_format", CARD_Q_FMT.trim())
+            put("answer_format", CARD_A_FMT.trim())
+        }
+        cr.update(templateUri, tmplValues, null, null)
+        runCatching {
+            val modelUri = Uri.withAppendedPath(MODELS_URI, modelId.toString())
+            cr.update(modelUri, ContentValues().apply { put("css", CARD_CSS.trim()) }, null, null)
+        }
+    }
+
     private fun findOrCreateAnkiDroidModel(cr: android.content.ContentResolver, defaultDeckId: Long): Long? {
         cr.query(MODELS_URI, arrayOf("_id", "name"), null, null, null)?.use { c ->
             while (c.moveToNext()) {
-                if (c.getString(1) == MODEL_NAME) return c.getLong(0)
+                if (c.getString(1) == MODEL_NAME) {
+                    val existingId = c.getLong(0)
+                    // Repair template/CSS in case an earlier version left AnkiDroid's dummy template.
+                    runCatching { updateAnkiDroidModelTemplate(cr, existingId) }
+                    return existingId
+                }
             }
         }
         val values = ContentValues().apply {
             put("name", MODEL_NAME)
             put("field_names", FIELDS.joinToString(FIELD_SEPARATOR))
             put("num_cards", 1)
-            put("css", CARD_CSS)
+            put("css", CARD_CSS.trim())
             put("deck_id", defaultDeckId)
             put("sort_field_index", 0)
             put("type", 0)
         }
         val modelUri = cr.insert(MODELS_URI, values) ?: return null
         val modelId = modelUri.lastPathSegment?.toLongOrNull() ?: return null
-        // Configure the card template (front + back HTML)
-        val templateUri = Uri.withAppendedPath(modelUri, "templates/0")
-        val tmplValues = ContentValues().apply {
-            put("name", "Recognition")
-            put("qfmt", CARD_Q_FMT.trim())
-            put("afmt", CARD_A_FMT.trim())
-        }
-        runCatching { cr.update(templateUri, tmplValues, null, null) }
+        runCatching { updateAnkiDroidModelTemplate(cr, modelId) }
         return modelId
     }
 

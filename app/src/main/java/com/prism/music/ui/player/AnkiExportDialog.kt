@@ -102,7 +102,14 @@ fun AnkiExportDialog(
             busyMessage = tr(R.string.vocab_export_preparing)
             try {
                 val cards: List<AnkiCardData> = when (source) {
-                    is AnkiExportSource.Bookmarks -> AnkiExporter.fromBookmarks(source.items)
+                    is AnkiExportSource.Bookmarks -> AnkiExporter.fromBookmarksEnriched(
+                        bookmarks = source.items,
+                        wordDict = c.japaneseWordDict,
+                        pitchDict = c.pitchAccentDict,
+                        onProgress = { done, total ->
+                            busyMessage = tr(R.string.vocab_export_enriching, done, total)
+                        },
+                    )
                     is AnkiExportSource.SongVocab -> AnkiExporter.fromSong(
                         song = source.song,
                         lines = source.lines,
