@@ -510,4 +510,24 @@ class LyricsSingPageTest {
         assertTrue(line, LyricsStyle.PRISM.label in line)
         assertNotEquals("", line)
     }
+
+    @Test fun japaneseWordMiningAndFuriganaShowWithoutYourColorsBackground() {
+        show()
+        assertNotEquals("default background is not Your colors", LyricsBackground.COLOR, stored.lyricsBackground)
+        assertTrue("vocab mining switch is shown", has(tr(R.string.vocab_mining)))
+        assertTrue("show furigana switch is shown", has(tr(R.string.show_furigana)))
+        assertEquals("furigana is on by default", true, stored.lyricsFurigana)
+        assertTrue("furigana parts shown when furigana is on", has(tr(R.string.furigana_parts)))
+        toggle(tr(R.string.vocab_mining))
+        until("vocab mining turned on") { stored.lyricsVocabMining }
+        toggle(tr(R.string.show_furigana))
+        until("furigana turned off") { !stored.lyricsFurigana }
+        assertFalse("furigana parts hidden when furigana is off", has(tr(R.string.furigana_parts)))
+        toggle(tr(R.string.show_furigana))
+        until("furigana turned on") { stored.lyricsFurigana }
+        assertTrue("furigana parts shown when furigana is on", has(tr(R.string.furigana_parts)))
+        val hits = com.prism.music.ui.screens.SettingsIndex.search("japanese word mining")
+        val entry = hits.firstOrNull { it.title == tr(R.string.vocab_mining) }
+        assertTrue("search finds Japanese word mining", entry != null && entry.group == com.prism.music.ui.screens.settings.LsGroups.style)
+    }
 }

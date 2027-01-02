@@ -126,6 +126,9 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
             SettingEntry(page, g.style, tr(R.string.your_colors), tr(R.string.top_color) + " " + tr(R.string.bottom_color), needs = needsYourColors),
             SettingEntry(page, g.style, tr(R.string.the_line_on_the_player), tr(R.string.current_lyric_strip_center_centered_left) + " " + tr(R.string.up_to_two_lines) + " " + tr(R.string.current_lyric_strip_wrap_two_lines)),
             SettingEntry(page, g.style, tr(R.string.instrumental_breaks), tr(R.string.instrumental_gap_dots_music_note_break)),
+            SettingEntry(page, g.style, tr(R.string.show_furigana), tr(R.string.hiragana_readings_above_kanji) + " " + tr(R.string.furigana_uses_the_japanese_reading_data)),
+            SettingEntry(page, g.style, tr(R.string.furigana_parts), tr(R.string.furigana_parts_info), needs = SettingNeeds.furigana),
+            SettingEntry(page, g.style, tr(R.string.vocab_mining), tr(R.string.vocab_mining_keywords)),
             // L2 (1.8.9.5): in the "Where lyrics show" sheet with L1's switch (FloatingLyricsRow.kt), in its group.
             floatingLyricsEntry(g.sources),
             SettingEntry(page, g.sources, tr(R.string.floating_lyrics_size), tr(R.string.floating_lyrics) + " " + tr(R.string.floating_lyrics_keywords) + " " + tr(R.string.text_size)),
@@ -169,9 +172,6 @@ val lyricsSingIndex: List<SettingEntry> by lazy {
             SettingEntry(page, g.sources, tr(R.string.read_lyrics_from_your_music_files), tr(R.string.flac_mp3_tags_embed)),
             SettingEntry(page, g.sources, tr(R.string.lyrics_source_button), tr(R.string.change_lyrics_source)),
             SettingEntry(page, g.sources, tr(R.string.ls_offset), tr(R.string.ls_offset_keywords)),
-            SettingEntry(page, g.style, tr(R.string.show_furigana), tr(R.string.hiragana_readings_above_kanji) + " " + tr(R.string.furigana_uses_the_japanese_reading_data)),
-            SettingEntry(page, g.style, tr(R.string.furigana_parts), tr(R.string.furigana_parts_info), needs = SettingNeeds.furigana),
-            SettingEntry(page, g.style, tr(R.string.vocab_mining), tr(R.string.vocab_mining_keywords)),
             // B3 (1.8.9.6): the by-hand tools live in the player's ⋯ menu; this row says so and opens the player.
             SettingEntry(page, g.sources, tr(R.string.ls_tools), tr(R.string.ls_tools_keywords)),
             SettingEntry(page, g.sources, tr(R.string.ls_where_lyrics_show), tr(R.string.look_lyrics_on_videos) + " " + tr(R.string.ls_where_lyrics_show_keywords)),

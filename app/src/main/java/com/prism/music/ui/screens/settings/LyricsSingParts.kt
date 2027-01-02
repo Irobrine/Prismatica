@@ -181,6 +181,22 @@ internal fun LsStyleRows(d: AppSettings) {
         tr(R.string.instrumental_breaks), LyricsGapMark.entries, p.gapMark, { it.label }, info = tr(R.string.what_shows_between_lines_while_the),
         changed = p.gapMark != q.gapMark, onPick = { prefs.setLyricsGapMark(it) },
     ) { GapSample(it == LyricsGapMark.NOTE, s.lyrics.align == LyricsAlign.CENTER) }
+    // Japanese reading data (the dictionary is in Language and translations): hiragana above the kanji.
+    SwitchRow(
+        tr(R.string.show_furigana), s.lyricsFurigana,
+        info = tr(R.string.hiragana_readings_above_kanji) + "\n" + tr(R.string.furigana_uses_the_japanese_reading_data),
+        changed = s.lyricsFurigana != d.lyricsFurigana,
+    ) { prefs.setLyricsFurigana(it) }
+    if (s.lyricsFurigana) SwitchRow(
+        tr(R.string.furigana_parts), s.lyricsFuriganaParts,
+        info = tr(R.string.furigana_parts_info),
+        changed = s.lyricsFuriganaParts != d.lyricsFuriganaParts,
+    ) { prefs.setLyricsFuriganaParts(it) }
+    SwitchRow(
+        tr(R.string.vocab_mining), s.lyricsVocabMining,
+        info = tr(R.string.vocab_mining_info),
+        changed = s.lyricsVocabMining != d.lyricsVocabMining,
+    ) { prefs.setLyricsVocabMining(it) }
 }
 
 /** Your colors behind the lyrics: the row opens "Top color / Bottom color (/ One color)", and those the color picker. */
@@ -216,22 +232,6 @@ private fun LsYourColorsRow(d: AppSettings) {
             },
         ) { col -> if (which == 1) prefs.setLyricsBgColors(col, s.lyricsBgColor2) else prefs.setLyricsBgColors(s.lyricsBgColor, col) }
     }
-    // Japanese reading data (the dictionary is in Language and translations): hiragana above the kanji.
-    SwitchRow(
-        tr(R.string.show_furigana), s.lyricsFurigana,
-        info = tr(R.string.hiragana_readings_above_kanji) + "\n" + tr(R.string.furigana_uses_the_japanese_reading_data),
-        changed = s.lyricsFurigana != d.lyricsFurigana,
-    ) { prefs.setLyricsFurigana(it) }
-    if (s.lyricsFurigana) SwitchRow(
-        tr(R.string.furigana_parts), s.lyricsFuriganaParts,
-        info = tr(R.string.furigana_parts_info),
-        changed = s.lyricsFuriganaParts != d.lyricsFuriganaParts,
-    ) { prefs.setLyricsFuriganaParts(it) }
-    SwitchRow(
-        tr(R.string.vocab_mining), s.lyricsVocabMining,
-        info = tr(R.string.vocab_mining_info),
-        changed = s.lyricsVocabMining != d.lyricsVocabMining,
-    ) { prefs.setLyricsVocabMining(it) }
 }
 
 // ---------------------------------------------------------------------------- Text
